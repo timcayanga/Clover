@@ -4,7 +4,7 @@ import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
 import { linkReceiptToExistingExpense } from "@/lib/transaction-source-matches";
 import { receiptReconciliationIssues } from "@/lib/receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, reconcileReceiptSettlement, splitTenderDifference, type ReceiptTender } from "@/lib/receipt-settlement-evidence";
-import { isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
+import { hasConflictingGrabRideSeller, isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
 import type { ImportDispatchSource } from "@/lib/import-dispatch";
 import { isUploadPhoto, isUploadPdf } from "../../shared/native-upload";
 import { pdfStatementReviewMessage } from "@/lib/pdf-statement-review";
@@ -13529,6 +13529,13 @@ const processImportFileTextImpl = async (
   // template promotion, or a retry that cannot restore missing source details.
   const missingReceiptFields = effectiveImportMode === "receipt" && receiptDetails
     ? [...incompleteReceiptFields(receiptDetails), ...(paymentAccount?.review ? ["payment account"] : [])] : [];
+  if (imageImport && effectiveImportMode === "receipt" && receiptDetails && deviceText?.complete &&
+      deviceText.pagesRead === 1 && deviceText.totalPages === 1 &&
+      hasConflictingGrabRideSeller(deviceText.text, receiptDetails.total, receiptDetails.merchant_clean ?? receiptDetails.merchant_raw) &&
+      !missingReceiptFields.includes("merchant")) {
+    // Full-frame evidence may veto automatic confirmation but cannot fill fields from outside a crop.
+    missingReceiptFields.push("merchant");
+  }
   if (imageImport && effectiveImportMode === "receipt" && receiptDetails && !receiptRegion &&
       receiptDetails.receipt_type !== "wallet_transfer" && receiptDetails.receipt_type !== "travel_ticket") {
     for (const field of conflictingDeviceReceiptFields(deviceText, receiptDetails)) {
