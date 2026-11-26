@@ -15,6 +15,7 @@ import {
 import {
   nativeUploadRequest,
   cleanupExpiredNativeUploads,
+  readReceiptUpload,
 } from "../lib/native-upload-store";
 import { validateServerImportFile as validateImportFile } from "../lib/native-upload-validation";
 import { withCompletedNativeUpload } from "../lib/native-upload-validation";
@@ -220,6 +221,16 @@ async function main() {
     call("part", { index: 1, base64: "AAAAAAA=" }, "other"),
     /expired/,
   );
+  const grouped = Buffer.alloc(size, 65);
+  const sendGroup = () => nativeUploadRequest(new Request("http://localhost/receipt?index=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: grouped,
+  }), id, "owner", "profile", "part");
+  // Resume with a batch that includes the previously acknowledged JSON part.
+  await sendGroup();
+  await sendGroup();
+  assert.deepEqual((await readReceiptUpload(id, "owner", "profile")).sourceBytes, grouped);
+  grouped[size - 1]++;
+  await assert.rejects(sendGroup(), /differs/);
   await call("cancel");
   await assert.rejects(
     call("part", { index: 1, base64: "AAAAAAA=" }),

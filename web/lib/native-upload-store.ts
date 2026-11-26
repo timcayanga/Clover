@@ -18,6 +18,7 @@ import { withMobileRequestContext } from "./mobile-request-context";
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
 import {
   NATIVE_UPLOAD_MAX_SIZE,
+  RECEIPT_PARTS_PER_REQUEST,
   NATIVE_UPLOAD_PART_SIZE,
   nativeUploadPartBytes,
   transferUploadParts,
@@ -46,6 +47,7 @@ const publicState = (row: Upload) => ({
   parts: Object.keys(row.parts).map(Number),
   partSize: NATIVE_UPLOAD_PART_SIZE,
   binaryParts: true,
+  binaryPartsPerRequest: RECEIPT_PARTS_PER_REQUEST,
   state: row.state,
   size: row.size,
   ...(row.state === "finalizing" ? { activeFinalization: Boolean(row.leaseUntil && row.leaseUntil > new Date()) } : {}),
@@ -119,10 +121,11 @@ async function readUploadPart(request: Request) {
     const rawIndex = new URL(request.url).searchParams.get("index");
     if (rawIndex === null || !/^(0|[1-9]\d{0,2})$/.test(rawIndex))
       throw new NativeInputError("Invalid upload part.");
-    if (Number(request.headers.get("content-length")) > NATIVE_UPLOAD_PART_SIZE)
+    const limit = RECEIPT_PARTS_PER_REQUEST * NATIVE_UPLOAD_PART_SIZE;
+    if (Number(request.headers.get("content-length")) > limit)
       throw new NativeInputError("Upload part is too large.");
     const bytes = Buffer.from(await request.arrayBuffer());
-    if (!bytes.length || bytes.length > NATIVE_UPLOAD_PART_SIZE)
+    if (!bytes.length || bytes.length > limit)
       throw new NativeInputError("Upload part size does not match the file.");
     return { index: Number(rawIndex), bytes, requestBodyBytes: bytes.length };
   }
@@ -271,7 +274,10 @@ export async function nativeUploadRequest(
   }
   if (action === "part") {
     const { index, bytes, requestBodyBytes } = await readUploadPart(request);
-    const digest = createHash("sha256").update(bytes).digest("hex");
+    const chunks = Array.from({ length: Math.max(1, Math.ceil(bytes.length / NATIVE_UPLOAD_PART_SIZE)) }, (_, n) => {
+      const data = bytes.subarray(n * NATIVE_UPLOAD_PART_SIZE, (n + 1) * NATIVE_UPLOAD_PART_SIZE);
+      return { index: index + n, data, digest: createHash("sha256").update(data).digest("hex") };
+    });
     const duplicate = await prisma.$transaction(
       async (tx) => {
         const [current] = await tx.$queryRaw<
@@ -283,21 +289,23 @@ export async function nativeUploadRequest(
           throw new NativeInputError(
             "This upload is no longer accepting parts.",
           );
-        if (index >= Math.ceil(current.size / NATIVE_UPLOAD_PART_SIZE) || bytes.length !== nativeUploadPartBytes(current.size, index))
-          throw new NativeInputError("Upload part size does not match the file.");
-        if (current.parts[String(index)]) {
-          if (current.parts[String(index)] !== digest)
-            throw new NativeInputError(
-              "This part differs from the original upload.",
-            );
-          return true;
+        for (const chunk of chunks) {
+          if (chunk.index >= Math.ceil(current.size / NATIVE_UPLOAD_PART_SIZE) ||
+              chunk.data.length !== nativeUploadPartBytes(current.size, chunk.index))
+            throw new NativeInputError("Upload part size does not match the file.");
+          const saved = current.parts[String(chunk.index)];
+          if (saved && saved !== chunk.digest)
+            throw new NativeInputError("This part differs from the original upload.");
         }
-        await uploadObject(
-          key(id, index),
-          bytes,
-          "application/octet-stream",
-        );
-        const parts = { ...current.parts, [index]: digest };
+        const pending = chunks.filter(chunk => !current.parts[String(chunk.index)]);
+        if (!pending.length) return true;
+        const parts = { ...current.parts };
+        // Drain every write before acknowledging the batch or releasing the lock on failure.
+        await transferUploadParts(pending.length, RECEIPT_PARTS_PER_REQUEST, async position => {
+          const chunk = pending[position];
+          await uploadObject(key(id, chunk.index), chunk.data, "application/octet-stream");
+          parts[String(chunk.index)] = chunk.digest;
+        });
         await tx.$executeRaw`UPDATE "NativeUploadSession" SET "parts"=${JSON.stringify(parts)}::jsonb WHERE "id"=${id}`;
         return false;
       },

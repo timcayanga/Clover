@@ -17,8 +17,8 @@ export async function previewReceiptFile(file: File, url = "/api/split-bill-rece
   await stageReceipt(id, { name: file.name, mimeType: file.type, size: file.size },
     index => browserReceiptPart(file, index),
     (action, _uploadId, data) => post(action, { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
-    progress, index => post("part&index=" + index, {
-      headers: { "Content-Type": "application/octet-stream" }, body: receiptBlobPart(file, index),
+    progress, (index, length) => post("part&index=" + index, {
+      headers: { "Content-Type": "application/octet-stream" }, body: receiptBlobPart(file, index, length),
     }));
   return fetch(url + separator + "uploadId=" + id, { method: "POST" });
 }
