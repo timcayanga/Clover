@@ -118,6 +118,9 @@ export function normalizedTollReceiptMerchant(name: string | null | undefined, s
 
 export function isGrabRideSummary(text: string) {
   const settlement = /^Total(?:[ \t]+Paid)?[ \t]*\(?(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im;
+  const rideInvoice = /hope you enjoyed\s+your ride/i.test(text) && /booking ID\s*:/i.test(text) &&
+    /^Breakdown\b/im.test(text) && /^Total Paid\b/im.test(text);
+  if (rideInvoice && /^GrabCar\s+\d+-Seater\b/im.test(text) && /\b(?:GCash|Cash)\b/i.test(text)) return true;
   return /^Grab(?:Taxi|Car)(?:\s|$)/im.test(text) && settlement.test(text) &&
     /\b(?:GCash|Cash)\b/i.test(text) && /^View details\b/im.test(text) &&
     /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text);

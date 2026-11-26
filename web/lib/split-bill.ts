@@ -2777,11 +2777,21 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
   if (parsed.receiptType !== "wallet_transfer" && isGrabRideSummary(transcript ?? source)) {
     parsed = { ...parsed, merchantName: "Grab" };
   }
-  if (parsed.total && optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
+  const reading = transcript ?? optical;
+  if (/^BBL TRANS[,]?$/im.test(reading) && /^VEHICLE NO\./im.test(reading) &&
+      /^DISTANCE\s*:/im.test(reading) && /^TYPE\s*:\s*CASH\b/im.test(reading)) {
+    const fares = [...reading.matchAll(/^Php[ \t]+(\d{1,4}\.\d{2})[ \t]*$/gim)];
+    const fare = fares.length === 1 ? fares[0][1] : null;
+    parsed = { ...parsed, merchantName: "BBL Trans", currency: "PHP", currencyMentions: ["PHP"],
+      currencyWarning: null, paymentMethod: "Cash", items: [], subtotal: null, total: fare,
+      requiresReview: true };
+  }
+  const registrationInScan = /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
+  if (parsed.total && (registrationInScan || optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim()))) &&
       !readReceiptSettlementEvidence(layout.body)) {
     // On a damaged register receipt an inferred item sum needs a matching
     // printed amount before it can be shown as the payable total.
-    const amounts = optical.match(/\b\d[\d,]*\.\d{2}\b/g) ?? [];
+    const amounts = [optical, reading].join("\n").match(/\b\d[\d,]*\.\d{2}\b/g) ?? [];
     if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
       parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
     }
