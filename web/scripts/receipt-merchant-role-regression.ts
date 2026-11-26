@@ -1,4 +1,4 @@
-import { cleanSettlementSeller } from "../lib/receipt-merchant-evidence";
+import { cleanSettlementSeller, hasUnverifiedGrabPickupDate } from "../lib/receipt-merchant-evidence";
 import { hasConflictingGrabRideSeller } from "../lib/receipt-merchant-evidence";
 import assert from "node:assert/strict";
 import { parseReceiptText, parseReceiptPhotoText } from "../lib/split-bill";
@@ -100,3 +100,9 @@ assert.equal(parseReceiptPhotoText(busTicket + "\nPhp 88.00", "PHP").total, null
 
 const printedLargePurchase = "City Store\nVAT REG TIN: 111-222-333\nSales invoice\n1 Machine 1,500,000.00\nGrand Total P1,500,000.00\nCash P1,500,000.00";
 assert.equal(parseReceiptPhotoText(printedLargePurchase, "PHP").total, "1500000.00");
+
+const datedRide = paidRide.replace("Booking ID", "Picked up on 9 August 2023\nBooking ID");
+assert.equal(hasUnverifiedGrabPickupDate(datedRide, "2023-08-09"), false);
+assert.equal(hasUnverifiedGrabPickupDate(datedRide, "2021-08-09"), true);
+assert.equal(hasUnverifiedGrabPickupDate(datedRide.replace("Picked", "Pickad"), "2021-08-09"), true);
+assert.equal(hasUnverifiedGrabPickupDate("GCash Express Send", "2023-08-09"), false);

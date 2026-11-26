@@ -1,3 +1,4 @@
+import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 
@@ -116,11 +117,24 @@ export function normalizedTollReceiptMerchant(name: string | null | undefined, s
     ? "Manila North Tollways Corp." : null;
 }
 
+function isPrintedGrabRideInvoice(text: string) {
+  return /hope you enjoyed\s+your ride/i.test(text) && /booking ID\s*:/i.test(text) &&
+    /^Breakdown\b/im.test(text) && /^Total Paid\b/im.test(text) &&
+    /^GrabCar\s+\d+-Seater\b/im.test(text) && /\b(?:GCash|Cash)\b/i.test(text);
+}
+
+// A cropped scan can misread the pickup year even when the fare is correct.
+// Use complete optical evidence only to veto a conflicting automatic save.
+export function hasUnverifiedGrabPickupDate(text: string, date: string | null | undefined) {
+  if (!date || !isPrintedGrabRideInvoice(text)) return false;
+  const pickup = text.match(/^picked up on[ \t]+([^\r\n]+)/im);
+  const dates = pickup ? getExplicitEvidenceDates(pickup[1]) : [];
+  return dates.length !== 1 || dates[0] !== date;
+}
+
 export function isGrabRideSummary(text: string) {
   const settlement = /^Total(?:[ \t]+Paid)?[ \t]*\(?(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im;
-  const rideInvoice = /hope you enjoyed\s+your ride/i.test(text) && /booking ID\s*:/i.test(text) &&
-    /^Breakdown\b/im.test(text) && /^Total Paid\b/im.test(text);
-  if (rideInvoice && /^GrabCar\s+\d+-Seater\b/im.test(text) && /\b(?:GCash|Cash)\b/i.test(text)) return true;
+  if (isPrintedGrabRideInvoice(text)) return true;
   return /^Grab(?:Taxi|Car)(?:\s|$)/im.test(text) && settlement.test(text) &&
     /\b(?:GCash|Cash)\b/i.test(text) && /^View details\b/im.test(text) &&
     /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text);
