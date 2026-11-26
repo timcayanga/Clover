@@ -215,14 +215,15 @@ export async function nativeUploadRequest(
     const row = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`native-upload:${userId}`}))`;
       // The mobile API passes the verified Clerk subject; User.id is a different ID.
-      const owner = await tx.user.findUnique({ where: { clerkUserId: userId }, select: { clerkUserId: true } });
-      if (!owner) throw new NativeInputError("Your account is unavailable. Please sign in again.");
-      if (await tx.clerkIdentityDeletion.findUnique({ where: { clerkUserId: userId } }))
-        throw new NativeInputError("This account is being deleted.");
       const [existing] = await tx.$queryRaw<
-        Upload[]
-      >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id}`;
-      if (existing) {
+        ((Upload | { id: null }) & { ownerExists: boolean; deleting: boolean })[]
+      >`SELECT session.*, identity.*
+        FROM (SELECT EXISTS(SELECT 1 FROM "User" WHERE "clerkUserId"=${userId}) AS "ownerExists",
+                     EXISTS(SELECT 1 FROM "ClerkIdentityDeletion" WHERE "clerkUserId"=${userId}) AS deleting) identity
+        LEFT JOIN "NativeUploadSession" session ON session."id"=${id}`;
+      if (!existing.ownerExists) throw new NativeInputError("Your account is unavailable. Please sign in again.");
+      if (existing.deleting) throw new NativeInputError("This account is being deleted.");
+      if (existing.id !== null) {
         if (
           existing.userId !== userId ||
           existing.workspaceId !== workspaceId ||

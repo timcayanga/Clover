@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { getEnv } from "./env";
+import { NATIVE_UPLOAD_MAX_SIZE } from "../../shared/native-upload";
 
 let client: S3Client | null = null;
 
@@ -38,6 +39,9 @@ export const getR2Client = () => {
 
   client = new S3Client({
     region: "auto",
+    // Bounded uploads can send their body immediately on the pooled connection.
+    // Keep the 100-continue handshake for objects above the native upload limit.
+    expectContinueHeader: NATIVE_UPLOAD_MAX_SIZE + 1,
     endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: {
       accessKeyId: env.R2_ACCESS_KEY_ID,
