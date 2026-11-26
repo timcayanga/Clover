@@ -99,6 +99,23 @@ const tryPdfReceiptBackup = async (params: {
   }
 };
 
+// The stored draft handles later retries. An overlapping retry can arrive before
+// that write completes, while the same worker is still reading the original.
+const activePhotoPreviews = new Map<string, Promise<Response>>();
+
+async function sharePhotoPreview(key: string | null, build: () => Promise<Response>) {
+  if (!key) return build();
+  const active = activePhotoPreviews.get(key);
+  if (active) return (await active).clone();
+  const pending = build();
+  activePhotoPreviews.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    activePhotoPreviews.delete(key);
+  }
+}
+
 export async function POST(request: Request) {
   try {
     if (!(await isLocalDevHost())) {
@@ -223,32 +240,35 @@ export async function POST(request: Request) {
     let localPreview: ReceiptPreviewResult;
     try {
       if (isReceiptImage(selectedFile)) {
-        const ocrStarted = performance.now();
-        const optical: LocalReceiptOcrTimings = {};
-        const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical);
-        const storageStarted = performance.now();
-        if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
-        const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
-          reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
-            assessReceiptPreviewQuality(preview).reliableForFastPath) };
-        await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
-        const draft = prefix && draftId
-          ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
-          : null;
-        if (prefix && draft) await storeReceiptDraft(prefix, draft);
-        const timings = [
-          `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
-          `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
-          `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
-        ];
-        if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
-          timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
-        }
-        if (optical.detectionAndCropsMs !== undefined && optical.textRecognitionMs !== undefined) {
-          timings.push(`receipt_regions;dur=${optical.detectionAndCropsMs.toFixed(1)}`,
-            `receipt_text;dur=${optical.textRecognitionMs.toFixed(1)}`);
-        }
-        return NextResponse.json(draft ?? result, { headers: { "Server-Timing": timings.join(", ") } });
+        const key = prefix ? JSON.stringify([prefix, scope, selectedFile.name, selectedFile.type]) : null;
+        return await sharePhotoPreview(key, async () => {
+          const ocrStarted = performance.now();
+          const optical: LocalReceiptOcrTimings = {};
+          const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical);
+          const storageStarted = performance.now();
+          if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
+          const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
+            reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
+              assessReceiptPreviewQuality(preview).reliableForFastPath) };
+          await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
+          const draft = prefix && draftId
+            ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
+            : null;
+          if (prefix && draft) await storeReceiptDraft(prefix, draft);
+          const timings = [
+            `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
+            `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
+            `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
+          ];
+          if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
+            timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
+          }
+          if (optical.detectionAndCropsMs !== undefined && optical.textRecognitionMs !== undefined) {
+            timings.push(`receipt_regions;dur=${optical.detectionAndCropsMs.toFixed(1)}`,
+              `receipt_text;dur=${optical.textRecognitionMs.toFixed(1)}`);
+          }
+          return NextResponse.json(draft ?? result, { headers: { "Server-Timing": timings.join(", ") } });
+        });
       }
       const { readUploadedFileText } = await import("@/lib/import-file-text.server");
       receiptText = await readUploadedFileText(selectedFile, undefined, {importMode:"receipt", sourceBytes:validationInput.bytes});
