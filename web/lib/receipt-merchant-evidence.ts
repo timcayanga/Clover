@@ -85,6 +85,13 @@ export function isGrabRideSummary(text: string) {
     /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text);
 }
 
+// A cropped reading can drop the app or operator name while retaining the fare.
+export function hasConflictingGrabRideSeller(text: string, amount: number | null | undefined, seller: string | null | undefined) {
+  if (!amount || !isGrabRideSummary(text) || seller?.trim().toLowerCase() === "grab") return false;
+  const totals = [...text.matchAll(/^Total(?: Paid)?[ \t(]*$[^\S\n]*\n(?:View details[^\n]*\n)?[ \t]*(?:PHP|₱|P)[ \t]*([\d,]+\.\d{2})[ \t]*$/gimu)];
+  return totals.length === 1 && Number(totals[0][1].replace(/,/g, "")) === amount;
+}
+
 // A ride summary identifies Grab as the operator. Prompts, drivers and map
 // destinations are not seller fields. Retail repairs require a second brand signal.
 export function normalizedReceiptMerchant(name: string | null | undefined, source: string) {

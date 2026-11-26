@@ -1,3 +1,4 @@
+import { hasConflictingGrabRideSeller } from "../lib/receipt-merchant-evidence";
 import assert from "node:assert/strict";
 import { parseReceiptText, parseReceiptPhotoText } from "../lib/split-bill";
 import { normalizedReceiptMerchant, readReceiptMerchantEvidence, reconcileReceiptMerchant } from "../lib/receipt-merchant-evidence";
@@ -65,3 +66,8 @@ assert.equal(normalizedReceiptMerchant(null, walletRide.replace("GrabCar 4-Seate
 assert.equal(parseReceiptPhotoText("GCash\nExpress Send\nTotal Amount Sent PHP 100.00", "PHP").receiptType, "wallet_transfer");
 const damagedRegister = ["City Cafe", "SERTA! Nn. 281574047", "MTN. Nn. 19110417217417439", "1 Coffee 25.00", "1 Bread 50.00"].join("\n");
 assert.equal(parseReceiptPhotoText(damagedRegister, "PHP").total, null);
+
+assert.equal(hasConflictingGrabRideSeller(walletRide, 1330, "Rating prompt"), true);
+assert.equal(hasConflictingGrabRideSeller(walletRide, 1200, "Rating prompt"), false);
+assert.equal(hasConflictingGrabRideSeller(walletRide, 1330, "Grab"), false);
+assert.equal(hasConflictingGrabRideSeller(walletRide.replace("Total Paid (", "Total\nView details"), 1330, "Driver"), true);
