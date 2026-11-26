@@ -71,3 +71,12 @@ assert.equal(hasConflictingGrabRideSeller(walletRide, 1330, "Rating prompt"), tr
 assert.equal(hasConflictingGrabRideSeller(walletRide, 1200, "Rating prompt"), false);
 assert.equal(hasConflictingGrabRideSeller(walletRide, 1330, "Grab"), false);
 assert.equal(hasConflictingGrabRideSeller(walletRide.replace("Total Paid (", "Total\nView details"), 1330, "Driver"), true);
+
+const settlementForm = "In settlement of the following:\nACACIA CAFE, INC.\nAmount\n12 Rizal Ave., Manila\nVAT Reg. TIN: 123-456-789-000\nOFFICIAL RECEIPT\nReceived from\nBUYER COMPANY";
+assert.equal(readReceiptMerchantEvidence(settlementForm).explicit, "ACACIA CAFE, INC.");
+assert.equal(parseReceiptText(settlementForm).merchantName, "ACACIA CAFE, INC.");
+assert.equal(readReceiptMerchantEvidence(settlementForm.replace("123-456-789-000", "unreadable")).explicit, null);
+assert.equal(readReceiptMerchantEvidence(settlementForm.replace("12 Rizal Ave., Manila", "Cash")).explicit, null);
+assert.equal(readReceiptMerchantEvidence(settlementForm.replace("ACACIA CAFE, INC.", "СAFE ACACIA")).explicit, null);
+assert.equal(readReceiptMerchantEvidence(settlementForm + "\nOTHER COMPANY\n12 Ash Street\nTIN: 234-567-890").explicit, "ACACIA CAFE, INC.");
+assert.notEqual(parseReceiptText("In settlement of the following:\nInvoice No.\nTotal 50.00").merchantName, "In settlement of the following:");

@@ -6,7 +6,7 @@ import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
-import { isGrabRideSummary, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
+import { isGrabRideSummary, isSettlementFormHeading, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
@@ -2004,6 +2004,7 @@ export const isSuspiciousReceiptMerchantName = (value: string | null | undefined
   if (!normalized) {
     return true;
   }
+  if (isSettlementFormHeading(normalized)) return true;
   if (/\b(?:reta[i1l]n?\s+this\s+copy|copy\s+(?:for|fon)\s+your\s+rec[o0]rds|customer\s+copy|merchant\s+copy)\b/i.test(normalized)) return true;
 
   if (
@@ -2903,7 +2904,7 @@ const parseReceiptTextCore = (
           : null) ??
         detectedMerchantName ??
         (/\bgcash\b/i.test(normalized) ? "GCash Transfer" : /\bmaya\b/i.test(normalized) ? "Maya Transfer" : /\bwise\b/i.test(normalized) ? "Wise Transfer" : null)
-      : detectedMerchantName;
+      : detectedMerchantName && isSettlementFormHeading(detectedMerchantName) ? null : detectedMerchantName;
   const invoiceNumber = extractReceiptField(normalized, [
     /\b(?:invoice\s*(?:no\.?|number|#)|sales invoice\s*(?:no\.?|#)|tax invoice\s*(?:no\.?|#))\s*[:#-]?\s*([A-Z0-9-]{4,})/i,
   ]);
