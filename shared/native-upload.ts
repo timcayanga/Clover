@@ -27,6 +27,24 @@ export function nativeUploadPartBytes(size: number, index: number) {
   );
 }
 
+/** Refill each free transfer slot immediately. Drain outstanding parts before cleanup. */
+export async function transferUploadParts(count: number, concurrency: number, transfer: (index: number) => Promise<void>) {
+  let next = 0;
+  let failure: { reason: unknown } | undefined;
+  async function run() {
+    while (!failure && next < count) {
+      const index = next++;
+      try {
+        await transfer(index);
+      } catch (reason) {
+        failure ??= { reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(count, concurrency) }, run));
+  if (failure) throw failure.reason;
+}
+
 /** Transport telemetry uses a fixed vocabulary and never records parser text. */
 export function nativeUploadRejection(code: unknown) {
   switch (code) {

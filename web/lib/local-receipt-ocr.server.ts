@@ -9,6 +9,8 @@ export type LocalReceiptOcrTimings = {
   runtimeInitMs?: number;
   modelInitMs?: number;
   localOcrMs?: number;
+  detectionAndCropsMs?: number;
+  textRecognitionMs?: number;
 };
 
 let worker: Worker | null = null;

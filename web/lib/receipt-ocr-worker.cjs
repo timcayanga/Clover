@@ -493,7 +493,7 @@ function corroborateWords(best, other, independent, printedElsewhere) {
 // An identical reading from both recognizers is sufficient for clear words.
 function agreedWordLine(line, witness) {
   return witness && line.text === witness.text && line.minConfidence >= 0.93 &&
-    witness.minConfidence >= 0.93 && /^\p{Script=Latin}[\p{Script=Latin} '.,()-]*$/u.test(line.text);
+    witness.minConfidence >= 0.93 && /^\p{Script=Latin}[\p{Script=Latin} '&.,():/%#–’-]*$/u.test(line.text);
 }
 // Each recognizer has already seen this same box. Only resolve a standalone
 // date when the two variants are weak at the exact disputed digit.
@@ -525,7 +525,8 @@ function isClearNumericBox(line) {
   // contrast pass for their digits and keep date witnesses, including bare years.
   const text = line.text.trim();
   return line.minConfidence >= 0.97 &&
-    (/^\d[\d,]*\.\d{2}$/.test(text) || /^\d{1,3}$/.test(text));
+    (/^\d{1,3}$/.test(text) ||
+      /^(?:\d{1,3}\s+)?(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2}(?:\s+(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2})*$/.test(text));
 }
 
 async function run(preview, timings) {
@@ -547,6 +548,8 @@ async function run(preview, timings) {
   const slenderBoxes = new Set();
   const boxes = await detect(cv, image, 1536, slenderBoxes);
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
+  const recognitionStarted = performance.now();
+  if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
   const latin = await recognize(lineImages, "latin");
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
@@ -572,6 +575,7 @@ async function run(preview, timings) {
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
   const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
   const alternate = await recognize(lineImages.filter(line => !agreedBoxes.has(line.box)), language, false);
+  if (timings) timings.textRecognitionMs = performance.now() - recognitionStarted;
   const alternateByBox = new Map(alternate.map(line => [line.box, line]));
   const printedWords = new Map();
   for (const line of first) {

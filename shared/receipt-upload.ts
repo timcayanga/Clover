@@ -1,4 +1,4 @@
-import { NATIVE_UPLOAD_MAX_SIZE, NATIVE_UPLOAD_PART_SIZE, nativeUploadPartBytes } from "./native-upload";
+import { NATIVE_UPLOAD_MAX_SIZE, NATIVE_UPLOAD_PART_SIZE, nativeUploadPartBytes, transferUploadParts } from "./native-upload";
 
 /** Small receipts can use multipart. Larger originals travel in verified parts. */
 // Leave room for multipart headers under the preview route's 4.5 MiB body limit.
@@ -16,17 +16,11 @@ export async function stageReceipt(
   try {
     const count = Math.ceil(file.size / NATIVE_UPLOAD_PART_SIZE);
     let uploaded = 0;
-    for (let start = 0; start < count; start += 2) {
-      // Bound native base64 memory and wait for both acknowledgements before cancellation.
-      const batch = Array.from({ length: Math.min(2, count - start) }, async (_, offset) => {
-        const index = start + offset;
-        await post("part", id, { index, base64: await readPart(index) });
-        uploaded += nativeUploadPartBytes(file.size, index);
-        progress?.(uploaded / file.size);
-      });
-      const results = await Promise.allSettled(batch);
-      for (const result of results) if (result.status === "rejected") throw result.reason;
-    }
+    await transferUploadParts(count, 2, async index => {
+      await post("part", id, { index, base64: await readPart(index) });
+      uploaded += nativeUploadPartBytes(file.size, index);
+      progress?.(uploaded / file.size);
+    });
   } catch (error) {
     await post("cancel", id, {}).catch(() => {});
     throw error;
