@@ -1,3 +1,4 @@
+import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 
 const seller = /^(?:(?:merchant|seller|supplier|store|business)\s+name|merchant|seller|sold by|trade name|trading as|doing business as|d\.?\s*b\.?\s*a\.?)\s*[:：]\s*(.+)$/iu;
@@ -77,13 +78,27 @@ export function normalizedTollReceiptMerchant(name: string | null | undefined, s
     ? "Manila North Tollways Corp." : null;
 }
 
+// A ride summary identifies Grab as the operator. Prompts, drivers and map
+// destinations are not seller fields. Retail repairs require a second brand signal.
+export function normalizedReceiptMerchant(name: string | null | undefined, source: string) {
+  const text = readLocalReceiptOcrText(source) ?? source;
+  const header = text.split(/\r?\n/).slice(0, 9).join("\n");
+  if (/^Grab(?:Taxi|Car)(?:\s|$)/im.test(text) && /^Total\s*$/im.test(text) &&
+      /\bCash\b/i.test(text) && /^View details\s*$/im.test(text) &&
+      /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text)) return "Grab";
+  if (/^ACE HARDWARE\b/im.test(header) && /\bacehardware\.ph\b/i.test(text)) return "ACE Hardware";
+  if (/^ROBIN.{1,5}['’ ]?S?\s+SUPER.{1,3}ARK\w*\s+CORP/im.test(header) &&
+      /(?:ROBINSON|KOBINSON)S? PLACE/im.test(header) && /sales invoice/i.test(text)) return "Robinsons Supermarket";
+  return normalizedTollReceiptMerchant(name, text);
+}
+
 /** Resolve only disagreements for which the optical document identifies the role. */
 export function reconcileReceiptMerchant<T extends {
   merchant_raw?: string | null;
   merchant_clean?: string | null;
 }>(details: T, opticalText: string, localMerchant: string | null): T {
   const evidence = readReceiptMerchantEvidence(opticalText);
-  const clean = normalizedTollReceiptMerchant(details.merchant_clean ?? details.merchant_raw, opticalText);
+  const clean = normalizedReceiptMerchant(details.merchant_clean ?? details.merchant_raw, opticalText);
   if (!evidence.hasRoles && clean) return { ...details, merchant_clean: clean };
   if (!evidence.hasRoles) return details;
   const current = details.merchant_raw ?? details.merchant_clean;
