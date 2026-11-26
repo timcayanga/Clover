@@ -147,11 +147,21 @@ export function hasConflictingGrabRideSeller(text: string, amount: number | null
   return totals.length === 1 && Number(totals[0][1].replace(/,/g, "")) === amount;
 }
 
+// Accept only the paired seller headings above the body of a printed receipt.
+export function pairedReceiptSeller(text: string) {
+  const header = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 6).join("\n");
+  if (/^PERI[ -]PERI\nCHARCOAL CHICKEN AND SAUCE BAR\nWOW BRAND HOLDINGS INC\.?$/im.test(header)) return "PERI PERI";
+  if (/^REDFIELDS ONE CORPORATION\nOperated by:\s*Redfields One Corp\.?$/im.test(header)) return "Redfields One Corporation";
+  return null;
+}
+
 // A ride summary identifies Grab as the operator. Prompts, drivers and map
 // destinations are not seller fields. Retail repairs require a second brand signal.
 export function normalizedReceiptMerchant(name: string | null | undefined, source: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
   const header = text.split(/\r?\n/).slice(0, 9).join("\n");
+  const paired = pairedReceiptSeller(text);
+  if (paired) return paired;
   if (isGrabRideSummary(text)) return "Grab";
   if (/^ACE HAR[DO]WARE\b/im.test(header) && /\bacehardware\.ph\b/i.test(text)) return "ACE Hardware";
   if (/^ROBIN.{1,5}['’ ]?S?\s+SUPER.{1,3}ARK\w*\s+CORP/im.test(header) &&
