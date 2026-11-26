@@ -680,3 +680,10 @@ assert.deepEqual(recapPreview.items.map(item => item.description), ["Lemon Drink
 assert.equal(recapPreview.serviceCharge, "12.05");
 assert.equal(readChargedReceiptTable(serviceRecap.replace("135.00", "134.00")), null);
 assert.equal(readChargedReceiptTable(serviceRecap.replace("147.05", "147.50")), null);
+
+const lunch = "CLOVER QA CAFE\nManila, Philippines\n2026-11-19\n1 Sandwich PHP 125.00\n1 Tea PHP 45.00\nTOTAL AMOUNT PHP 170.00\nPaid in cash";
+const lunchPreview = singleReadReceiptPreview(encodeLocalReceiptOcr({text:lunch, opticalLines:[]}), "PHP");
+assert.equal(lunchPreview.total, "170.00");
+assert.deepEqual(lunchPreview.items.map(item => [item.description, item.amount]), [["Sandwich", "125.00"], ["Tea", "45.00"]]);
+assert.equal(readSubtotalItems(lunch.replace("Tea PHP", "Tea USD")), null);
+assert.equal(hasPrintedItemizedTotal(lunch.replace("170.00", "180.00"), "180.00"), false);
