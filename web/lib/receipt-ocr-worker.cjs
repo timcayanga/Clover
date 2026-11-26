@@ -531,20 +531,22 @@ function isClearNumericBox(line) {
 
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
-  if (!cvModule.Mat)
-    await new Promise((resolve) => {
-      cvModule.onRuntimeInitialized = resolve;
-    });
+  // The vision runtime and the pinned model files initialize independently.
+  const ready = cvModule.Mat ? Promise.resolve() : new Promise(resolve => {
+    cvModule.onRuntimeInitialized = resolve;
+  });
+  await Promise.all([
+    ready.then(() => {
+      if (timings) timings.runtimeInitMs = performance.now() - runtimeStarted;
+    }),
+    Promise.all(Object.keys(modelSpecs).map(getModel)).then(() => {
+      if (timings) timings.modelInitMs = performance.now() - runtimeStarted;
+    }),
+  ]);
   const cv = cvModule;
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
-  const modelsStarted = performance.now();
-  if (timings) {
-    timings.threads = threads;
-    timings.runtimeInitMs = modelsStarted - runtimeStarted;
-  }
-  await Promise.all(Object.keys(modelSpecs).map(getModel));
   const ocrStarted = performance.now();
-  if (timings) timings.modelInitMs = ocrStarted - modelsStarted;
+  if (timings) timings.threads = threads;
   const slenderBoxes = new Set();
   const boxes = await detect(cv, image, 1536, slenderBoxes);
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
