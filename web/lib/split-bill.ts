@@ -6,7 +6,7 @@ import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
-import { readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
+import { isGrabRideSummary, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
@@ -631,7 +631,11 @@ const isReceiptDateLine = (line: string) =>
   /\b\d{1,2}(?:st|nd|rd|th)?\b/.test(line) &&
   /\b\d{2,4}\b/.test(line);
 
+// OCR may turn SERIAL NO / MIN NO into SERTA! Nn / MTN Nn.
+const registerNumberLine = /^(?:ser[it1]a[l1!]|m[it1]n)\.?\s+n[on0]\.?\s*[:#]?\s*\d{7,}\s*$/i;
+
 const isReceiptAdministrativeLine = (line: string) =>
+  registerNumberLine.test(line) ||
   /^ref(?:erence)?\s*[:：#]\s*(?=[\w/-]*\d)[\w/-]+\s*$/i.test(line) ||
   /\b(?:trans(?:action)?\s*no|trans\s*no|ref(?:erence)?\s*no|permit\s*no|serial\s*n[bo0]|or\s*no|invoice\s*no|guest\s*count|cust(?:omer)?\s*count|cashier|server|tin\b|bir\b|accred?\.?\s*no|date\s+issued|ptu\s*no|min\s*[:#]|s\/n\s*[:#]|table\s*no|print\s*cnt|terminal|branch|poblacion|makati city|quezon city|this serves as an official receipt|not valid for payment)\b/i.test(
     line
@@ -1955,7 +1959,7 @@ const classifyReceiptTypeFromText = (text: string, paymentMethod: string | null)
     /\b(?:gcash|maya|wise)\b/.test(normalized) ||
     /\b(?:gcash|maya|wise)\b/.test(paymentContext);
 
-  if (hasWalletSignals) {
+  if (hasWalletSignals && !isGrabRideSummary(text)) {
     return "wallet_transfer" as const;
   }
 
@@ -2765,6 +2769,18 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
       if (parseBillDateFromText(independent) !== parsed.billDate) {
         parsed = { ...parsed, billDate: null, requiresReview: true };
       }
+    }
+  }
+  if (parsed.receiptType !== "wallet_transfer" && isGrabRideSummary(transcript ?? source)) {
+    parsed = { ...parsed, merchantName: "Grab" };
+  }
+  if (parsed.total && optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
+      !readReceiptSettlementEvidence(layout.body)) {
+    // On a damaged register receipt an inferred item sum needs a matching
+    // printed amount before it can be shown as the payable total.
+    const amounts = optical.match(/\b\d[\d,]*\.\d{2}\b/g) ?? [];
+    if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
+      parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
     }
   }
   if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;
