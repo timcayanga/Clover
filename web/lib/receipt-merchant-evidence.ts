@@ -14,6 +14,8 @@ const key = (text: string) => normalize(text).toLowerCase().replace(/[^\p{L}\p{N
 
 export const isSettlementFormHeading = (value: string) => /^in settlement of the following\s*[:.]?$/iu.test(value.trim());
 
+const mergedSettlementHeading = /^(in settlement of the following)\s*[:：]?\s+(.+)$/iu;
+
 // On a two-column official receipt the settlement table may be read first.
 // A seller heading must have its own address and tax registration above the payer.
 function registeredSettlementFormSellers(lines: string[]) {
@@ -25,7 +27,7 @@ function registeredSettlementFormSellers(lines: string[]) {
   return header.filter((line, index) => {
     if (!/^[A-Z][A-Z &'.-]+(?:[ ,]+[A-Z][A-Z &'.-]*)+$/u.test(line) ||
         /\b(?:SETTLEMENT|SALES|TOTAL|AMOUNT|PAYMENT|RECEIPT|TAX|VAT|INVOICE|PRINTED|ACCREDITATION)\b/u.test(line)) return false;
-    const following = header.slice(index + 1, index + 10);
+    const following = header.slice(index + 1, index + 15);
     const address = /^amount$/iu.test(following[0] ?? "") ? following[1] : following[0];
     return /\b(?:street|st|avenue|ave|brgy|barangay|district)\b/iu.test(address ?? "") &&
       following.some(value => /\bTIN\s*[:#.]?\s*\d{3}-\d{3}-\d{3}\b/iu.test(value));
@@ -40,7 +42,10 @@ const plausibleName = (value: string) =>
 
 export function readReceiptMerchantEvidence(text: string) {
   const { body } = splitReceiptPromotionalFooter(text);
-  const lines = body.split(/\r?\n/u).map(normalize).filter(Boolean);
+  const lines = body.split(/\r?\n/u).map(normalize).filter(Boolean).flatMap((line, index) => {
+    const merged = index < 4 ? line.match(mergedSettlementHeading) : null;
+    return merged ? [merged[1], merged[2]] : [line];
+  });
   const boundary = lines.findIndex(line => bodyStart.test(line));
   const headerLength = Math.min(boundary === -1 ? lines.length : boundary, 24);
   const explicit = new Map<string, string>();
@@ -90,6 +95,15 @@ export function readReceiptMerchantEvidence(text: string) {
     issuer: issuers.size === 1 ? [...issuers.values()][0] : null,
     isNonSeller: (value: string) => (nonSellers.has(key(value)) || provider.test(value) || isSettlementFormHeading(value)) && !candidates.has(key(value)),
   };
+}
+
+// A column label and seller may share an OCR line. Only use the suffix when
+// the receipt independently identifies that name as its registered seller.
+export function cleanSettlementSeller(name: string | null | undefined, source: string) {
+  const merged = name?.match(mergedSettlementHeading);
+  if (!merged) return null;
+  const evidence = readReceiptMerchantEvidence(readLocalReceiptOcrText(source) ?? source);
+  return evidence.explicit && key(merged[2]) === key(evidence.explicit) ? evidence.explicit : null;
 }
 
 // Require the operator name and its printed registration in the header.

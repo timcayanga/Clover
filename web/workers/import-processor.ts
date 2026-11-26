@@ -4,7 +4,7 @@ import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
 import { linkReceiptToExistingExpense } from "@/lib/transaction-source-matches";
 import { receiptReconciliationIssues } from "@/lib/receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, reconcileReceiptSettlement, splitTenderDifference, type ReceiptTender } from "@/lib/receipt-settlement-evidence";
-import { hasConflictingGrabRideSeller, isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
+import { cleanSettlementSeller, hasConflictingGrabRideSeller, isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
 import type { ImportDispatchSource } from "@/lib/import-dispatch";
 import { isUploadPhoto, isUploadPdf } from "../../shared/native-upload";
 import { pdfStatementReviewMessage } from "@/lib/pdf-statement-review";
@@ -12182,6 +12182,8 @@ const processImportFileTextImpl = async (
         source: recoveredReceiptText ? "recovered_optical_text" : receiptEvidence.trim() ? "optical_text" : "quoted_text",
         confidence: normalizeImportConfidenceScore(receiptDetails.confidence_score),
       }), verifiedLocalReceipt);
+      const seller = cleanSettlementSeller(receiptDetails.merchant_clean ?? receiptDetails.merchant_raw, receiptEvidence);
+      if (seller) receiptDetails = { ...receiptDetails, merchant_clean: seller };
     }
     openAiReceiptValidation = assessReceiptExtractionQuality({ receiptDetails,
       expectedCurrency: receiptDetails.currency });

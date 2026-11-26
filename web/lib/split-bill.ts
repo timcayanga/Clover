@@ -6,7 +6,7 @@ import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
-import { isGrabRideSummary, isSettlementFormHeading, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
+import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
@@ -2748,7 +2748,9 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
     }
   }
   if (optical && parsed.merchantName && parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
-    const name = parsed.merchantName.toLowerCase();
+    const seller = cleanSettlementSeller(parsed.merchantName, optical);
+    if (seller) parsed = { ...parsed, merchantName: seller };
+    const name = (seller ?? parsed.merchantName ?? "").toLowerCase();
     const lines = optical.toLowerCase().split(/\r?\n/);
     const index = lines.findIndex(line => line.includes(name));
     const paymentProvider = /\bpayment\s+ne[tl]work\b/i.test(name);
