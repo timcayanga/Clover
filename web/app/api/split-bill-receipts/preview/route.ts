@@ -8,11 +8,10 @@ import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
 import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { isPdfPasswordError, readUploadedFileText, renderReceiptPdfPagesForVision } from "@/lib/import-file-text.server";
-import { parseImportTextWithOpenAIFallback, type OpenAIImportModelUsage } from "@/lib/openai-import-parser";
+import type { OpenAIImportModelUsage } from "@/lib/openai-import-parser";
 import { getSplitBillCurrentUser } from "@/lib/split-bill-access";
 import { assessReceiptPreviewQuality, parseReceiptPhotoText, parseReceiptText, type ReceiptPreviewResult } from "@/lib/split-bill";
-import { isLocalDevHost } from "@/lib/auth";
+import { isLocalDevHost, requireAuth } from "@/lib/auth";
 import { validateImportFile, validateImportFileBytes } from "@/lib/import-file-validation";
 import { assertContentLengthWithin, assertTrustedRequestOrigin } from "@/lib/request-security";
 import { assertRateLimit } from "@/lib/rate-limit";
@@ -61,10 +60,12 @@ const tryPdfReceiptBackup = async (params: {
   try {
     if (!(await mayUseImportCloudAi(params.consentUserId))) return params.preview;
     const { bytes } = params;
+    const { renderReceiptPdfPagesForVision } = await import("@/lib/import-file-text.server");
     const pageImages = await renderReceiptPdfPagesForVision(bytes);
     if (pageImages.length === 0) {
       return params.preview;
     }
+    const { parseImportTextWithOpenAIFallback } = await import("@/lib/openai-import-parser");
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,
@@ -103,11 +104,16 @@ export async function POST(request: Request) {
       assertTrustedRequestOrigin(request);
     }
     assertContentLengthWithin(request, MAX_RECEIPT_REQUEST_BYTES);
-    const user = await getSplitBillCurrentUser();
     const mobileContext = getMobileRequestContext();
+    const profile = mobileContext?.receiptProfile;
+    // The gateway already loaded the identity and authorized this Profile. Keep
+    // the deletion check at dispatch, including for polling and multipart uploads.
+    if (profile && (await requireAuth()).userId !== profile.user.clerkUserId)
+      throw new Error("UNAUTHORIZED");
+    const user = profile?.user ?? await getSplitBillCurrentUser();
     const params = new URL(request.url).searchParams;
     const selectedWorkspaceId = mobileContext ? new URL(mobileContext.request.url).searchParams.get("workspaceId") ?? "" : params.get("workspaceId") ?? (await cookies()).get(selectedWorkspaceKey)?.value ?? "";
-    const workspace =
+    const workspace = profile?.workspace ?? (
       (selectedWorkspaceId
         ? await prisma.workspace.findFirst({
             where: { id: selectedWorkspaceId, userId: user.id },
@@ -118,7 +124,7 @@ export async function POST(request: Request) {
         where: { userId: user.id },
         select: { id: true },
         orderBy: { createdAt: "asc" },
-      });
+      }));
     const uploadId = params.get("uploadId");
     const action = params.get("action");
     if (action) {
@@ -161,6 +167,7 @@ export async function POST(request: Request) {
       if (!cached || (params.has("sameScope") && cached.receiptStorageKey !== attachmentFor(refineId))) return NextResponse.json({error:"Receipt draft unavailable."}, {status:404});
       return NextResponse.json({...cached, receiptStorageKey:attachmentFor(refineId), attemptId:billAttemptForReceipt(refineId,scope)});
     }
+    const readStarted = performance.now();
     const file = uploadId && workspace
       ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id)
       : (await request.formData()).get("file");
@@ -210,17 +217,26 @@ export async function POST(request: Request) {
     let localPreview: ReceiptPreviewResult;
     try {
       if (isReceiptImage(selectedFile)) {
+        const ocrStarted = performance.now();
         const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency);
+        const storageStarted = performance.now();
         if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
         const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
           reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
             assessReceiptPreviewQuality(preview).reliableForFastPath) };
         await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
-        if (!prefix || !draftId) return NextResponse.json(result);
-        const draft = { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false };
-        await storeReceiptDraft(prefix, draft);
-        return NextResponse.json(draft);
+        const draft = prefix && draftId
+          ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
+          : null;
+        if (prefix && draft) await storeReceiptDraft(prefix, draft);
+        const timings = [
+          `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
+          `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
+          `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
+        ];
+        return NextResponse.json(draft ?? result, { headers: { "Server-Timing": timings.join(", ") } });
       }
+      const { readUploadedFileText } = await import("@/lib/import-file-text.server");
       receiptText = await readUploadedFileText(selectedFile, undefined, {importMode:"receipt", sourceBytes:validationInput.bytes});
       const rejection = getClearLocalPhotoRejection({
         text: readLocalReceiptOcrText(receiptText) ?? receiptText,
@@ -231,7 +247,7 @@ export async function POST(request: Request) {
       localPreview = isReceiptPdf(selectedFile)
         ? parseReceiptPhotoText(receiptText, normalizeRegionalPreferences(user.regionalPreferences).baseCurrency) : parseReceiptText(receiptText);
     } catch (error) {
-      if (isReceiptPdf(selectedFile) && isPdfPasswordError(error)) {
+      if (isReceiptPdf(selectedFile) && (await import("@/lib/import-file-text.server")).isPdfPasswordError(error)) {
         return NextResponse.json({ error: "This receipt PDF needs a password. Choose an unlocked copy to add the bill.",
           code: "IMPORT_PASSWORD_REQUIRED" }, { status: 422 });
       }

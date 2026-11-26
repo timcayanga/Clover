@@ -65,6 +65,7 @@ async function handle(
     console.warn("[mobile-split-bills-read]", { surface: splitBillSurface, status, code });
     return reply({ error, code }, status);
   };
+  const receiptStarted = operation === "split-receipt-preview" ? performance.now() : null;
   const bearer = request.headers
     .get("authorization")
     ?.match(/^Bearer ([^\s]+)$/)?.[1];
@@ -289,7 +290,7 @@ async function handle(
       }))?.id ?? null;
     }
     if (!workspaceId) return splitBillFailure("Choose a Profile first.", 400, "split_bills_profile_required");
-    await assertWorkspaceAccess(userId, workspaceId);
+    const authorizedWorkspace = await assertWorkspaceAccess(userId, workspaceId);
     if (operation === "account-merge") {
       const text=await request.text();
       if(new TextEncoder().encode(text).length>2048)return reply({error:"Merge details are too large."},413);
@@ -853,6 +854,7 @@ async function handle(
       const body = (operation === "split-group-edit" ? groupCoverPatch.or(mobileGroupInput.extend({members:z.array(z.object({id:z.string().optional(),name:z.string().trim().min(1).max(80)})).max(30)})) : mobileGroupInput).parse(JSON.parse(text));
       forwarded = new Request(request.url,{method:request.method,headers:request.headers,body:JSON.stringify(body)});
     }
+    const receiptDispatch = receiptStarted !== null ? performance.now() : null;
     const response = await withMobileRequestContext(
       userId,
       forwarded,
@@ -983,6 +985,12 @@ async function handle(
             return reply({ error: "Not found" }, 404);
         }
       },
+      operation === "split-receipt-preview" && user.onboardingCompletedAt && user.environment === getCurrentUserEnvironment()
+        ? {
+            user: { id: user.id, clerkUserId: user.clerkUserId, regionalPreferences: user.regionalPreferences },
+            workspace: { id: authorizedWorkspace.id },
+          }
+        : undefined,
     );
     const timings = operation === "transactions" ? response.headers.get("Server-Timing") : null;
     const projectionStarted = timings ? performance.now() : null;
@@ -1021,6 +1029,12 @@ async function handle(
     }
     const result = reply(mobileApiResponse(operation, responseData), response.status);
     if (timings && projectionStarted !== null) result.headers.set("Server-Timing", `${timings}, tx_projection;dur=${(performance.now() - projectionStarted).toFixed(1)}`);
+    if (receiptStarted !== null && receiptDispatch !== null) {
+      const handlerTiming = response.headers.get("Server-Timing");
+      result.headers.set("Server-Timing", [
+        `receipt_gateway;dur=${(receiptDispatch - receiptStarted).toFixed(1)}`, handlerTiming,
+      ].filter(Boolean).join(", "));
+    }
     return result;
   } catch (error) {
     if (error instanceof Error && error.message === "IDENTITY_ENVIRONMENT_CONFLICT")
