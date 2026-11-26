@@ -5,7 +5,7 @@ const { parentPort } = require("node:worker_threads");
 const sharp = require("sharp");
 const ort = require("onnxruntime-node");
 const cvModule = require("@techstark/opencv-js");
-const { modelSpecs, loadModelBytes } = require("./receipt-ocr-models.cjs");
+const { loadModelBytes } = require("./receipt-ocr-models.cjs");
 // Bound a single scan to the processors actually available to its worker.
 function recognitionThreads(available, quota, period) {
   const limit = quota > 0 && period > 0 ? Math.ceil(quota / period) : available;
@@ -543,13 +543,18 @@ async function run(preview, timings) {
   const ready = cvModule.Mat ? Promise.resolve() : new Promise(resolve => {
     cvModule.onRuntimeInitialized = resolve;
   });
+  // Detect and crop the page as soon as the detector is ready. The text
+  // recognizers are independent and are first needed after cropping.
+  const detector = getModel("detection");
+  const models = Promise.allSettled([detector, getModel("latin"), getModel("korean")]).then(results => {
+    if (timings) timings.modelInitMs = performance.now() - runtimeStarted;
+    return results;
+  });
   await Promise.all([
     ready.then(() => {
       if (timings) timings.runtimeInitMs = performance.now() - runtimeStarted;
     }),
-    Promise.all(Object.keys(modelSpecs).map(getModel)).then(() => {
-      if (timings) timings.modelInitMs = performance.now() - runtimeStarted;
-    }),
+    detector,
   ]);
   const cv = cvModule;
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
@@ -560,6 +565,9 @@ async function run(preview, timings) {
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
   const recognitionStarted = performance.now();
   if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
+  for (const model of await models) {
+    if (model.status === "rejected") throw model.reason;
+  }
   const latin = await recognize(lineImages, "latin");
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
@@ -656,7 +664,10 @@ async function run(preview, timings) {
   };
 }
 module.exports = { recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
-if (parentPort)
+if (parentPort) {
+  // Receipt validation can decode the photo while the worker loads its
+  // detector. A failed warmup evicts the promise in getModel.
+  void getModel("detection").catch(() => {});
   parentPort.on("message", async (input) => {
     const timings = input.measure ? {} : undefined;
     try {
@@ -665,3 +676,4 @@ if (parentPort)
       parentPort.postMessage({ ok: false, timings });
     }
   });
+}
