@@ -1959,7 +1959,11 @@ const classifyReceiptTypeFromText = (text: string, paymentMethod: string | null)
     /\b(?:gcash|maya|wise)\b/.test(normalized) ||
     /\b(?:gcash|maya|wise)\b/.test(paymentContext);
 
-  if (hasWalletSignals && !isGrabRideSummary(text)) {
+  const retailWalletTender = /\bsales invoice\b/i.test(text) &&
+    /^(?:sale total|total invoice|amount due|total due)\b/im.test(text) &&
+    /^[ \t]*(?:paymaya|maya|gcash)(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im.test(text) &&
+    !/\b(?:sent via|express send|total amount sent)\b/i.test(text);
+  if (hasWalletSignals && !retailWalletTender && !isGrabRideSummary(text)) {
     return "wallet_transfer" as const;
   }
 
