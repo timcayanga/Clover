@@ -189,13 +189,16 @@ assert.equal(recognitionThreads(16, 100000, 100000), 1);
 assert.equal(recognitionThreads(16, 200000, 100000), 2);
 assert.equal(recognitionThreads(16), 4);
 assert.equal(recognitionThreads(2), 2);
-for (const text of ["1", "18", "350.00"]) assert.ok(isClearNumericBox({ text, minConfidence: .99 }));
-for (const text of ["2026", "11/19/26", "Tea 2", "1개"]) assert.ok(!isClearNumericBox({ text, minConfidence: .99 }));
+for (const text of ["1", "18", "350.00", "₱ 350.00", "2 175.00 350.00"]) assert.ok(isClearNumericBox({ text, minConfidence: .99 }));
+for (const text of ["2026", "11/19/26", "Tea 2", "1개", "11.19.26", "11/19/26 350.00"]) assert.ok(!isClearNumericBox({ text, minConfidence: .99 }));
 assert.ok(!isClearNumericBox({ text: "1", minConfidence: .8 }));
 
 const { agreedWordLine } = require("../lib/receipt-ocr-worker.cjs");
 const clearWord = {text: "Black Tea", minConfidence: .99};
 assert.ok(agreedWordLine(clearWord, clearWord));
+for (const text of ["Sub-total:", "Food & Dining", "VAT/Tax"]) {
+  assert.ok(agreedWordLine({...clearWord, text}, {...clearWord, text}));
+}
 assert.ok(!agreedWordLine(clearWord, {...clearWord, text: "Black Pea"}));
 assert.ok(!agreedWordLine(clearWord, {...clearWord, minConfidence: .7}));
 assert.ok(!agreedWordLine(clearWord, undefined));

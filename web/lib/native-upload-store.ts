@@ -20,6 +20,7 @@ import {
   NATIVE_UPLOAD_MAX_SIZE,
   NATIVE_UPLOAD_PART_SIZE,
   nativeUploadPartBytes,
+  transferUploadParts,
   nativeUploadRejection,
   uploadSizeProblem,
   isUploadPhoto,
@@ -126,19 +127,16 @@ async function assembleUpload(row: Upload) {
   const count = Math.ceil(row.size / NATIVE_UPLOAD_PART_SIZE);
   const assembled = Buffer.allocUnsafe(row.size);
   // Bound R2 concurrency while preserving exact byte order and per-part validation.
-  for (let first = 0; first < count; first += 4) {
-    await Promise.all(Array.from({ length: Math.min(4, count - first) }, async (_, offset) => {
-      const index = first + offset;
-      const digest = row.parts[String(index)];
-      if (!digest) throw new NativeInputError("Some upload parts are missing. Resume the upload.");
-      const part = await getPart(row.id, index);
-      if (part.length !== nativeUploadPartBytes(row.size, index) ||
-          createHash("sha256").update(part).digest("hex") !== digest) {
-        throw new NativeInputError("Upload verification failed. Choose the original file again.");
-      }
-      assembled.set(part, index * NATIVE_UPLOAD_PART_SIZE);
-    }));
-  }
+  await transferUploadParts(count, 4, async index => {
+    const digest = row.parts[String(index)];
+    if (!digest) throw new NativeInputError("Some upload parts are missing. Resume the upload.");
+    const part = await getPart(row.id, index);
+    if (part.length !== nativeUploadPartBytes(row.size, index) ||
+        createHash("sha256").update(part).digest("hex") !== digest) {
+      throw new NativeInputError("Upload verification failed. Choose the original file again.");
+    }
+    assembled.set(part, index * NATIVE_UPLOAD_PART_SIZE);
+  });
   return assembled;
 }
 

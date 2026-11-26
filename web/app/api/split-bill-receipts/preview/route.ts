@@ -205,14 +205,18 @@ export async function POST(request: Request) {
       "split-bill-receipts", user.id, randomUUID() + "-" + sanitizeReceiptFileName(selectedFile.name),
     ].join("/");
     const draftMeta = {fileName:selectedFile.name, mimeType:selectedFile.type, receiptStorageKey};
+    let pendingDecode: ReturnType<typeof validateImportImageDecode> | undefined;
     if (prefix && draftId && !refineId) {
-      const cached = await cachedReceiptDraft(prefix);
+      // Prepare pixels during the legacy lookup. A saved draft still bypasses recognition.
+      const cached = await cachedReceiptDraft(prefix, () => {
+        pendingDecode = validateImportImageDecode(validationInput);
+      });
       if (cached) {
         if (cached.receiptStorageKey !== receiptStorageKey) await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type);
         return NextResponse.json({...cached, ...draftMeta, attemptId:billAttemptForReceipt(draftId,scope)});
       }
     }
-    const decodeError = await validateImportImageDecode(validationInput);
+    const decodeError = await (pendingDecode ?? validateImportImageDecode(validationInput));
     if (decodeError) return NextResponse.json({error:decodeError, code:"I-101", retryable:false}, {status:400});
     let receiptText = "";
     let localPreview: ReceiptPreviewResult;
@@ -238,6 +242,10 @@ export async function POST(request: Request) {
         ];
         if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
           timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
+        }
+        if (optical.detectionAndCropsMs !== undefined && optical.textRecognitionMs !== undefined) {
+          timings.push(`receipt_regions;dur=${optical.detectionAndCropsMs.toFixed(1)}`,
+            `receipt_text;dur=${optical.textRecognitionMs.toFixed(1)}`);
         }
         return NextResponse.json(draft ?? result, { headers: { "Server-Timing": timings.join(", ") } });
       }

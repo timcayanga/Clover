@@ -193,3 +193,30 @@ for (const [os, initial, expectedReads] of [
   assert.equal(fullReadUri, "file:///bank.png", "The full read uses the selected URI");
 }
 console.log("PASS selected photo reuses complete Android OCR and retries partial or unreadable readings");
+
+const { stageReceipt } = load('../../shared/receipt-upload.ts', { './native-upload': limits });
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+const receiptFile = { name: 'receipt.jpg', mimeType: 'image/jpeg', size: limits.NATIVE_UPLOAD_PART_SIZE * 4 };
+for (const fail of [false, true]) {
+  const events = [];
+  const progress = [];
+  let releaseFirst;
+  const slowFirst = new Promise(resolve => { releaseFirst = resolve; });
+  const staged = stageReceipt('test-receipt', receiptFile, async () => 'bytes', async (action, _id, body) => {
+    events.push(action === 'part' ? body.index : action);
+    if (body.index === 0) await slowFirst;
+    if (body.index === 1 && fail) throw Error('part failed');
+  }, value => progress.push(value));
+  await nextTurn();
+  // A stalled part neither blocks the next available slot nor races cancellation.
+  assert.deepEqual(events, fail ? ['start', 0, 1] : ['start', 0, 1, 2, 3]);
+  releaseFirst();
+  if (fail) {
+    await assert.rejects(staged, /part failed/);
+    assert.deepEqual(events, ['start', 0, 1, 'cancel']);
+  } else {
+    await staged;
+    assert.deepEqual(progress, [.25, .5, .75, 1]);
+  }
+}
+console.log('Receipt transfer slots refill and drain before cancellation.');
