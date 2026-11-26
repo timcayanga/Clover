@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readLocalReceiptImage, shutdownLocalReceiptOcr } from "../lib/local-receipt-ocr.server";
+import { prepareLocalReceiptOcr, readLocalReceiptImage, shutdownLocalReceiptOcr } from "../lib/local-receipt-ocr.server";
 
 async function verify() {
   const root = await mkdtemp(join(tmpdir(), "clover-ocr-timeout-"));
@@ -26,6 +26,11 @@ async function verify() {
       });`,
     );
     process.chdir(root);
+    const prepared = prepareLocalReceiptOcr();
+    assert.ok(prepared);
+    assert.equal(prepareLocalReceiptOcr(), prepared);
+    await delay(200);
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
     global.setTimeout = ((fn, ms, ...args) => realTimer(fn, ms === 25000 ? 10 : ms, ...args)) as typeof setTimeout;
     const image = { data: Buffer.alloc(3), width: 1, height: 1 };
     assert.equal(await readLocalReceiptImage(image), null);

@@ -3,7 +3,7 @@ import { classifyUnsettledPurchaseDocument } from "@/lib/purchase-document-payme
 import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
-import type { LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
+import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
 import { validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
@@ -209,6 +209,7 @@ export async function POST(request: Request) {
     if (prefix && draftId && !refineId) {
       // Prepare pixels during the legacy lookup. A saved draft still bypasses recognition.
       const cached = await cachedReceiptDraft(prefix, () => {
+        if (isReceiptImage(selectedFile)) prepareLocalReceiptOcr();
         pendingDecode = validateImportImageDecode(validationInput);
       });
       if (cached) {
