@@ -220,3 +220,48 @@ for (const fail of [false, true]) {
   }
 }
 console.log('Receipt transfer slots refill and drain before cancellation.');
+
+for (const platform of ['ios', 'android']) {
+  const bytes = Buffer.alloc(4 * 1024 * 1024 + 107, 31);
+  bytes[limits.NATIVE_UPLOAD_PART_SIZE] = 47;
+  let openHandles = 0;
+  class NativeFile {
+    get size() { return bytes.length; }
+    open(mode) {
+      assert.equal(mode, 'read');
+      openHandles++;
+      return {
+        offset: 0,
+        async readBytes(length) { return bytes.subarray(this.offset, this.offset + length); },
+        close() { openHandles--; },
+      };
+    }
+  }
+  const native = load('../src/upload-selected-file.ts', {
+    'expo-crypto': { randomUUID: () => 'receipt-transfer' },
+    './offline/file-storage': { selectedUploadPartReader: () => () => assert.fail('Unexpected base64 read') },
+    '../../shared/receipt-upload': load('../../shared/receipt-upload.ts', { './native-upload': limits }),
+    'react-native': { Platform: { OS: platform } },
+    './upload': load('../src/upload.ts', {
+      'react-native': { Platform: { OS: platform } },
+      'expo-file-system': { File: NativeFile, FileMode: { ReadOnly: 'read' } },
+      '../../shared/native-upload': limits,
+      '../../shared/import-format-policies': load('../../shared/import-format-policies.ts', {}),
+    }),
+  });
+  const received = [];
+  const result = await native.uploadSelectedFile('/preview?scope=main', async (path, options) => {
+    const params = new URL(path, 'https://example.test').searchParams;
+    if (params.get('action') === 'start') return { binaryParts: true };
+    if (params.get('action') === 'part') {
+      assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+      received[Number(params.get('index'))] = options.body;
+      return { ok: true };
+    }
+    assert.equal(openHandles, 0);
+    assert.deepEqual(Buffer.concat(received), bytes);
+    return 'editable preview';
+  }, { uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length });
+  assert.equal(result, 'editable preview');
+}
+console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');

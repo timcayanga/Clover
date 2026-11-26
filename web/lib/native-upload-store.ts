@@ -45,6 +45,7 @@ const key = (id: string, index: number) => `native-upload-parts/${id}/${index}`;
 const publicState = (row: Upload) => ({
   parts: Object.keys(row.parts).map(Number),
   partSize: NATIVE_UPLOAD_PART_SIZE,
+  binaryParts: true,
   state: row.state,
   size: row.size,
   ...(row.state === "finalizing" ? { activeFinalization: Boolean(row.leaseUntil && row.leaseUntil > new Date()) } : {}),
@@ -113,6 +114,37 @@ export async function cleanupExpiredNativeUploads() {
   }
   return rows.length;
 }
+async function readUploadPart(request: Request) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/octet-stream") {
+    const rawIndex = new URL(request.url).searchParams.get("index");
+    if (rawIndex === null || !/^(0|[1-9]\d{0,2})$/.test(rawIndex))
+      throw new NativeInputError("Invalid upload part.");
+    if (Number(request.headers.get("content-length")) > NATIVE_UPLOAD_PART_SIZE)
+      throw new NativeInputError("Upload part is too large.");
+    const bytes = Buffer.from(await request.arrayBuffer());
+    if (!bytes.length || bytes.length > NATIVE_UPLOAD_PART_SIZE)
+      throw new NativeInputError("Upload part size does not match the file.");
+    return { index: Number(rawIndex), bytes, requestBodyBytes: bytes.length };
+  }
+  if (Number(request.headers.get("content-length")) > 2_200_000)
+    throw new NativeInputError("Upload part is too large.");
+  const raw = await request.text();
+  if (raw.length > 2_200_000)
+    throw new NativeInputError("Upload part is too large.");
+  const body = z
+    .object({
+      index: z.number().int().nonnegative(),
+      base64: z.string().max(2_097_152),
+    })
+    .strict()
+    .parse(JSON.parse(raw));
+  const bytes = Buffer.from(body.base64, "base64");
+  // Re-encoding verifies the alphabet, padding and unused trailing bits in one check.
+  if (bytes.toString("base64") !== body.base64)
+    throw new NativeInputError("Upload part size does not match the file.");
+  return { index: body.index, bytes, requestBodyBytes: Buffer.byteLength(raw) };
+}
+
 async function owned(id: string, userId: string, workspaceId: string) {
   const [row] = await prisma.$queryRaw<
     Upload[]
@@ -237,24 +269,7 @@ export async function nativeUploadRequest(
     if (!existing) return Response.json({ ok: true });
   }
   if (action === "part") {
-    if (Number(request.headers.get("content-length")) > 2_200_000)
-      throw new NativeInputError("Upload part is too large.");
-    const raw = await request.text();
-    if (raw.length > 2_200_000)
-      throw new NativeInputError("Upload part is too large.");
-    const body = z
-      .object({
-        index: z.number().int().nonnegative(),
-        base64: z
-          .string()
-          .max(2_097_152)
-          .regex(/^[A-Za-z0-9+/]*={0,2}$/),
-      })
-      .strict()
-      .parse(JSON.parse(raw));
-    const bytes = Buffer.from(body.base64, "base64");
-    if (bytes.toString("base64") !== body.base64)
-      throw new NativeInputError("Upload part size does not match the file.");
+    const { index, bytes, requestBodyBytes } = await readUploadPart(request);
     const digest = createHash("sha256").update(bytes).digest("hex");
     const duplicate = await prisma.$transaction(
       async (tx) => {
@@ -267,21 +282,21 @@ export async function nativeUploadRequest(
           throw new NativeInputError(
             "This upload is no longer accepting parts.",
           );
-        if (bytes.length !== nativeUploadPartBytes(current.size, body.index))
+        if (index >= Math.ceil(current.size / NATIVE_UPLOAD_PART_SIZE) || bytes.length !== nativeUploadPartBytes(current.size, index))
           throw new NativeInputError("Upload part size does not match the file.");
-        if (current.parts[String(body.index)]) {
-          if (current.parts[String(body.index)] !== digest)
+        if (current.parts[String(index)]) {
+          if (current.parts[String(index)] !== digest)
             throw new NativeInputError(
               "This part differs from the original upload.",
             );
           return true;
         }
         await uploadObject(
-          key(id, body.index),
+          key(id, index),
           bytes,
           "application/octet-stream",
         );
-        const parts = { ...current.parts, [body.index]: digest };
+        const parts = { ...current.parts, [index]: digest };
         await tx.$executeRaw`UPDATE "NativeUploadSession" SET "parts"=${JSON.stringify(parts)}::jsonb WHERE "id"=${id}`;
         return false;
       },
@@ -292,8 +307,8 @@ export async function nativeUploadRequest(
     const attemptHeader = request.headers.get("x-clover-upload-attempt") ?? "";
     const attempt = /^\d{1,8}$/.test(attemptHeader) ? Number(attemptHeader) : 0;
     if (attempt > 1) console.info("[native-upload-retry-part]", JSON.stringify({
-      importFileId: id, attempt, index: body.index, sourceBytes: bytes.length,
-      requestBodyBytes: Buffer.byteLength(raw), duplicate,
+      importFileId: id, attempt, index, sourceBytes: bytes.length,
+      requestBodyBytes, duplicate,
       reportedResend: request.headers.get("x-clover-upload-resend") === "1",
     }));
     return Response.json({ ok: true });

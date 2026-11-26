@@ -1,8 +1,8 @@
 import { randomUUID } from "expo-crypto";
 import { selectedUploadPartReader } from "./offline/file-storage";
-import { browserReceiptPart, stageReceipt, receiptMultipartLimit } from "../../shared/receipt-upload";
+import { browserReceiptPart, receiptBlobPart, stageReceipt, receiptMultipartLimit } from "../../shared/receipt-upload";
 import { Platform } from "react-native";
-import { fileProblem, receiptPhotoForm, resolveSelectedFile, type SelectedFile } from "./upload";
+import { fileProblem, receiptPhotoForm, readReceiptFilePart, resolveSelectedFile, type SelectedFile } from "./upload";
 
 /** Keep originals outside the HTTP body limit when previewing a large receipt. */
 export async function uploadSelectedFile<T>(
@@ -20,8 +20,15 @@ export async function uploadSelectedFile<T>(
     return request<T>(path, { method: "POST", body: await receiptPhotoForm(file, blob) });
   const id = randomUUID();
   const read = blob ? (index: number) => browserReceiptPart(blob, index) : selectedUploadPartReader(file);
-  await stageReceipt(id, { name: file.name, mimeType: file.mimeType || "application/octet-stream", size },
-    read, (action, uploadId, data) => request(path + "&action=" + action + "&uploadId=" + uploadId,
-      { method: "POST", body: JSON.stringify(data) }), progress);
-  return request<T>(path + "&uploadId=" + id, { method: "POST" });
+  const uploadUrl = path + (path.includes("?") ? "&" : "?") + "uploadId=" + id;
+  const postBinaryPart = async (index: number) => {
+    const body = blob ? receiptBlobPart(blob, index) : await readReceiptFilePart(file.uri, size, index);
+    return request(uploadUrl + "&action=part&index=" + index, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body,
+    });
+  };
+  await stageReceipt(id, { name: file.name, mimeType: file.mimeType || "application/octet-stream", size }, read,
+    (action, _uploadId, data) => request(uploadUrl + "&action=" + action, { method: "POST", body: JSON.stringify(data) }),
+    progress, blob || file.uri.startsWith("file://") ? postBinaryPart : undefined);
+  return request<T>(uploadUrl, { method: "POST" });
 }
