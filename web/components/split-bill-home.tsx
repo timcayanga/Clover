@@ -395,7 +395,7 @@ export function SplitBillHome({
                   return <MobileSwipeDelete key={bill.id} deleteLabel={`Delete ${bill.title}`} immediate onDelete={() => onDeleteBill(bill.id)}>
                   <button type="button" className="split-bill-swipe-row" aria-label={`${bill.title}. Your balance: ${formatSplitBillAmount(balance, bill.currency)}`} onClick={() => onOpenBill(bill.id)}>
                     <CategoryBrandMark categoryName={bill.transaction?.category?.name ?? suggestBillCategory(bill.title,bill.items.map(item=>item.description))?.name ?? "Uncategorized"} size={32} />
-                    <span className="split-bill-swipe-row__copy"><strong>{bill.title}</strong><span className="split-bill-mobile-context"><small>{formatDate(bill.billDate)}</small>{sharedWith(bill, true)}</span>{bill.resolved || bill.settlementStatus !== "open" ? <small>{bill.resolved ? "Resolved" : formatSplitBillSettlementStatus(bill.settlementStatus)}</small> : null}</span>
+                    <span className="split-bill-swipe-row__copy"><strong>{bill.title}</strong><span className="split-bill-mobile-context"><small>{bill.rawPayload?.receiptDateMissing ? "Date needed" : formatDate(bill.billDate)}</small>{sharedWith(bill, true)}</span>{bill.resolved || bill.settlementStatus !== "open" ? <small>{bill.resolved ? "Resolved" : formatSplitBillSettlementStatus(bill.settlementStatus)}</small> : null}</span>
                     <strong>{bill.total ? formatSplitBillAmount(Number(bill.total), bill.currency) : "—"}</strong><span aria-hidden="true">›</span>
                   </button>
                 </MobileSwipeDelete>; })}
@@ -442,10 +442,10 @@ export function SplitBillHome({
                             <CategoryBrandMark categoryName={bill.transaction?.category?.name ?? suggestBillCategory(bill.title,bill.items.map(item=>item.description))?.name ?? "Uncategorized"} size={32} />
                             <span>{bill.title}</span>
                           </button>
-                          <div className="split-bill-mobile-context"><small>{formatDate(bill.billDate)}</small>{sharedWith(bill, true)}</div>
+                          <div className="split-bill-mobile-context"><small>{bill.rawPayload?.receiptDateMissing ? "Date needed" : formatDate(bill.billDate)}</small>{sharedWith(bill, true)}</div>
                         </td>
                         <td className="desktop-column">
-                          {formatDate(bill.billDate)}
+                          {bill.rawPayload?.receiptDateMissing ? "Date needed" : formatDate(bill.billDate)}
                         </td>
                         <td className="desktop-column">
                           {sharedWith(bill)}

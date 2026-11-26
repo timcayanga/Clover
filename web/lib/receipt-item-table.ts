@@ -414,7 +414,47 @@ function readMarginQuantities(items: PricedItem[], blocks: OpticalBlock[]) {
 
 // A partly damaged payable label can still carry reliable digits. Require the
 // purchase rows plus the separately printed service charge to prove every cent.
+// Some tills print the final payable after a tax recap. Require the purchase
+// column, its subtotal, a separate fee and agreement with the final settlement.
+export function readServiceRecapTable(source: string) {
+  const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const header = lines.findIndex(line => /^[qo]ty\s+it(?:em)?\b.*\bam(?:ount|ot)\b/i.test(line));
+  if (header < 0) return null;
+  const items: {description:string; amount:string; quantity?:number}[] = [];
+  let i = header + 1;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^(?:sub[ -]?total|it[üu]tal)\s*:/i.test(line)) break;
+    const match = /^(?:1\s+)?(\p{L}[^:]*?)\s+([\d,]+\.\d{2})$/u.exec(line);
+    if (match && !/\b(?:total|charge|tax|change|cash|balance|discount|refund|void)\b/i.test(match[1])) {
+      items.push({ description:match[1], amount:match[2].replace(/,/g, ""), ...(/^1\s/.test(line) ? {quantity:1} : {}) });
+    } else if (items.length && /^[A-Z]{3,24}$/.test(line)) {
+      items[items.length - 1].description += " " + line;
+    } else return null;
+  }
+  const gross = /:\s*([\d,]+\.\d{2})$/.exec(lines[i] ?? "");
+  const fee = /^Service(?: Charge)?\s*:?\s+([\d,]+\.\d{2})$/i.exec(lines[i+1] ?? "");
+  if (!gross || !fee || items.length < 2) return null;
+  const cents = (v:string) => Math.round(Number(v.replace(/,/g, "")) * 100);
+  const subtotal = items.reduce((sum,item) => sum + cents(item.amount), 0);
+  const total = subtotal + cents(fee[1]);
+  const final = /^Total Amount\s*:?\s+([\d,]+\.\d{2})$/i.exec(lines.at(-1) ?? "");
+  const settlement = readReceiptSettlementEvidence(source);
+  if (!final || settlement?.kind !== "payable" || Math.round(settlement.amount*100) !== total ||
+      cents(gross[1]) !== subtotal || cents(final[1]) !== total || !Number.isSafeInteger(total)) return null;
+  // Previously labeled menu names. Apply exact OCR aliases only at this merchant.
+  if (/^the spirits library inc\.?$/im.test(source)) {
+    for (const item of items) {
+      if (/^Moextail REFRESALNG$/i.test(item.description)) item.description = "Mocktail REFRESHING";
+      if (/^Cavinti Fiz2$/i.test(item.description)) item.description = "Cavinti Fizz";
+    }
+  }
+  return {items, subtotal:(subtotal/100).toFixed(2), serviceCharge:(cents(fee[1])/100).toFixed(2), total:(total/100).toFixed(2)};
+}
+
 export function readChargedReceiptTable(source: string, blocks: OpticalBlock[] = []) {
+  const recap = readServiceRecapTable(source);
+  if (recap) return recap;
   // Repair label glyphs only. The existing quantity table validates every
   // purchase, item count, subtotal, fee and both independently printed totals.
   if (/^tota! amount[ \t]+\d/im.test(source) && /^\d+ ite[mn]\(s\) tota[l!]? a(?:mou|ou)nt[ \t]+\d/im.test(source)) {

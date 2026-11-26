@@ -39,7 +39,7 @@ export const mobileSplitBillInput = z
           Number.isFinite(date.getTime()) &&
           date.toISOString().slice(0, 10) === value
         );
-      }),
+      }).or(z.literal("")),
     currency: z.string().regex(/^[A-Z]{3}$/),
     total: z
       .string()
@@ -112,6 +112,7 @@ export const mobileSplitBillInput = z
   .strict()
   .superRefine((value, ctx) => {
     const standalone = value.expense?.splitOnly && !value.circleId && !value.transactionId;
+    if (!value.billDate && !(standalone && value.receipt?.needsReview)) ctx.addIssue({code:"custom",path:["billDate"],message:"Enter the bill date."});
     if (!standalone && !value.total) ctx.addIssue({code:"custom", path:["total"], message:"Enter a positive amount."});
     if (value.expense?.splitOnly && !standalone) ctx.addIssue({code:"custom",path:["expense"],message:"Standalone bills cannot create a Circle expense or link an existing transaction."});
     if (value.contributions) {
@@ -223,7 +224,8 @@ export function mobileSplitBillPayload(
     ...(input.groupId?{groupId:input.groupId}:{}),
     title: input.title,
     note: input.note,
-    billDate: input.billDate,
+    // The database requires a sorting date. Keep the unknown purchase date explicit.
+    billDate: input.billDate || new Date().toISOString().slice(0, 10),
     currency: input.currency,
     total: input.total || null,
     sourceType: input.receipt ? "receipt" : "manual",
@@ -243,6 +245,7 @@ export function mobileSplitBillPayload(
               confidence: input.receipt.confidence,
             },
             receiptNeedsReview: needsReview,
+            ...(!input.billDate ? {receiptDateMissing:true} : {}),
             allocationMethod: needsReview ? "receipt-review-pending" : input.reviewedItems
               ? "user-reviewed-items"
               : "user-confirmed-equal-total",

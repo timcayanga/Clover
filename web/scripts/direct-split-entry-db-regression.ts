@@ -285,10 +285,22 @@ async function main() {
       assert.equal(saved.status,201,JSON.stringify(await saved.clone().json()));
       const id = (await saved.json()).bill.id;
       assert.equal((await (await post(mobileSplitBillPayload(input))).json()).bill.id,id);
+      const incomplete = mobileSplitBillInput.parse({...input, groupId:undefined, total:"", billDate:"", paidByIndex:null,
+        participants:[{name:"Alex"}], expense:{...input.expense!,attemptId:randomUUID()}, receipt:{...input.receipt!,items:[]}});
+      assert(!mobileSplitBillInput.safeParse({...incomplete, receipt:undefined}).success);
+      const pending = await post(mobileSplitBillPayload(incomplete));
+      assert.equal(pending.status,201);
+      const pendingId = (await pending.json()).bill.id;
+      assert.equal((await (await post(mobileSplitBillPayload(incomplete))).json()).bill.id,pendingId);
       for (const query of ["?view=ledger&groupId="+group.id,"?page=1"]) {
         const request = new Request("https://staging.clover.ph/api/split-bills"+query);
         const response = await withMobileRequestContext(user.clerkUserId,request,()=>GET(request));
         const payload = mobileApiResponse("split-bills",await response.json()) as {bills:{id:string;group:{id:string};items:{amount:string}[];rawPayload?:{receiptNeedsReview?:boolean}}[]};
+        if (query === "?page=1") {
+          const pendingRows = payload.bills.filter(row=>row.id===pendingId);
+          assert.equal(pendingRows.length,1);
+          assert.deepEqual(pendingRows[0].rawPayload,{receiptNeedsReview:true,receiptDateMissing:true});
+        }
         const bill = payload.bills.find(row=>row.id===id);
         assert.equal(bill?.group.id,group.id);
         assert.deepEqual(bill.items.map(row=>Number(row.amount)),[350,480,520,120.54]);

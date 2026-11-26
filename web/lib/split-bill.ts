@@ -1,3 +1,4 @@
+import { readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
@@ -2767,6 +2768,12 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
     }
   }
   if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;
+  // A low-ranked alternative for the total can disagree with the primary OCR.
+  // Keep the primary value editable when both independent printed sums prove it.
+  const recap = transcript && !layout.footer && readServiceRecapTable(transcript);
+  if (recap && parsed.total === recap.total && parsed.currency !== "MIXED" && transcript && !classifyUnsettledPurchaseDocument(transcript)) {
+    return { ...parsed, requiresReview:true, confidence:Math.min(45, parsed.confidence) };
+  }
   return { ...parsed, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
 }
 

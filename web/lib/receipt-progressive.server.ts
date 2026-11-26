@@ -76,7 +76,7 @@ export async function cachedReceiptDraft(prefix: string) {
     const repaired = singleReadReceiptPreview(draft.preview.receiptText, draft.preview.currency);
     if (repaired.merchantName === draft.preview.merchantName && repaired.currency === draft.preview.currency &&
         repaired.total && editableReceiptItems(repaired).length && readChargedReceiptTable(readLocalReceiptOcrText(repaired.receiptText)!)?.total === repaired.total) {
-      draft.preview = {...repaired, billDate:null, requiresReview:true, confidence:Math.min(45, repaired.confidence)};
+      draft.preview = {...repaired, billDate:repaired.billDate === draft.preview.billDate ? repaired.billDate : null, requiresReview:true, confidence:Math.min(45, repaired.confidence)};
       return {...draft, refining:false, readyForReviewableBill:false, reliableForScopedSplit:false};
     }
   }
