@@ -4,7 +4,7 @@ import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
 import { linkReceiptToExistingExpense } from "@/lib/transaction-source-matches";
 import { receiptReconciliationIssues } from "@/lib/receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, reconcileReceiptSettlement, splitTenderDifference, type ReceiptTender } from "@/lib/receipt-settlement-evidence";
-import { cleanSettlementSeller, hasConflictingGrabRideSeller, isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
+import { cleanSettlementSeller, hasConflictingGrabRideSeller, hasUnverifiedGrabPickupDate, isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
 import type { ImportDispatchSource } from "@/lib/import-dispatch";
 import { isUploadPhoto, isUploadPdf } from "../../shared/native-upload";
 import { pdfStatementReviewMessage } from "@/lib/pdf-statement-review";
@@ -13531,6 +13531,11 @@ const processImportFileTextImpl = async (
   // template promotion, or a retry that cannot restore missing source details.
   const missingReceiptFields = effectiveImportMode === "receipt" && receiptDetails
     ? [...incompleteReceiptFields(receiptDetails), ...(paymentAccount?.review ? ["payment account"] : [])] : [];
+  if (imageImport && effectiveImportMode === "receipt" && deviceText?.complete &&
+      deviceText.pagesRead === 1 && deviceText.totalPages === 1 &&
+      hasUnverifiedGrabPickupDate(deviceText.text, receiptDetails?.transaction_date) && !missingReceiptFields.includes("date")) {
+    missingReceiptFields.push("date");
+  }
   if (imageImport && effectiveImportMode === "receipt" && receiptDetails && deviceText?.complete &&
       deviceText.pagesRead === 1 && deviceText.totalPages === 1 &&
       hasConflictingGrabRideSeller(deviceText.text, receiptDetails.total, receiptDetails.merchant_clean ?? receiptDetails.merchant_raw) &&
