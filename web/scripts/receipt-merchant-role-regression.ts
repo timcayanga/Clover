@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { parseReceiptText } from "../lib/split-bill";
-import { readReceiptMerchantEvidence, reconcileReceiptMerchant } from "../lib/receipt-merchant-evidence";
+import { normalizedReceiptMerchant, readReceiptMerchantEvidence, reconcileReceiptMerchant } from "../lib/receipt-merchant-evidence";
 
 const body = [
   "OFFICIAL RECEIPT", "Date: 2026-11-15", "Qty Description Amount",
@@ -45,3 +45,11 @@ assert.deepEqual(reconcileReceiptMerchant(misreadToll, tollHeader, null),
   { ...misreadToll, merchant_clean: "Manila North Tollways Corp." });
 assert.deepEqual(reconcileReceiptMerchant(misreadToll, tollHeader.replace("946", "945"), null), misreadToll);
 assert.deepEqual(reconcileReceiptMerchant(misreadToll, tollHeader.replace("HANILA", "OTHER"), null), misreadToll);
+
+const rideSummary = "Total\nPHP 211.00\nCash\nView details\nGrabTaxi\nReport An Issue";
+assert.equal(normalizedReceiptMerchant("Rate your driver", rideSummary), "Grab");
+assert.equal(normalizedReceiptMerchant("Taxi supplier", rideSummary.replace("GrabTaxi", "Taxi")), null);
+assert.equal(normalizedReceiptMerchant("Seller", "ACE HARDWARE\nGift certificate"), null);
+assert.equal(normalizedReceiptMerchant("Seller", "ACE HARDWARE\nCall-collect.acehardware.ph"), "ACE Hardware");
+assert.equal(normalizedReceiptMerchant("Seller", "ROBINCON'S SUPERMARKEY CORPORATLON\nKOBINSONS PLACE-ILOCOS\nSales Invoice"), "Robinsons Supermarket");
+assert.equal(normalizedReceiptMerchant("Seller", "Neighboring store\nROBINSONS PLACE-ILOCOS\nSales Invoice"), null);
