@@ -668,3 +668,15 @@ const ambiguousPhoto = singleReadReceiptPreview(twoPurchasesAndFee + "\nTotal Am
 assert.equal(ambiguousPhoto.total, null);
 assert.equal(ambiguousPhoto.requiresReview, true);
 assert(ambiguousPhoto.confidence <= 45);
+
+const serviceRecap = [
+  "Test Bistro", "11/19/26", "Oty It: Amot", "Lemon Drink 35.00", "REFRESHING",
+  "1 Garden Fizz 48.00", "1 Berry Punch 52.00", "itütal: 135.00", "Service 12.05",
+  "SUMMAR", "Vatable Sales", "Zero Rated sales", "Total Amount 147.05",
+].join("\n");
+const recapPreview = singleReadReceiptPreview(encodeLocalReceiptOcr({text:serviceRecap, opticalLines:[]}), "PHP");
+assert.equal(recapPreview.total, "147.05");
+assert.deepEqual(recapPreview.items.map(item => item.description), ["Lemon Drink REFRESHING","Garden Fizz","Berry Punch"]);
+assert.equal(recapPreview.serviceCharge, "12.05");
+assert.equal(readChargedReceiptTable(serviceRecap.replace("135.00", "134.00")), null);
+assert.equal(readChargedReceiptTable(serviceRecap.replace("147.05", "147.50")), null);

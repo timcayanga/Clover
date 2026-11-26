@@ -152,6 +152,7 @@ export async function linkStandaloneBillExpense(tx: Prisma.TransactionClient, us
     throw Error("Choose the Profile where this bill was created.");
   }
   if (bill.transactionId) return;
+  if (metadata.receiptDateMissing) throw Error("Enter the receipt date before adding this bill to Transactions.");
   await createDirectBillExpense(tx,userId,bill,{
     workspaceId, attemptId:metadata.directEntryAttemptId,
     accountId:typeof metadata.accountId === "string" ? metadata.accountId : null,

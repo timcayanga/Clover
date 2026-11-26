@@ -104,6 +104,7 @@ export function mergeMobileBillEdit(
   }
   // Preserve original receipt, payment and transaction-link fields on the server.
   // Changing items preserves existing tax/tip/discount adjustments.
+  if (body.reviewedReceipt && bill.rawPayload?.receiptDateMissing && !body.billDate) throw new Error("Enter the receipt date before marking it reviewed.");
   const oldItems = bill.items.reduce((sum, i) => sum + Number(i.amount), 0);
   const newItems = body.items.reduce((sum, i) => sum + Number(i.amount), 0);
   if (body.missingTotal && Number(bill.total) > 0) throw new Error("The amount has already been recorded.");
@@ -127,6 +128,7 @@ export function mergeMobileBillEdit(
     rawPayload: {
       ...mergeSplitBillItemSplitMetadata(bill.rawPayload, body.items),
       ...(body.reviewedReceipt ? {receiptNeedsReview:false} : {}),
+      ...(body.billDate && bill.rawPayload?.receiptDateMissing ? {receiptDateMissing:false} : {}),
       userItemAllocations:
         bill.rawPayload?.userItemAllocations === true ||
         hasSplitBillAllocationChanges(bill, body.items),
