@@ -32,7 +32,7 @@ type Transfer = {
 };
 export type EditableBill = {
   transactionId?: string | null;
-  rawPayload?: {directEntryWorkspaceId?:string;receiptNeedsReview?:boolean} | null;
+  rawPayload?: {directEntryWorkspaceId?:string;receiptDateMissing?:boolean;receiptNeedsReview?:boolean} | null;
   id: string;
   title: string;
   total: string;
@@ -116,7 +116,8 @@ export function BillDetails({
     (profile) => profile.currency === requestCurrency,
   );
   const [currency, setCurrency] = useState(bill.currency);
-  const [billDate,setBillDate] = useState(bill.billDate.slice(0,10));
+  const originalBillDate = bill.rawPayload?.receiptDateMissing ? "" : bill.billDate.slice(0,10);
+  const [billDate,setBillDate] = useState(originalBillDate);
   const [reviewedReceipt,setReviewedReceipt] = useState(false);
   const [missingTotal,setMissingTotal] = useState("");
   const [title, setTitle] = useState(bill.title);
@@ -238,7 +239,7 @@ export function BillDetails({
   const [message, setMessage] = useState("");
   const payload = JSON.stringify({
     title,
-    ...(billDate !== bill.billDate.slice(0,10) ? {billDate} : {}),
+    ...(billDate !== originalBillDate ? {billDate} : {}),
     ...(reviewedReceipt ? {reviewedReceipt:true} : {}),
     ...(missingTotal ? {missingTotal} : {}),
     ...(currency !== bill.currency ? { currency } : {}),
@@ -246,7 +247,7 @@ export function BillDetails({
     ...(addedParticipants.length ? { addedParticipants } : {}),
   });
   const changed =
-    reviewedReceipt || Boolean(missingTotal) || billDate !== bill.billDate.slice(0,10) || addedParticipants.length > 0 ||
+    reviewedReceipt || Boolean(missingTotal) || billDate !== originalBillDate || addedParticipants.length > 0 ||
     currency !== bill.currency ||
     title !== bill.title ||
     JSON.stringify(items) !==

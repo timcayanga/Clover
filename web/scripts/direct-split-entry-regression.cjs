@@ -501,7 +501,7 @@ async function main() {
     assert.match(text(dock()),/Retry/);
     dock().props.onPress();
     await flush();render();
-    assert.ok(render().some(n=>n.type==="Progress"),"Refinement stays in the bottom progress dock");
+    assert.ok(render().some(n=>n.type?.name==="ReceiptProcessingBar"),"Refinement stays in the bottom progress dock");
     interruptRefinement(Error("Connection interrupted"));
     await flush(); render();
     assert.match(text(dock()),/Retry/);
@@ -521,11 +521,11 @@ async function main() {
     printedBillDate = null;
     control("kind","split").props.onUploadSource("file");
     await flush(); render(); await flush();
-    assert.equal(saved.length,5,"An uncertain printed date must not silently create a dated main bill");
-    assert.match(text(dock()), /Check receipt date/);
-    dock().props.onPress();
-    assert.equal(control("label","Date (YYYY-MM-DD)").props.value,"");
-    assert.equal(control("label","Amount").props.value,"12.00");
+    assert.equal(saved.length,6,"Main Split Bills persists the receipt for review even with an unknown date");
+    assert.equal(saved[5].billDate,"");
+    assert.equal(saved[5].receipt.needsReview,true);
+    assert.deepEqual(saved[5].reviewedItems.map(row=>row.amount),["10.75","1.25"]);
+    assert.equal(visible,false);
     ui.stop();
   }
   const {receiptServiceChargeItem} = load("../shared/split-bill-experience.ts");

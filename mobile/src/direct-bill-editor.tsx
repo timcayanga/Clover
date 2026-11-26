@@ -6,7 +6,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import { useUser } from "@clerk/expo";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, View, TextInput, Pressable, type ScrollViewInstance } from "react-native";
+import { Animated, Platform, View, TextInput, Pressable, type ScrollViewInstance } from "react-native";
 import { SplitItemGrid } from "./split-item-grid";
 import {
   editableReceiptItems, receiptScope,
@@ -107,6 +107,26 @@ export function BillEditor(props: BillEntryProps) {
     if (open && !launched.current) { launched.current = true; open(props); }
   }, [open, props]);
   return null;
+}
+
+function ReceiptProcessingBar() {
+  const {colors} = useTheme();
+  const fraction = useRef(new Animated.Value(0)).current;
+  const [width,setWidth] = useState(0);
+  useEffect(() => {
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(fraction,{toValue:1,duration:1100,useNativeDriver:true}),
+      Animated.timing(fraction,{toValue:0,duration:1100,useNativeDriver:true}),
+    ]));
+    animation.start();
+    return () => animation.stop();
+  },[fraction]);
+  return <View accessible accessibilityRole="progressbar" accessibilityValue={{text:"Processing"}}
+    onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{backgroundColor:colors.line,borderRadius:5,overflow:"hidden"}}>
+    <Animated.View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{width:"35%",transform:[{translateX:fraction.interpolate({inputRange:[0,1],outputRange:[0,width*0.65]})}]}}>
+      <Progress value={100}/>
+    </Animated.View>
+  </View>;
 }
 
 export function HostedBillEditor({ sourceTransaction, context, initialMethod, onClose, onSaved, visible, setVisible, offset = 0 }: BillEntryProps & {
@@ -322,7 +342,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           storageKey: result.receiptStorageKey,
           text: p.receiptText,
           confidence: p.confidence,
-          needsReview:Boolean(p.requiresReview || !p.billDate || p.currencyWarning),
+          needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
           items: p.items.map((i) => ({
             description: i.description,
             amount: i.amount,
@@ -334,11 +354,11 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         setTotal(conflictingCurrencies ? "" : p.total ?? "");
         if (/^[A-Z]{3}$/.test(p.currency)) setCurrency(p.currency);
         setDate(originalDate.current);
-        scopedSave.current = !result.refining && readyToSave && (mainReceipt || (Boolean(p.billDate) &&
+        scopedSave.current = !result.refining && (mainReceipt || (readyToSave && Boolean(p.billDate) &&
           Boolean((context?.group || context?.person || circleId) && (result.reliableForScopedSplit || (standalone && result.readyForReviewableBill)) && !p.currencyWarning)));
         if (p.currencyWarning) setError(p.currencyWarning);
       } else if (!result.refining) {
-        scopedSave.current = readyToSave && mainReceipt && !interacted.current;
+        scopedSave.current = mainReceipt && !interacted.current;
         if (!interacted.current) {
           setTotal(p.currencyWarning ? "" : p.total ?? "");
           setTitle(p.merchantName || "Receipt");
@@ -364,8 +384,11 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
             const rows = editableReceiptItems(final.preview);
             if (rows.length) setReviewedItems(current => current === originalRows.current ? rows : current);
             setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || "" : current);
-            scopedSave.current = Boolean(!final.preview.currencyWarning && final.preview.merchantName && final.preview.billDate && Number(final.preview.total) > 0 && rows.length) && !interacted.current && (mainReceipt || Boolean((circleId || context?.person || context?.group) &&
-              (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)) && !final.preview.currencyWarning));
+            const scopedReady = Boolean((circleId || context?.person || context?.group) &&
+              final.preview.billDate && final.preview.merchantName && Number(final.preview.total) > 0 &&
+              rows.length && !final.preview.currencyWarning &&
+              (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)));
+            scopedSave.current = !interacted.current && (mainReceipt || scopedReady);
             setReceipt(current => current && ({...current, text:final.preview.receiptText, confidence:final.preview.confidence,
               needsReview:Boolean(final.preview.requiresReview || !final.preview.billDate || final.preview.currencyWarning),
               items:final.preview.items}));
@@ -452,7 +475,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       : (!(standalone && !total) && (!/^\d+(\.\d{1,2})?$/.test(total) || Number(total) <= 0)) ? ["amount",standalone ? "Enter a positive amount or leave it blank." : "Enter a positive amount."] as const
       : !/^[A-Z]{3}$/.test(currency) ? ["currency","Enter a three-letter currency code."] as const
       : participants.length < (circleId || standalone ? 1 : 2) || new Set(participants.map(p => p.name.toLowerCase())).size !== participants.length ? ["people","Choose distinct people for the split."] as const
-      : !Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0,10) !== date ? ["date","Enter a valid date in YYYY-MM-DD format."] as const
+      : !(standalone && receipt?.needsReview && !date) && (!Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0,10) !== date) ? ["date","Enter a valid date in YYYY-MM-DD format."] as const
       : null;
     if (issue) {
       setErrorSection(issue[0]);
@@ -595,7 +618,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     else if (retryFile.current) void uploadReceipt("file",retryFile.current);
     else setVisible(true);
   };
-  const progressPercent = busy && !reading ? 95 : detailStatus === "reading" ? 75 : uploaded >= 1 ? 45 : Math.round(uploaded * 40);
+  const progressPercent = reading && uploaded < 1 ? Math.round(uploaded * 100) : undefined;
   const status = canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
     : detailStatus === "reading" ? "Checking receipt items…" : detailStatus === "retry" ? "Retry receipt check ›"
     : needsAction ? error + (retryFile.current ? " · Retry ›" : " · Review ›") : "Saving bill…";
@@ -603,11 +626,11 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     <Pressable accessibilityRole="button" disabled={!needsAction && (processing || busy)}
       onPress={retryAction.current} style={{backgroundColor:colors.white,borderColor:colors.line,borderWidth:1,borderRadius:20,padding:16,gap:8,width:"100%",maxWidth:520,elevation:6,shadowColor:"#07343d",shadowOffset:{width:0,height:4},shadowOpacity:0.15,shadowRadius:12}}>
       {processing || busy ? <View accessibilityLiveRegion="polite" style={{flexDirection:"row",alignItems:"center",gap:8}}>
-        <ProgressLabel label={status} value={progressPercent}/>
+        {progressPercent === undefined ? <Text style={{color:colors.ink}}>{status}</Text> : <ProgressLabel label={status} value={progressPercent}/>}
       </View> : <Text accessibilityLiveRegion="polite" style={{color:error ? "#a31d35" : colors.ink}}>
         {needsAction ? status : !date ? "Check receipt date ›" : !total ? "Check receipt amount ›" : "Review receipt draft ›"}
       </Text>}
-      {(processing || busy) && <Progress value={progressPercent}/>}
+      {(processing || busy) && (progressPercent === undefined ? <ReceiptProcessingBar/> : <Progress value={progressPercent}/>)}
     </Pressable>
   </View>;
   return (
