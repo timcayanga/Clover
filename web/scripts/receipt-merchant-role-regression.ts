@@ -1,3 +1,4 @@
+import { cleanSettlementSeller } from "../lib/receipt-merchant-evidence";
 import { hasConflictingGrabRideSeller } from "../lib/receipt-merchant-evidence";
 import assert from "node:assert/strict";
 import { parseReceiptText, parseReceiptPhotoText } from "../lib/split-bill";
@@ -80,3 +81,11 @@ assert.equal(readReceiptMerchantEvidence(settlementForm.replace("12 Rizal Ave., 
 assert.equal(readReceiptMerchantEvidence(settlementForm.replace("ACACIA CAFE, INC.", "СAFE ACACIA")).explicit, null);
 assert.equal(readReceiptMerchantEvidence(settlementForm + "\nOTHER COMPANY\n12 Ash Street\nTIN: 234-567-890").explicit, "ACACIA CAFE, INC.");
 assert.notEqual(parseReceiptText("In settlement of the following:\nInvoice No.\nTotal 50.00").merchantName, "In settlement of the following:");
+
+const joinedSettlement = settlementForm.replace("following:\nACACIA", "following: ACACIA");
+const joinedSeller = joinedSettlement.split("\n")[0];
+assert.equal(cleanSettlementSeller(joinedSeller, joinedSettlement), "ACACIA CAFE, INC.");
+assert.equal(cleanSettlementSeller(joinedSeller, settlementForm), "ACACIA CAFE, INC.");
+assert.equal(cleanSettlementSeller(joinedSeller, joinedSettlement.replace("123-456-789", "unreadable")), null);
+assert.equal(cleanSettlementSeller(joinedSeller, "Seller: SOMEONE ELSE\n" + joinedSettlement), null);
+assert.equal(cleanSettlementSeller("In settlement of the following: TOTAL SALES", settlementForm), null);
