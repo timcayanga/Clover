@@ -6,6 +6,29 @@ const sharp = require("sharp");
 const ort = require("onnxruntime-node");
 const cvModule = require("@techstark/opencv-js");
 const { modelSpecs, loadModelBytes } = require("./receipt-ocr-models.cjs");
+// Bound a single scan to the processors actually available to its worker.
+function recognitionThreads(available, quota, period) {
+  const limit = quota > 0 && period > 0 ? Math.ceil(quota / period) : available;
+  return Math.max(1, Math.min(4, available, limit));
+}
+function workerThreads() {
+  const available = require("node:os").availableParallelism();
+  if (process.platform !== "linux") return recognitionThreads(available);
+  const { readFileSync } = require("node:fs");
+  try {
+    const [quota, period] = readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/);
+    return recognitionThreads(available, Number(quota), Number(period));
+  } catch {
+    try {
+      const quota = Number(readFileSync("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "utf8"));
+      const period = Number(readFileSync("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "utf8"));
+      return recognitionThreads(available, quota, period);
+    } catch {
+      return Math.min(2, available);
+    }
+  }
+}
+const threads = workerThreads();
 const sessions = new Map();
 async function getModel(name) {
   if (!sessions.has(name))
@@ -17,7 +40,7 @@ async function getModel(name) {
         return {
           session: await ort.InferenceSession.create(bytes, {
             executionProviders: ["cpu"],
-            intraOpNumThreads: 2,
+            intraOpNumThreads: threads,
             interOpNumThreads: 1,
           }),
           dictionary,
@@ -497,6 +520,14 @@ function strongerDateReading(primary, variant, witness) {
       (!isDay(Number(a),Number(b)) && !isDay(Number(b),Number(a)))) return null;
   return witness;
 }
+function isClearNumericBox(line) {
+  // Prices and isolated quantities contribute no script evidence. Keep the
+  // contrast pass for their digits and keep date witnesses, including bare years.
+  const text = line.text.trim();
+  return line.minConfidence >= 0.97 &&
+    (/^\d[\d,]*\.\d{2}$/.test(text) || /^\d{1,3}$/.test(text));
+}
+
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
   if (!cvModule.Mat)
@@ -506,7 +537,10 @@ async function run(preview, timings) {
   const cv = cvModule;
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
   const modelsStarted = performance.now();
-  if (timings) timings.runtimeInitMs = modelsStarted - runtimeStarted;
+  if (timings) {
+    timings.threads = threads;
+    timings.runtimeInitMs = modelsStarted - runtimeStarted;
+  }
   await Promise.all(Object.keys(modelSpecs).map(getModel));
   const ocrStarted = performance.now();
   if (timings) timings.modelInitMs = ocrStarted - modelsStarted;
@@ -514,14 +548,13 @@ async function run(preview, timings) {
   const boxes = await detect(cv, image, 1536, slenderBoxes);
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
   const latin = await recognize(lineImages, "latin");
-  // A confident standalone price offers no useful script evidence. Keep it
+  // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
-  const priceBoxes = new Set(latin.filter(line => line.minConfidence >= 0.97 &&
-    /^\s*\d[\d,]*\.\d{2}\s*$/.test(line.text)).map(line => line.box));
-  const korean = await recognize(lineImages.filter(line => !priceBoxes.has(line.box)), "korean");
+  const numericBoxes = new Set(latin.filter(isClearNumericBox).map(line => line.box));
+  const korean = await recognize(lineImages.filter(line => !numericBoxes.has(line.box)), "korean");
   const hasKoreanText = line => !slenderBoxes.has(line.box) && line.confidence > 0.65 && /[가-힣]{2}/.test(line.text);
-  if (priceBoxes.size && korean.some(hasKoreanText)) {
-    korean.push(...await recognize(lineImages.filter(line => priceBoxes.has(line.box)), "korean"));
+  if (numericBoxes.size && korean.some(hasKoreanText)) {
+    korean.push(...await recognize(lineImages.filter(line => numericBoxes.has(line.box)), "korean"));
   }
   const score = (lines) =>
     lines.reduce(
@@ -608,7 +641,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort)
   parentPort.on("message", async (input) => {
     const timings = input.measure ? {} : undefined;

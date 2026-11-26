@@ -5,7 +5,7 @@ import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getR2Client, getLocalImportObjectPath, uploadObject } from "./s3";
 import { getEnv } from "./env";
 import { getBoundedImportImagePreview } from "./import-image-validation.server";
-import { readLocalReceiptImage } from "./local-receipt-ocr.server";
+import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
 import { assessReceiptPreviewQuality, hasReconciledOpticalSettlement, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
@@ -113,8 +113,8 @@ export async function storeReceiptDraft(prefix: string, draft: ReceiptDraft) {
   }
 }
 
-export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string) {
-  const source = await readLocalReceiptImage(await getBoundedImportImagePreview(bytes));
+export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings) {
+  const source = await readLocalReceiptImage(await getBoundedImportImagePreview(bytes), timings);
   if (!source) return { source, preview: null };
   const text = readLocalReceiptOcrText(source) ?? source;
   const rejection = getClearLocalPhotoRejection({text, fileName:name, fileType:type});

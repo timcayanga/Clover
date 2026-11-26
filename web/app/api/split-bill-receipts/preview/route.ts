@@ -3,6 +3,7 @@ import { classifyUnsettledPurchaseDocument } from "@/lib/purchase-document-payme
 import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
+import type { LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
 import { validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
@@ -218,7 +219,8 @@ export async function POST(request: Request) {
     try {
       if (isReceiptImage(selectedFile)) {
         const ocrStarted = performance.now();
-        const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency);
+        const optical: LocalReceiptOcrTimings = {};
+        const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical);
         const storageStarted = performance.now();
         if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
         const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
@@ -234,6 +236,9 @@ export async function POST(request: Request) {
           `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
           `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
         ];
+        if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
+          timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
+        }
         return NextResponse.json(draft ?? result, { headers: { "Server-Timing": timings.join(", ") } });
       }
       const { readUploadedFileText } = await import("@/lib/import-file-text.server");

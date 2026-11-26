@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { encodeLocalReceiptOcr } from "./local-receipt-ocr-envelope";
 
 export type LocalReceiptOcrTimings = {
+  threads?: number;
   runtimeInitMs?: number;
   modelInitMs?: number;
   localOcrMs?: number;
