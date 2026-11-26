@@ -484,8 +484,11 @@ const persistSplitBill = async (
 
     }
 
-      const bill = mode === "create"
+    const bill = mode === "create"
       ? await tx.splitBill.create({
+          // The complete row is fetched after inserting its children. Avoid
+          // sending the OCR transcript and raw payload back from Postgres twice.
+          select: { id: true, title: true, billDate: true, currency: true, total: true, note: true },
           data: {
             userId,
             groupId: payload.groupId,
