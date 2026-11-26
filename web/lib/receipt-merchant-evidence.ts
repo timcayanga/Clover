@@ -12,6 +12,26 @@ const bodyStart = /^(?:qty\b|quantity\b|item(?:\s+description|\s+name)?\s*(?:$|\
 const normalize = (text: string) => text.normalize("NFKC").trim().replace(/\s+/gu, " ");
 const key = (text: string) => normalize(text).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+export const isSettlementFormHeading = (value: string) => /^in settlement of the following\s*[:.]?$/iu.test(value.trim());
+
+// On a two-column official receipt the settlement table may be read first.
+// A seller heading must have its own address and tax registration above the payer.
+function registeredSettlementFormSellers(lines: string[]) {
+  if (!lines.slice(0, 4).some(isSettlementFormHeading)) return [];
+  const payer = lines.findIndex(line => /^received from\b/iu.test(line));
+  if (payer < 0) return [];
+  const header = lines.slice(0, payer);
+  if (!header.some(line => /^official receipt$/iu.test(line))) return [];
+  return header.filter((line, index) => {
+    if (!/^[A-Z][A-Z &'.-]+(?:[ ,]+[A-Z][A-Z &'.-]*)+$/u.test(line) ||
+        /\b(?:SETTLEMENT|SALES|TOTAL|AMOUNT|PAYMENT|RECEIPT|TAX|VAT|INVOICE|PRINTED|ACCREDITATION)\b/u.test(line)) return false;
+    const following = header.slice(index + 1, index + 10);
+    const address = /^amount$/iu.test(following[0] ?? "") ? following[1] : following[0];
+    return /\b(?:street|st|avenue|ave|brgy|barangay|district)\b/iu.test(address ?? "") &&
+      following.some(value => /\bTIN\s*[:#.]?\s*\d{3}-\d{3}-\d{3}\b/iu.test(value));
+  });
+}
+
 const plausibleName = (value: string) =>
   value.length >= 2 && value.length <= 120 && /\p{L}/u.test(value) &&
   !/^(?:unknown|n\/?a|official receipt|sales invoice|receipt|invoice|merchant copy|see above)$/iu.test(value) &&
@@ -54,8 +74,12 @@ export function readReceiptMerchantEvidence(text: string) {
     nonSellers.add(key(name));
   }
 
+  if (!explicit.size && !trade.size) {
+    for (const name of registeredSettlementFormSellers(lines)) explicit.set(key(name), name);
+    if (explicit.size) hasRoles = true;
+  }
   const header = lines.slice(0, headerLength).filter((line, index) =>
-    plausibleName(line) && !ignored.has(index) && !nonSellers.has(key(line)) && !provider.test(line)
+    plausibleName(line) && !isSettlementFormHeading(line) && !ignored.has(index) && !nonSellers.has(key(line)) && !provider.test(line)
   );
   const candidates = trade.size ? trade : explicit;
   return {
@@ -64,7 +88,7 @@ export function readReceiptMerchantEvidence(text: string) {
     explicit: candidates.size === 1 ? [...candidates.values()][0] : null,
     ambiguous: candidates.size > 1,
     issuer: issuers.size === 1 ? [...issuers.values()][0] : null,
-    isNonSeller: (value: string) => (nonSellers.has(key(value)) || provider.test(value)) && !candidates.has(key(value)),
+    isNonSeller: (value: string) => (nonSellers.has(key(value)) || provider.test(value) || isSettlementFormHeading(value)) && !candidates.has(key(value)),
   };
 }
 
