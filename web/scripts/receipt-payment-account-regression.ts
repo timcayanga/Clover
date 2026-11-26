@@ -26,3 +26,8 @@ console.log("Printed receipt accounts passed for issuer, suffix, wallet, conflic
 const ride = "GrabCar 4-Seater\nBooking ID: example\nTotal Paid (\nP1,330.00\nGCash 9\nView details";
 assert.equal(matchPrintedReceiptAccount(read(ride), accounts, "PHP").resolution?.accountId, "wallet");
 assert.equal(readPrintedPaymentIdentity(ride.replace("GCash 9", "Cash") + "\nGCash Center", accounts), null);
+
+const issuerFirst = readPrintedPaymentIdentity("SUB-TOTAL\nBDO-DEBIT CARD\nxxxx xxxx xxxx 1347\nAMOUNT DUE", []);
+assert.deepEqual(issuerFirst, {method:"debit",issuer:"bdo",suffix:"1347"});
+assert.deepEqual(readPrintedPaymentIdentity("BDO-DEBIT CARD\nORDER # 1347", []), {method:"debit",issuer:"bdo",suffix:null});
+assert.equal(readPrintedPaymentIdentity("BDO-DEBIT CARD\nxxxx xxxx xxxx 1347\nIssuer: BPI", []), "ambiguous");

@@ -335,8 +335,17 @@ const issuerKey = (value?: string | null) => canonicalInstitutionKey(value)
 export function readPrintedPaymentIdentity(text: string, accounts: CandidateAccount[]): PrintedPaymentIdentity | "ambiguous" | null {
   const institutionKeys = [...new Set(accounts.flatMap(account => [issuerKey(account.institution), issuerKey(account.importIdentityInstitution)]))].filter(Boolean);
   const lines = text.normalize("NFKC").split(/\r?\n/u).map(line => line.trim());
+  const printedCard = /^(BDO)\s*[-–]\s*(debit|credit)\s+card\b(?:\s+(?:PHP|[P₱])?\s*[\d,]+\.\d{2})?$/iu;
+  const maskedNumber = /^(?:[x*•]{2,}[ -]*)+(\d{4})$/iu;
+  const cardLines = lines.flatMap((line, index) => {
+    const label = line.match(printedCard);
+    if (!label) return [];
+    const suffix = lines[index + 1]?.match(maskedNumber)?.[1];
+    return [label[2] + " card" + (suffix ? " ending " + suffix : ""), "Issuer: " + label[1]];
+  });
   const relevant = lines.filter(line => paymentLine.test(line) ||
     /^(?:gcash|maya|paymaya|grabpay|gopay|ovo|dana|paypal|wallet)\s+(?:[A-Z]{3}\s*|[₱$€£]\s*)?\d[\d,.]*\.\d{2}$/iu.test(line));
+  relevant.push(...cardLines);
   // The Grab app prints the wallet on its own line between the fare and the details link.
   if (isGrabRideSummary(text) && /^Total Paid[ \t(]*\s+(?:PHP|₱|P)\s*[\d,]+\.\d{2}\s+GCash(?:[ \t]+[a-z0-9])?\s+View details\b/imu.test(text)) {
     relevant.push("Paid with GCash");
