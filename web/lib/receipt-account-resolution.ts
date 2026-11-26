@@ -1,4 +1,4 @@
-import { isGrabRideSummary } from "./receipt-merchant-evidence";
+import { hasStarbucksCardTender, isGrabRideSummary } from "./receipt-merchant-evidence";
 
 type ReceiptAccountHint = {
   accountName: string | null;
@@ -318,7 +318,7 @@ export const buildReceiptInstitutionAccountDraft = (
 };
 
 export type PrintedPaymentIdentity = {
-  method: "card" | "credit" | "debit" | "wallet";
+  method: "card" | "credit" | "debit" | "wallet" | "prepaid";
   issuer: string | null;
   suffix: string | null;
 };
@@ -349,6 +349,11 @@ export function readPrintedPaymentIdentity(text: string, accounts: CandidateAcco
   // The Grab app prints the wallet on its own line between the fare and the details link.
   if (isGrabRideSummary(text) && /^Total Paid[ \t(]*\s+(?:PHP|₱|P)\s*[\d,]+\.\d{2}\s+GCash(?:[ \t]+[a-z0-9])?\s+View details\b/imu.test(text)) {
     relevant.push("Paid with GCash");
+  }
+  if (hasStarbucksCardTender(text)) {
+    // A second tender or a load/refund must stay available for manual review.
+    if (relevant.length || /^\s*(?:cash|credit card|debit card|reload|refund)\b/im.test(text)) return "ambiguous";
+    return { method: "prepaid", issuer: "starbucks card", suffix: null };
   }
   if (!relevant.length) return null;
   const issuers = new Set<string>();
@@ -390,6 +395,7 @@ export function matchPrintedReceiptAccount(
 ) {
   const candidates = accounts.filter(account => {
     if (currency && account.currency?.toUpperCase() !== currency.toUpperCase()) return false;
+    if (identity.method === "prepaid" && account.type !== "prepaid") return false;
     if (identity.method === "wallet" && account.type !== "wallet") return false;
     if (identity.method === "credit" && account.type !== "credit_card") return false;
     if (identity.method === "debit" && account.type !== "bank" && account.type !== "wallet") return false;
