@@ -30,3 +30,11 @@ for (const source of conflicts) {
 }
 assert.equal(model.transaction_date, "2026-11-16");
 console.log("Receipt purchase dates passed for inline labels, wrapped print dates, and ambiguous or missing purchase evidence.");
+
+const clockReceipt = ["333 FOODS INC.", "UNIT 10 HIGHWAY", "VAT REG TIN: 001-234-567",
+  "04 Aug 23 16:01:03", "Honey Marble PHP 48.00", "TOTAL PHP 48.00",
+  "POS Provider: Terminal Services", "Date issued: December 28, 2018"].join("\n");
+assert.equal(parseReceiptText(clockReceipt).merchantName, "333 FOODS INC.");
+assert.equal(parseReceiptText(clockReceipt).billDate?.slice(0, 10), "2023-08-04");
+assert.equal(repairReceiptDateFromEvidence(model, clockReceipt).transaction_date, "2023-08-04");
+assert.equal(repairReceiptDateFromEvidence(model, clockReceipt.replace("16:01:03", "25:61")).transaction_date, null);

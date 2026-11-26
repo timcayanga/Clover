@@ -2811,8 +2811,13 @@ const parseReceiptTextCore = (
   const merchantHeader = header.filter(line =>
     !/^(?:don['’]t live life without it\b|transaction type\s*:|table\s*:)/i.test(line) &&
     !isReceiptAdministrativeLine(line) && !/^\d{1,4}[-/]\d{1,2}[-/]\d{2,4}\b/.test(line));
-  const rankedMerchant = sanitizeReceiptMerchantName(detectReceiptMerchantNameFromLines(merchantHeader) ?? "");
   const rawHeader = normalized.split(/\r?\n/).map(line => line.trim());
+  // A registered seller can start with digits. Require a complete legal
+  // name at the top and a registration line before considering that header.
+  const numberedSeller = /^\d{2,5} [A-Z][A-Z &'-]+ (?:INC|CORP|LTD)\.?$/i.test(rawHeader[0] ?? "") &&
+    rawHeader.slice(1, 8).some(line => /\bVAT REG(?:ISTERED)?[ .]+TIN\s*:/i.test(line))
+    ? rawHeader[0] : null;
+  const rankedMerchant = sanitizeReceiptMerchantName(detectReceiptMerchantNameFromLines(merchantHeader) ?? "");
   const invoiceIndex = rawHeader.findIndex(line => /^(?:sales invoice|official receipt)$/i.test(line));
   const preceding = invoiceIndex > 0 ? rawHeader[invoiceIndex - 1] : "";
   const eligibleIssuer = (line: string) => /^[\p{L}][\p{L} .’'&-]{2,60}$/u.test(line) &&
@@ -2820,7 +2825,7 @@ const parseReceiptTextCore = (
   const issuer = rawHeader.slice(0, 4).find(line => eligibleIssuer(line) && /\b(?:Inc|Ltd|Corp)\.?$/i.test(line)) ??
     (eligibleIssuer(preceding) ? preceding : null);
   const detectedMerchantName = merchantEvidence.ambiguous ? null
-    : merchantEvidence.explicit ?? (merchantEvidence.hasRoles ? rankedMerchant ?? merchantEvidence.issuer
+    : merchantEvidence.explicit ?? (numberedSeller && !merchantEvidence.isNonSeller(numberedSeller) && !merchantEvidence.issuer ? numberedSeller : null) ?? (merchantEvidence.hasRoles ? rankedMerchant ?? merchantEvidence.issuer
       : issuer ?? rankedMerchant ??
         merchantHeader.find(line => line.length > 2 && !isSummaryLine(line) && !isNoiseLine(line) && parseAmountFromLine(line) === null) ?? null);
 

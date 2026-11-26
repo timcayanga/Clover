@@ -60,6 +60,13 @@ export const getExplicitEvidenceDates = (sourceText: string) => {
     if (month) add(Number(match[3]), month, Number(match[1]));
   }
 
+  // POS clocks often print a short year. Require the adjacent clock so item
+  // descriptions and month/quantity pairs cannot become purchase dates.
+  for (const match of sourceText.matchAll(/\b(\d{1,2})[ \t]+([a-z]{3,9})[ \t]+(\d{2})(?=[ \t]+(?:[01]?\d|2[0-3]):[0-5]\d\b)/gi)) {
+    const month = monthIndexes.get(match[2].toLowerCase());
+    if (month) add(2000 + Number(match[3]), month, Number(match[1]));
+  }
+
   return Array.from(dates);
 };
 
