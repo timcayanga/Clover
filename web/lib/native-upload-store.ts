@@ -201,23 +201,21 @@ export async function nativeUploadRequest(
           throw new NativeInputError("Upload ID belongs to another file.");
         return existing;
       }
-      if (
-        await tx.importFile.findUnique({ where: { id }, select: { id: true } })
-      )
+      const [limits] = await tx.$queryRaw<
+        { importExists: boolean; daily: bigint; active: bigint }[]
+      >`SELECT EXISTS(SELECT 1 FROM "ImportFile" WHERE "id"=${id}) AS "importExists",
+          COUNT(*) FILTER (WHERE "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours') AS daily,
+          COUNT(*) FILTER (WHERE "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP) AS active
+        FROM "NativeUploadSession" WHERE "userId"=${userId}`;
+      if (limits.importExists)
         throw new NativeInputError(
           "This import ID is already in use. Choose the file again.",
         );
-      const [daily] = await tx.$queryRaw<
-        { count: bigint }[]
-      >`SELECT COUNT(*) AS count FROM "NativeUploadSession" WHERE "userId"=${userId} AND "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours'`;
-      if (Number(daily.count) >= 100)
+      if (Number(limits.daily) >= 100)
         throw new NativeInputError(
           "Too many upload sessions today. Please try again tomorrow.",
         );
-      const [count] = await tx.$queryRaw<
-        { count: bigint }[]
-      >`SELECT COUNT(*) AS count FROM "NativeUploadSession" WHERE "userId"=${userId} AND "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP`;
-      if (Number(count.count) >= 10)
+      if (Number(limits.active) >= 10)
         throw new NativeInputError(
           "Finish or cancel a pending upload before adding another.",
         );
@@ -238,7 +236,6 @@ export async function nativeUploadRequest(
     >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id}`;
     if (!existing) return Response.json({ ok: true });
   }
-  const row = await owned(id, userId, workspaceId);
   if (action === "part") {
     if (Number(request.headers.get("content-length")) > 2_200_000)
       throw new NativeInputError("Upload part is too large.");
@@ -256,25 +253,22 @@ export async function nativeUploadRequest(
       .strict()
       .parse(JSON.parse(raw));
     const bytes = Buffer.from(body.base64, "base64");
-    if (
-      bytes.length !== nativeUploadPartBytes(row.size, body.index) ||
-      bytes.toString("base64") !== body.base64
-    )
+    if (bytes.toString("base64") !== body.base64)
       throw new NativeInputError("Upload part size does not match the file.");
     const digest = createHash("sha256").update(bytes).digest("hex");
     const duplicate = await prisma.$transaction(
       async (tx) => {
         const [current] = await tx.$queryRaw<
           Upload[]
-        >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id} FOR UPDATE`;
-        if (
-          !current ||
-          current.state !== "uploading" ||
-          current.expiresAt <= new Date()
-        )
+        >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id} AND "userId"=${userId} AND "workspaceId"=${workspaceId} FOR UPDATE`;
+        if (!current || current.expiresAt <= new Date())
+          throw new NativeInputError("This upload session expired. Choose the file again.");
+        if (current.state !== "uploading")
           throw new NativeInputError(
             "This upload is no longer accepting parts.",
           );
+        if (bytes.length !== nativeUploadPartBytes(current.size, body.index))
+          throw new NativeInputError("Upload part size does not match the file.");
         if (current.parts[String(body.index)]) {
           if (current.parts[String(body.index)] !== digest)
             throw new NativeInputError(
@@ -304,6 +298,7 @@ export async function nativeUploadRequest(
     }));
     return Response.json({ ok: true });
   }
+  const row = await owned(id, userId, workspaceId);
   if (action === "cancel") {
     const changed =
       await prisma.$executeRaw`UPDATE "NativeUploadSession" SET "state"='cancelled' WHERE "id"=${id} AND "state"='uploading'`;
