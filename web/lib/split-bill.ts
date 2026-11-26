@@ -2787,8 +2787,8 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
       requiresReview: true };
   }
   const registrationInScan = /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
-  if (parsed.total && (registrationInScan || optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim()))) &&
-      !readReceiptSettlementEvidence(layout.body)) {
+  if (parsed.total && (registrationInScan || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
+      !readReceiptSettlementEvidence(layout.body)))) {
     // On a damaged register receipt an inferred item sum needs a matching
     // printed amount before it can be shown as the payable total.
     const amounts = [optical, reading].join("\n").match(/\b\d[\d,]*\.\d{2}\b/g) ?? [];
