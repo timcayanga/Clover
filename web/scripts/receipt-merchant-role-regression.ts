@@ -106,3 +106,13 @@ assert.equal(hasUnverifiedGrabPickupDate(datedRide, "2023-08-09"), false);
 assert.equal(hasUnverifiedGrabPickupDate(datedRide, "2021-08-09"), true);
 assert.equal(hasUnverifiedGrabPickupDate(datedRide.replace("Picked", "Pickad"), "2021-08-09"), true);
 assert.equal(hasUnverifiedGrabPickupDate("GCash Express Send", "2023-08-09"), false);
+
+const restaurant = "PERI PERI\nCHARCOAL CHICKEN AND SAUCE BAR\nWOW BRAND HOLDINGS INC.";
+const reprint = "REDFIELDS ONE CORPORATION\nOperated by: Redfields One Corp.\n** REPRINT **";
+for (const [heading, seller] of [[restaurant, "PERI PERI"], [reprint, "Redfields One Corporation"]]) {
+  assert.equal(parseReceiptPhotoText(make(heading), "PHP").merchantName, seller);
+  assert.equal(normalizedReceiptMerchant("REPRINT", make(heading)), seller);
+}
+assert.equal(normalizedReceiptMerchant("Store", make("Operated by: Redfields One Corp.")), null);
+assert.equal(normalizedReceiptMerchant("Store", make("PERI PERI CHICKEN FLAVOUR")), null);
+assert.equal(normalizedReceiptMerchant("Store", make("OTHER STORE", restaurant)), null);

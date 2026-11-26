@@ -6,7 +6,7 @@ import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
-import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
+import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, pairedReceiptSeller, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
@@ -2778,6 +2778,8 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
     parsed = { ...parsed, merchantName: "Grab" };
   }
   const reading = transcript ?? optical;
+  const paired = parsed.receiptType === "wallet_transfer" ? null : pairedReceiptSeller(reading);
+  if (paired) parsed = { ...parsed, merchantName: paired };
   if (/^BBL TRANS[,]?$/im.test(reading) && /^VEHICLE NO\./im.test(reading) &&
       /^DISTANCE\s*:/im.test(reading) && /^TYPE\s*:\s*CASH\b/im.test(reading)) {
     const fares = [...reading.matchAll(/^Php[ \t]+(\d{1,4}\.\d{2})[ \t]*$/gim)];
