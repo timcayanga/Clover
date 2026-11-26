@@ -1,5 +1,5 @@
 import { importMediaType, PUBLIC_IMPORT_EXTENSIONS, PUBLIC_IMPORT_CONTENT_TYPES } from "../../shared/import-format-policies";
-import { NATIVE_UPLOAD_PART_SIZE, nativeUploadPartBytes, uploadSizeProblem } from "../../shared/native-upload";
+import { NATIVE_UPLOAD_PART_SIZE, uploadSizeProblem } from "../../shared/native-upload";
 import { Platform } from "react-native";
 import type { DocumentPickerAsset } from "expo-document-picker";
 import { File, FileMode, Paths } from "expo-file-system";
@@ -58,11 +58,11 @@ export async function receiptPhotoForm(file: SelectedFile, selectedBlob?: Blob |
   return form;
 }
 
-export async function readReceiptFilePart(uri: string, size: number, index: number) {
+export async function readReceiptFilePart(uri: string, index: number, length: number) {
   const handle = new File(uri).open(FileMode.ReadOnly);
   try {
     handle.offset = index * NATIVE_UPLOAD_PART_SIZE;
-    return await handle.readBytes(nativeUploadPartBytes(size, index));
+    return await handle.readBytes(length);
   } finally {
     handle.close();
   }

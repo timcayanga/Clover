@@ -21,8 +21,8 @@ export async function uploadSelectedFile<T>(
   const id = randomUUID();
   const read = blob ? (index: number) => browserReceiptPart(blob, index) : selectedUploadPartReader(file);
   const uploadUrl = path + (path.includes("?") ? "&" : "?") + "uploadId=" + id;
-  const postBinaryPart = async (index: number) => {
-    const body = blob ? receiptBlobPart(blob, index) : await readReceiptFilePart(file.uri, size, index);
+  const postBinaryPart = async (index: number, length: number) => {
+    const body = blob ? receiptBlobPart(blob, index, length) : await readReceiptFilePart(file.uri, index, length);
     return request(uploadUrl + "&action=part&index=" + index, {
       method: "POST", headers: { "Content-Type": "application/octet-stream" }, body,
     });

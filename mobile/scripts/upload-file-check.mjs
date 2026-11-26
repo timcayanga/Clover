@@ -249,19 +249,23 @@ for (const platform of ['ios', 'android']) {
       '../../shared/import-format-policies': load('../../shared/import-format-policies.ts', {}),
     }),
   });
-  const received = [];
-  const result = await native.uploadSelectedFile('/preview?scope=main', async (path, options) => {
-    const params = new URL(path, 'https://example.test').searchParams;
-    if (params.get('action') === 'start') return { binaryParts: true };
-    if (params.get('action') === 'part') {
-      assert.equal(options.headers['Content-Type'], 'application/octet-stream');
-      received[Number(params.get('index'))] = options.body;
-      return { ok: true };
-    }
-    assert.equal(openHandles, 0);
-    assert.deepEqual(Buffer.concat(received), bytes);
-    return 'editable preview';
-  }, { uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length });
-  assert.equal(result, 'editable preview');
+  for (const binaryPartsPerRequest of [undefined, 2]) {
+    const received = [];
+    const result = await native.uploadSelectedFile('/preview?scope=main', async (path, options) => {
+      const params = new URL(path, 'https://example.test').searchParams;
+      if (params.get('action') === 'start') return { binaryParts: true, binaryPartsPerRequest };
+      if (params.get('action') === 'part') {
+        assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+        received[Number(params.get('index'))] = options.body;
+        return { ok: true };
+      }
+      assert.equal(openHandles, 0);
+      const parts = received.filter(Boolean);
+      assert.equal(parts.length, binaryPartsPerRequest === 2 ? 2 : 3);
+      assert.deepEqual(Buffer.concat(parts), bytes);
+      return 'editable preview';
+    }, { uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length });
+    assert.equal(result, 'editable preview');
+  }
 }
 console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');
