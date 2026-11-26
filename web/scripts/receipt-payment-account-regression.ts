@@ -31,3 +31,12 @@ const issuerFirst = readPrintedPaymentIdentity("SUB-TOTAL\nBDO-DEBIT CARD\nxxxx 
 assert.deepEqual(issuerFirst, {method:"debit",issuer:"bdo",suffix:"1347"});
 assert.deepEqual(readPrintedPaymentIdentity("BDO-DEBIT CARD\nORDER # 1347", []), {method:"debit",issuer:"bdo",suffix:null});
 assert.equal(readPrintedPaymentIdentity("BDO-DEBIT CARD\nxxxx xxxx xxxx 1347\nIssuer: BPI", []), "ambiguous");
+
+const giftReceipt = "Starbucks Coffee\nTotal Php 295\nStarbucks Card -295\nBalance: 145";
+const stored = read(giftReceipt);
+const prepaid = { id:"stored",name:"Starbucks Card",type:"prepaid",currency:"PHP",institution:null };
+assert.equal(matchPrintedReceiptAccount(stored, [...accounts, prepaid], "PHP").resolution?.accountId, "stored");
+assert.equal(matchPrintedReceiptAccount(stored, [{...prepaid, type:"credit_card"}], "PHP").resolution, null);
+assert.equal(matchPrintedReceiptAccount(stored, [prepaid, {...prepaid, id:"backup"}], "PHP").resolution, null);
+assert.equal(read(giftReceipt+"\nCash 100.00"), "ambiguous");
+assert.equal(read("Starbucks Coffee\nBuy a Starbucks Card today"), null);

@@ -147,9 +147,14 @@ export function hasConflictingGrabRideSeller(text: string, amount: number | null
   return totals.length === 1 && Number(totals[0][1].replace(/,/g, "")) === amount;
 }
 
+export function hasStarbucksCardTender(text: string) {
+  return /^\s*Total[ \t]+Php(?:[ \t]+[\d,.]+)?[ \t]*\r?\n[ \t]*Starbucks Card(?:[ \t]+-?[\d,.]+)?[ \t]*$/im.test(text);
+}
+
 // Accept only the paired seller headings above the body of a printed receipt.
 export function pairedReceiptSeller(text: string) {
   const header = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 6).join("\n");
+  if (/^Starbucks Coffee$/im.test(header) && hasStarbucksCardTender(text)) return "Starbucks";
   if (/^PERI[ -]PERI\nCHARCOAL CHICKEN AND SAUCE BAR\nWOW BRAND HOLDINGS INC\.?$/im.test(header)) return "PERI PERI";
   if (/^REDFIELDS ONE CORPORATION\nOperated by:\s*Redfields One Corp\.?$/im.test(header)) return "Redfields One Corporation";
   return null;

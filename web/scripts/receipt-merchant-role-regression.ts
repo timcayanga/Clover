@@ -121,3 +121,5 @@ const walletPurchase = reprint + "\nSales Invoice\nBread PHP 64.00\nSale Total\n
 assert.equal(parseReceiptPhotoText(walletPurchase, "PHP").receiptType, "tax_invoice");
 assert.equal(parseReceiptPhotoText(walletPurchase, "PHP").merchantName, "Redfields One Corporation");
 assert.equal(parseReceiptPhotoText("Express Send\nGCash\nTotal amount sent PHP 64.00", "PHP").receiptType, "wallet_transfer");
+
+assert.equal(normalizedReceiptMerchant("Starbucks Coffee", "Starbucks Coffee\nTotal Php 295\nStarbucks Card -295"), "Starbucks");
