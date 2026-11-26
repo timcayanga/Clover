@@ -44,6 +44,8 @@ async function getModel(name) {
             interOpNumThreads: 1,
           }),
           dictionary,
+          // In the Korean model, Latin letters and digits sit beyond class 11,500.
+          asciiGlyphs: name === "korean" ? dictionary.flatMap((char, i) => /^[ -~]$/.test(char) ? [i] : []) : null,
           numericGlyphs: dictionary.flatMap((char, index) => index && /^[0-9OoIlSBZ]$/.test(char) ? [index] : []),
         };
       })().catch(error => {
@@ -291,7 +293,13 @@ async function crops(cv, image, boxes, slenderBoxes) {
 }
 // The pinned recognition models output a softmax distribution for each
 // timestep. A class above half the probability mass is the unique winner.
-function mostLikelyClass(probabilities, offset, classes) {
+function mostLikelyClass(probabilities, offset, classes, asciiGlyphs) {
+  if (probabilities[offset] > 0.5) return 0;
+  if (asciiGlyphs) {
+    for (const c of asciiGlyphs) {
+      if (probabilities[offset + c] > 0.5) return c;
+    }
+  }
   let best = 0;
   let maximum = probabilities[offset];
   for (let c = 1; c < classes && maximum <= 0.5; c++) {
@@ -314,7 +322,7 @@ function decodeLine(probabilities, classes, model, numericGlyphs, box) {
   const weakDigits = [];
   let characterIndex = 0;
   for (let i = 0; i < probabilities.length; i += classes) {
-    const best = mostLikelyClass(probabilities, i, classes);
+    const best = mostLikelyClass(probabilities, i, classes, model.asciiGlyphs);
     if (best !== 0 && best !== last) {
       const glyph = model.dictionary[best];
       const p = probabilities[i + best];

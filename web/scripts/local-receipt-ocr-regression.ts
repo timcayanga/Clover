@@ -166,7 +166,11 @@ const { mostLikelyClass } = require("../lib/receipt-ocr-worker.cjs");
 for (const values of [[.9,.05,.05], [.1,.2,.7], [.4,.4,.2], [.2,.3,.5], [.34,.33,.33]]) {
   const row = Float32Array.from(values);
   const padded = Float32Array.from([0, ...row]);
-  assert.equal(mostLikelyClass(padded, 1, row.length), row.indexOf(Math.max(...row)));
+  const expected = row.indexOf(Math.max(...row));
+  assert.equal(mostLikelyClass(padded, 1, row.length), expected);
+  for (const preferred of [[2], [1], [2, 1]]) {
+    assert.equal(mostLikelyClass(padded, 1, row.length, preferred), expected);
+  }
 }
 const { tensor } = require("../lib/receipt-ocr-worker.cjs");
 const pixels = Uint8Array.from({ length: 256 * 3 }, (_, i) => i % 256);
