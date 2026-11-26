@@ -89,3 +89,11 @@ assert.equal(cleanSettlementSeller(joinedSeller, settlementForm), "ACACIA CAFE, 
 assert.equal(cleanSettlementSeller(joinedSeller, joinedSettlement.replace("123-456-789", "unreadable")), null);
 assert.equal(cleanSettlementSeller(joinedSeller, "Seller: SOMEONE ELSE\n" + joinedSettlement), null);
 assert.equal(cleanSettlementSeller("In settlement of the following: TOTAL SALES", settlementForm), null);
+
+const paidRide = "GrabCar 4-Seater\nHope you enjoyed\nyour ride!\nBooking ID: A-TEST\nTotal Paid\nP 82.00\nBreakdown\nBase fare\nPaid by\nGCash";
+assert.equal(parseReceiptPhotoText(paidRide, "PHP").merchantName, "Grab");
+assert.notEqual(parseReceiptPhotoText(paidRide, "PHP").receiptType, "wallet_transfer");
+assert.equal(normalizedReceiptMerchant(null, paidRide.replace("your ride!", "your food!")), null);
+const busTicket = "BBL TRANS,\nVEHICLE NO.: 3257\nDISTANCE: 29KM\nTYPE: CASH\nPhp 77.00\n32570801234852000163";
+assert.equal(parseReceiptPhotoText(busTicket, "PHP").total, "77.00");
+assert.equal(parseReceiptPhotoText(busTicket + "\nPhp 88.00", "PHP").total, null);
