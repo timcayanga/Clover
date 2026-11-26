@@ -249,9 +249,11 @@ function readQuantityTable(text: string, counted?: { lines: string[]; header: nu
 // independently printed subtotal. Retain the original transcript separately.
 export function readSubtotalItems(source: string, allowQuantityRows = false) {
   const lines = source.normalize("NFKC").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const stop = lines.findIndex(line => /^(?:sub[ -]?total|gross amount|total amount)\s*[:：]?\s*\d[\d,]*\.\d{2}$/i.test(line));
+  const subtotalPattern = /^(?:sub[ -]?total|gross amount|total amount)\s*[:：]?\s*(?:(PHP|USD|EUR|GBP|SGD|HKD|AUD|CAD|MYR)\s+)?\d[\d,]*\.\d{2}$/i;
+  const stop = lines.findIndex(line => subtotalPattern.test(line));
   if (stop < 2) return null;
   const cents = (amount: string) => Math.round(Number(amount.replace(/,/g, "")) * 100);
+  const printedCurrency = lines[stop].match(subtotalPattern)?.[1]?.toUpperCase();
   const expected = cents(lines[stop].match(/\d[\d,]*\.\d{2}$/)![0]);
   if (!Number.isSafeInteger(expected) || expected <= 0) return null;
   type Item = { description: string; amount: string; quantity?: number; unitPrice?: string };
@@ -283,7 +285,13 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
       continue;
     }
     const amount = priced[2].replace(/,/g, "");
-    const prefix = priced[1].trim();
+    let prefix = priced[1].trim();
+    const currencyColumn = prefix.match(/\s+(PHP|USD|EUR|GBP|SGD|HKD|AUD|CAD|MYR)$/i);
+    if (printedCurrency && currencyColumn) {
+      if (currencyColumn[1].toUpperCase() !== printedCurrency) return null;
+      prefix = prefix.slice(0, currencyColumn.index).trim();
+    }
+    const explicitCurrencyRow = Boolean(printedCurrency && currencyColumn);
     const columns = prefix.match(/^(.+?)\s+(\d+(?:\.0+)?)\s+(\d[\d,]*\.\d{2})$/);
     if (columns && name(columns[1]) && Number(columns[2]) * cents(columns[3]) === cents(amount)) {
       items.push({ description: suffix ? columns[1] + " " + suffix : columns[1], quantity: Number(columns[2]),
@@ -301,8 +309,8 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
       if ((quantity ?? 1) * cents(unit[2]) !== cents(amount)) break;
       item = { description: lines[--i], quantity, unitPrice: unit[2].replace(/,/g, ""), amount };
     } else {
-      if ((!allowQuantityRows && /^\d+(?:\.0+)?\s+\p{L}/u.test(prefix)) || !name(prefix) || /^\d+\s+[@(©€]/.test(prefix) || /\d[,.]\d{2}$/.test(prefix)) break;
-      const leadingQuantity = hasQuantityHeader ? prefix.match(/^([1-9]\d*)\s+(\p{L}.*)$/u) : null;
+      if ((!allowQuantityRows && !explicitCurrencyRow && /^\d+(?:\.0+)?\s+\p{L}/u.test(prefix)) || !name(prefix) || /^\d+\s+[@(©€]/.test(prefix) || /\d[,.]\d{2}$/.test(prefix)) break;
+      const leadingQuantity = (hasQuantityHeader || explicitCurrencyRow) ? prefix.match(/^([1-9]\d*)\s+(\p{L}.*)$/u) : null;
       if (leadingQuantity && !name(leadingQuantity[2])) break;
       const description = leadingQuantity?.[2] ?? prefix;
       item = { description: suffix ? description + " " + suffix : description, amount,
