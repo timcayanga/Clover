@@ -53,3 +53,7 @@ assert.equal(normalizedReceiptMerchant("Seller", "ACE HARDWARE\nGift certificate
 assert.equal(normalizedReceiptMerchant("Seller", "ACE HARDWARE\nCall-collect.acehardware.ph"), "ACE Hardware");
 assert.equal(normalizedReceiptMerchant("Seller", "ROBINCON'S SUPERMARKEY CORPORATLON\nKOBINSONS PLACE-ILOCOS\nSales Invoice"), "Robinsons Supermarket");
 assert.equal(normalizedReceiptMerchant("Seller", "Neighboring store\nROBINSONS PLACE-ILOCOS\nSales Invoice"), null);
+const joinedRideRows = rideSummary.replace("Total\nPHP 211.00", "Total P211.00").replace("View details", "View details >d");
+assert.equal(normalizedReceiptMerchant("Help us improve your experience", joinedRideRows), "Grab");
+assert.equal(normalizedReceiptMerchant("Hardware", "ACE HAROWARE\nCALL-COLLECT.ACEHARDWARE.PH"), "ACE Hardware");
+assert.equal(normalizedReceiptMerchant("Shop", "ROBINFON S SUPERIAARKEL CORPORATION\nCash\nRobinson s Supermarket\nSales lnvoice"), "Robinsons Supermarket");
