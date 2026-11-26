@@ -240,13 +240,14 @@ async function main() {
         withMobileRequestContext(userId, request, async () => {
           await Promise.resolve();
           assert.equal(getMobileRequestContext()?.userId, userId);
+          assert.equal(getMobileRequestContext()?.receiptProfile?.workspace.id, "profile-" + userId);
           assert.deepEqual(await getSessionContext(), { userId, isGuest: false });
           assert.equal(await isLocalDevHost(), false);
           assert.doesNotThrow(() => assertTrustedRequestOrigin(request));
           assert.throws(() =>
             assertTrustedRequestOrigin(new Request(request.url)),
           );
-        }),
+        }, { user: { id: "local-" + userId, clerkUserId: userId, regionalPreferences: {} }, workspace: { id: "profile-" + userId } }),
       ),
     );
     assert.deepEqual(identityLookup.mock.calls.map(call => call.arguments[0]), [
@@ -256,6 +257,17 @@ async function main() {
     await withMobileRequestContext("deleted", request, async () => {
       await assert.rejects(getSessionContext(), /^Error: UNAUTHORIZED$/);
     });
+    // Hit the receipt handler with the gateway's Profile and an invalid status ID.
+    // No account provisioning or workspace lookup should be needed to reach validation.
+    const { POST: receiptPreview } = await import("../app/api/split-bill-receipts/preview/route");
+    const statusRequest = new Request("https://staging.clover.ph/api/mobile/v1/split-bill-receipts/preview?progressive=1&status=bad", { method: "POST" });
+    for (const [clerkUserId, expected] of [["first", "Invalid receipt draft."], ["deleted", "UNAUTHORIZED"]]) {
+      const response = await withMobileRequestContext(clerkUserId, statusRequest, () => receiptPreview(statusRequest), {
+        user: { id: "local-" + clerkUserId, clerkUserId, regionalPreferences: {} },
+        workspace: { id: "profile-" + clerkUserId },
+      });
+      assert.equal((await response.json()).error, expected);
+    }
     await withMobileRequestContext("lookup-error", request, async () => {
       await assert.rejects(getSessionContext(), /^Error: Identity lookup unavailable$/);
     });
