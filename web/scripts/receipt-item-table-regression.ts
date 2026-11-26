@@ -687,3 +687,13 @@ assert.equal(lunchPreview.total, "170.00");
 assert.deepEqual(lunchPreview.items.map(item => [item.description, item.amount]), [["Sandwich", "125.00"], ["Tea", "45.00"]]);
 assert.equal(readSubtotalItems(lunch.replace("Tea PHP", "Tea USD")), null);
 assert.equal(hasPrintedItemizedTotal(lunch.replace("170.00", "180.00"), "180.00"), false);
+
+const singlePesoPurchase = "CLOVER QA CAFE\nManila, Philippines\n2026-11-19\n1 Coffee PHP 80.00\nTOTAL AMOUNT PHP 80.00\nPaid in cash";
+assert.deepEqual(readSubtotalItems(singlePesoPurchase)?.map(({description,amount})=>[description,amount]), [["Coffee","80.00"]]);
+for (const ambiguous of [
+  singlePesoPurchase.replace("Coffee PHP","Coffee USD"),
+  singlePesoPurchase.replace("1 Coffee","2 Coffee"),
+  singlePesoPurchase.replace("1 Coffee","1 Tea PHP 10.00\n1 Coffee"),
+  singlePesoPurchase.replace("TOTAL AMOUNT PHP 80","TOTAL AMOUNT PHP 90"),
+  singlePesoPurchase.replace("Paid in cash",""),
+]) assert.equal(readSubtotalItems(ambiguous),null);

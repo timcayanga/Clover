@@ -321,7 +321,14 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
     sum += cents(amount);
     if (sum > expected) return null;
   }
-  return items.length >= 2 && sum === expected ? items.reverse() : null;
+  // A single unambiguous unit can reconcile without a second purchase row.
+  // Require the same printed currency on its price and payable total, plus tender evidence.
+  const single = items.length === 1 && items[0].quantity === 1 && printedCurrency &&
+    /^1\s+\p{L}/u.test(lines[stop - 1]) &&
+    lines[stop - 1].toUpperCase().endsWith(printedCurrency + " " + items[0].amount) &&
+    lines.slice(stop + 1).some(line => /^paid in cash[.]?$/i.test(line)) &&
+    !lines.slice(0, stop - 1).some(line => /\d[\d,]*\.\d{2}\b/.test(line));
+  return (items.length >= 2 || single) && sum === expected ? items.reverse() : null;
 }
 
 // Some registers call the purchase subtotal "Total Amount" and print
