@@ -22,3 +22,7 @@ assert.equal(matchPrintedReceiptAccount(card, accounts, "USD").resolution, null)
 assert.equal(readPrintedPaymentIdentity("Maya Coffee\nReference 1234\nPaid with cash", accounts), null);
 assert.equal(readPrintedPaymentIdentity("Card ending in 1234\nCard ending in 5678", accounts), "ambiguous");
 console.log("Printed receipt accounts passed for issuer, suffix, wallet, conflicts, currency, and confirmed history.");
+
+const ride = "GrabCar 4-Seater\nBooking ID: example\nTotal Paid (\nP1,330.00\nGCash 9\nView details";
+assert.equal(matchPrintedReceiptAccount(read(ride), accounts, "PHP").resolution?.accountId, "wallet");
+assert.equal(readPrintedPaymentIdentity(ride.replace("GCash 9", "Cash") + "\nGCash Center", accounts), null);

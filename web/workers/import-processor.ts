@@ -4,7 +4,7 @@ import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
 import { linkReceiptToExistingExpense } from "@/lib/transaction-source-matches";
 import { receiptReconciliationIssues } from "@/lib/receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, reconcileReceiptSettlement, splitTenderDifference, type ReceiptTender } from "@/lib/receipt-settlement-evidence";
-import { normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
+import { isGrabRideSummary, normalizedReceiptMerchant, reconcileReceiptMerchant } from "@/lib/receipt-merchant-evidence";
 import type { ImportDispatchSource } from "@/lib/import-dispatch";
 import { isUploadPhoto, isUploadPdf } from "../../shared/native-upload";
 import { pdfStatementReviewMessage } from "@/lib/pdf-statement-review";
@@ -9726,6 +9726,8 @@ const processImportFileTextImpl = async (
   }
   const regionSource = receiptRegion ? encodeLocalReceiptOcr(receiptRegion) : null;
   const receiptOpticalSource = () => regionSource ?? deviceReading?.source ?? text;
+  const rideSource = receiptRegion?.text ?? (deviceText?.complete && deviceText.totalPages === 1 && deviceText.pagesRead === 1 ? deviceText.text : "");
+  const rideSummary = rideSource && isGrabRideSummary(rideSource) ? rideSource : null;
   // Reuse the same preview across intake, validation and partial-draft recovery.
   // A replaced transcript must go through the parser again.
   let lastPhoto: { source: string; preview: ReturnType<typeof parseReceiptPhotoText> } | null = null;
@@ -12154,7 +12156,7 @@ const processImportFileTextImpl = async (
   if (effectiveImportMode === "receipt" && receiptDetails) {
     const receiptEvidence = recoveredReceiptText ?? receiptOpticalLayout();
     if (receiptDetails.receipt_type !== "wallet_transfer" && receiptDetails.receipt_type !== "travel_ticket") {
-      receiptDetails = reconcileReceiptMerchant(receiptDetails, receiptEvidence, receiptPreview?.merchantName ?? null);
+      receiptDetails = reconcileReceiptMerchant(receiptDetails, rideSummary ?? receiptEvidence, receiptPreview?.merchantName ?? null);
       const settlementSource = receiptEvidence.trim() || receiptDetails.parser_evidence.source_text || "";
       const settlement = readReceiptSettlementEvidence(settlementSource);
       if (settlement?.kind === "refund") {
@@ -12274,14 +12276,14 @@ const processImportFileTextImpl = async (
         const source = recoveredReceiptText ?? (receiptOpticalLayout().trim() || receiptForAccountMatching.parser_evidence.source_text || "");
         const body = splitReceiptPromotionalFooter(source).body;
         const split = hasSplitReceiptTender(receiptForAccountMatching.tenders ?? []);
-        if (!split && !/\b(?:payment|paid|issuer|issuing bank|card|visa|mastercard|wallet|gcash|maya)\b/iu.test(body)) return null;
+        if (!split && !/\b(?:payment|paid|issuer|issuing bank|card|visa|mastercard|wallet|gcash|maya)\b/iu.test(body) && !rideSummary) return null;
         const review = { resolution: null, candidateIds: [], suggestedAccountId: null, review: true, historyKey: null };
         if (split) return review;
         const workspaceId = String(importFile.workspaceId);
         const preloadedAccounts = await earlyReceiptAccountContext;
         recordImportWork(preloadedAccounts ? "receipt_account_context_reused" : "receipt_account_context_loaded_on_demand");
         const accounts = preloadedAccounts ?? await loadReceiptAccountContext();
-        const identity = readPrintedPaymentIdentity(body, accounts);
+        const identity = readPrintedPaymentIdentity(rideSummary ? body + "\n" + rideSummary : body, accounts);
         if (identity === "ambiguous") return review;
         if (!identity) return null;
         const historyKey = receiptPaymentHistoryKey(identity);
