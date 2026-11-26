@@ -2786,12 +2786,14 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
       currencyWarning: null, paymentMethod: "Cash", items: [], subtotal: null, total: fare,
       requiresReview: true };
   }
-  const registrationInScan = /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
-  if (parsed.total && (registrationInScan || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
+  const registrationInScan = defaultCurrency === "PHP" || parsed.currency === "PHP";
+  const largeRegisterAmount = registrationInScan && /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
+  if (parsed.total && (largeRegisterAmount || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
       !readReceiptSettlementEvidence(layout.body)))) {
     // On a damaged register receipt an inferred item sum needs a matching
     // printed amount before it can be shown as the payable total.
-    const amounts = [optical, reading].join("\n").match(/\b\d[\d,]*\.\d{2}\b/g) ?? [];
+    const numberPattern = largeRegisterAmount ? /\d[\d,]*(?:\.\d+)?/g : /\b\d[\d,]*\.\d{2}\b/g;
+    const amounts = [optical, reading].join("\n").match(numberPattern) ?? [];
     if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
       parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
     }
