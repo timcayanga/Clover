@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseReceiptText } from "../lib/split-bill";
+import { parseReceiptText, parseReceiptPhotoText } from "../lib/split-bill";
 import { normalizedReceiptMerchant, readReceiptMerchantEvidence, reconcileReceiptMerchant } from "../lib/receipt-merchant-evidence";
 
 const body = [
@@ -57,3 +57,11 @@ const joinedRideRows = rideSummary.replace("Total\nPHP 211.00", "Total P211.00")
 assert.equal(normalizedReceiptMerchant("Help us improve your experience", joinedRideRows), "Grab");
 assert.equal(normalizedReceiptMerchant("Hardware", "ACE HAROWARE\nCALL-COLLECT.ACEHARDWARE.PH"), "ACE Hardware");
 assert.equal(normalizedReceiptMerchant("Shop", "ROBINFON S SUPERIAARKEL CORPORATION\nCash\nRobinson s Supermarket\nSales lnvoice"), "Robinsons Supermarket");
+
+const walletRide = ["Booking ID: A-123", "Help us improve your Grab experience", "Total Paid (", "P1,330.00", "GCash", "View details", "GrabCar 4-Seater", "Report An Issue"].join("\n");
+assert.equal(parseReceiptPhotoText(walletRide, "PHP").merchantName, "Grab");
+assert.notEqual(parseReceiptPhotoText(walletRide, "PHP").receiptType, "wallet_transfer");
+assert.equal(normalizedReceiptMerchant(null, walletRide.replace("GrabCar 4-Seater", "Pickup location")), null);
+assert.equal(parseReceiptPhotoText("GCash\nExpress Send\nTotal Amount Sent PHP 100.00", "PHP").receiptType, "wallet_transfer");
+const damagedRegister = ["City Cafe", "SERTA! Nn. 281574047", "MTN. Nn. 19110417217417439", "1 Coffee 25.00", "1 Bread 50.00"].join("\n");
+assert.equal(parseReceiptPhotoText(damagedRegister, "PHP").total, null);

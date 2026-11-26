@@ -78,14 +78,19 @@ export function normalizedTollReceiptMerchant(name: string | null | undefined, s
     ? "Manila North Tollways Corp." : null;
 }
 
+export function isGrabRideSummary(text: string) {
+  const settlement = /^Total(?:[ \t]+Paid)?[ \t]*\(?(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im;
+  return /^Grab(?:Taxi|Car)(?:\s|$)/im.test(text) && settlement.test(text) &&
+    /\b(?:GCash|Cash)\b/i.test(text) && /^View details\b/im.test(text) &&
+    /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text);
+}
+
 // A ride summary identifies Grab as the operator. Prompts, drivers and map
 // destinations are not seller fields. Retail repairs require a second brand signal.
 export function normalizedReceiptMerchant(name: string | null | undefined, source: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
   const header = text.split(/\r?\n/).slice(0, 9).join("\n");
-  if (/^Grab(?:Taxi|Car)(?:\s|$)/im.test(text) && /^Total(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im.test(text) &&
-      /\bCash\b/i.test(text) && /^View details\b/im.test(text) &&
-      /(?:Booking ID|Report An Issue|improve your Grab experience)/i.test(text)) return "Grab";
+  if (isGrabRideSummary(text)) return "Grab";
   if (/^ACE HAR[DO]WARE\b/im.test(header) && /\bacehardware\.ph\b/i.test(text)) return "ACE Hardware";
   if (/^ROBIN.{1,5}['’ ]?S?\s+SUPER.{1,3}ARK\w*\s+CORP/im.test(header) &&
       (/(?:ROBINSON|KOBINSON)S? PLACE/im.test(header) || /^Robinson[\x27’ ]+s? Super/im.test(text)) && /sales [il]nvoice/i.test(text)) return "Robinsons Supermarket";
