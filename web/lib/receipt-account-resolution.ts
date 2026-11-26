@@ -1,3 +1,5 @@
+import { isGrabRideSummary } from "./receipt-merchant-evidence";
+
 type ReceiptAccountHint = {
   accountName: string | null;
   accountLast4: string | null;
@@ -335,6 +337,10 @@ export function readPrintedPaymentIdentity(text: string, accounts: CandidateAcco
   const lines = text.normalize("NFKC").split(/\r?\n/u).map(line => line.trim());
   const relevant = lines.filter(line => paymentLine.test(line) ||
     /^(?:gcash|maya|paymaya|grabpay|gopay|ovo|dana|paypal|wallet)\s+(?:[A-Z]{3}\s*|[₱$€£]\s*)?\d[\d,.]*\.\d{2}$/iu.test(line));
+  // The Grab app prints the wallet on its own line between the fare and the details link.
+  if (isGrabRideSummary(text) && /^Total Paid[ \t(]*\s+(?:PHP|₱|P)\s*[\d,]+\.\d{2}\s+GCash(?:[ \t]+[a-z0-9])?\s+View details\b/imu.test(text)) {
+    relevant.push("Paid with GCash");
+  }
   if (!relevant.length) return null;
   const issuers = new Set<string>();
   const suffixes = new Set<string>();
