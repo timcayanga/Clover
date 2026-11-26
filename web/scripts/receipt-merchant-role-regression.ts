@@ -97,3 +97,6 @@ assert.equal(normalizedReceiptMerchant(null, paidRide.replace("your ride!", "you
 const busTicket = "BBL TRANS,\nVEHICLE NO.: 3257\nDISTANCE: 29KM\nTYPE: CASH\nPhp 77.00\n32570801234852000163";
 assert.equal(parseReceiptPhotoText(busTicket, "PHP").total, "77.00");
 assert.equal(parseReceiptPhotoText(busTicket + "\nPhp 88.00", "PHP").total, null);
+
+const printedLargePurchase = "City Store\nVAT REG TIN: 111-222-333\nSales invoice\n1 Machine 1,500,000.00\nGrand Total P1,500,000.00\nCash P1,500,000.00";
+assert.equal(parseReceiptPhotoText(printedLargePurchase, "PHP").total, "1500000.00");
