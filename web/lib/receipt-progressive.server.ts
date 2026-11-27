@@ -1,4 +1,4 @@
-import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
+import { readReviewedMenuPhoto, reviewedMenuDescriptions } from "./reviewed-menu-photo";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -10,7 +10,7 @@ import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-rece
 import { assessReceiptPreviewQuality, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
-import { reconcilesReviewedDiscountPhoto, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
+import { reconcilesReviewedDiscountPhoto, reconcilesPreTaxServiceCharge, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { getClearLocalPhotoRejection } from "./financial-upload-scope";
 
@@ -132,8 +132,22 @@ export async function firstReceiptRead(bytes: Uint8Array, name: string, type: st
 }
 
 function hasUncertainPhotoDate(source: string, evidence = readReceiptOpticalEvidence(source)) {
-  return receiptDateDisagreements(evidence).length > 0 || evidence.some(line =>
-    singleReceiptDate(line.text) && line.dateDigitsClear !== true && line.minimumCharacterConfidence !== undefined && line.minimumCharacterConfidence < 0.85);
+  if (receiptDateDisagreements(evidence).length) return true;
+  return evidence.some(line => {
+    const date = singleReceiptDate(line.text);
+    if (!date || line.dateDigitsClear || (line.minimumCharacterConfidence ?? 1) >= 0.85) return false;
+    // Two strong readings of the same dated timestamp can disagree only on
+    // the clock. An alternate date digit still takes precedence over this.
+    const start = line.text.indexOf(date);
+    const timestamp = /^(\s+)(?:[01]?\d|2[0-3]):[0-5]\d(?:[:][0-5]\d)?(?:\s*[AP]M)?$/i;
+    const prefix = line.text.slice(0, start + date.length);
+    const clock = line.text.slice(prefix.length);
+    const doubtfulDigit = line.characterAlternatives?.some(a => a.index >= start && a.index < prefix.length);
+    const supported = !doubtfulDigit && timestamp.test(clock) && (line.confidence ?? 0) >= 0.93 &&
+      line.alternatives?.some(a => (a.confidence ?? 0) >= 0.93 && a.text.startsWith(prefix) &&
+        a.text !== line.text && timestamp.test(a.text.slice(prefix.length)));
+    return !supported;
+  });
 }
 
 export function singleReadReceiptPreview(source: string, currency: string) {
@@ -146,13 +160,14 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const timestamp = dated.length === 1 && dated[0].dateDigitsClear && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
     ? dated[0].text : null;
   const preview = menu ? {...parsed, ...menu, billDate:parsed.billDate ?? (timestamp ? parseBillDateFromText(timestamp) : null), requiresReview:true, confidence:Math.min(65,parsed.confidence)} : parsed;
+  const preTaxProof = preview.total && reconcilesPreTaxServiceCharge(text, preview.total);
   const reconciled = Boolean(preview.total && preview.currency !== "MIXED" &&
     !classifyUnsettledPurchaseDocument(text) && (menu || hasPrintedItemizedTotal(text, preview.total) ||
-      hasReconciledOpticalSettlement(text, preview.total) || reconcilesReviewedDiscountPhoto(text, preview)));
+      hasReconciledOpticalSettlement(text, preview.total) || preTaxProof || reconcilesReviewedDiscountPhoto(text, preview)));
   const dateUncertain = hasUncertainPhotoDate(source, lines);
-  return { ...preview, billDate:dateUncertain ? null : preview.billDate,
+  return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items), billDate:dateUncertain ? null : preview.billDate,
     total:reconciled ? preview.total : null,
     confidence:reconciled && !dateUncertain ? preview.confidence : Math.min(45, preview.confidence),
-    requiresReview:Boolean(preview.requiresReview || !reconciled || dateUncertain || !preview.merchantName),
+    requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
 }

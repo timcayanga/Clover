@@ -645,6 +645,24 @@ export function hasConflictingCashSettlement(text: string) {
     readReceiptSettlementEvidence(text)?.kind === "conflict";
 }
 
+// Some restaurant registers print a VAT-inclusive subtotal and apply service
+// to its pre-tax base. Verify both rates against the printed arithmetic.
+// This establishes only an editable payable, never missing purchase rows.
+export function reconcilesPreTaxServiceCharge(text: string, expected: string) {
+  if (!/pre-tax/i.test(text)) return false;
+  if (hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|deposit|partial payment|balance due|tip)\b/i.test(text)) return false;
+  if ((text.match(/^serv(?:ice)? charge\b/gim) ?? []).length !== 1) return false;
+  const summaries = [...text.matchAll(/^sub[ -]?total[ \t]+([\d,]+\.\d{2})\r?\n\(subtotal\/pre-tax\)\r?\nserv(?:ice)? charge\((\d{1,2})%\)\r?\n(\d{1,2})[%K] VAT[ \t]+([\d,]+\.\d{2})\r?\nA[mn]ount Due[ \t]+(?:PHP|P|₱)?([\d,]+\.\d{2})[ \t]*\r?$/gim)];
+  if (summaries.length !== 1 || text.match(/^(?:sub[ -]?total|total|grand total|a[mn]ount due|bill amount|amount paid)\b/gim)?.length !== 2) return false;
+  const [,gross,feeRate,taxRate,vat,due] = summaries[0];
+  const pennies = (value:string) => Number(value.replace(/[,.]/g, ""));
+  const base = pennies(gross) - pennies(vat);
+  return [gross,vat,due].every(v => Number.isSafeInteger(pennies(v))) && base > 0 &&
+    Number(feeRate) > 0 && Number(taxRate) > 0 && pennies(due) === pennies(expected) &&
+    Math.round(base * Number(taxRate) / 100) === pennies(vat) &&
+    pennies(gross) + Math.round(base * Number(feeRate) / 100) === pennies(due);
+}
+
 export function hasPrintedItemizedTotal(text: string, total: string, requirePurchaseTable = false) {
   if (hasConflictingCashSettlement(text)) return false;
   const register = readRegisterServiceTable(text);

@@ -2846,6 +2846,7 @@ const parseReceiptTextCore = (
     : quantityHeader >= 0 ? lines.slice(0, quantityHeader)
     : tableBounds ? lines.slice(0, tableBounds.startIndex - 1) : lines;
   const merchantHeader = header.filter(line =>
+    !/^sales receipt$/i.test(line) &&
     !/^(?:don['’]t live life without it\b|transaction type\s*:|table\s*:)/i.test(line) &&
     !isReceiptAdministrativeLine(line) && !/^\d{1,4}[-/]\d{1,2}[-/]\d{2,4}\b/.test(line));
   const rawHeader = normalized.split(/\r?\n/).map(line => line.trim());
@@ -2855,7 +2856,7 @@ const parseReceiptTextCore = (
     rawHeader.slice(1, 8).some(line => /\bVAT REG(?:ISTERED)?[ .]+TIN\s*:/i.test(line))
     ? rawHeader[0] : null;
   const rankedMerchant = sanitizeReceiptMerchantName(detectReceiptMerchantNameFromLines(merchantHeader) ?? "");
-  const invoiceIndex = rawHeader.findIndex(line => /^(?:sales invoice|official receipt)$/i.test(line));
+  const invoiceIndex = rawHeader.findIndex(line => /^(?:sales invoice|sales receipt|official receipt)$/i.test(line));
   const preceding = invoiceIndex > 0 ? rawHeader[invoiceIndex - 1] : "";
   const eligibleIssuer = (line: string) => /^[\p{L}][\p{L} .’'&-]{2,60}$/u.test(line) &&
     !isNoiseLine(line) && !isReceiptAdministrativeLine(line) && !/\s{3,}/.test(line);

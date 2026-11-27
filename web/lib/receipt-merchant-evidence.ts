@@ -37,7 +37,7 @@ function registeredSettlementFormSellers(lines: string[]) {
 
 const plausibleName = (value: string) =>
   value.length >= 2 && value.length <= 120 && /\p{L}/u.test(value) &&
-  !/^(?:unknown|n\/?a|official receipt|sales invoice|receipt|invoice|merchant copy|see above)$/iu.test(value) &&
+  !/^(?:unknown|n\/?a|official receipt|sales receipt|sales invoice|receipt|invoice|merchant copy|see above)$/iu.test(value) &&
   !/^(?:date|time|receipt (?:no|number)|invoice (?:no|number)|merchant (?:id|no)|terminal (?:id|no)|vat reg(?:istration)?)\b\s*[:：#]/iu.test(value) &&
   !/(?:[₱$€£]\s*\d|\d+[.,]\d{2}\s*$|\b(?:TIN|MID|TID)\s*:)/iu.test(value);
 

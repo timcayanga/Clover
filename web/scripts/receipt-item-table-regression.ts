@@ -3,7 +3,7 @@ import {editableReceiptItems} from "../../shared/split-bill-experience";
 import { splitBillDraftFromReceiptPreview } from "../lib/split-bill";
 import { mergeReceiptBackup } from "../lib/receipt-backup-preview";
 import assert from "node:assert/strict";
-import { readRinggitNettTable, hasPrintedQuantityConflict, reconcilesReviewedDiscountPhoto, canPreviewLocalReceiptItems, hasPrintedItemizedTotal, readPartialPriceColumn, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "../lib/receipt-item-table";
+import { reconcilesPreTaxServiceCharge, readRinggitNettTable, hasPrintedQuantityConflict, reconcilesReviewedDiscountPhoto, canPreviewLocalReceiptItems, hasPrintedItemizedTotal, readPartialPriceColumn, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "../lib/receipt-item-table";
 import { parseReceiptPhotoText, parseReceiptText } from "../lib/split-bill";
 import { locateDamagedReceiptPrices, recoverReceiptPrices } from "../lib/receipt-price-column";
 import { applyVerifiedMarginReadings, recordVerifiedMarginReadings, recordReceiptQuantityCrop, recordReceiptTableCrop, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading, encodeLocalReceiptOcr, readLocalReceiptOcrText, receiptDateDisagreements, recordReceiptDateCheck } from "../lib/local-receipt-ocr-envelope";
@@ -697,3 +697,23 @@ for (const ambiguous of [
   singlePesoPurchase.replace("TOTAL AMOUNT PHP 80","TOTAL AMOUNT PHP 90"),
   singlePesoPurchase.replace("Paid in cash",""),
 ]) assert.equal(readSubtotalItems(ambiguous),null);
+
+const preTaxPhoto = ["PINE GARDEN", "SALES RECEIPT", "Transaction Date: 05.05.2023 20:16",
+  "Tea 112.00", "SubTotal 112.00", "(Subtotal/Pre-Tax)", "Serv Charge(10%)",
+  "12% VAT 12.00", "Amount Due P122.00"].join("\n");
+const timestampBox: OpticalTextLine = {
+  text:"Transaction Date: 05.05.2023 20:16", box:[0.1,0.1,0.8,0.14],
+  confidence:0.96, minimumCharacterConfidence:0.58, dateDigitsClear:false,
+  alternatives:[{text:"Transaction Date: 05.05.2023 20:15", confidence:0.94}],
+};
+const datedPreview = (line:OpticalTextLine) => singleReadReceiptPreview(
+  encodeLocalReceiptOcr({text:preTaxPhoto,opticalLines:[line]}), "PHP");
+assert.equal(datedPreview(timestampBox).billDate?.slice(0,10),"2023-05-05");
+assert.equal(datedPreview({...timestampBox, alternatives:[{text:"Transaction Date: 05.05.2022 20:15",confidence:0.96}]}).billDate,null);
+assert.equal(datedPreview({...timestampBox, characterAlternatives:[{index:25,text:"2",confidence:0.4}]}).billDate,null);
+assert(reconcilesPreTaxServiceCharge(preTaxPhoto,"122.00"));
+for (const text of [preTaxPhoto+"\nTotal 125.00",preTaxPhoto.replace("12.00\nAmount","13.00\nAmount"),
+    preTaxPhoto.replace("10%)","11%)"), preTaxPhoto+"\nService Charge: 1.00", preTaxPhoto+"\nRefund"]) {
+  assert.equal(reconcilesPreTaxServiceCharge(text,"122.00"),false);
+}
+assert.equal(parseReceiptPhotoText("Juniper Bay Market\nSALES RECEIPT\nTea 10.00\nTotal 10.00","PHP").merchantName,"Juniper Bay Market");
