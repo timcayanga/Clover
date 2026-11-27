@@ -90,6 +90,7 @@ export const mobileSplitBillInput = z
         fileName: z.string().max(240),
         mimeType: z.string().max(100),
         needsReview:z.boolean().optional(),
+        dateSource:z.literal("upload").optional(),
         storageKey: z.string().max(600).startsWith("split-bill-receipts/"),
         text: z.string().max(200000),
         confidence: z.number().int().min(0).max(100),
@@ -245,6 +246,7 @@ export function mobileSplitBillPayload(
               confidence: input.receipt.confidence,
             },
             receiptNeedsReview: needsReview,
+            ...(input.receipt.dateSource ? {receiptDateSource:input.receipt.dateSource} : {}),
             ...(!input.billDate ? {receiptDateMissing:true} : {}),
             allocationMethod: needsReview ? "receipt-review-pending" : input.reviewedItems
               ? "user-reviewed-items"

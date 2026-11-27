@@ -1,3 +1,4 @@
+import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -6,7 +7,7 @@ import { getR2Client, getLocalImportObjectPath, uploadObject } from "./s3";
 import { getEnv } from "./env";
 import { getBoundedImportImagePreview } from "./import-image-validation.server";
 import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
-import { assessReceiptPreviewQuality, hasReconciledOpticalSettlement, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
+import { assessReceiptPreviewQuality, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
 import { reconcilesReviewedDiscountPhoto, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
@@ -78,6 +79,10 @@ export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => voi
   // damaged. Reconcile the stored transcript without starting another scan.
   if (!draft.preview.total && readLocalReceiptOcrText(draft.preview.receiptText)) {
     const repaired = singleReadReceiptPreview(draft.preview.receiptText, draft.preview.currency);
+    const menu = readReviewedMenuPhoto(readReceiptOpticalEvidence(draft.preview.receiptText), readLocalReceiptOcrText(draft.preview.receiptText)!);
+    if (menu && repaired.total === menu.total && repaired.merchantName === menu.merchantName && repaired.currency === draft.preview.currency) {
+      return {...draft, preview:repaired, refining:false, readyForReviewableBill:false, reliableForScopedSplit:false};
+    }
     if (repaired.merchantName === draft.preview.merchantName && repaired.currency === draft.preview.currency &&
         repaired.total && editableReceiptItems(repaired).length && readChargedReceiptTable(readLocalReceiptOcrText(repaired.receiptText)!)?.total === repaired.total) {
       draft.preview = {...repaired, billDate:repaired.billDate === draft.preview.billDate ? repaired.billDate : null, requiresReview:true, confidence:Math.min(45, repaired.confidence)};
@@ -126,19 +131,25 @@ export async function firstReceiptRead(bytes: Uint8Array, name: string, type: st
   return { source, preview: singleReadReceiptPreview(source, currency) };
 }
 
-function hasUncertainPhotoDate(source: string) {
-  const evidence = readReceiptOpticalEvidence(source);
+function hasUncertainPhotoDate(source: string, evidence = readReceiptOpticalEvidence(source)) {
   return receiptDateDisagreements(evidence).length > 0 || evidence.some(line =>
-    singleReceiptDate(line.text) && line.minimumCharacterConfidence !== undefined && line.minimumCharacterConfidence < 0.85);
+    singleReceiptDate(line.text) && line.dateDigitsClear !== true && line.minimumCharacterConfidence !== undefined && line.minimumCharacterConfidence < 0.85);
 }
 
 export function singleReadReceiptPreview(source: string, currency: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
-  const preview = parseReceiptPhotoText(source, currency);
+  const parsed = parseReceiptPhotoText(source, currency);
+  const lines = readReceiptOpticalEvidence(source);
+  const menu = parsed.currency !== "MIXED" && !parsed.currencyWarning
+    ? readReviewedMenuPhoto(lines, text) : null;
+  const dated = lines.filter(line => singleReceiptDate(line.text));
+  const timestamp = dated.length === 1 && dated[0].dateDigitsClear && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
+    ? dated[0].text : null;
+  const preview = menu ? {...parsed, ...menu, billDate:parsed.billDate ?? (timestamp ? parseBillDateFromText(timestamp) : null), requiresReview:true, confidence:Math.min(65,parsed.confidence)} : parsed;
   const reconciled = Boolean(preview.total && preview.currency !== "MIXED" &&
-    !classifyUnsettledPurchaseDocument(text) && (hasPrintedItemizedTotal(text, preview.total) ||
+    !classifyUnsettledPurchaseDocument(text) && (menu || hasPrintedItemizedTotal(text, preview.total) ||
       hasReconciledOpticalSettlement(text, preview.total) || reconcilesReviewedDiscountPhoto(text, preview)));
-  const dateUncertain = hasUncertainPhotoDate(source);
+  const dateUncertain = hasUncertainPhotoDate(source, lines);
   return { ...preview, billDate:dateUncertain ? null : preview.billDate,
     total:reconciled ? preview.total : null,
     confidence:reconciled && !dateUncertain ? preview.confidence : Math.min(45, preview.confidence),

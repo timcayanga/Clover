@@ -558,7 +558,7 @@ const buildReceiptDate = (year: number | null, month: number, day: number) => {
   return parsed.toISOString();
 };
 
-const parseBillDateFromText = (text: string) => {
+export const parseBillDateFromText = (text: string) => {
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
     /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
@@ -3076,6 +3076,7 @@ export const buildSplitBillSettlement = (params: {
     participantId: string;
     amount: string | number;
   }>;
+  billAmountAdjustment?: string | number | null;
   serviceCharge?: string | number | null;
   tax?: string | number | null;
   tip?: string | number | null;
@@ -3170,6 +3171,7 @@ export const buildSplitBillSettlement = (params: {
   }
 
   const billLevelAdjustments =
+    (parseAmountValue(params.billAmountAdjustment) ?? 0) +
     (parseAmountValue(params.serviceCharge) ?? 0) +
     (parseAmountValue(params.tax) ?? 0) +
     (parseAmountValue(params.tip) ?? 0) +
@@ -3711,7 +3713,7 @@ const getReceiptSummaryFromRawPayload = (rawPayload: Record<string, unknown> | n
   return summary as Partial<SplitBillReceiptSummary>;
 };
 
-const getRawPayloadTextValue = (rawPayload: Record<string, unknown> | null | undefined, key: "serviceCharge" | "rounding") => {
+const getRawPayloadTextValue = (rawPayload: Record<string, unknown> | null | undefined, key: "serviceCharge" | "rounding" | "billAmountAdjustment") => {
   if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
     return null;
   }
@@ -3857,6 +3859,7 @@ export const serializeSplitBillRecord = (bill: {
   );
   const settlement = applyTransferSettlementsToSettlement(
     buildSplitBillSettlement({
+      billAmountAdjustment: getRawPayloadTextValue(bill.rawPayload, "billAmountAdjustment"),
       participants: bill.participants,
       items:
         importedParticipantShareItems.length > 0
@@ -3991,6 +3994,7 @@ export function hasSplitBillAllocationChanges(bill: Pick<SplitBillSerializedBill
 export function previewSplitBillItems(bill: SplitBillSerializedBill) {
   const importedItems = getImportedParticipantShareSettlementItems(bill.rawPayload, bill.participants);
   return applyTransferSettlementsToSettlement(buildSplitBillSettlement({
+      billAmountAdjustment: getRawPayloadTextValue(bill.rawPayload, "billAmountAdjustment"),
     participants: bill.participants,
     items: importedItems.length ? importedItems : bill.items,
     payments: bill.payments,

@@ -639,6 +639,8 @@ async function run(preview, timings) {
     : line.confidence >= 0.5);
   const clamp = value => Math.max(0, Math.min(1, value));
   const opticalLines = readable.map(line => {
+    // A faint time suffix need not invalidate a clearly printed date in the same box.
+    const date = /(?<![\w./-])(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2}))(?![\w./-])/.exec(line.text);
     const x = line.box.map(point => point[0] / image.width);
     const y = line.box.map(point => point[1] / image.height);
     return {
@@ -646,6 +648,8 @@ async function run(preview, timings) {
       box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(clamp),
       confidence: line.confidence,
       minimumCharacterConfidence: line.minConfidence,
+      ...(date && line.weakDigits ? { dateDigitsClear: !line.weakDigits.some(index =>
+        index >= date.index && index < date.index + date[0].length) } : {}),
       alternatives: line.alternatives,
       characterAlternatives: line.characterAlternatives,
     };

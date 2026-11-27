@@ -13,6 +13,7 @@ export const mobileBillEdit = z
     billDate: z.string().date().optional(),
     reviewedReceipt: z.literal(true).optional(),
     missingTotal: amount.optional(),
+    total: amount.optional(),
     payerId: z.string().min(1).optional(),
     currency: z.string().regex(/^[A-Z]{3,8}$/).optional(),
     title: z.string().trim().min(1).max(100),
@@ -106,9 +107,19 @@ export function mergeMobileBillEdit(
   // Changing items preserves existing tax/tip/discount adjustments.
   if (body.reviewedReceipt && bill.rawPayload?.receiptDateMissing && !body.billDate) throw new Error("Enter the receipt date before marking it reviewed.");
   const oldItems = bill.items.reduce((sum, i) => sum + Number(i.amount), 0);
-  const newItems = body.items.reduce((sum, i) => sum + Number(i.amount), 0);
   if (body.missingTotal && Number(bill.total) > 0) throw new Error("The amount has already been recorded.");
-  const total = body.missingTotal ? Number(body.missingTotal) : Number(bill.total ?? oldItems) + newItems - oldItems;
+  if (body.total && body.missingTotal) throw new Error("Enter one bill amount.");
+  if (body.total && Number(body.total) !== Number(bill.total) && (bill.transferSettlements?.length || bill.paymentRequests?.length))
+    throw new Error("Resolve outstanding requests and settlements before changing the amount.");
+  if (body.total && !body.items.length) {
+    body.items.push({id:`${bill.id}-total`, description:"Total", amount:body.total,
+      participantIds:participants.map(person => person.id), splitMethod:"equal", allocations:[]});
+  }
+  const newItems = body.items.reduce((sum, i) => sum + Number(i.amount), 0);
+  const calculated = Number(bill.total ?? oldItems) + newItems - oldItems;
+  const entered = body.total ?? body.missingTotal;
+  const total = entered ? Number(entered) : calculated;
+  const adjustment = Number(bill.rawPayload?.billAmountAdjustment ?? 0) + total - calculated;
   const incomplete = !Number(bill.total) && !body.missingTotal && !body.items.length;
   if (!incomplete && (!body.items.length || !Number.isFinite(total) || total <= 0))
     throw new Error("The bill total must remain positive.");
@@ -127,7 +138,9 @@ export function mergeMobileBillEdit(
     items: body.items.map((item, index) => ({ ...item, sortOrder: index })),
     rawPayload: {
       ...mergeSplitBillItemSplitMetadata(bill.rawPayload, body.items),
+      ...(body.total ? {billAmountAdjustment:adjustment.toFixed(2)} : {}),
       ...(body.reviewedReceipt ? {receiptNeedsReview:false} : {}),
+      ...(body.billDate && bill.rawPayload?.receiptDateSource === "upload" ? {receiptDateSource:"user"} : {}),
       ...(body.billDate && bill.rawPayload?.receiptDateMissing ? {receiptDateMissing:false} : {}),
       userItemAllocations:
         bill.rawPayload?.userItemAllocations === true ||
