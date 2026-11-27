@@ -83,3 +83,30 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
   return {merchantName:menu.merchant, items:items.map(i => ({description:i.description, amount:format(i.amount)})),
     subtotal:format(cents(sub)), total:format(cents(payable)), serviceCharge:format(cents(fee))};
 }
+
+
+// Exact spellings from reviewed menus. Never create items or infer a price
+// from these aliases, and leave ambiguous merchant identities uncorrected.
+const reviewedItemNames: Record<string, Record<string,string>> = {
+  "cafe madrid": {
+    "CRUNCHY CALAHARES": "CRUNCHY CALAMARES",
+    "TERRY'S CEASAR SALAD": "TERRY'S CAESAR SALAD",
+    "TRADITONAL CARBONARA WI": "TRADITIONAL CARBONARA WI",
+  },
+  "cara mia sales and services inc.": {"Midnigh t Dream (Whole)": "Midnight Dream (Whole)"},
+  "coconut house": {
+    "Buco Juice. Glass": "Buco Juice, Glass", "Pancit Buco Res": "Pancit Buco Reg",
+    "La1n9 Fer order": "Laing per order", "Orsanic Rice": "Organic Rice",
+  },
+  "fely j restaurant": {
+    "Vlet Frsh Sprng Roll": "Viet Frsh Sprng Roll", "Thal Shrimps /Pomelo": "Thai Shrimps /Pomelo",
+  },
+};
+
+export function reviewedMenuDescriptions<T extends {description:string}>(merchant: string | null, items: T[]) {
+  const key = merchant?.trim().toLowerCase();
+  if (!key || !Object.hasOwn(reviewedItemNames, key)) return items;
+  const aliases = reviewedItemNames[key];
+  return items.map(item => Object.hasOwn(aliases, item.description)
+    ? {...item, description:aliases[item.description]} : item);
+}
