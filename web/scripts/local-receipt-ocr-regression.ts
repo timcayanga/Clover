@@ -166,7 +166,11 @@ const { mostLikelyClass } = require("../lib/receipt-ocr-worker.cjs");
 for (const values of [[.9,.05,.05], [.1,.2,.7], [.4,.4,.2], [.2,.3,.5], [.34,.33,.33]]) {
   const row = Float32Array.from(values);
   const padded = Float32Array.from([0, ...row]);
-  assert.equal(mostLikelyClass(padded, 1, row.length), row.indexOf(Math.max(...row)));
+  const expected = row.indexOf(Math.max(...row));
+  assert.equal(mostLikelyClass(padded, 1, row.length), expected);
+  for (const preferred of [[2], [1], [2, 1]]) {
+    assert.equal(mostLikelyClass(padded, 1, row.length, preferred), expected);
+  }
 }
 const { tensor } = require("../lib/receipt-ocr-worker.cjs");
 const pixels = Uint8Array.from({ length: 256 * 3 }, (_, i) => i % 256);
@@ -189,13 +193,16 @@ assert.equal(recognitionThreads(16, 100000, 100000), 1);
 assert.equal(recognitionThreads(16, 200000, 100000), 2);
 assert.equal(recognitionThreads(16), 4);
 assert.equal(recognitionThreads(2), 2);
-for (const text of ["1", "18", "350.00"]) assert.ok(isClearNumericBox({ text, minConfidence: .99 }));
-for (const text of ["2026", "11/19/26", "Tea 2", "1개"]) assert.ok(!isClearNumericBox({ text, minConfidence: .99 }));
+for (const text of ["1", "18", "350.00", "₱ 350.00", "2 175.00 350.00"]) assert.ok(isClearNumericBox({ text, minConfidence: .99 }));
+for (const text of ["2026", "11/19/26", "Tea 2", "1개", "11.19.26", "11/19/26 350.00"]) assert.ok(!isClearNumericBox({ text, minConfidence: .99 }));
 assert.ok(!isClearNumericBox({ text: "1", minConfidence: .8 }));
 
 const { agreedWordLine } = require("../lib/receipt-ocr-worker.cjs");
 const clearWord = {text: "Black Tea", minConfidence: .99};
 assert.ok(agreedWordLine(clearWord, clearWord));
+for (const text of ["Sub-total:", "Food & Dining", "VAT/Tax"]) {
+  assert.ok(agreedWordLine({...clearWord, text}, {...clearWord, text}));
+}
 assert.ok(!agreedWordLine(clearWord, {...clearWord, text: "Black Pea"}));
 assert.ok(!agreedWordLine(clearWord, {...clearWord, minConfidence: .7}));
 assert.ok(!agreedWordLine(clearWord, undefined));

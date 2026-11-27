@@ -9,6 +9,8 @@ export type LocalReceiptOcrTimings = {
   runtimeInitMs?: number;
   modelInitMs?: number;
   localOcrMs?: number;
+  detectionAndCropsMs?: number;
+  textRecognitionMs?: number;
 };
 
 let worker: Worker | null = null;
@@ -34,34 +36,45 @@ export async function shutdownLocalReceiptOcr() {
   })();
   return retiring;
 }
+/** Load the worker runtime while the route decodes a new photo. No image is sent here. */
+export function prepareLocalReceiptOcr() {
+  if (retiring || Date.now() < cooldownUntil) return null;
+  if (worker) return worker;
+  const workerPath = [
+    join(process.cwd(), "lib/receipt-ocr-worker.cjs"),
+    join(process.cwd(), "web/lib/receipt-ocr-worker.cjs"),
+  ].find(existsSync);
+  if (!workerPath) return null;
+  try {
+    const created = new Worker(workerPath, { resourceLimits: { maxOldGenerationSizeMb: 192 } });
+    created.on("error", () => {
+      if (worker === created) {
+        worker = null;
+        cooldownUntil = Date.now() + 60000;
+      }
+    });
+    created.on("exit", () => {
+      if (worker === created) worker = null;
+    });
+    created.unref();
+    worker = created;
+    return worker;
+  } catch {
+    cooldownUntil = Date.now() + 60000;
+    return null;
+  }
+}
 /** Bounded, CPU-only recognition. Failure retains the existing OCR/backup path. */
 export async function readLocalReceiptImage(
   preview: ImagePreview,
   timings?: LocalReceiptOcrTimings,
 ): Promise<string | null> {
   if (busy || inFlight || retiring || Date.now() < cooldownUntil) return null;
-  const paths = [
-    join(process.cwd(), "lib/receipt-ocr-worker.cjs"),
-    join(process.cwd(), "web/lib/receipt-ocr-worker.cjs"),
-  ];
-  const workerPath = paths.find(existsSync);
-  if (!workerPath) return null;
-  busy = true;
   const startedAt = Date.now();
   try {
-    if (!worker) {
-      const created = new Worker(workerPath, {
-        resourceLimits: { maxOldGenerationSizeMb: 192 },
-      });
-      created.on("error", () => {
-        if (worker === created) worker = null;
-      });
-      created.on("exit", () => {
-        if (worker === created) worker = null;
-      });
-      worker = created;
-    }
-    const current = worker;
+    const current = prepareLocalReceiptOcr();
+    if (!current) return null;
+    busy = true;
     let acknowledge!: () => void;
     inFlight = new Promise<void>(resolve => { acknowledge = resolve; });
     return await new Promise<string | null>((resolve) => {

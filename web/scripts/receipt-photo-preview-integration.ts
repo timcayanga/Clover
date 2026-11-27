@@ -52,10 +52,17 @@ async function verify() {
   try {
     for (const label of ["fresh photo", "identical retry"]) {
       const url = request.url + "?progressive=1&workspaceId=qa&scope=main";
-      const upload = new Request(url, { method:"POST", headers:{ origin:"https://clover.ph" }, body:data });
+      const submit = () => {
+        const upload = new Request(url, { method:"POST", headers:{ origin:"https://clover.ph" }, body:data });
+        return withMobileRequestContext("qa", upload, () => POST(upload));
+      };
       const start = performance.now();
-      const response = await withMobileRequestContext("qa", upload, () => POST(upload));
+      const [response, overlapping] = await Promise.all([submit(), label === "fresh photo" ? submit() : undefined]);
       const result = await response.json();
+      if (overlapping) {
+        assert.equal(overlapping.status, 200);
+        assert.deepEqual(await overlapping.json(), result);
+      }
       assert.equal(response.status, 200, result.error);
       assert.equal(result.refining, false);
       assert.equal(result.preview.total, "1470.54");

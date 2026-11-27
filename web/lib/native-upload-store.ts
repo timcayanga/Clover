@@ -18,8 +18,10 @@ import { withMobileRequestContext } from "./mobile-request-context";
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
 import {
   NATIVE_UPLOAD_MAX_SIZE,
+  RECEIPT_PARTS_PER_REQUEST,
   NATIVE_UPLOAD_PART_SIZE,
   nativeUploadPartBytes,
+  transferUploadParts,
   nativeUploadRejection,
   uploadSizeProblem,
   isUploadPhoto,
@@ -44,6 +46,8 @@ const key = (id: string, index: number) => `native-upload-parts/${id}/${index}`;
 const publicState = (row: Upload) => ({
   parts: Object.keys(row.parts).map(Number),
   partSize: NATIVE_UPLOAD_PART_SIZE,
+  binaryParts: true,
+  binaryPartsPerRequest: RECEIPT_PARTS_PER_REQUEST,
   state: row.state,
   size: row.size,
   ...(row.state === "finalizing" ? { activeFinalization: Boolean(row.leaseUntil && row.leaseUntil > new Date()) } : {}),
@@ -112,6 +116,38 @@ export async function cleanupExpiredNativeUploads() {
   }
   return rows.length;
 }
+async function readUploadPart(request: Request) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/octet-stream") {
+    const rawIndex = new URL(request.url).searchParams.get("index");
+    if (rawIndex === null || !/^(0|[1-9]\d{0,2})$/.test(rawIndex))
+      throw new NativeInputError("Invalid upload part.");
+    const limit = RECEIPT_PARTS_PER_REQUEST * NATIVE_UPLOAD_PART_SIZE;
+    if (Number(request.headers.get("content-length")) > limit)
+      throw new NativeInputError("Upload part is too large.");
+    const bytes = Buffer.from(await request.arrayBuffer());
+    if (!bytes.length || bytes.length > limit)
+      throw new NativeInputError("Upload part size does not match the file.");
+    return { index: Number(rawIndex), bytes, requestBodyBytes: bytes.length };
+  }
+  if (Number(request.headers.get("content-length")) > 2_200_000)
+    throw new NativeInputError("Upload part is too large.");
+  const raw = await request.text();
+  if (raw.length > 2_200_000)
+    throw new NativeInputError("Upload part is too large.");
+  const body = z
+    .object({
+      index: z.number().int().nonnegative(),
+      base64: z.string().max(2_097_152),
+    })
+    .strict()
+    .parse(JSON.parse(raw));
+  const bytes = Buffer.from(body.base64, "base64");
+  // Re-encoding verifies the alphabet, padding and unused trailing bits in one check.
+  if (bytes.toString("base64") !== body.base64)
+    throw new NativeInputError("Upload part size does not match the file.");
+  return { index: body.index, bytes, requestBodyBytes: Buffer.byteLength(raw) };
+}
+
 async function owned(id: string, userId: string, workspaceId: string) {
   const [row] = await prisma.$queryRaw<
     Upload[]
@@ -126,19 +162,16 @@ async function assembleUpload(row: Upload) {
   const count = Math.ceil(row.size / NATIVE_UPLOAD_PART_SIZE);
   const assembled = Buffer.allocUnsafe(row.size);
   // Bound R2 concurrency while preserving exact byte order and per-part validation.
-  for (let first = 0; first < count; first += 4) {
-    await Promise.all(Array.from({ length: Math.min(4, count - first) }, async (_, offset) => {
-      const index = first + offset;
-      const digest = row.parts[String(index)];
-      if (!digest) throw new NativeInputError("Some upload parts are missing. Resume the upload.");
-      const part = await getPart(row.id, index);
-      if (part.length !== nativeUploadPartBytes(row.size, index) ||
-          createHash("sha256").update(part).digest("hex") !== digest) {
-        throw new NativeInputError("Upload verification failed. Choose the original file again.");
-      }
-      assembled.set(part, index * NATIVE_UPLOAD_PART_SIZE);
-    }));
-  }
+  await transferUploadParts(count, 4, async index => {
+    const digest = row.parts[String(index)];
+    if (!digest) throw new NativeInputError("Some upload parts are missing. Resume the upload.");
+    const part = await getPart(row.id, index);
+    if (part.length !== nativeUploadPartBytes(row.size, index) ||
+        createHash("sha256").update(part).digest("hex") !== digest) {
+      throw new NativeInputError("Upload verification failed. Choose the original file again.");
+    }
+    assembled.set(part, index * NATIVE_UPLOAD_PART_SIZE);
+  });
   return assembled;
 }
 
@@ -185,14 +218,15 @@ export async function nativeUploadRequest(
     const row = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`native-upload:${userId}`}))`;
       // The mobile API passes the verified Clerk subject; User.id is a different ID.
-      const owner = await tx.user.findUnique({ where: { clerkUserId: userId }, select: { clerkUserId: true } });
-      if (!owner) throw new NativeInputError("Your account is unavailable. Please sign in again.");
-      if (await tx.clerkIdentityDeletion.findUnique({ where: { clerkUserId: userId } }))
-        throw new NativeInputError("This account is being deleted.");
       const [existing] = await tx.$queryRaw<
-        Upload[]
-      >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id}`;
-      if (existing) {
+        ((Upload | { id: null }) & { ownerExists: boolean; deleting: boolean })[]
+      >`SELECT session.*, identity.*
+        FROM (SELECT EXISTS(SELECT 1 FROM "User" WHERE "clerkUserId"=${userId}) AS "ownerExists",
+                     EXISTS(SELECT 1 FROM "ClerkIdentityDeletion" WHERE "clerkUserId"=${userId}) AS deleting) identity
+        LEFT JOIN "NativeUploadSession" session ON session."id"=${id}`;
+      if (!existing.ownerExists) throw new NativeInputError("Your account is unavailable. Please sign in again.");
+      if (existing.deleting) throw new NativeInputError("This account is being deleted.");
+      if (existing.id !== null) {
         if (
           existing.userId !== userId ||
           existing.workspaceId !== workspaceId ||
@@ -203,23 +237,21 @@ export async function nativeUploadRequest(
           throw new NativeInputError("Upload ID belongs to another file.");
         return existing;
       }
-      if (
-        await tx.importFile.findUnique({ where: { id }, select: { id: true } })
-      )
+      const [limits] = await tx.$queryRaw<
+        { importExists: boolean; daily: bigint; active: bigint }[]
+      >`SELECT EXISTS(SELECT 1 FROM "ImportFile" WHERE "id"=${id}) AS "importExists",
+          COUNT(*) FILTER (WHERE "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours') AS daily,
+          COUNT(*) FILTER (WHERE "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP) AS active
+        FROM "NativeUploadSession" WHERE "userId"=${userId}`;
+      if (limits.importExists)
         throw new NativeInputError(
           "This import ID is already in use. Choose the file again.",
         );
-      const [daily] = await tx.$queryRaw<
-        { count: bigint }[]
-      >`SELECT COUNT(*) AS count FROM "NativeUploadSession" WHERE "userId"=${userId} AND "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours'`;
-      if (Number(daily.count) >= 100)
+      if (Number(limits.daily) >= 100)
         throw new NativeInputError(
           "Too many upload sessions today. Please try again tomorrow.",
         );
-      const [count] = await tx.$queryRaw<
-        { count: bigint }[]
-      >`SELECT COUNT(*) AS count FROM "NativeUploadSession" WHERE "userId"=${userId} AND "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP`;
-      if (Number(count.count) >= 10)
+      if (Number(limits.active) >= 10)
         throw new NativeInputError(
           "Finish or cancel a pending upload before adding another.",
         );
@@ -240,56 +272,40 @@ export async function nativeUploadRequest(
     >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id}`;
     if (!existing) return Response.json({ ok: true });
   }
-  const row = await owned(id, userId, workspaceId);
   if (action === "part") {
-    if (Number(request.headers.get("content-length")) > 2_200_000)
-      throw new NativeInputError("Upload part is too large.");
-    const raw = await request.text();
-    if (raw.length > 2_200_000)
-      throw new NativeInputError("Upload part is too large.");
-    const body = z
-      .object({
-        index: z.number().int().nonnegative(),
-        base64: z
-          .string()
-          .max(2_097_152)
-          .regex(/^[A-Za-z0-9+/]*={0,2}$/),
-      })
-      .strict()
-      .parse(JSON.parse(raw));
-    const bytes = Buffer.from(body.base64, "base64");
-    if (
-      bytes.length !== nativeUploadPartBytes(row.size, body.index) ||
-      bytes.toString("base64") !== body.base64
-    )
-      throw new NativeInputError("Upload part size does not match the file.");
-    const digest = createHash("sha256").update(bytes).digest("hex");
+    const { index, bytes, requestBodyBytes } = await readUploadPart(request);
+    const chunks = Array.from({ length: Math.max(1, Math.ceil(bytes.length / NATIVE_UPLOAD_PART_SIZE)) }, (_, n) => {
+      const data = bytes.subarray(n * NATIVE_UPLOAD_PART_SIZE, (n + 1) * NATIVE_UPLOAD_PART_SIZE);
+      return { index: index + n, data, digest: createHash("sha256").update(data).digest("hex") };
+    });
     const duplicate = await prisma.$transaction(
       async (tx) => {
         const [current] = await tx.$queryRaw<
           Upload[]
-        >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id} FOR UPDATE`;
-        if (
-          !current ||
-          current.state !== "uploading" ||
-          current.expiresAt <= new Date()
-        )
+        >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id} AND "userId"=${userId} AND "workspaceId"=${workspaceId} FOR UPDATE`;
+        if (!current || current.expiresAt <= new Date())
+          throw new NativeInputError("This upload session expired. Choose the file again.");
+        if (current.state !== "uploading")
           throw new NativeInputError(
             "This upload is no longer accepting parts.",
           );
-        if (current.parts[String(body.index)]) {
-          if (current.parts[String(body.index)] !== digest)
-            throw new NativeInputError(
-              "This part differs from the original upload.",
-            );
-          return true;
+        for (const chunk of chunks) {
+          if (chunk.index >= Math.ceil(current.size / NATIVE_UPLOAD_PART_SIZE) ||
+              chunk.data.length !== nativeUploadPartBytes(current.size, chunk.index))
+            throw new NativeInputError("Upload part size does not match the file.");
+          const saved = current.parts[String(chunk.index)];
+          if (saved && saved !== chunk.digest)
+            throw new NativeInputError("This part differs from the original upload.");
         }
-        await uploadObject(
-          key(id, body.index),
-          bytes,
-          "application/octet-stream",
-        );
-        const parts = { ...current.parts, [body.index]: digest };
+        const pending = chunks.filter(chunk => !current.parts[String(chunk.index)]);
+        if (!pending.length) return true;
+        const parts = { ...current.parts };
+        // Drain every write before acknowledging the batch or releasing the lock on failure.
+        await transferUploadParts(pending.length, RECEIPT_PARTS_PER_REQUEST, async position => {
+          const chunk = pending[position];
+          await uploadObject(key(id, chunk.index), chunk.data, "application/octet-stream");
+          parts[String(chunk.index)] = chunk.digest;
+        });
         await tx.$executeRaw`UPDATE "NativeUploadSession" SET "parts"=${JSON.stringify(parts)}::jsonb WHERE "id"=${id}`;
         return false;
       },
@@ -300,12 +316,13 @@ export async function nativeUploadRequest(
     const attemptHeader = request.headers.get("x-clover-upload-attempt") ?? "";
     const attempt = /^\d{1,8}$/.test(attemptHeader) ? Number(attemptHeader) : 0;
     if (attempt > 1) console.info("[native-upload-retry-part]", JSON.stringify({
-      importFileId: id, attempt, index: body.index, sourceBytes: bytes.length,
-      requestBodyBytes: Buffer.byteLength(raw), duplicate,
+      importFileId: id, attempt, index, sourceBytes: bytes.length,
+      requestBodyBytes, duplicate,
       reportedResend: request.headers.get("x-clover-upload-resend") === "1",
     }));
     return Response.json({ ok: true });
   }
+  const row = await owned(id, userId, workspaceId);
   if (action === "cancel") {
     const changed =
       await prisma.$executeRaw`UPDATE "NativeUploadSession" SET "state"='cancelled' WHERE "id"=${id} AND "state"='uploading'`;

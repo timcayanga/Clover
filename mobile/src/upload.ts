@@ -1,8 +1,8 @@
 import { importMediaType, PUBLIC_IMPORT_EXTENSIONS, PUBLIC_IMPORT_CONTENT_TYPES } from "../../shared/import-format-policies";
-import { uploadSizeProblem } from "../../shared/native-upload";
+import { NATIVE_UPLOAD_PART_SIZE, uploadSizeProblem } from "../../shared/native-upload";
 import { Platform } from "react-native";
 import type { DocumentPickerAsset } from "expo-document-picker";
-import { File, Paths } from "expo-file-system";
+import { File, FileMode, Paths } from "expo-file-system";
 
 // Only delete copies inside this app's cache, never the user's original file.
 export function removeUploadCopy(uri: string) {
@@ -56,4 +56,14 @@ export async function receiptPhotoForm(file: SelectedFile, selectedBlob?: Blob |
     form.append("file", source);
   }
   return form;
+}
+
+export async function readReceiptFilePart(uri: string, index: number, length: number) {
+  const handle = new File(uri).open(FileMode.ReadOnly);
+  try {
+    handle.offset = index * NATIVE_UPLOAD_PART_SIZE;
+    return await handle.readBytes(length);
+  } finally {
+    handle.close();
+  }
 }

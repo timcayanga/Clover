@@ -26,11 +26,12 @@ async function main() {
     $queryRaw:async(strings:TemplateStringsArray,...args:any[])=>{
       const sql=strings.join("?");
       if(sql.includes("FOR UPDATE")){assert.deepEqual(args,[row.userId]);if(fail)throw Error("database unavailable");return [row];}
-      if(sql.includes("COUNT")){assert.deepEqual(args,[row.userId]);return [{count:0n}];}
+      if(sql.includes("COUNT")){assert.deepEqual(args,["6afac50d-2565-49f0-a914-7c042794d75c",row.userId]);return [{importExists:false,daily:0n,active:0n}];}
       if(sql.includes("INSERT")){assert.equal(args[1],row.userId);return [{...row,id:args[0],expiresAt:new Date(Date.now()+60000)}];}
-      assert.match(sql,/WHERE "id"=/);return [];
+      assert.match(sql,/LEFT JOIN "NativeUploadSession"/);
+      assert.deepEqual(args,[row.userId,row.userId,"6afac50d-2565-49f0-a914-7c042794d75c"]);
+      return [{id:null,ownerExists:owner?.clerkUserId===row.userId,deleting:deleting?.clerkUserId===row.userId}];
     },
-    user:{findUnique:async({where}:any)=>{assert.deepEqual(where,{clerkUserId:row.userId});return owner?.clerkUserId===where.clerkUserId?owner:null;}},clerkIdentityDeletion:{findUnique:async({where}:any)=>deleting?.clerkUserId===where.clerkUserId?deleting:null},
     importFile:{findUnique:async()=>null},
   });
   try {

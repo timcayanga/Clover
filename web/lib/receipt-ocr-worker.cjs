@@ -5,7 +5,7 @@ const { parentPort } = require("node:worker_threads");
 const sharp = require("sharp");
 const ort = require("onnxruntime-node");
 const cvModule = require("@techstark/opencv-js");
-const { modelSpecs, loadModelBytes } = require("./receipt-ocr-models.cjs");
+const { loadModelBytes } = require("./receipt-ocr-models.cjs");
 // Bound a single scan to the processors actually available to its worker.
 function recognitionThreads(available, quota, period) {
   const limit = quota > 0 && period > 0 ? Math.ceil(quota / period) : available;
@@ -44,6 +44,8 @@ async function getModel(name) {
             interOpNumThreads: 1,
           }),
           dictionary,
+          // In the Korean model, Latin letters and digits sit beyond class 11,500.
+          asciiGlyphs: name === "korean" ? dictionary.flatMap((char, i) => /^[ -~]$/.test(char) ? [i] : []) : null,
           numericGlyphs: dictionary.flatMap((char, index) => index && /^[0-9OoIlSBZ]$/.test(char) ? [index] : []),
         };
       })().catch(error => {
@@ -291,7 +293,13 @@ async function crops(cv, image, boxes, slenderBoxes) {
 }
 // The pinned recognition models output a softmax distribution for each
 // timestep. A class above half the probability mass is the unique winner.
-function mostLikelyClass(probabilities, offset, classes) {
+function mostLikelyClass(probabilities, offset, classes, asciiGlyphs) {
+  if (probabilities[offset] > 0.5) return 0;
+  if (asciiGlyphs) {
+    for (const c of asciiGlyphs) {
+      if (probabilities[offset + c] > 0.5) return c;
+    }
+  }
   let best = 0;
   let maximum = probabilities[offset];
   for (let c = 1; c < classes && maximum <= 0.5; c++) {
@@ -314,7 +322,7 @@ function decodeLine(probabilities, classes, model, numericGlyphs, box) {
   const weakDigits = [];
   let characterIndex = 0;
   for (let i = 0; i < probabilities.length; i += classes) {
-    const best = mostLikelyClass(probabilities, i, classes);
+    const best = mostLikelyClass(probabilities, i, classes, model.asciiGlyphs);
     if (best !== 0 && best !== last) {
       const glyph = model.dictionary[best];
       const p = probabilities[i + best];
@@ -493,7 +501,7 @@ function corroborateWords(best, other, independent, printedElsewhere) {
 // An identical reading from both recognizers is sufficient for clear words.
 function agreedWordLine(line, witness) {
   return witness && line.text === witness.text && line.minConfidence >= 0.93 &&
-    witness.minConfidence >= 0.93 && /^\p{Script=Latin}[\p{Script=Latin} '.,()-]*$/u.test(line.text);
+    witness.minConfidence >= 0.93 && /^\p{Script=Latin}[\p{Script=Latin} '&.,():/%#–’-]*$/u.test(line.text);
 }
 // Each recognizer has already seen this same box. Only resolve a standalone
 // date when the two variants are weak at the exact disputed digit.
@@ -525,28 +533,41 @@ function isClearNumericBox(line) {
   // contrast pass for their digits and keep date witnesses, including bare years.
   const text = line.text.trim();
   return line.minConfidence >= 0.97 &&
-    (/^\d[\d,]*\.\d{2}$/.test(text) || /^\d{1,3}$/.test(text));
+    (/^\d{1,3}$/.test(text) ||
+      /^(?:\d{1,3}\s+)?(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2}(?:\s+(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2})*$/.test(text));
 }
 
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
-  if (!cvModule.Mat)
-    await new Promise((resolve) => {
-      cvModule.onRuntimeInitialized = resolve;
-    });
+  // The vision runtime and the pinned model files initialize independently.
+  const ready = cvModule.Mat ? Promise.resolve() : new Promise(resolve => {
+    cvModule.onRuntimeInitialized = resolve;
+  });
+  // Detect and crop the page as soon as the detector is ready. The text
+  // recognizers are independent and are first needed after cropping.
+  const detector = getModel("detection");
+  const models = Promise.allSettled([detector, getModel("latin"), getModel("korean")]).then(results => {
+    if (timings) timings.modelInitMs = performance.now() - runtimeStarted;
+    return results;
+  });
+  await Promise.all([
+    ready.then(() => {
+      if (timings) timings.runtimeInitMs = performance.now() - runtimeStarted;
+    }),
+    detector,
+  ]);
   const cv = cvModule;
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
-  const modelsStarted = performance.now();
-  if (timings) {
-    timings.threads = threads;
-    timings.runtimeInitMs = modelsStarted - runtimeStarted;
-  }
-  await Promise.all(Object.keys(modelSpecs).map(getModel));
   const ocrStarted = performance.now();
-  if (timings) timings.modelInitMs = ocrStarted - modelsStarted;
+  if (timings) timings.threads = threads;
   const slenderBoxes = new Set();
   const boxes = await detect(cv, image, 1536, slenderBoxes);
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
+  const recognitionStarted = performance.now();
+  if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
+  for (const model of await models) {
+    if (model.status === "rejected") throw model.reason;
+  }
   const latin = await recognize(lineImages, "latin");
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
@@ -572,6 +593,7 @@ async function run(preview, timings) {
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
   const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
   const alternate = await recognize(lineImages.filter(line => !agreedBoxes.has(line.box)), language, false);
+  if (timings) timings.textRecognitionMs = performance.now() - recognitionStarted;
   const alternateByBox = new Map(alternate.map(line => [line.box, line]));
   const printedWords = new Map();
   for (const line of first) {
@@ -642,7 +664,10 @@ async function run(preview, timings) {
   };
 }
 module.exports = { recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
-if (parentPort)
+if (parentPort) {
+  // Receipt validation can decode the photo while the worker loads its
+  // detector. A failed warmup evicts the promise in getModel.
+  void getModel("detection").catch(() => {});
   parentPort.on("message", async (input) => {
     const timings = input.measure ? {} : undefined;
     try {
@@ -651,3 +676,4 @@ if (parentPort)
       parentPort.postMessage({ ok: false, timings });
     }
   });
+}

@@ -66,8 +66,12 @@ export async function readReceiptObject(key: string) {
   }
 }
 
-export async function cachedReceiptDraft(prefix: string) {
-  const data = await readReceiptObject(prefix + ".final.json") ?? await readReceiptObject(prefix + ".early.json");
+export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => void) {
+  let data = await readReceiptObject(prefix + ".final.json");
+  if (!data) {
+    onFinalMiss?.();
+    data = await readReceiptObject(prefix + ".early.json");
+  }
   if (!data) return null;
   const draft = JSON.parse(data.toString()) as ReceiptDraft;
   // Older drafts may have discarded the total when its printed label was
