@@ -639,7 +639,7 @@ function reconcilesTaxAndService(text: string, table: { subtotal: string; servic
     Math.round(subtotal * Number(fee[1]) / 100) === cents(table.serviceCharge);
 }
 
-function hasConflictingCashSettlement(text: string) {
+export function hasConflictingCashSettlement(text: string) {
   // Mixed tenders and currencies are handled by the settlement reader.
   return /^\s*cash\b/im.test(text) && /^\s*change\b/im.test(text) &&
     readReceiptSettlementEvidence(text)?.kind === "conflict";

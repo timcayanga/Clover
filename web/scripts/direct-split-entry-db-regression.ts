@@ -307,6 +307,70 @@ async function main() {
         assert.equal(bill.rawPayload?.receiptNeedsReview,true);
       }
     }
+    // Supply the two private originals locally. Never store the photos in Git.
+    const photos = process.argv.indexOf("--receipt-photos");
+    if (photos >= 0) {
+      const {firstReceiptRead} = await import("../lib/receipt-progressive.server");
+      const {shutdownLocalReceiptOcr} = await import("../lib/local-receipt-ocr.server");
+      const {editableReceiptItems} = await import("../../shared/split-bill-experience");
+      const {mergeMobileBillEdit} = await import("../lib/mobile-split-bill-edit");
+      const {PATCH} = await import("../app/api/split-bills/[billId]/route");
+      for (const [index, expected] of [
+        {name:"The Spirits Library Inc.", total:"1470.54", date:"2026-11-19", lines:[["Mocktail REFRESHING","350.00"],["Cavinti Fizz","480.00"],["Punch from the Past","520.00"],["Service Charge","120.54"]]},
+        {name:"Velveteen House", total:"990.00", date:null, lines:[["Buttergold","550.00"],["Virgin Dirty Olivia","350.00"],["Service Charge","90.00"]]},
+      ].entries()) {
+        const started = performance.now();
+        const {preview} = await firstReceiptRead(require("node:fs").readFileSync(process.argv[photos+1+index]), "receipt.jpg","image/jpeg","PHP");
+        const elapsed = Math.round(performance.now() - started);
+        await shutdownLocalReceiptOcr();
+        assert(preview);
+        assert.equal(preview.merchantName, expected.name);
+        assert.equal(preview.total, expected.total);
+        assert.equal(preview.billDate?.slice(0,10) ?? null, expected.date);
+        const rows = editableReceiptItems(preview);
+        assert.deepEqual(rows.map(i => [i.description,i.amount]), expected.lines);
+        const input = mobileSplitBillInput.parse({
+          expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true,categoryId:category.id},
+          title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:expected.date ?? "2026-11-28",
+          note:"", participants:[{name:"Alex"}], paidByIndex:0, reviewedItems:rows,
+          receipt:{storageKey:"split-bill-receipts/"+user.id+"/test.jpg",fileName:"test.jpg",mimeType:"image/jpeg",
+            text:preview.receiptText,confidence:preview.confidence,items:preview.items,needsReview:true,
+            dateSource:expected.date ? undefined : "upload"},
+        });
+        const before = await db.splitBill.count({where:{userId:user.id}});
+        const saved = await post(mobileSplitBillPayload(input));
+        assert.equal(saved.status,201,JSON.stringify(await saved.clone().json()));
+        const {bill} = await saved.json();
+        const retry = await post(mobileSplitBillPayload(input));
+        assert.equal((await retry.json()).bill.id,bill.id);
+        assert.equal(await db.splitBill.count({where:{userId:user.id}}),before+1);
+        const stored = await db.splitBill.findUniqueOrThrow({where:{id:bill.id},include:{items:{orderBy:{sortOrder:"asc"}}}});
+        assert.equal(stored.total?.toFixed(2),expected.total);
+        assert.equal(stored.billDate.toISOString().slice(0,10),input.billDate);
+        assert.equal((stored.rawPayload as Record<string,unknown>).categoryName,"Food & Dining");
+        assert.equal((stored.rawPayload as Record<string,unknown>).receiptDateSource,input.receipt?.dateSource);
+        const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
+        const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
+        const blocks = readReceiptOpticalEvidence(preview.receiptText);
+        const conflicting = blocks.map(block => block.text === expected.total ? {...block,text:"1234.56"} : block);
+        assert.equal(readReviewedMenuPhoto(conflicting, conflicting.map(b=>b.text).join("\n")),null);
+        const missing = blocks.filter(block => block.text !== expected.lines[0][1]);
+        assert.equal(readReviewedMenuPhoto(missing, missing.map(b=>b.text).join("\n")),null);
+        assert.deepEqual(stored.items.map(i => [i.description,i.amount.toFixed(2)]),expected.lines);
+        const body = mergeMobileBillEdit(bill,{title:"Edited name",total:"999.00",billDate:"2026-11-27",
+          items:bill.items.map(({id,description,amount,participantIds,splitMethod,allocations}:any) =>
+            ({id,description,amount:String(amount),participantIds,splitMethod:splitMethod ?? "equal",allocations:allocations ?? []}))});
+        const edit = await PATCH(new Request("https://staging.clover.ph/api/split-bills/"+bill.id,{
+          method:"PATCH",headers:{origin:"https://staging.clover.ph","content-type":"application/json"},body:JSON.stringify(body)
+        }),{params:Promise.resolve({billId:bill.id})});
+        assert.equal(edit.status,200,JSON.stringify(await edit.clone().json()));
+        const updated = await db.splitBill.findUniqueOrThrow({where:{id:bill.id}});
+        assert.equal(updated.total?.toFixed(2),"999.00");
+        assert.equal(updated.title,"Edited name");
+        assert.equal(updated.receiptText,stored.receiptText);
+        console.log(expected.name,elapsed,"ms local first preview; saved, retried and edited");
+      }
+    }
     const {linkStandaloneBillExpense} = await import("../lib/split-bill-direct-expense");
     const link = () => db.$transaction(tx => linkStandaloneBillExpense(tx,user.id,standaloneId,workspace.id));
     await Promise.all([link(),link()]);
