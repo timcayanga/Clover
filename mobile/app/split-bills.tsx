@@ -498,7 +498,7 @@ export default function SplitBills() {
                           <View style={{ flex: 1 }}>
                             <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 14 }}>{bill.title}</Text>
                             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                              <Text style={{ color: colors.muted, fontSize: 12 }}>{bill.rawPayload?.receiptDateMissing ? "Date needed" : bill.billDate.slice(0,10)}</Text>
+                              <Text style={{ color: colors.muted, fontSize: 12 }}>{bill.billDate.slice(0,10)}</Text>
                               {(!Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text style={{color:colors.muted}}>{Number(bill.total) ? "Add people" : (bill.participants?.length ?? 0) < 2 ? "Add amount and people" : "Add amount"}</Text>}
                               <BillPeople participants={bill.participants ?? []} people={options.data?.people ?? []} demo={session.demo}/>
                               {(bill.rawPayload?.receiptNeedsReview || !Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text accessibilityLabel="Bill needs attention">⚠️</Text>}

@@ -1,3 +1,4 @@
+import { InlineDetailRow } from "./inline-detail-row";
 import { ChoiceField } from "./transaction-entry";
 import { PersonAvatar } from "./person-avatar";
 import { ScrollView } from "react-native";
@@ -115,12 +116,7 @@ export function BillDetails({
   const availableProfiles = paymentProfiles.filter(
     (profile) => profile.currency === requestCurrency,
   );
-  const [currency, setCurrency] = useState(bill.currency);
-  const originalBillDate = bill.rawPayload?.receiptDateMissing ? "" : bill.billDate.slice(0,10);
-  const [billDate,setBillDate] = useState(originalBillDate);
-  const [reviewedReceipt,setReviewedReceipt] = useState(false);
-  const [missingTotal,setMissingTotal] = useState("");
-  const [title, setTitle] = useState(bill.title);
+  const { currency, title } = bill;
   const [items, setItems] = useState(() =>
     (bill.items ?? []).map((i) => ({
       ...i,
@@ -239,17 +235,11 @@ export function BillDetails({
   const [message, setMessage] = useState("");
   const payload = JSON.stringify({
     title,
-    ...(billDate !== originalBillDate ? {billDate} : {}),
-    ...(reviewedReceipt ? {reviewedReceipt:true} : {}),
-    ...(missingTotal ? {missingTotal} : {}),
-    ...(currency !== bill.currency ? { currency } : {}),
-    items: items.length || !missingTotal ? items : [{id:`${bill.id}-total`,description:title,amount:missingTotal,participantIds:[...(bill.participants ?? []),...addedParticipants].map(person=>person.id),splitMethod:"equal",allocations:[]}],
+    items,
     ...(addedParticipants.length ? { addedParticipants } : {}),
   });
   const changed =
-    reviewedReceipt || Boolean(missingTotal) || billDate !== originalBillDate || addedParticipants.length > 0 ||
-    currency !== bill.currency ||
-    title !== bill.title ||
+    addedParticipants.length > 0 ||
     JSON.stringify(items) !==
       JSON.stringify(
         (bill.items ?? []).map((i) => ({
@@ -298,8 +288,11 @@ export function BillDetails({
     session.request,
   ]);
   const actionPending = useRef(false);
-  async function action(path: string, method: string, body?: unknown) {
-    if (busy || actionPending.current) return;
+  async function action(path: string, method: string, body?: unknown, reportInline = false) {
+    if (busy || actionPending.current) {
+      if (reportInline) throw new Error("Another save is in progress.");
+      return;
+    }
     actionPending.current = true;
     setBusy(true);
     setError("");
@@ -346,11 +339,15 @@ export function BillDetails({
       setConfirm(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to update bill.");
+      if (reportInline) throw e;
     } finally {
       actionPending.current = false;
       setBusy(false);
     }
   }
+  const saveField = (patch: Record<string,string>) => action(
+    `split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), ...patch}, true,
+  );
   const update = (id: string, patch: Partial<BillItem>) =>
     setItems((current) =>
       current.map((i) => (i.id === id ? { ...i, ...patch } : i)),
@@ -359,16 +356,14 @@ export function BillDetails({
   return (
     <>
       <Card>
-        <Field label="Bill name" value={title} onChangeText={setTitle} />
-        <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 22 }}>{money(bill.total, currency)}</Text>
-        {!Number(bill.total) && <Field label="Bill Amount" value={missingTotal} keyboardType="decimal-pad" onChangeText={setMissingTotal}/>}
+        <InlineDetailRow label="Name" value={title} onSave={value => saveField({title:value})}/>
+        <InlineDetailRow label="Amount" value={bill.total || ""} numeric displayValue={Number(bill.total) ? money(bill.total, currency) : "Not set"} onSave={value => saveField({total:value})}/>
+        <InlineDetailRow label="Currency" value={currency}
+          options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
+          onSave={value => saveField({currency:value})}/>
+        <InlineDetailRow label="Date" value={bill.billDate.slice(0,10)} onSave={value => saveField({billDate:value})}/>
         {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
-        {bill.rawPayload?.receiptNeedsReview && <Pressable accessibilityRole="checkbox" accessibilityState={{checked:reviewedReceipt}} onPress={()=>setReviewedReceipt(!reviewedReceipt)}><Text style={{color:colors.ink}}>{reviewedReceipt ? "☑" : "☐"} I checked the receipt date, items and total</Text></Pressable>}
-        <Field label="Bill Date" value={billDate} onChangeText={setBillDate}/>
-        <ChoiceField label="Bill currency" value={currency} onChange={setCurrency}
-          options={[...new Set([bill.currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({ value: code, label: code }))} />
-        {currency !== bill.currency ? <Body>Saving changes the bill currency and keeps the amounts you entered.</Body> : null}
       </Card>
       {addingPerson ? (
         <Card>

@@ -6,7 +6,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import { useUser } from "@clerk/expo";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Platform, View, TextInput, Pressable, type ScrollViewInstance } from "react-native";
+import { Platform, View, TextInput, Pressable, type ScrollViewInstance } from "react-native";
 import { SplitItemGrid } from "./split-item-grid";
 import {
   editableReceiptItems, receiptScope,
@@ -70,7 +70,7 @@ const emptyGroupOptions = {circlePeople: [] as SavedPerson[], groups: [] as Spli
 
 type BillEntryProps = {
   onClose: () => void;
-  onSaved: (bill: SavedBill) => void;
+  onSaved: (bill: SavedBill, showCompletion?: boolean) => void;
   sourceTransaction?: Transaction | null;
   initialMethod?: "manual" | "upload";
   context?: { circleId?: string; group?: SplitGroup; person?: string; currency?: string };
@@ -96,7 +96,12 @@ export function BillEntryProvider({ children }: {children: ReactNode}) {
   return <OpenBillEditor.Provider value={open}>{children}
     {entries.map(({id, props}, index) => <HostedBillEditor key={id} {...props} visible={active === id}
       offset={index * 66} setVisible={value => setActive(previous => value ? id : previous === id ? null : previous)}
-      onClose={() => close(id)} onSaved={bill => { close(id); publishSavedBill(profileId,bill); props.onSaved(bill); }} />)}
+      onClose={() => close(id)} onSaved={(bill, showCompletion) => {
+        publishSavedBill(profileId,bill);
+        props.onSaved(bill);
+        if (showCompletion) setTimeout(() => close(id), 650);
+        else close(id);
+      }} />)}
   </OpenBillEditor.Provider>;
 }
 
@@ -107,26 +112,6 @@ export function BillEditor(props: BillEntryProps) {
     if (open && !launched.current) { launched.current = true; open(props); }
   }, [open, props]);
   return null;
-}
-
-function ReceiptProcessingBar() {
-  const {colors} = useTheme();
-  const fraction = useRef(new Animated.Value(0)).current;
-  const [width,setWidth] = useState(0);
-  useEffect(() => {
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(fraction,{toValue:1,duration:1100,useNativeDriver:true}),
-      Animated.timing(fraction,{toValue:0,duration:1100,useNativeDriver:true}),
-    ]));
-    animation.start();
-    return () => animation.stop();
-  },[fraction]);
-  return <View accessible accessibilityRole="progressbar" accessibilityValue={{text:"Processing"}}
-    onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{backgroundColor:colors.line,borderRadius:5,overflow:"hidden"}}>
-    <Animated.View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{width:"35%",transform:[{translateX:fraction.interpolate({inputRange:[0,1],outputRange:[0,width*0.65]})}]}}>
-      <Progress value={100}/>
-    </Animated.View>
-  </View>;
 }
 
 export function HostedBillEditor({ sourceTransaction, context, initialMethod, onClose, onSaved, visible, setVisible, offset = 0 }: BillEntryProps & {
@@ -145,6 +130,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     } else scroll?.scrollTo({y:0,animated:true});
   };
   const scopedSave = useRef(false);
+  const [saved, setSaved] = useState(false);
   const [uploaded, setUploaded] = useState(0);
   const session = useSession();
   const [linkExpense, setLinkExpense] = useState(false);
@@ -216,6 +202,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     mimeType: string;
     storageKey: string;
     needsReview?: boolean;
+    dateSource?: "upload";
     text: string;
     confidence: number;
     items: { description: string; amount: string }[];
@@ -277,6 +264,9 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
 
       if (!alive.current) return;
       receiptRequest.current?.abort();
+      const pickedAt = new Date();
+      const uploadDate = [pickedAt.getFullYear(), String(pickedAt.getMonth()+1).padStart(2,"0"), String(pickedAt.getDate()).padStart(2,"0")].join("-");
+      setSaved(false);
       setUploaded(0);
       setReading(true);
       setVisible(false);
@@ -309,7 +299,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         signal => uploadSelectedFile<ReceiptResult>(path,
           (url, options) => session.request(url, {...options, signal}), file, fraction => {
             transferred = fraction >= 1;
-            setUploaded(Math.min(1, Math.max(0, fraction)));
+            setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
           }),
         async signal => {
           if (!transferred) throw new Error("Upload is still in progress.");
@@ -331,7 +321,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       if (!same) {
         activeDraft.current = result.draftId || "";
         originalRows.current = initialItems;
-        originalDate.current = p.billDate?.slice(0,10) || "";
+        originalDate.current = p.billDate?.slice(0,10) || uploadDate;
         interacted.current = false;
         setEntryMode("manual");
         setReviewVersion(v => v + 1);
@@ -342,6 +332,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           storageKey: result.receiptStorageKey,
           text: p.receiptText,
           confidence: p.confidence,
+          dateSource:p.billDate ? undefined : "upload",
           needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
           items: p.items.map((i) => ({
             description: i.description,
@@ -365,7 +356,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         }
         const previous = originalRows.current;
         if (initialItems.length) setReviewedItems(current => current === previous ? initialItems : current);
-        setDate(current => current === originalDate.current ? p.billDate?.slice(0,10) || "" : current);
+        setDate(current => current === originalDate.current ? p.billDate?.slice(0,10) || uploadDate : current);
       }
 
       if (result.refining && result.draftId) {
@@ -383,13 +374,14 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
                 final.preview.total !== p.total || final.preview.currency !== p.currency || final.preview.merchantName !== p.merchantName) throw Error("Receipt details changed. Retry the check.");
             const rows = editableReceiptItems(final.preview);
             if (rows.length) setReviewedItems(current => current === originalRows.current ? rows : current);
-            setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || "" : current);
+            setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || uploadDate : current);
             const scopedReady = Boolean((circleId || context?.person || context?.group) &&
               final.preview.billDate && final.preview.merchantName && Number(final.preview.total) > 0 &&
               rows.length && !final.preview.currencyWarning &&
               (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)));
             scopedSave.current = !interacted.current && (mainReceipt || scopedReady);
             setReceipt(current => current && ({...current, text:final.preview.receiptText, confidence:final.preview.confidence,
+              dateSource:final.preview.billDate ? undefined : "upload",
               needsReview:Boolean(final.preview.requiresReview || !final.preview.billDate || final.preview.currencyWarning),
               items:final.preview.items}));
             setDetailStatus("idle");
@@ -539,7 +531,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         participants,
         paidByIndex: multiplePayers || !total ? null : payer,
         ...(multiplePayers ? {contributions} : {}),
-        ...(receipt ? { receipt } : {}),
+        ...(receipt ? { receipt:{...receipt,dateSource:date === originalDate.current ? receipt.dateSource : undefined} } : {}),
         ...(reviewedItems.length
           ? {
               reviewedItems: reviewedItems.map((item) => ({
@@ -588,7 +580,10 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
               receiptRequest.current?.signal ?? new AbortController().signal, 5000)
           : await createBill();
       if (!result.bill) throw new Error("Could not find the saved receipt.");
-      if (alive.current) onSaved(result.bill);
+      if (alive.current) {
+        setSaved(true);
+        onSaved(result.bill, Boolean(receipt && !visible));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to create bill.");
     } finally {
@@ -618,19 +613,20 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     else if (retryFile.current) void uploadReceipt("file",retryFile.current);
     else setVisible(true);
   };
-  const progressPercent = reading && uploaded < 1 ? Math.round(uploaded * 100) : undefined;
-  const status = canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
+  const progressPercent = saved ? 100 : reading ? Math.round(uploaded * 75) : detailStatus === "reading" ? 85 : 95;
+  const showProgress = processing || busy || saved || scopedSave.current;
+  const status = saved ? "Bill saved" : canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
     : detailStatus === "reading" ? "Checking receipt items…" : detailStatus === "retry" ? "Retry receipt check ›"
     : needsAction ? error + (retryFile.current ? " · Retry ›" : " · Review ›") : "Saving bill…";
   if (!visible) return <View style={{ position:"absolute", left:16, right:16, bottom:insets.bottom + 74 + offset, zIndex:100, alignItems:"center" }}>
-    <Pressable accessibilityRole="button" disabled={!needsAction && (processing || busy)}
+    <Pressable accessibilityRole="button" disabled={!needsAction && showProgress}
       onPress={retryAction.current} style={{backgroundColor:colors.white,borderColor:colors.line,borderWidth:1,borderRadius:20,padding:16,gap:8,width:"100%",maxWidth:520,elevation:6,shadowColor:"#07343d",shadowOffset:{width:0,height:4},shadowOpacity:0.15,shadowRadius:12}}>
-      {processing || busy ? <View accessibilityLiveRegion="polite" style={{flexDirection:"row",alignItems:"center",gap:8}}>
-        {progressPercent === undefined ? <Text style={{color:colors.ink}}>{status}</Text> : <ProgressLabel label={status} value={progressPercent}/>}
+      {showProgress ? <View accessibilityLiveRegion="polite" style={{flexDirection:"row",alignItems:"center",gap:8}}>
+        <ProgressLabel label={status} value={progressPercent}/>
       </View> : <Text accessibilityLiveRegion="polite" style={{color:error ? "#a31d35" : colors.ink}}>
         {needsAction ? status : !date ? "Check receipt date ›" : !total ? "Check receipt amount ›" : "Review receipt draft ›"}
       </Text>}
-      {(processing || busy) && (progressPercent === undefined ? <ReceiptProcessingBar/> : <Progress value={progressPercent}/>)}
+      {showProgress && <Progress value={progressPercent}/>}
     </Pressable>
   </View>;
   return (

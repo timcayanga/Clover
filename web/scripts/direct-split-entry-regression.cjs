@@ -361,6 +361,7 @@ async function main() {
     let progressive = false;
     let draftId = "test-draft";
     let finishRefinement, interruptRefinement;
+    const today = new Date().toLocaleDateString("en-CA");
     let printedBillDate = "2026-11-20";
     let visible = true;
 
@@ -381,7 +382,10 @@ async function main() {
           assert.equal(file.name,"receipt.jpg");
           assert.equal(file.type,"image/jpeg");
           assert.equal(file.uri,captured.uri);
-          opts.onUploadProgress(1);
+          for (const [fraction, expected] of [[0,0],[0.5,38],[1,75]]) {
+            opts.onUploadProgress(fraction);
+            assert.equal(render().find(n=>n.type==="ProgressLabel").props.value,expected);
+          }
           receiptPreviewed=true;
           return {...(progressive ? {draftId,refining:true,attemptId:"test-attempt"} : {}),reliableForScopedSplit,receiptStorageKey:"receipt",preview:{merchantName:"Bakery",total:"12.00",billDate:printedBillDate,currency:"PHP",serviceCharge:"1.25",items:[{description:"Bread",amount:"10.75"}]}};
         }
@@ -390,7 +394,7 @@ async function main() {
         if (loseSaveResponse) throw Error("Lost save response");
         return {bill:{id:"saved"}};}})},
       "./ui": {useTheme:()=>({colors:{}}),Field:"Field",Screen:"Screen",Body:"Body",CategoryMark:"CategoryMark"},
-      "./plan-ui": {PlanHeader:"Header",PlanAction:"Action",Progress:"Progress",usePlanData:()=>({})}, "./app-text":{Text:"Text"},
+      "./plan-ui": {PlanHeader:"Header",PlanAction:"Action",Progress:"Progress",ProgressLabel:"ProgressLabel",usePlanData:()=>({})}, "./app-text":{Text:"Text"},
       "./account-type-mark": {AccountTypeMark:"Account"}, "./transaction-entry":{ChoiceField:"Choice"},
     });
     const context = {circleId:"trip",currency:"PHP",group:{id:"group",name:"Trip",recorderName:"Alex",members:[
@@ -452,7 +456,7 @@ async function main() {
     await flush(); render(); await flush(); render();
     assert.equal(saved.length,3,"A missing date must not inherit the preceding receipt date");
     render().find(n=>n.props.accessibilityRole==="button").props.onPress();
-    assert.equal(control("label","Date (YYYY-MM-DD)").props.value,"");
+    assert.equal(control("label","Date (YYYY-MM-DD)").props.value,today);
     progressive = true;
     control("kind","split").props.onUploadSource("camera");
     await flush();
@@ -501,7 +505,7 @@ async function main() {
     assert.match(text(dock()),/Retry/);
     dock().props.onPress();
     await flush();render();
-    assert.ok(render().some(n=>n.type?.name==="ReceiptProcessingBar"),"Refinement stays in the bottom progress dock");
+    assert.equal(render().find(n=>n.type==="ProgressLabel").props.value,85,"Refinement keeps a visible percentage");
     interruptRefinement(Error("Connection interrupted"));
     await flush(); render();
     assert.match(text(dock()),/Retry/);
@@ -522,10 +526,43 @@ async function main() {
     control("kind","split").props.onUploadSource("file");
     await flush(); render(); await flush();
     assert.equal(saved.length,6,"Main Split Bills persists the receipt for review even with an unknown date");
-    assert.equal(saved[5].billDate,"");
+    assert.equal(saved[5].billDate,today);
+    assert.equal(saved[5].receipt.dateSource,"upload");
+    assert.equal(render().find(n=>n.type==="ProgressLabel").props.value,100);
     assert.equal(saved[5].receipt.needsReview,true);
     assert.deepEqual(saved[5].reviewedItems.map(row=>row.amount),["10.75","1.25"]);
     assert.equal(visible,false);
+    ui.stop();
+  }
+  {
+    const ui = hooks();
+    let bill = {id:"bill",title:"Cafe",total:"10",currency:"PHP",billDate:"2026-11-28",
+      participants:[],items:[],settlementStatus:"open",rawPayload:{receiptNeedsReview:true}};
+    let rejectSave = false;
+    const session = {profileId:"p", request:async (path,options) => {
+      assert.equal(path,"split-bills/bill?workspaceId=p");
+      assert.equal(options.method,"PATCH");
+      if (rejectSave) throw Error("Could not save");
+      return {bill:{...bill,...JSON.parse(options.body)}};
+    }};
+    const {BillDetails} = load("../mobile/src/bill-details.tsx",{
+      react:ui.h,"react/jsx-runtime":jsx,"react-native":{},"@clerk/expo":{useUser:()=>({})},
+      "./session":{useSession:()=>session},"./ui":{useTheme:()=>({colors:{}}),money:v=>String(v)},
+      "./inline-detail-row":{InlineDetailRow:"EditRow"},"./transaction-entry":{},"./person-avatar":{},"./split-item-grid":{},
+      "./payment-option-mark":{},"./api":{},"./app-text":{},"./plan-ui":{},
+      "../../shared/split-bill-experience":load("../shared/split-bill-experience.ts"),
+    });
+    const render = () => nodes(ui.render(()=>BillDetails({bill,relatedBills:[],paymentProfiles:[],peopleProfiles:[],onSaved:next=>{bill=next;}})));
+    const rows = () => render().filter(n=>n.type==="EditRow");
+    assert.deepEqual(rows().map(n=>n.props.label),["Name","Amount","Currency","Date"]);
+    assert(!render().some(n=>n.props.accessibilityRole==="checkbox"));
+    for (const [index,value] of ["Corrected name","99.00","USD","2026-11-27"].entries()) {
+      await rows()[index].props.onSave(value);
+      assert.equal(rows()[index].props.value,value);
+    }
+    rejectSave = true;
+    await assert.rejects(rows()[1].props.onSave("125"),/Could not save/);
+    assert.equal(rows()[1].props.value,"99.00");
     ui.stop();
   }
   const {receiptServiceChargeItem} = load("../shared/split-bill-experience.ts");
