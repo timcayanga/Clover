@@ -10,11 +10,11 @@ const menus = [
   {
     merchant: "The Spirits Library Inc.",
     identity: /^the (?:spi[rn]its|sprlis|gpinits) librar[yv] inc\.?$/im,
-    corroboration: /(?:G[ul]errero|\b4963 +(?:& *)?errero) St\.? Poblacion/i,
+    corroboration: /(?:G[ul]errero|\b4963 +(?:[&g] *)?err[ei]ro) St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moesta[li]|mocktal!?|moektail?|moekta:|mocktai!|moexta[:li])$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moesta[li]|mocktal!?|moektail?|moekta:|mocktai!|moexta[:li]|mocrtat)$/i],
       ["Cavinti Fizz", /^(?:1\s+)?cavinti [fa]i[z2][z2]\.?$/i],
-      ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
+      ["Punch from the Past", /^(?:1\s+)?punch from the pas[ti]$/i],
     ],
   },
   {
@@ -90,6 +90,11 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
     // column. A missing decimal in both must still have a decimal reading
     // in the evidence, and the finished table must reconcile.
     if (menu === menus[1] && /^\d+$/.test(raw)) {
+      const sameRow = lines.filter(peer => peer.box[2] < line.box[0] &&
+        Math.abs(center(peer)-center(line)) < (line.box[3]-line.box[1])/2);
+      const unit = sameRow.filter(peer => /^\d+\.00$/.test(peer.text) && (peer.confidence ?? 0) >= .90 &&
+        raw+"0" === peer.text.replace(".", ""));
+      if (unit.length === 1 && (line.minimumCharacterConfidence ?? 1) < .6) return {...line,text:unit[0].text};
       const candidates = lines.filter(peer => peer.box[2] < line.box[0] &&
         Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])
         .flatMap(peer => (peer.alternatives ?? []).filter(a =>
@@ -124,7 +129,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   };
   const sub = byLabel(/^(?:sub\s*total?|sibs? total?|subiotal|sueiotal|h total)[:.]?$/i);
   let fee = byLabel(/^(?:service(?: charge)?|servic[8a]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
-  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|tetal amount|iotal)[:.]?$/i);
+  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|te[tl]al amount|i6tal|iotal)[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
   if (menu === menus[1] && sub && payable && !fee) {
@@ -183,7 +188,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const checkLines = lines.map(l => l === repairedPayable ? {...l,text:payable!.text,alternatives:[]} : l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
     ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
-  const settlementLines = checkLines.map(line => /^(?:tetal amount|iotal)[:.]?$/i.test(line.text.trim())
+  const settlementLines = checkLines.map(line => /^(?:te[tl]al amount|i6tal|iotal)[:.]?$/i.test(line.text.trim())
     ? {...line, text:"Total"} : line);
   // A lower-ranked cents reading can disagree with the primary payable.
   // Accept it for an editable preview only if independent printed subtotal
@@ -198,7 +203,8 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         payable.characterAlternatives?.length || cents(sub)+cents(fee) !== cents(payable) ||
         hasConflictingReceiptTotalReading(settlementLines.map(l => l.box === primary.box ? {...l, alternatives:[]} : l))) return null;
   }
-  const subtotalDifference = cents(sub) + cents(fee) - cents(payable);
+  let subtotalDifference = cents(sub) + cents(fee) - cents(payable);
+  let usedUnbalancedColumn = false;
   let rows = menu.items.map(([description, pattern]) => {
     const label = unique(pattern);
     const price = byLabel(pattern, menu.merchant === "Velveteen House");
@@ -215,7 +221,10 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
     const column = prices.filter(price => cents(price) > 0 && center(price) >= ordered[0].label.box[1] &&
       center(price) < sub.box[1] && Math.abs(price.box[2]-sub.box[2]) < (sub.box[2]-sub.box[0])/2)
       .sort((a,b) => center(a)-center(b));
-    if (column.length !== ordered.length || subtotalDifference || column.reduce((sum,p) => sum+cents(p),0) !== cents(sub)) return null;
+    if (column.length !== ordered.length) return null;
+    const printedSumsAgree = !subtotalDifference && column.reduce((sum,p) => sum+cents(p),0) === cents(sub);
+    if (!printedSumsAgree && (!allowPartialPreview || menu !== menus[0] || !subtotalDifference)) return null;
+    usedUnbalancedColumn = !printedSumsAgree;
     rows = ordered.map(({label,index},i) => {
       const price = column[i], height = label.box[3]-label.box[1];
       if (price.box[0] <= label.box[2] || Math.abs(center(price)-center(label)) > 2.5*height) return null;
@@ -253,6 +262,18 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const reviewablePrint = allowPartialPreview && menu === menus[0] && !extraRow && !repairedPayable &&
     (payable.minimumCharacterConfidence ?? 0) >= .90 && (payable.confidence ?? 0) >= .98 &&
     !payable.alternatives?.length && !payable.characterAlternatives?.length && (fee.confidence ?? 0) >= .95;
+  // Two damaged cells can coexist on faded thermal paper. Use the clear
+  // payable less the printed fee only on a whole-peso menu, when just the
+  // final subtotal digit differs and a single weak item can explain the gap.
+  const payableSubtotal = cents(payable) - cents(fee);
+  const damagedSubtotal = allowPartialPreview && menu === menus[0] && !extraRow && !disputedPayable &&
+    !repairedPayable && !payable.alternatives?.length && !payable.characterAlternatives?.length &&
+    (payable.minimumCharacterConfidence ?? 0) >= .85 && (fee.minimumCharacterConfidence ?? 0) >= .97 &&
+    payableSubtotal > 0 && payableSubtotal % 100 === 0 && subtotalDifference > 0 && subtotalDifference < 10 &&
+    items.every(i => i.amount % 100 === 0) && items.filter(i => (i.price.minimumCharacterConfidence ?? 1) < .75).length === 1;
+  if (usedUnbalancedColumn && !damagedSubtotal) return null;
+  const reconciledSubtotal = damagedSubtotal ? payableSubtotal : cents(sub);
+  if (damagedSubtotal) subtotalDifference = 0;
   if (subtotalDifference) {
     // Keep a legible payable on an editable draft when the subtotal's cents are
     // damaged. Never use an inferred price to allocate the remaining amount.
@@ -263,9 +284,9 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       serviceCharge:balanced ? format(cents(fee)) : null, itemAmountsNeedReview:true,
       items:balanced ? items.map(i => ({description:i.description, amount:format(i.amount)})) : [] };
   }
-  const difference = cents(sub) - itemSum;
+  const difference = reconciledSubtotal - itemSum;
   if (extraFractionDigit && difference) return null;
-  if (reviewablePrint && difference && cents(sub) % 100 === 0) {
+  if ((reviewablePrint || damagedSubtotal) && difference && reconciledSubtotal % 100 === 0) {
     // A folded zero can read as six. Derive one editable price by subtraction
     // only if the printed subtotal, service charge and final total agree, every
     // other price has a whole-peso reading and only one row can explain the gap.
@@ -275,7 +296,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       .filter(value => Math.abs(value - row.amount) < 10)));
     if (wholePrices.every(set => set.size === 1)) {
       const observed = wholePrices.map(set => [...set][0]);
-      const gap = cents(sub) - observed.reduce((sum,value) => sum+value,0);
+      const gap = reconciledSubtotal - observed.reduce((sum,value) => sum+value,0);
       const candidates = observed.flatMap((value,index) => {
         const a = String(value), b = String(value + gap);
         if (value + gap <= 0 || a.length !== b.length) return [];
@@ -284,9 +305,9 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         return changes.length === 1 && changedAt < a.length - 2 &&
           [a[changedAt],b[changedAt]].sort().join("") === "06" ? [index] : [];
       });
-      if (candidates.length === 1) {
+      if (candidates.length === 1 && (!damagedSubtotal || (items[candidates[0]].price.minimumCharacterConfidence ?? 1) < .75)) {
         const index = candidates[0];
-        return {merchantName:menu.merchant, total:format(cents(payable)), subtotal:format(cents(sub)),
+        return {merchantName:menu.merchant, total:format(cents(payable)), subtotal:format(reconciledSubtotal),
           serviceCharge:format(cents(fee)), itemAmountsNeedReview:true, items:items.map((item,i) => ({
             description:item.description, amount:format(observed[i] + (i === index ? gap : 0)),
             ...(i === index ? {amountSource:"subtotal_remainder" as const} : {})
@@ -294,6 +315,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       }
     }
   }
+  if (damagedSubtotal) return null;
   if (difference) {
     // A faint cent digit can yield e.g. .09 on a whole-peso menu.
     // Only suggest the repair when both printed summaries prove it, one

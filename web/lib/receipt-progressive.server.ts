@@ -175,8 +175,10 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const suggestedDate = menu && dateUncertain ? suggestedReviewedPurchaseDate(lines) : null;
   const paperDate = dateUncertain ? suggestedDate : preview.billDate;
   const damagedTable = preview.itemAmountsNeedReview;
+  const timestampSuggestion = menu && damagedTable && dated.length === 1 && dated[0].timestampSuggestion
+    ? parseBillDateFromText(dated[0].timestampSuggestion) : null;
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
-    billDate:damagedTable && !dated[0]?.dateDigitsCorroborated ? null : paperDate,
+    billDate:timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? null : paperDate),
     total:reconciled ? preview.total : null,
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
