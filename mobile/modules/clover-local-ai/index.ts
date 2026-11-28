@@ -18,6 +18,7 @@ export const CloverLocalAI = requireOptionalNativeModule<{
   capabilities(): Promise<LocalCapability>;
   generate(prompt: string): Promise<string>;
   download(): Promise<void>;
+  readSplitReceipt?(uri: string): Promise<{ primary: ExtractedText; witness: ExtractedText; sha256: string }>;
   extractPhotoTextFast?(uri: string): Promise<ExtractedText>;
   extractText(uri: string): Promise<ExtractedText>;
 }>("CloverLocalAI");

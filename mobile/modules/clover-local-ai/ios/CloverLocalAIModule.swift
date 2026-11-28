@@ -62,6 +62,9 @@ public class CloverLocalAIModule: Module {
     AsyncFunction("download") { () throws -> Void in
       throw self.failure("Enable Apple Intelligence in iPhone Settings and let its model finish downloading while online.")
     }
+    AsyncFunction("readSplitReceipt") { (uri: String) throws -> [String: Any] in
+      try SplitReceiptReader.read(uri)
+    }.runOnQueue(Self.ocrQueue)
     AsyncFunction("extractPhotoTextFast") { (uri: String) throws -> [String: Any] in
       guard let url = URL(string: uri), url.isFileURL,
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,

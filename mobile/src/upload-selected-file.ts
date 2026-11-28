@@ -2,6 +2,10 @@ import { CryptoDigestAlgorithm, digest, randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
 import { selectedUploadPartReader } from "./offline/file-storage";
 import { browserReceiptPart, receiptBlobPart, stageReceipt, receiptMultipartLimit } from "../../shared/receipt-upload";
+import { CloverLocalAI } from "../modules/clover-local-ai";
+import { tryRunLocalOcr } from "./offline/local-ocr-slot";
+import { normalizeDeviceTextEvidence, type DeviceTextEvidence } from "../../shared/device-text-evidence";
+import { isUploadPhoto } from "../../shared/native-upload";
 import { Platform } from "react-native";
 import { fileProblem, receiptPhotoForm, readReceiptFilePart, resolveSelectedFile, type SelectedFile } from "./upload";
 
@@ -35,6 +39,24 @@ export async function uploadSelectedFile<T>(
     if (useNativeXhr) body.append("file", {uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream"} as unknown as Blob);
     return request<T>(path, { method: "POST", body, onUploadProgress: progress });
   }
+  // Use only a read that finishes during transfer. A slow OCR engine must
+  // never hold up the preview request after the original has arrived.
+  let evidence: { primary: DeviceTextEvidence; witness: DeviceTextEvidence; sha256: string } | undefined;
+  if (Platform.OS === "ios" && file.uri.startsWith("file://") &&
+      path.split("?")[0] === "split-bill-receipts/preview" &&
+      new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""]) && size <= 10 * 1024 * 1024 &&
+      isUploadPhoto(file.name, file.mimeType) && CloverLocalAI?.readSplitReceipt) {
+    const readReceipt = CloverLocalAI.readSplitReceipt.bind(CloverLocalAI);
+    const started = Date.now();
+    void tryRunLocalOcr(async () => {
+      const reads = await readReceipt(file.uri);
+      const metadata = {version: 1, source: "apple_vision",
+        durationMs: Date.now() - started};
+      const primary = normalizeDeviceTextEvidence({...reads.primary, ...metadata});
+      const witness = normalizeDeviceTextEvidence({...reads.witness, ...metadata});
+      if (primary?.complete && witness?.complete) evidence = {primary, witness, sha256: reads.sha256};
+    }).catch(() => {});
+  }
   const id = randomUUID();
   const read = blob ? (index: number) => browserReceiptPart(blob, index) : selectedUploadPartReader(file);
   const uploadUrl = path + (path.includes("?") ? "&" : "?") + "uploadId=" + id;
@@ -47,5 +69,7 @@ export async function uploadSelectedFile<T>(
   await stageReceipt(id, { name: file.name, mimeType: file.mimeType || "application/octet-stream", size }, read,
     (action, _uploadId, data) => request(uploadUrl + "&action=" + action, { method: "POST", body: JSON.stringify(data) }),
     progress, blob || file.uri.startsWith("file://") ? postBinaryPart : undefined);
-  return request<T>(uploadUrl, { method: "POST" });
+  return request<T>(uploadUrl, evidence
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ opticalEvidence: evidence }) }
+    : { method: "POST" });
 }

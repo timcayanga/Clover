@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { exports, URLSearchParams, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -237,7 +237,13 @@ for (const platform of ['ios', 'android']) {
       };
     }
   }
+  let releaseRead;
+  let starts = 0;
   const native = load('../src/upload-selected-file.ts', {
+    '../modules/clover-local-ai': {CloverLocalAI:{readSplitReceipt:()=>{ starts++; return new Promise(resolve => {releaseRead=resolve;}); }}},
+    './offline/local-ocr-slot': load('../src/offline/local-ocr-slot.ts', {}),
+    '../../shared/device-text-evidence': load('../../shared/device-text-evidence.ts', {}),
+    '../../shared/native-upload': limits,
     'expo-crypto': { randomUUID: () => 'receipt-transfer' },
     'expo-file-system': {File: NativeFile},
     './offline/file-storage': { selectedUploadPartReader: () => () => assert.fail('Unexpected base64 read') },
@@ -268,5 +274,29 @@ for (const platform of ['ios', 'android']) {
     }, { uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length });
     assert.equal(result, 'editable preview');
   }
+  const receipt = {uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length};
+  const main = 'split-bill-receipts/preview?scope='+encodeURIComponent(JSON.stringify(['','','']));
+  const optical = {text:'Coffee', complete:true, pagesRead:1,totalPages:1};
+  for (const ready of [true,false]) {
+    const previous = starts;
+    let supplied = false;
+    await native.uploadSelectedFile(main, async (url, options) => {
+      const action = new URL(url,'https://example.test').searchParams.get('action');
+      if (action === 'start') {
+        assert.equal(starts,previous + Number(platform==='ios'));
+        return {binaryParts:true,binaryPartsPerRequest:2};
+      }
+      if (action === 'part') {
+        if (ready && releaseRead) releaseRead({sha256:'a'.repeat(64),primary:optical,witness:optical});
+        return {};
+      }
+      supplied = Boolean(options.body);
+      if (supplied) assert.equal(JSON.parse(options.body).opticalEvidence.sha256,'a'.repeat(64));
+      return {};
+    },receipt);
+    assert.equal(supplied, platform==='ios' && ready);
+    if (releaseRead) releaseRead({sha256:'a'.repeat(64),primary:optical,witness:optical});
+  }
+
 }
 console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');
