@@ -64,6 +64,16 @@ async function createPreview(input: Uint8Array): Promise<ImagePreview> {
   };
 
   try {
+    // libvips can shrink a sideways source before rotating it. On faded type
+    // the rounding difference can change a price or year. For ordinary
+    // single-frame phone photos, orient first using a bounded RGB intermediate.
+    if ((metadata.orientation ?? 1) > 1 && (metadata.pages ?? 1) === 1 && width * height <= 16_000_000) {
+      const upright = await image.autoOrient().flatten({background:"#fff"})
+        .toColourspace("srgb").raw().toBuffer({resolveWithObject:true});
+      return await materialize(sharp(upright.data, {raw:{
+        width:upright.info.width,height:upright.info.height,channels:upright.info.channels,
+      }}));
+    }
     return await materialize(image.autoOrient());
   } catch {
     if (metadata.format !== "heif" || metadata.compression !== "hevc") throw new Error(invalidImage);

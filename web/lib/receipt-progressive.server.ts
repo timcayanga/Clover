@@ -7,7 +7,7 @@ import { getR2Client, getLocalImportObjectPath, uploadObject } from "./s3";
 import { getEnv } from "./env";
 import { getBoundedImportImagePreview } from "./import-image-validation.server";
 import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
-import { assessReceiptPreviewQuality, suggestedReviewedPurchaseDate, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
+import { assessReceiptPreviewQuality, receiptOptics, suggestedReviewedPurchaseDate, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
 import { reconcilesReviewedDiscountPhoto, reconcilesPreTaxServiceCharge, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
@@ -29,6 +29,7 @@ export type ReceiptDraft = {
  * Connected transactions and Circle expenses keep their existing confirmation rules. */
 export function canSaveReceiptForReview(preview: ReceiptPreviewResult) {
   const text = readLocalReceiptOcrText(preview.receiptText);
+  if (preview.itemAmountsNeedReview) return false;
   if (!text || !preview.requiresReview || !preview.billDate || !preview.total || !preview.merchantName ||
       preview.currencyWarning || preview.currency === "MIXED" || classifyUnsettledPurchaseDocument(text)) return false;
   return assessReceiptPreviewQuality({...preview, requiresReview:false}).reliableForFastPath &&
@@ -79,7 +80,7 @@ export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => voi
   // damaged. Reconcile the stored transcript without starting another scan.
   if ((!draft.preview.total || !draft.preview.items.length) && readLocalReceiptOcrText(draft.preview.receiptText)) {
     const repaired = singleReadReceiptPreview(draft.preview.receiptText, draft.preview.currency);
-    const menu = readReviewedMenuPhoto(readReceiptOpticalEvidence(draft.preview.receiptText), readLocalReceiptOcrText(draft.preview.receiptText)!);
+    const menu = readReviewedMenuPhoto(readReceiptOpticalEvidence(draft.preview.receiptText), readLocalReceiptOcrText(draft.preview.receiptText)!, true);
     if (menu && (!draft.preview.total || repaired.total === draft.preview.total) && repaired.total === menu.total && repaired.merchantName === menu.merchantName && repaired.currency === draft.preview.currency) {
       return {...draft, preview:repaired, refining:false, readyForReviewableBill:false, reliableForScopedSplit:false};
     }
@@ -153,10 +154,11 @@ function hasUncertainPhotoDate(source: string, evidence = readReceiptOpticalEvid
 
 export function singleReadReceiptPreview(source: string, currency: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
-  const parsed = parseReceiptPhotoText(source, currency);
-  const lines = readReceiptOpticalEvidence(source);
+  const optics = receiptOptics(source);
+  const parsed = parseReceiptPhotoText(source, currency, optics);
+  const lines = optics.evidence;
   const menu = parsed.currency !== "MIXED" && !parsed.currencyWarning
-    ? readReviewedMenuPhoto(lines, text) : null;
+    ? readReviewedMenuPhoto(lines, text, true) : null;
   const dated = lines.filter(line => singleReceiptDate(line.text));
   const timestamp = dated.length === 1 && (dated[0].dateDigitsClear || dated[0].dateDigitsCorroborated) && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
     ? dated[0].text : null;
@@ -172,9 +174,12 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     : lines;
   const dateUncertain = hasUncertainPhotoDate(source, dateEvidence);
   const suggestedDate = menu && dateUncertain ? suggestedReviewedPurchaseDate(lines) : null;
-  return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items), billDate:dateUncertain ? suggestedDate : preview.billDate,
+  const paperDate = dateUncertain ? suggestedDate : preview.billDate;
+  const damagedTable = preview.itemAmountsNeedReview;
+  return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
+    billDate:damagedTable && !dated[0]?.dateDigitsCorroborated ? null : paperDate,
     total:reconciled ? preview.total : null,
-    confidence:reconciled && !dateUncertain ? preview.confidence : Math.min(45, preview.confidence),
+    confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
 }

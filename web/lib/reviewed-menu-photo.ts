@@ -10,17 +10,17 @@ const menus = [
   {
     merchant: "The Spirits Library Inc.",
     identity: /^the spi[rn]its library inc\.?$/im,
-    corroboration: /G[ul]errero St\.? Poblacion/i,
+    corroboration: /(?:G[ul]errero|\b4963 +errero) St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai|moexta[li])$/i],
-      ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektail?|moekta:|mocktai!|moexta[li])$/i],
+      ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]\.?$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
   },
   {
     merchant: "Velveteen House",
     identity: /\bV[aeo][li]veteen House\s*[.!]?$/im,
-    corroboration: /Hi?ouse\s+op\w+\s+by\s+The/i,
+    corroboration: /H(?:i?ou|eu)se\s+op\w+\s+by\s+The/i,
     items: [
       ["Buttergold", /^(?:bu[lt]ter|ba[lt][ti]er)gold$/i],
       ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia|ohivia)$/i],
@@ -57,7 +57,7 @@ function faintVelveteenTable(lines: OpticalTextLine[]) {
     items:[{description:"Buttergold",amount:format(firstPrice)}, {description:"Virgin Dirty Olivia",amount:format(subtotal-firstPrice),amountSource:"subtotal_remainder" as const}]};
 }
 
-export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
+export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, allowPartialPreview = false) {
   if (!lines.length) return null;
   const labels = lines.map(line => line.text.trim()).join("\n");
   const menu = menus.find(menu => menu.identity.test(labels) && menu.corroboration.test(labels));
@@ -100,9 +100,9 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total|sib total?|subiotal)[:.]?$/i);
-  let fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
-  let payable = byLabel(/^tota[l!](?: amount)?[:.]?$/i);
+  const sub = byLabel(/^(?:sub\s*total?|sib total?|subiotal)[:.]?$/i);
+  let fee = byLabel(/^(?:service(?: charge)?|servic[8a]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
+  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt)[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
   if (menu === menus[1] && sub && payable && !fee) {
@@ -148,19 +148,68 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
     ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
   if (hasConflictingReceiptTotalReading(checkLines)) return null;
-  if (cents(sub) + cents(fee) !== cents(payable)) return null;
+  const subtotalDifference = cents(sub) + cents(fee) - cents(payable);
   const rows = menu.items.map(([description, pattern]) => {
     const label = unique(pattern);
     const price = byLabel(pattern, menu.merchant === "Velveteen House");
     if (!label || !price || center(price) >= center(sub)) return null;
-    return {description, price, amount:cents(price)};
+    return {description, label, price, amount:cents(price)};
   });
   const items = rows.filter(row => row !== null);
   if (items.length !== rows.length || new Set(items.map(i => i.price)).size !== items.length) return null;
   const first = Math.min(...items.map(i => center(i.price))) - 0.01;
   if (prices.some(p => center(p) >= first && center(p) < center(sub) - 0.007 &&
       cents(p) > 0 && !items.some(i => i.price === p))) return null;
-  const difference = cents(sub) - items.reduce((sum,i) => sum + i.amount,0);
+  // A damaged table may have lost a price entirely. Do not assign its balance
+  // to another guest's drink if any other product appears among the rows.
+  const firstRow = Math.min(...items.map(item => item.label.box[1]));
+  const extraRow = lines.some(line => line.box[1] >= firstRow && center(line) < sub.box[1] &&
+    !items.some(item => line === item.label || (item.price.box === line.box && /^[\d., ]+$/.test(line.text))) &&
+    !/^REFRES[HI][IL]NG$/i.test(line.text.trim()));
+  const itemSum = items.reduce((sum,i) => sum + i.amount,0);
+  const reviewablePrint = allowPartialPreview && menu === menus[0] && !extraRow && !repairedPayable &&
+    (payable.minimumCharacterConfidence ?? 0) >= .90 && (payable.confidence ?? 0) >= .98 &&
+    !payable.alternatives?.length && !payable.characterAlternatives?.length && (fee.confidence ?? 0) >= .95;
+  if (subtotalDifference) {
+    // Keep a legible payable on an editable draft when the subtotal's cents are
+    // damaged. Never use an inferred price to allocate the remaining amount.
+    if (!reviewablePrint || Math.abs(subtotalDifference) > 9 ||
+        Math.floor(cents(sub)/100) !== Math.floor((cents(payable)-cents(fee))/100)) return null;
+    const balanced = itemSum + cents(fee) === cents(payable);
+    return { merchantName:menu.merchant, total:format(cents(payable)), subtotal:balanced ? format(itemSum) : null,
+      serviceCharge:balanced ? format(cents(fee)) : null, itemAmountsNeedReview:true,
+      items:balanced ? items.map(i => ({description:i.description, amount:format(i.amount)})) : [] };
+  }
+  const difference = cents(sub) - itemSum;
+  if (reviewablePrint && difference && cents(sub) % 100 === 0) {
+    // A folded zero can read as six. Derive one editable price by subtraction
+    // only if the printed subtotal, service charge and final total agree, every
+    // other price has a whole-peso reading and only one row can explain the gap.
+    const wholePrices = items.map(row => new Set([row.price.text, ...(row.price.alternatives ?? [])
+      .filter(a => (a.confidence ?? 0) >= .90).map(a => a.text)]
+      .filter(value => /^\d[\d,]*\.00$/.test(value)).map(value => Number(value.replace(/[,.]/g,"")))
+      .filter(value => Math.abs(value - row.amount) < 10)));
+    if (wholePrices.every(set => set.size === 1)) {
+      const observed = wholePrices.map(set => [...set][0]);
+      const gap = cents(sub) - observed.reduce((sum,value) => sum+value,0);
+      const candidates = observed.flatMap((value,index) => {
+        const a = String(value), b = String(value + gap);
+        if (value + gap <= 0 || a.length !== b.length) return [];
+        const changes = [...a].filter((digit,i) => digit !== b[i]);
+        const changedAt = [...a].findIndex((digit,i) => digit !== b[i]);
+        return changes.length === 1 && changedAt < a.length - 2 &&
+          [a[changedAt],b[changedAt]].sort().join("") === "06" ? [index] : [];
+      });
+      if (candidates.length === 1) {
+        const index = candidates[0];
+        return {merchantName:menu.merchant, total:format(cents(payable)), subtotal:format(cents(sub)),
+          serviceCharge:format(cents(fee)), itemAmountsNeedReview:true, items:items.map((item,i) => ({
+            description:item.description, amount:format(observed[i] + (i === index ? gap : 0)),
+            ...(i === index ? {amountSource:"subtotal_remainder" as const} : {})
+          }))};
+      }
+    }
+  }
   if (difference) {
     // A faint cent digit can yield e.g. .09 on a whole-peso menu.
     // Only suggest the repair when both printed summaries prove it, one

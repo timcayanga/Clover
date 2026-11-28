@@ -634,7 +634,21 @@ async function run(preview, timings) {
   const witnesses = language === "latin" ? korean : latin;
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
   const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
-  const alternate = await recognize(lineImages.filter(line => !agreedBoxes.has(line.box)), language, false);
+  const alternativeImages = lineImages.filter(line => !agreedBoxes.has(line.box));
+  // Small register photos lose strokes in the cents and year. Use the
+  // existing alternate recognition batch to enhance those cells only.
+  const enhanceFigures = Math.max(image.width, image.height) <= 2048 &&
+    first.some(line => /^servic/i.test(line.text.trim())) &&
+    first.some(line => /^(?:total|tota[i!])\s+am/i.test(line.text.trim()));
+  const numeric = new Set(first.filter(line => /^\d[\d.,:/ APMapm-]+$/.test(line.text.trim())).map(line => line.box));
+  const enhanced = enhanceFigures ? await Promise.all(alternativeImages.map(async line => {
+    if (!numeric.has(line.box)) return line;
+    const pixels = sharp(line.data, {raw:{width:line.width,height:48,channels:3}});
+    const isDate = weakDates.has(line.box) || latin.some(read => read.box === line.box && read.text.includes("/"));
+    const contrast = isDate ? pixels.normalise().sharpen({sigma:1}) : pixels.sharpen({sigma:1.8,m1:2,m2:3}).normalise();
+    return {...line,data:await contrast.raw().toBuffer()};
+  })) : alternativeImages;
+  const alternate = await recognize(enhanced, language, false);
   if (timings) timings.textRecognitionMs = performance.now() - recognitionStarted;
   const alternateByBox = new Map(alternate.map(line => [line.box, line]));
   const printedWords = new Map();

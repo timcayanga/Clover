@@ -374,15 +374,42 @@ async function main() {
             text:preview.receiptText,confidence:preview.confidence,items:preview.items,needsReview:true,
             dateSource:undefined},
         });
-        // Image pickers can re-encode the selected JPEG before transport.
-        for (const quality of (process.argv.includes("--original-bytes-only") ? [] : [85,90])) {
-          const buffer = await require("sharp")(process.argv[photos+1+index]).rotate().jpeg({quality}).toBuffer();
-          const {preview:compressed} = await firstReceiptRead(buffer,"receipt.jpg","image/jpeg","PHP");
-          assert(compressed);
-          assert.equal(compressed.merchantName,expected.name);
-          assert.equal(compressed.total,expected.total);
-          assert.deepEqual(editableReceiptItems(compressed).map(i=>[i.description,i.amount]),expected.lines);
-          assert.equal(compressed.billDate?.slice(0,10) ?? null,expected.date);
+        // Exercise the same first-read path with rotated and resized picker bytes.
+        if (!process.argv.includes("--original-bytes-only")) {
+          const sharp = require("sharp");
+          const upright = await sharp(original).rotate().png().toBuffer();
+          const inputs = [
+            ...[85,90].map(quality => ({label:"jpeg-"+quality,image:sharp(original).rotate().jpeg({quality}), uncertainDate:false})),
+            {label:"rotated",image:sharp(upright).rotate(90).png().withMetadata({orientation:8}), uncertainDate:false},
+            ...[2048,1600,1280].map(height => ({label:"resize-"+height,image:sharp(original).rotate().resize({height,withoutEnlargement:true}).jpeg({quality:88}), uncertainDate:true})),
+          ];
+          for (const {label,image, uncertainDate} of inputs) {
+            const {preview:compressed} = await firstReceiptRead(await image.toBuffer(),label==="rotated"?"receipt.png":"receipt.jpg",label==="rotated"?"image/png":"image/jpeg","PHP");
+            assert(compressed);
+            assert.equal(compressed.merchantName,expected.name,label);
+            assert.equal(compressed.total,expected.total);
+            assert.deepEqual(editableReceiptItems(compressed).map(i=>[i.description,i.amount]),expected.lines);
+            if (compressed.itemAmountsNeedReview) {
+              assert.equal(compressed.requiresReview,true);
+              assert(compressed.confidence <= 45);
+              const {canSaveReceiptForReview} = await import("../lib/receipt-progressive.server");
+              assert.equal(canSaveReceiptForReview(compressed),false);
+              const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
+              const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
+              const evidence = readReceiptOpticalEvidence(compressed.receiptText);
+              const middleItem = evidence.find(line => /cavinti/i.test(line.text));
+              assert(middleItem);
+              for (const invalid of [
+                [...evidence,{...middleItem,text:"Additional drink"}],
+                evidence.map(line => line.text === expected.total ? {...line,text:"1914.30"} : line),
+                evidence.filter(line => line !== middleItem),
+              ]) {
+                assert.equal(readReviewedMenuPhoto(invalid,invalid.map(line=>line.text).join("\n"),true),null);
+              }
+            }
+            const date = compressed.billDate?.slice(0,10) ?? null;
+            if (!uncertainDate || date !== null) assert.equal(date,expected.date);
+          }
         }
         const before = await db.splitBill.count({where:{userId:user.id}});
         const saved = await post(mobileSplitBillPayload(input));
