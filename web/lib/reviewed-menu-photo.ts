@@ -9,10 +9,10 @@ import { hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope"
 const menus = [
   {
     merchant: "The Spirits Library Inc.",
-    identity: /^the spirits library inc\.?$/im,
+    identity: /^the spi[rn]its library inc\.?$/im,
     corroboration: /G[ul]errero St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai|moextal)$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai|moexta[li])$/i],
       ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
@@ -20,10 +20,10 @@ const menus = [
   {
     merchant: "Velveteen House",
     identity: /\bV[aeo][li]veteen House\s*[.!]?$/im,
-    corroboration: /House\s+op\w+\s+by\s+The/i,
+    corroboration: /Hi?ouse\s+op\w+\s+by\s+The/i,
     items: [
-      ["Buttergold", /^bu[lt]tergold$/i],
-      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia)$/i],
+      ["Buttergold", /^(?:bu[lt]ter|ba[lt][ti]er)gold$/i],
+      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia|ohivia)$/i],
     ],
   },
 ] as const;
@@ -69,6 +69,12 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
   // dropped decimal digit only when the remaining printed figures reconcile.
   const pricedLines = lines.map(line => {
     const raw = line.text.trim();
+    if (menu === menus[1] && /^\d+\.$/.test(raw) && lines.some(peer =>
+      peer.text === raw.replace(".", "00") && (peer.minimumCharacterConfidence ?? 0) >= .95 &&
+      peer.box[2] < line.box[0] && Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])) {
+      return {...line,text:raw+"00"};
+    }
+    if (/^\d+,\d{2}$/.test(raw)) return {...line, text:raw.replace(",", ".")};
     if (!/^\d+[. ]\d{1,2}$/.test(raw) || /^\d+\.\d{2}$/.test(raw)) return line;
     const alternatives = new Set((line.alternatives ?? []).filter(a => (a.confidence ?? 0) >= 0.85 &&
       /^\d+\.\d{2}$/.test(a.text) && a.text.split(".")[0] === raw.split(/[. ]/)[0] &&
@@ -92,15 +98,51 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total|sib total?)[:.]?$/i);
-  const fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
-  const payable = byLabel(/^tota[l!](?: amount)?[:.]?$/i);
-  if (!sub || !fee || !payable || center(sub) >= center(fee) || center(fee) >= center(payable)) return null;
+  const sub = byLabel(/^(?:sub\s*total|sib total?|subiotal)[:.]?$/i);
+  let fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
+  let payable = byLabel(/^tota[l!](?: amount)?[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
+  if (menu === menus[1] && sub && payable && !fee) {
+    // A fold can hide the charge label. Accept only the single price in the
+    // summary column that proves both the reviewed 10% fee and the payable.
+    const charges = prices.filter(p => center(p) > sub.box[3] && center(p) < payable!.box[1] &&
+      Math.abs(p.box[2] - sub.box[2]) < sub.box[2]-sub.box[0]);
+    if (charges.length === 1 && cents(charges[0]) === Math.round(cents(sub)*.1) &&
+        cents(sub)+cents(charges[0]) === cents(payable)) fee = charges[0];
+  }
+  let repairedPayable: OpticalTextLine | undefined;
+  if (payable && sub && fee && cents(payable) !== cents(sub) + cents(fee)) {
+    const expected = format(cents(sub) + cents(fee));
+    if ((payable.minimumCharacterConfidence ?? 1) < .8 && payable.alternatives?.some(a =>
+        a.text === expected && (a.confidence ?? 0) >= .99) && payable.text.length === expected.length &&
+        [...expected].filter((ch,i) => ch !== payable!.text[i]).length === 1 &&
+        payable.alternatives.every(a => a.text === expected || (a.text.length+1 === expected.length &&
+          [...expected].some((_,i) => expected.slice(0,i)+expected.slice(i+1) === a.text)))) {
+      repairedPayable = payable;
+      payable = {...payable,text:expected};
+    }
+  }
+  if (!payable && sub && fee) {
+    // Two damaged readings may omit different digits. Require the printed
+    // subtotal and fee to supply a unique value consistent with both readings.
+    const expected = format(cents(sub) + cents(fee));
+    const missingOne = (value:string) => value.length + 1 === expected.length &&
+      [...expected].some((_,i) => expected.slice(0,i)+expected.slice(i+1) === value);
+    const label = unique(/^total(?: amount)?[:.]?$/i);
+    const candidates = label ? lines.filter(l => l.box[0] > label.box[2] &&
+      Math.abs(center(l)-center(label)) <= label.box[3]-label.box[1] &&
+      missingOne(l.text) && l.alternatives?.some(a => a.text !== l.text && missingOne(a.text) && (a.confidence ?? 0) >= .85) &&
+      l.alternatives.every(a => missingOne(a.text) || a.text === expected)) : [];
+    if (candidates.length === 1) {
+      repairedPayable = candidates[0];
+      payable = {...repairedPayable,text:expected};
+    }
+  }
+  if (!sub || !fee || !payable || center(sub) >= center(fee) || center(fee) >= center(payable)) return null;
   // Ignore a weak alternate with an inserted digit only if the primary
   // payable is strong and both independent sums below corroborate it.
-  const checkLines = lines.map(l => l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
+  const checkLines = lines.map(l => l === repairedPayable ? {...l,text:payable!.text,alternatives:[]} : l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
     ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
   if (hasConflictingReceiptTotalReading(checkLines)) return null;

@@ -5,6 +5,7 @@ export type OpticalTextLine = {
   text: string;
   box: [left: number, top: number, right: number, bottom: number];
   confidence?: number;
+  dateYearSuggested?: boolean;
   dateDigitsClear?: boolean;
   dateDigitsCorroborated?: boolean;
   minimumCharacterConfidence?: number;
@@ -58,6 +59,7 @@ export function normalizeOpticalTextLines(value: unknown, clipImageEdges = false
     lines.push({
       text, box: [left, top, right, bottom],
       ...(isConfidence(line.confidence) ? { confidence: line.confidence } : {}),
+      ...(line.dateYearSuggested === true ? { dateYearSuggested:true } : {}),
       ...(line.dateDigitsCorroborated === true ? {dateDigitsCorroborated:true} : {}),
       ...(typeof line.dateDigitsClear === "boolean" ? {dateDigitsClear:line.dateDigitsClear} : {}),
       ...(isConfidence(line.minimumCharacterConfidence) ? { minimumCharacterConfidence: line.minimumCharacterConfidence } : {}),
