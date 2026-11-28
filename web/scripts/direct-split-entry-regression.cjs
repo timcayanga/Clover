@@ -547,13 +547,14 @@ async function main() {
     }};
     const {BillDetails} = load("../mobile/src/bill-details.tsx",{
       react:ui.h,"react/jsx-runtime":jsx,"react-native":{},"@clerk/expo":{useUser:()=>({})},
-      "./session":{useSession:()=>session},"./ui":{useTheme:()=>({colors:{}}),money:v=>String(v)},
-      "./inline-detail-row":{InlineDetailRow:"EditRow"},"./transaction-entry":{},"./person-avatar":{},"./split-item-grid":{},
+      "./session":{useSession:()=>session},"./ui":{useTheme:()=>({colors:{}}),money:v=>String(v),dateLabel:v=>String(v)},
+      "./inline-detail-row":{DetailRows:"DetailRows",InlineDetailRow:"EditRow"},"./transaction-entry":{},"./person-avatar":{},"./split-item-grid":{},
       "./payment-option-mark":{},"./api":{},"./app-text":{},"./plan-ui":{},
       "../../shared/split-bill-experience":load("../shared/split-bill-experience.ts"),
     });
     const render = () => nodes(ui.render(()=>BillDetails({bill,relatedBills:[],paymentProfiles:[],peopleProfiles:[],onSaved:next=>{bill=next;}})));
     const rows = () => render().filter(n=>n.type==="EditRow");
+    assert.equal(render().filter(n=>n.type==="DetailRows").length,1);
     assert.deepEqual(rows().map(n=>n.props.label),["Name","Amount","Currency","Date"]);
     assert(!render().some(n=>n.props.accessibilityRole==="checkbox"));
     for (const [index,value] of ["Corrected name","99.00","USD","2026-11-27"].entries()) {

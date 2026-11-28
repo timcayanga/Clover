@@ -2,8 +2,12 @@ import type { CorrectionScope } from "../../shared/category-correction";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "./app-text";
-import { Button, Field, Icon, Notice, useTheme } from "./ui";
+import { Button, Card, Field, Icon, Notice, useTheme } from "./ui";
 import { ChoiceField } from "./transaction-entry";
+export function DetailRows({ children }: { children: ReactNode }) {
+  return <Card style={{ padding: 0, gap: 0, overflow: "hidden", borderRadius: 16 }}>{children}</Card>;
+}
+
 export function InlineDetailRow({
   label,
   value,

@@ -1,4 +1,4 @@
-import { InlineDetailRow } from "./inline-detail-row";
+import { DetailRows, InlineDetailRow } from "./inline-detail-row";
 import { ChoiceField } from "./transaction-entry";
 import { PersonAvatar } from "./person-avatar";
 import { ScrollView } from "react-native";
@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiBase } from "./api";
 import { Pressable, View, Share } from "react-native";
 import { useSession } from "./session";
-import { Body, Card, Field, Notice, useTheme, money } from "./ui";
+import { Body, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
 import { PlanAction } from "./plan-ui";
 export type BillItem = {
   id: string;
@@ -356,20 +356,21 @@ export function BillDetails({
   const people = [...(bill.participants ?? []), ...addedParticipants];
   return (
     <>
-      <Card>
+      <DetailRows>
         <InlineDetailRow label="Name" value={title} onSave={value => saveField({title:value})}/>
         <InlineDetailRow label="Amount" value={bill.total || ""} numeric displayValue={Number(bill.total) ? money(bill.total, currency) : "Not set"} onSave={value => saveField({total:value})}/>
         <InlineDetailRow label="Currency" value={currency}
           options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
           onSave={value => saveField({currency:value})}/>
         <InlineDetailRow label="Date" value={bill.billDate.slice(0,10)}
-          displayValue={bill.rawPayload?.receiptDateSource === "upload" ? bill.billDate.slice(0,10) + " (upload date)" : undefined} onSave={value => saveField({billDate:value})}/>
-        {bill.categoryName && <View style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:12}}>
-          <Body>Category</Body><Body muted={false}>{bill.categoryName}</Body>
+          displayValue={bill.rawPayload?.receiptDateSource === "upload" ? dateLabel(bill.billDate) + " (upload date)" : dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
+        {bill.categoryName && <View style={{flexDirection:"row",alignItems:"center",minHeight:48,paddingHorizontal:12,gap:8}}>
+          <Text style={{width:70,fontSize:12,color:colors.muted}}>Category</Text>
+          <Text style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
         </View>}
-        {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
+      </DetailRows>
+      {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
-      </Card>
       {addingPerson ? (
         <Card>
           <Field
