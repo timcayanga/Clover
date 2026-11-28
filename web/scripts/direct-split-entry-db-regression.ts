@@ -310,7 +310,7 @@ async function main() {
     // Supply the two private originals locally. Never store the photos in Git.
     const photos = process.argv.indexOf("--receipt-photos");
     if (photos >= 0) {
-      const {firstReceiptRead, cachedReceiptDraft, storeReceiptDraft} = await import("../lib/receipt-progressive.server");
+      const {firstReceiptRead, reconciledDeviceBill, cachedReceiptDraft, storeReceiptDraft} = await import("../lib/receipt-progressive.server");
       const {shutdownLocalReceiptOcr} = await import("../lib/local-receipt-ocr.server");
       const {editableReceiptItems} = await import("../../shared/split-bill-experience");
       const {mobileApiResponse} = await import("../lib/mobile-api-response");
@@ -322,6 +322,18 @@ async function main() {
       ].entries()) {
         const started = performance.now();
         const original = require("node:fs").readFileSync(process.argv[photos+1+index]) as Buffer;
+        const readerFlag = process.argv.indexOf("--device-reader");
+        let deviceEvidence: Record<string, unknown> | undefined;
+        const deviceRead = readerFlag < 0 ? undefined : import("node:child_process").then(({execFile}) =>
+          new Promise<void>((resolve, reject) => execFile(process.argv[readerFlag+1], [process.argv[photos+1+index]], (error, stdout) => {
+            if (error) return reject(error);
+            try {
+              const data = JSON.parse(stdout);
+              const metadata = {version:1, source:"apple_vision", durationMs:Math.round(performance.now()-started)};
+              deviceEvidence = {...data, primary:{...data.primary,...metadata}, witness:{...data.witness,...metadata}};
+              resolve();
+            } catch (e) { reject(e); }
+          })));
         let source: Uint8Array = original;
         const {stageReceipt, receiptMultipartLimit} = await import("../../shared/receipt-upload");
         if (original.length > receiptMultipartLimit) {
@@ -344,11 +356,26 @@ async function main() {
           assert.deepEqual(Buffer.from(source), original);
           await send("cancel","{}");
         }
-        const reading = await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
+        const devicePreview = reconciledDeviceBill(deviceEvidence, "PHP", source);
+        const uploadMs = Math.round(performance.now() - started);
+        const reading = devicePreview ? {preview:devicePreview} : await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
         assert(reading.preview);
         const {preview} = mobileApiResponse("split-receipt-preview", reading) as {preview: Pick<typeof reading.preview,
           "merchantName" | "total" | "billDate" | "currency" | "currencyWarning" | "items" | "serviceCharge" | "receiptText" | "confidence">};
         const elapsed = Math.round(performance.now() - started);
+        await deviceRead;
+        if (deviceEvidence) {
+          assert.equal(reconciledDeviceBill({...deviceEvidence,sha256:"0".repeat(64)}, "PHP", source), null);
+          const candidate = reconciledDeviceBill(deviceEvidence, "PHP", source);
+          if (candidate) {
+            assert.equal(candidate.merchantName, expected.name);
+            assert.equal(candidate.total, expected.total);
+            assert.equal(candidate.billDate?.slice(0,10) ?? null, expected.date);
+            assert.deepEqual(editableReceiptItems(candidate).map(i => [i.description,i.amount]), expected.lines);
+          }
+          console.log("Part upload and assembly", uploadMs, "ms. Preview reader:", devicePreview ? "device" : "server",
+            "Device result:", candidate ? "reconciled" : "declined");
+        }
         await shutdownLocalReceiptOcr();
         assert(preview);
         assert.equal(preview.merchantName, expected.name);

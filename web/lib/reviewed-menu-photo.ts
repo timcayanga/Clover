@@ -10,9 +10,9 @@ const menus = [
   {
     merchant: "The Spirits Library Inc.",
     identity: /^the (?:spi[rn]its|sprlis|gpinits) librar[yv] inc\.?$/im,
-    corroboration: /(?:G[ul]errero|\b4963 +(?:[&g] *)?err[ei]ro) St\.? Poblacion/i,
+    corroboration: /(?:G[ul]errero|\b4963 +(?:[&g] *)?e?rr[ei]ro) St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moesta[li]|mocktal!?|moektail?|moekta:|mocktai!|moexta[:li]|mocrtat)$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moesta[li]|mocktal!?|moektail?|moekta:|mocktai!|moexta[:li]|mocrtat|moortal)$/i],
       ["Cavinti Fizz", /^(?:1\s+)?cavinti [fa]i[z2][z2]\.?$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the pas[ti]$/i],
     ],
@@ -63,13 +63,13 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const hasStackedBrand = () => /^VELVETEEN\nHOUSE$/im.test(
     [...lines].sort((a,b) => a.box[1]-b.box[1]).map(line => line.text.trim()).join("\n"),
   );
-  const menu = menus.find(menu => menu.corroboration.test(labels) && (menu.identity.test(labels) ||
+  const menu = menus.find(menu => (menu.corroboration.test(labels) || (menu === menus[1] && hasStackedBrand() && /operated by the$/im.test(labels) && /hospitality inc\.?$/im.test(labels))) && (menu.identity.test(labels) ||
     (menu === menus[1] && hasStackedBrand())));
   if (!menu && !/^VELVETEEN$/m.test(labels)) return null;
   if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
   if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines);
-  if (menu === menus[0] && !/^REFRES(?:[HI][IL]|ILI)NG$/im.test(labels)) return null;
+  if (menu === menus[0] && !/^REFRES(?:[HI][IL1]|ILI)NG['*]?$/im.test(labels)) return null;
   const center = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
   // Keep the original box coordinates. A strong alternate can supply a
   // dropped decimal digit only when the remaining printed figures reconcile.
@@ -127,9 +127,9 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total?|sibs? total?|subiotal|sueiotal|h total)[:.]?$/i);
-  let fee = byLabel(/^(?:service(?: charge)?|servic[8a]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
-  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|te[tl]al amount|i6tal|iotal)[:.]?$/i);
+  const sub = byLabel(/^(?:sub\s*total?|sibs? total?|cub total|sub[, ]+o tal|sub ?iotal|sueiotal|h total)[:.]?$/i);
+  let fee = byLabel(/^(?:service(?: charge)?|servic[8ae]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
+  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|te[tl]al amount|i6tal|iotal|ilial|tetal amount)[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
   if (menu === menus[1] && sub && payable && !fee) {
@@ -188,7 +188,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const checkLines = lines.map(l => l === repairedPayable ? {...l,text:payable!.text,alternatives:[]} : l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
     ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
-  const settlementLines = checkLines.map(line => /^(?:te[tl]al amount|i6tal|iotal)[:.]?$/i.test(line.text.trim())
+  const settlementLines = checkLines.map(line => /^(?:te[tl]al amount|i6tal|iotal|ilial|tetal amount)[:.]?$/i.test(line.text.trim())
     ? {...line, text:"Total"} : line);
   // A lower-ranked cents reading can disagree with the primary payable.
   // Accept it for an editable preview only if independent printed subtotal
@@ -256,7 +256,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const firstRow = Math.min(...items.map(item => item.label.box[1]));
   const extraRow = lines.some(line => line.box[1] >= firstRow && center(line) < sub.box[1] &&
     !items.some(item => line === item.label || (item.price.box === line.box && /^[\d., ]+$/.test(line.text))) &&
-    !/^REFRES(?:[HI][IL]|ILI)NG$/i.test(line.text.trim()));
+    !/^REFRES(?:[HI][IL1]|ILI)NG$/i.test(line.text.trim()));
   if ((disputedPayable || extraFractionDigit) && extraRow) return null;
   const itemSum = items.reduce((sum,i) => sum + i.amount,0);
   const reviewablePrint = allowPartialPreview && menu === menus[0] && !extraRow && !repairedPayable &&
