@@ -374,12 +374,13 @@ async function recognize(lines, language, normalize = true) {
   const model = await getModel(language);
   const results = new Map();
   const { numericGlyphs } = model;
+  const batchLimit = language === "latin" ? 8 : 4;
   for (let start = 0; start < lines.length;) {
     const width = Math.max(320, lines[start].width);
     // Keep the exact original padding. A wider neighbour changes the model's
     // receptive field. Bound each batch, particularly for the Korean alphabet.
     let end = start + 1;
-    while (width === 320 && end < lines.length && end - start < 4 && lines[end].width <= width) end++;
+    while (width === 320 && end < lines.length && end - start < batchLimit && lines[end].width <= width) end++;
     const stride = 3 * 48 * width;
     const input = new Float32Array((end - start) * stride);
     for (let i = start; i < end; i++) {

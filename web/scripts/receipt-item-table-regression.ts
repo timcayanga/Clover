@@ -768,3 +768,18 @@ const conflictingYear: OpticalTextLine = {text:"11/19/25",box:[.2,.35,.31,.38],
   dateYearSuggested:true,confidence:.97,alternatives:[{text:"11/19/26",confidence:.94}]};
 assert.equal(foldedDraft([...angledLines,conflictingYear,
   {text:"10:12 PM",box:[.32,.35,.44,.38],confidence:.99}]).billDate,null);
+
+// A third cents digit can be discarded only when the independently printed
+// charge and subtotal agree with every purchase. Changed numbers must fail.
+const extraCents = angledLines.filter(line => line.text !== "27000").map(line => {
+  if (line.text === "270.0") return {...line,text:"270.00"};
+  if (line.text === "770.00") return {...line,text:"770.050",minimumCharacterConfidence:.5,
+    alternatives:[{text:"770.090",confidence:.78}]};
+  if (line.text === "IOTAL") return {...line,text:"Total"};
+  return {...line,minimumCharacterConfidence:.96};
+});
+extraCents.push({text:"Service",box:[.4,.70,.52,.73],confidence:.99,minimumCharacterConfidence:.96});
+const overprint = foldedDraft(extraCents);
+assert.equal(overprint.total,"770.00");
+assert(overprint.requiresReview);
+assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...line,text:"450 00"} : line)).total,null);
