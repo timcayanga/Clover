@@ -505,6 +505,18 @@ function agreedWordLine(line, witness) {
 }
 // Each recognizer has already seen this same box. Only resolve a standalone
 // date when the two variants are weak at the exact disputed digit.
+function corroboratedTimestamp(primary, alternate, witness) {
+  const match = /^(\d{1,2}\/\d{1,2}\/\d{2}(?:\d{2})?) \d{1,2}:\d{2} [AP]M$/i.exec(primary.text);
+  if (!match || !alternate || !witness || witness.text !== primary.text ||
+      !(primary.confidence >= 0.93 && alternate.confidence >= 0.93 && witness.confidence >= 0.93) ||
+      witness.characterAlternatives?.length) return false;
+  if (alternate.text === primary.text) return !primary.characterAlternatives?.length;
+  if (alternate.text.length !== primary.text.length || witness.weakDigits?.length !== 0) return false;
+  const disputed = [...primary.text].flatMap((ch,i) => ch !== alternate.text[i] ? [i] : []);
+  return disputed.length === 1 && disputed[0] < match[1].length &&
+    /\d/.test(primary.text[disputed[0]]) && /\d/.test(alternate.text[disputed[0]]) &&
+    primary.weakDigits?.includes(disputed[0]) && alternate.weakDigits?.includes(disputed[0]);
+}
 function strongerDateReading(primary, variant, witness) {
   if (!variant || !witness || !(witness.minConfidence >= 0.93) || witness.characterAlternatives?.length ||
       primary.text !== variant.text || primary.text.length !== witness.text.length ||
@@ -623,6 +635,7 @@ async function run(preview, timings) {
     }
     return {
       ...best,
+      dateDigitsCorroborated: corroboratedTimestamp(best, runnerUp, witness),
       alternatives: [runnerUp, witness].filter(candidate => candidate && /\d/.test(best.text) &&
         candidate.text.trim() !== best.text.trim() && (candidate === runnerUp ||
           (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(best.text) && candidate.minConfidence >= 0.85 &&
@@ -647,6 +660,7 @@ async function run(preview, timings) {
       text: line.text,
       box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(clamp),
       confidence: line.confidence,
+      ...(line.dateDigitsCorroborated ? {dateDigitsCorroborated:true} : {}),
       minimumCharacterConfidence: line.minConfidence,
       ...(date && line.weakDigits ? { dateDigitsClear: !line.weakDigits.some(index =>
         index >= date.index && index < date.index + date[0].length) } : {}),
@@ -667,7 +681,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Receipt validation can decode the photo while the worker loads its
   // detector. A failed warmup evicts the promise in getModel.

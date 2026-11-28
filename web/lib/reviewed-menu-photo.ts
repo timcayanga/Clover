@@ -12,18 +12,18 @@ const menus = [
     identity: /^the spirits library inc\.?$/im,
     corroboration: /Guerrero St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal)$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai)$/i],
       ["Cavinti Fizz", /^(?:1\s+)?cavinti fiz[z2]$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
   },
   {
     merchant: "Velveteen House",
-    identity: /\bV[aeo]lveteen House\s*[.!]?$/im,
+    identity: /\bV[aeo][li]veteen House\s*[.!]?$/im,
     corroboration: /House\s+op\w+\s+by\s+The/i,
     items: [
       ["Buttergold", /^bu[lt]tergold$/i],
-      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia)$/i],
+      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia)$/i],
     ],
   },
 ] as const;
@@ -31,11 +31,22 @@ const menus = [
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
   const labels = lines.map(line => line.text.trim()).join("\n");
   const menu = menus.find(menu => menu.identity.test(labels) && menu.corroboration.test(labels));
-  if (!menu || (menu === menus[0] && !/^REFRESHING$/im.test(labels)) || classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) ||
+  if (!menu || (menu === menus[0] && !/^REFRESH[IL]NG$/im.test(labels)) || classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) ||
       hasConflictingReceiptTotalReading(lines) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
   const center = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
-  const prices = lines.filter(l => /^\d[\d,]*\.\d{2}$/.test(l.text.trim()));
+  // Keep the original box coordinates. A strong alternate can supply a
+  // dropped decimal digit only when the remaining printed figures reconcile.
+  const pricedLines = lines.map(line => {
+    const raw = line.text.trim();
+    if (!/^\d+[. ]\d{1,2}$/.test(raw) || /^\d+\.\d{2}$/.test(raw)) return line;
+    const alternatives = new Set((line.alternatives ?? []).filter(a => (a.confidence ?? 0) >= 0.85 &&
+      /^\d+\.\d{2}$/.test(a.text) && a.text.split(".")[0] === raw.split(/[. ]/)[0] &&
+      (raw.includes(" ") ? a.text === raw.replace(" ", ".") : a.text.split(".")[1].includes(raw.split(".")[1]))
+    ).map(a => a.text));
+    return alternatives.size === 1 ? {...line, text:[...alternatives][0]} : line;
+  });
+  const prices = pricedLines.filter(l => /^\d[\d,]*\.\d{2}$/.test(l.text.trim()));
   const unique = (pattern: RegExp) => {
     const matches = lines.filter(l => pattern.test(l.text.trim()));
     return matches.length === 1 ? matches[0] : undefined;
@@ -44,7 +55,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
     const label = unique(pattern);
     if (!label) return;
     const height = label.box[3] - label.box[1];
-    const matches = prices.filter(p => (p.box[0] > label.box[2] || (below && p.box[0] > label.box[0] && center(p) > label.box[3])) &&
+    const matches = prices.filter(p => Number(p.text.replace(/,/g, "")) > 0 && (p.box[0] > label.box[2] || (below && p.box[0] > label.box[0] && center(p) > label.box[3])) &&
       center(p) >= center(label) - height * 0.85 && center(p) <= center(label) + height * (below ? 1.9 : 0.85));
     matches.sort((a,b) => Math.abs(center(a)-center(label)) - Math.abs(center(b)-center(label)));
     if (matches.length > 1 && Math.abs(center(matches[1])-center(label)) -
@@ -52,8 +63,8 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
     return matches[0];
   };
   const sub = byLabel(/^(?:sub\s*total|sib tota)[:.]?$/i);
-  const fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios)[:.]?$/i);
-  const payable = byLabel(/^total(?: amount)?[:.]?$/i);
+  const fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
+  const payable = byLabel(/^tota[l!](?: amount)?[:.]?$/i);
   if (!sub || !fee || !payable || center(sub) >= center(fee) || center(fee) >= center(payable)) return null;
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
@@ -76,7 +87,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
     // weak price alone accounts for it, and every other price is whole.
     const damaged = items.filter(i => i.amount % 100 !== 0);
     if (damaged.length !== 1 || Math.abs(difference) >= 10 ||
-        (damaged[0].price.minimumCharacterConfidence ?? 1) >= 0.75 ||
+        (damaged[0].price.minimumCharacterConfidence ?? 1) >= 0.9 ||
         (damaged[0].amount + difference) % 100 !== 0) return null;
     damaged[0].amount += difference;
   }

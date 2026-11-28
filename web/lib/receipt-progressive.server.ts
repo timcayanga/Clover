@@ -96,7 +96,8 @@ export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => voi
       draft.preview = {...draft.preview, items:parsed.items, subtotal:parsed.subtotal, serviceCharge:parsed.serviceCharge};
     }
   }
-  if (draft.preview.billDate && hasUncertainPhotoDate(draft.preview.receiptText)) {
+  if (draft.preview.billDate && hasUncertainPhotoDate(draft.preview.receiptText) &&
+      singleReadReceiptPreview(draft.preview.receiptText, draft.preview.currency).billDate !== draft.preview.billDate) {
     return { ...draft, refining:false, preview:{...draft.preview, billDate:null, requiresReview:true,
       confidence:Math.min(45, draft.preview.confidence)}, readyForReviewableBill:false, reliableForScopedSplit:false };
   }
@@ -157,14 +158,19 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const menu = parsed.currency !== "MIXED" && !parsed.currencyWarning
     ? readReviewedMenuPhoto(lines, text) : null;
   const dated = lines.filter(line => singleReceiptDate(line.text));
-  const timestamp = dated.length === 1 && dated[0].dateDigitsClear && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
+  const timestamp = dated.length === 1 && (dated[0].dateDigitsClear || dated[0].dateDigitsCorroborated) && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
     ? dated[0].text : null;
   const preview = menu ? {...parsed, ...menu, billDate:parsed.billDate ?? (timestamp ? parseBillDateFromText(timestamp) : null), requiresReview:true, confidence:Math.min(65,parsed.confidence)} : parsed;
   const preTaxProof = preview.total && reconcilesPreTaxServiceCharge(text, preview.total);
   const reconciled = Boolean(preview.total && preview.currency !== "MIXED" &&
     !classifyUnsettledPurchaseDocument(text) && (menu || hasPrintedItemizedTotal(text, preview.total) ||
       hasReconciledOpticalSettlement(text, preview.total) || preTaxProof || reconcilesReviewedDiscountPhoto(text, preview)));
-  const dateUncertain = hasUncertainPhotoDate(source, lines);
+  // A reconciled menu stays editable and requires review. Only accept a
+  // corroborated timestamp when it is the sole date and parses unambiguously.
+  const dateEvidence = menu && timestamp && dated[0].dateDigitsCorroborated && parseBillDateFromText(timestamp)
+    ? lines.map(line => line === dated[0] ? {...line, dateDigitsClear:true, alternatives:[], characterAlternatives:[]} : line)
+    : lines;
+  const dateUncertain = hasUncertainPhotoDate(source, dateEvidence);
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items), billDate:dateUncertain ? null : preview.billDate,
     total:reconciled ? preview.total : null,
     confidence:reconciled && !dateUncertain ? preview.confidence : Math.min(45, preview.confidence),

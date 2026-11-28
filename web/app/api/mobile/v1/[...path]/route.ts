@@ -716,7 +716,7 @@ async function handle(
       const bulk = operation === "split-bills" && input && typeof input === "object" && "fromTransactions" in input;
       const body = bulk && input && typeof input === "object" && "fromTransactions" in input
         ? { fromTransactions: { ...(input.fromTransactions as object), workspaceId } }
-        : operation === "split-bills" ? mobileSplitBillPayload(mobileSplitBillInput.parse(input)) : mobileCircleInput.parse(input);
+        : operation === "split-bills" ? mobileSplitBillPayload(mobileSplitBillInput.parse(input), normalizeRegionalPreferences(user.regionalPreferences).timeZone) : mobileCircleInput.parse(input);
       if(operation === "split-bills" && "expense" in body && body.expense)body.expense.workspaceId=workspaceId;
       if (operation === "split-bills" && "transactionId" in body && body.transactionId && !await prisma.transaction.findFirst({ where: { id: body.transactionId, workspaceId, deletedAt: null }, select: { id: true } })) {
         return reply({ error: "Choose a transaction in this Profile." }, 400);
