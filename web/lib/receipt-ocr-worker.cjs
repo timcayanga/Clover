@@ -596,10 +596,12 @@ async function run(preview, timings) {
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
   const recognitionStarted = performance.now();
   if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
+  // On cold workers the larger witness model may still be initializing.
+  // Start Latin inference as soon as its own model and the crops are ready.
+  const latin = await recognize(lineImages, "latin");
   for (const model of await models) {
     if (model.status === "rejected") throw model.reason;
   }
-  const latin = await recognize(lineImages, "latin");
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
   const numericBoxes = new Set(latin.filter(isClearNumericBox).map(line => line.box));

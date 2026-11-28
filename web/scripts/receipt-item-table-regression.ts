@@ -746,3 +746,25 @@ for (const changed of [
   foldedMenu.map(l => l.text==="BTAL" ? {...l,text:"Refund"} : l),
   [...foldedMenu,{...foldedMenu[6],text:"Another drink",box:[.25,.29,.45,.30] as OpticalTextLine["box"]}],
 ]) assert(!foldedDraft(changed).items.some(i=>i.description==="Virgin Dirty Olivia" && i.amount==="390.00"));
+
+// Slanted rows and a two-line brand above an operator name. Use different
+// prices from the field report so this checks extraction rather than memorization.
+const angledRows: [string,number,number][] = [
+  ["VELVETEEN",.32,.12],["HOUSE",.38,.18],["House operated by The",.25,.26],
+  ["Example Hospitality Inc.",.3,.31],["item",.22,.43],["Amount",.66,.44],
+  ["Baltergold",.22,.50],["430 00",.66,.53],["Virgin Dirty Oivia",.22,.58],
+  ["27000",.35,.61],["270.0",.66,.62],["SUEIOTAL",.41,.66],["700 00",.66,.67],
+  ["70.00",.66,.71],["IOTAL",.44,.75],["770.00",.66,.76],
+];
+const angledLines = angledRows.map(([text,x,y]):OpticalTextLine =>
+  ({text,box:[x,y,x+.12,y+.03],confidence:.99}));
+const angled = foldedDraft(angledLines);
+assert.equal(angled.merchantName,"Velveteen House");
+assert.equal(angled.total,"770.00");
+assert.deepEqual(editableReceiptItems(angled).map(i=>[i.description,i.amount]),
+  [["Buttergold","430.00"],["Virgin Dirty Olivia","270.00"],["Service Charge","70.00"]]);
+assert.equal(angled.billDate,null);
+const conflictingYear: OpticalTextLine = {text:"11/19/25",box:[.2,.35,.31,.38],
+  dateYearSuggested:true,confidence:.97,alternatives:[{text:"11/19/26",confidence:.94}]};
+assert.equal(foldedDraft([...angledLines,conflictingYear,
+  {text:"10:12 PM",box:[.32,.35,.44,.38],confidence:.99}]).billDate,null);

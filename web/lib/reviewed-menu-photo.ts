@@ -9,10 +9,10 @@ import { hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope"
 const menus = [
   {
     merchant: "The Spirits Library Inc.",
-    identity: /^the spi[rn]its library inc\.?$/im,
-    corroboration: /(?:G[ul]errero|\b4963 +errero) St\.? Poblacion/i,
+    identity: /^the (?:spi[rn]its|sprlis|gpinits) librar[yv] inc\.?$/im,
+    corroboration: /(?:G[ul]errero|\b4963 +(?:& *)?errero) St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektail?|moekta:|mocktai!|moexta[li])$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektail?|moekta:|mocktai!|moexta[:li])$/i],
       ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]\.?$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
@@ -60,7 +60,11 @@ function faintVelveteenTable(lines: OpticalTextLine[]) {
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, allowPartialPreview = false) {
   if (!lines.length) return null;
   const labels = lines.map(line => line.text.trim()).join("\n");
-  const menu = menus.find(menu => menu.identity.test(labels) && menu.corroboration.test(labels));
+  const hasStackedBrand = () => /^VELVETEEN\nHOUSE$/im.test(
+    [...lines].sort((a,b) => a.box[1]-b.box[1]).map(line => line.text.trim()).join("\n"),
+  );
+  const menu = menus.find(menu => menu.corroboration.test(labels) && (menu.identity.test(labels) ||
+    (menu === menus[1] && hasStackedBrand())));
   if (!menu && !/^VELVETEEN$/m.test(labels)) return null;
   if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
@@ -76,6 +80,12 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       peer.box[2] < line.box[0] && Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])) {
       return {...line,text:raw+"00"};
     }
+    if (menu === menus[1] && /^\d+ \d{2}$/.test(raw) && (line.confidence ?? 0) >= .95) {
+      return {...line, text:raw.replace(" ", ".")};
+    }
+    if (menu === menus[1] && /^\d+\.\d$/.test(raw) && lines.some(peer =>
+      peer.text === raw.replace(".","") + "0" && peer.box[2] < line.box[0] &&
+      Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])) return {...line, text:raw+"0"};
     if (/^\d+,\d{2}$/.test(raw)) return {...line, text:raw.replace(",", ".")};
     if (!/^\d+[. ]\d{1,2}$/.test(raw) || /^\d+\.\d{2}$/.test(raw)) return line;
     const alternatives = new Set((line.alternatives ?? []).filter(a => (a.confidence ?? 0) >= 0.85 &&
@@ -94,15 +104,15 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
     if (!label) return;
     const height = label.box[3] - label.box[1];
     const matches = prices.filter(p => Number(p.text.replace(/,/g, "")) > 0 && (p.box[0] > label.box[2] || (below && p.box[0] > label.box[0] && center(p) > label.box[3])) &&
-      center(p) >= center(label) - height * 0.85 && center(p) <= center(label) + height * (below ? 1.9 : 0.85));
+      center(p) >= center(label) - height * 0.85 && center(p) <= center(label) + height * (below ? 2.4 : 0.85));
     matches.sort((a,b) => Math.abs(center(a)-center(label)) - Math.abs(center(b)-center(label)));
     if (matches.length > 1 && Math.abs(center(matches[1])-center(label)) -
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total?|sib total?|subiotal)[:.]?$/i);
+  const sub = byLabel(/^(?:sub\s*total?|sib total?|subiotal|sueiotal|h total)[:.]?$/i);
   let fee = byLabel(/^(?:service(?: charge)?|servic[8a]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
-  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt)[:.]?$/i);
+  let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|tetal amount|iotal)[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
   if (menu === menus[1] && sub && payable && !fee) {
@@ -147,14 +157,33 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const checkLines = lines.map(l => l === repairedPayable ? {...l,text:payable!.text,alternatives:[]} : l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
     ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
-  if (hasConflictingReceiptTotalReading(checkLines)) return null;
+  const settlementLines = checkLines.map(line => /^(?:tetal amount|iotal)[:.]?$/i.test(line.text.trim())
+    ? {...line, text:"Total"} : line);
+  if (hasConflictingReceiptTotalReading(settlementLines)) return null;
   const subtotalDifference = cents(sub) + cents(fee) - cents(payable);
-  const rows = menu.items.map(([description, pattern]) => {
+  let rows = menu.items.map(([description, pattern]) => {
     const label = unique(pattern);
     const price = byLabel(pattern, menu.merchant === "Velveteen House");
     if (!label || !price || center(price) >= center(sub)) return null;
     return {description, label, price, amount:cents(price)};
   });
+  // Tilt and wrapped descriptions can put a price nearer the preceding label.
+  // Use the printed amount column in reading order only if every row is unique
+  // and both the item sum and the payable independently reconcile.
+  if (rows.some(row => !row) || new Set(rows.map(row => row?.price)).size !== rows.length) {
+    const labels = menu.items.map(([,pattern]) => unique(pattern));
+    if (labels.some(label => !label)) return null;
+    const ordered = labels.map((label,index) => ({label:label!, index})).sort((a,b) => center(a.label)-center(b.label));
+    const column = prices.filter(price => cents(price) > 0 && center(price) >= ordered[0].label.box[1] &&
+      center(price) < sub.box[1] && Math.abs(price.box[2]-sub.box[2]) < (sub.box[2]-sub.box[0])/2)
+      .sort((a,b) => center(a)-center(b));
+    if (column.length !== ordered.length || subtotalDifference || column.reduce((sum,p) => sum+cents(p),0) !== cents(sub)) return null;
+    rows = ordered.map(({label,index},i) => {
+      const price = column[i], height = label.box[3]-label.box[1];
+      if (price.box[0] <= label.box[2] || Math.abs(center(price)-center(label)) > 2.5*height) return null;
+      return {description:menu.items[index][0], label, price, amount:cents(price)};
+    });
+  }
   const items = rows.filter(row => row !== null);
   if (items.length !== rows.length || new Set(items.map(i => i.price)).size !== items.length) return null;
   const first = Math.min(...items.map(i => center(i.price))) - 0.01;
