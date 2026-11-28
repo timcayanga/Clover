@@ -1,5 +1,7 @@
 /** Divisible by three so encrypted base64 can be sliced without decoding the entire file. */
 export const NATIVE_UPLOAD_PART_SIZE = 1_572_864;
+// Two stored parts fit in one binary request below the HTTP body limit.
+export const RECEIPT_PARTS_PER_REQUEST = 2;
 export const NATIVE_UPLOAD_MAX_SIZE = 25 * 1024 * 1024;
 export const RECEIPT_IMAGE_MAX_EDGE = 2800;
 export const IMPORT_PHOTO_MAX_SIZE = NATIVE_UPLOAD_MAX_SIZE;
@@ -25,6 +27,24 @@ export function nativeUploadPartBytes(size: number, index: number) {
     NATIVE_UPLOAD_PART_SIZE,
     size - index * NATIVE_UPLOAD_PART_SIZE,
   );
+}
+
+/** Refill each free transfer slot immediately. Drain outstanding parts before cleanup. */
+export async function transferUploadParts(count: number, concurrency: number, transfer: (index: number) => Promise<void>) {
+  let next = 0;
+  let failure: { reason: unknown } | undefined;
+  async function run() {
+    while (!failure && next < count) {
+      const index = next++;
+      try {
+        await transfer(index);
+      } catch (reason) {
+        failure ??= { reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(count, concurrency) }, run));
+  if (failure) throw failure.reason;
 }
 
 /** Transport telemetry uses a fixed vocabulary and never records parser text. */

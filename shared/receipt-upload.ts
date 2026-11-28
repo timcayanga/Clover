@@ -1,4 +1,4 @@
-import { NATIVE_UPLOAD_MAX_SIZE, NATIVE_UPLOAD_PART_SIZE, nativeUploadPartBytes } from "./native-upload";
+import { NATIVE_UPLOAD_MAX_SIZE, NATIVE_UPLOAD_PART_SIZE, RECEIPT_PARTS_PER_REQUEST, transferUploadParts } from "./native-upload";
 
 /** Small receipts can use multipart. Larger originals travel in verified parts. */
 // Leave room for multipart headers under the preview route's 4.5 MiB body limit.
@@ -10,32 +10,38 @@ export async function stageReceipt(
   readPart: (index: number) => Promise<string>,
   post: (action: "start" | "part" | "cancel", id: string, body: object) => Promise<unknown>,
   progress?: (fraction: number) => void,
+  postBinaryPart?: (index: number, length: number) => Promise<unknown>,
 ) {
   if (file.size > NATIVE_UPLOAD_MAX_SIZE) throw new Error("Choose a receipt up to 25 MB.");
-  await post("start", id, file);
+  const session = await post("start", id, file);
+  const useBinary = session && typeof session === "object" && "binaryParts" in session && session.binaryParts === true;
+  const partsPerRequest = useBinary && postBinaryPart && "binaryPartsPerRequest" in session &&
+    session.binaryPartsPerRequest === RECEIPT_PARTS_PER_REQUEST ? RECEIPT_PARTS_PER_REQUEST : 1;
   try {
     const count = Math.ceil(file.size / NATIVE_UPLOAD_PART_SIZE);
     let uploaded = 0;
-    for (let start = 0; start < count; start += 2) {
-      // Bound native base64 memory and wait for both acknowledgements before cancellation.
-      const batch = Array.from({ length: Math.min(2, count - start) }, async (_, offset) => {
-        const index = start + offset;
-        await post("part", id, { index, base64: await readPart(index) });
-        uploaded += nativeUploadPartBytes(file.size, index);
-        progress?.(uploaded / file.size);
-      });
-      const results = await Promise.allSettled(batch);
-      for (const result of results) if (result.status === "rejected") throw result.reason;
-    }
+    await transferUploadParts(Math.ceil(count / partsPerRequest), 2, async batch => {
+      const index = batch * partsPerRequest;
+      const length = Math.min(file.size - index * NATIVE_UPLOAD_PART_SIZE, partsPerRequest * NATIVE_UPLOAD_PART_SIZE);
+      if (useBinary && postBinaryPart) await postBinaryPart(index, length);
+      else await post("part", id, { index, base64: await readPart(index) });
+      uploaded += length;
+      progress?.(uploaded / file.size);
+    });
   } catch (error) {
     await post("cancel", id, {}).catch(() => {});
     throw error;
   }
 }
 
+export function receiptBlobPart(file: Blob, index: number, length = NATIVE_UPLOAD_PART_SIZE) {
+  const offset = index * NATIVE_UPLOAD_PART_SIZE;
+  return file.slice(offset, offset + length);
+}
+
 export async function browserReceiptPart(file: Blob, index: number) {
   const reader = new FileReader();
-  const part = file.slice(index * NATIVE_UPLOAD_PART_SIZE, (index + 1) * NATIVE_UPLOAD_PART_SIZE);
+  const part = receiptBlobPart(file, index);
   return new Promise<string>((resolve, reject) => {
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
     reader.onerror = () => reject(new Error("Unable to read the selected receipt."));

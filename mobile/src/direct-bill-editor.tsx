@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import {finishReceiptRead} from "../../shared/receipt-refinement";
 import {publishSavedBill} from "./bill-entry-events";
 import { mergePeople, PeopleSuggestions, type SavedPerson } from "./split-people-field";
@@ -295,17 +296,30 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       };
       let hash: Promise<string> | undefined;
       let transferred = false;
+      const readSavedDraft = async (signal: AbortSignal) => {
+        hash ??= selectedReceiptDraftId(file, session.data?.defaultCurrency || "PHP");
+        const id = await hash;
+        return session.request<ReceiptResult>(path + "&status=" + id + "&sameScope=1", {method:"POST", signal});
+      };
       const result = await finishReceiptRead(
-        signal => uploadSelectedFile<ReceiptResult>(path,
-          (url, options) => session.request(url, {...options, signal}), file, fraction => {
-            transferred = fraction >= 1;
-            setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
-          }),
         async signal => {
-          if (!transferred) throw new Error("Upload is still in progress.");
-          hash ??= selectedReceiptDraftId(file, session.data?.defaultCurrency || "PHP");
-          const id = await hash;
-          return session.request<ReceiptResult>(path + "&status=" + id + "&sameScope=1", {method:"POST", signal});
+          if (retry) {
+            try {
+              const existing = await readSavedDraft(signal);
+              if (!existing.refining) return existing;
+            } catch (error) {
+              if (!(error instanceof ApiError && error.status === 404)) throw error;
+            }
+          }
+          return uploadSelectedFile<ReceiptResult>(path,
+            (url, options) => session.request(url, {...options, signal}), file, fraction => {
+              transferred = fraction >= 1;
+              setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
+            });
+        },
+        signal => {
+          if (!transferred) return Promise.reject(new Error("Upload is still in progress."));
+          return readSavedDraft(signal);
         },
         controller.signal, 10000,
       );
@@ -318,6 +332,22 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       const readyToSave = Boolean(!p.currencyWarning && p.merchantName && p.billDate && Number(p.total) > 0 && (initialItems.length || (!p.requiresReview && !p.items.length)));
       if (result.attemptId) attemptId.current = result.attemptId;
       const mainReceipt = standalone && !context?.group && !context?.person;
+      const amount = /mixed currencies|multiple currencies/i.test(p.currencyWarning ?? "") ? "" : p.total ?? "";
+      const scopedReady = readyToSave && Boolean(context?.group || context?.person || circleId) &&
+        Boolean(result.reliableForScopedSplit || (standalone && result.readyForReviewableBill));
+      setReceipt({
+        fileName: file.name,
+        mimeType: file.mimeType ?? "application/octet-stream",
+        storageKey: result.receiptStorageKey,
+        text: p.receiptText,
+        confidence: p.confidence,
+        dateSource:p.billDate ? undefined : "upload",
+        needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
+        items: p.items.map((i) => ({
+          description: i.description,
+          amount: i.amount,
+        })),
+      });
       if (!same) {
         activeDraft.current = result.draftId || "";
         originalRows.current = initialItems;
@@ -326,32 +356,17 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         setEntryMode("manual");
         setReviewVersion(v => v + 1);
         setMoreDetails(true);
-        setReceipt({
-          fileName: file.name,
-          mimeType: file.mimeType ?? "application/octet-stream",
-          storageKey: result.receiptStorageKey,
-          text: p.receiptText,
-          confidence: p.confidence,
-          dateSource:p.billDate ? undefined : "upload",
-          needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
-          items: p.items.map((i) => ({
-            description: i.description,
-            amount: i.amount,
-          })),
-        });
-        const conflictingCurrencies = /mixed currencies|multiple currencies/i.test(p.currencyWarning ?? "");
         setReviewedItems(initialItems);
         setTitle(p.merchantName || "Receipt");
-        setTotal(conflictingCurrencies ? "" : p.total ?? "");
+        setTotal(amount);
         if (/^[A-Z]{3}$/.test(p.currency)) setCurrency(p.currency);
         setDate(originalDate.current);
-        scopedSave.current = !result.refining && (mainReceipt || (readyToSave && Boolean(p.billDate) &&
-          Boolean((context?.group || context?.person || circleId) && (result.reliableForScopedSplit || (standalone && result.readyForReviewableBill)) && !p.currencyWarning)));
+        scopedSave.current = !result.refining && (mainReceipt || scopedReady);
         if (p.currencyWarning) setError(p.currencyWarning);
       } else if (!result.refining) {
-        scopedSave.current = mainReceipt && !interacted.current;
+        scopedSave.current = (mainReceipt || scopedReady) && !interacted.current;
         if (!interacted.current) {
-          setTotal(p.currencyWarning ? "" : p.total ?? "");
+          setTotal(amount);
           setTitle(p.merchantName || "Receipt");
         }
         const previous = originalRows.current;
