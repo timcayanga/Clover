@@ -5,8 +5,7 @@ import { browserReceiptPart, receiptBlobPart, stageReceipt, receiptMultipartLimi
 import { Platform } from "react-native";
 import { fileProblem, receiptPhotoForm, readReceiptFilePart, resolveSelectedFile, type SelectedFile } from "./upload";
 
-// Calculated lazily only when a preview response is delayed. The source
-// is local, and the server's status endpoint reads the saved extraction.
+// Only explicit recovery needs a local byte hash to identify the interrupted upload.
 export async function selectedReceiptDraftId(file: SelectedFile, currency: string) {
   const bytes = Platform.OS === "web" ? new Uint8Array(await (await fetch(file.uri)).arrayBuffer()) : await new File(file.uri).bytes();
   const prefix = new TextEncoder().encode("receipt-v1:" + currency + ":");

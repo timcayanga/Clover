@@ -7,10 +7,13 @@ import { useAccessibilityPreferences } from "./accessibility-preferences";
 import { greetingName } from "../../shared/home-return";
 
 /** The destination renders beneath the greeting while it animates. */
-export function ReturnGreeting({ firstName }: { firstName: string | null }) {
-  const [visible, setVisible] = useState(false);
+export function ReturnGreeting({ firstName, canContinue }: { firstName: string | null; canContinue: boolean }) {
+  const [visible, setVisible] = useState(true);
   const animation = useRef(new Animated.Value(0)).current;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ready = useRef(canContinue);
+  ready.current = canContinue;
+  const elapsed = useRef(false);
   const exiting = useRef(false);
   const { reduceMotion } = useAccessibilityPreferences();
   const motionPreference = useRef(reduceMotion);
@@ -18,7 +21,7 @@ export function ReturnGreeting({ firstName }: { firstName: string | null }) {
   const insets = useSafeAreaInsets();
 
   const dismiss = useCallback(() => {
-    if (exiting.current) return;
+    if (!ready.current || exiting.current) return;
     exiting.current = true;
     clearTimeout(timer.current);
     if (motionPreference.current) {
@@ -45,11 +48,12 @@ export function ReturnGreeting({ firstName }: { firstName: string | null }) {
           toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true,
         }).start();
       }
-      timer.current = setTimeout(dismiss, 1600);
+      elapsed.current = false;
+      timer.current = setTimeout(() => { elapsed.current = true; dismiss(); }, 1600);
     };
     show();
     const listener = AppState.addEventListener("change", state => {
-      if (state === "background") {
+      if (state === "background" && ready.current) {
         clearTimeout(timer.current);
         animation.stopAnimation();
         setVisible(false);
@@ -62,16 +66,18 @@ export function ReturnGreeting({ firstName }: { firstName: string | null }) {
     };
   }, [animation, dismiss]);
 
+  useEffect(() => { if (visible && canContinue && elapsed.current) dismiss(); }, [visible, canContinue, dismiss]);
+
   if (!visible) return null;
   const greeting = greetingName(firstName);
   return (
     <Animated.View accessibilityViewIsModal style={[StyleSheet.absoluteFill, {
       top: -insets.top, left: -insets.left, right: -insets.right, zIndex: 300,
       backgroundColor: "#00AABD",
-      opacity: animation.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 1, 0] }),
+      opacity: animation.interpolate({ inputRange: [0, 1, 2], outputRange: [1, 1, 0] }),
     }]}>
       <StatusBar style="light" />
-      <Pressable accessibilityRole="button" accessibilityLabel={`${greeting} Continue to Clover`} onPress={dismiss}
+      <Pressable disabled={!canContinue} accessibilityRole="button" accessibilityLabel={`${greeting} Continue to Clover`} onPress={dismiss}
         style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
         <Text style={{ fontFamily: "Poppins-SemiBold", fontSize: 36, color: "#fff", textAlign: "center" }}>{greeting}</Text>
       </Pressable>

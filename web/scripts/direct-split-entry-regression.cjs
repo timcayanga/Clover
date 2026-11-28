@@ -365,7 +365,9 @@ async function main() {
     let printedBillDate = "2026-11-20";
     let visible = true;
 
+    const scanIds = [];
     const {HostedBillEditor} = load("../mobile/src/direct-bill-editor.tsx", {
+      "./api": {ApiError: class extends Error {}},
       "../../shared/currency-mark": load("../shared/currency-mark.ts"),
       "../../shared/receipt-refinement":load("../shared/receipt-refinement.ts"), "./bill-entry-events":{publishSavedBill:()=>{}}, react: {...ui.h,createContext:()=>({}),useContext:()=>null}, "./entry-overlay":{EntryOverlay:"Overlay"}, "react-native-safe-area-context":{useSafeAreaInsets:()=>({bottom:0})}, "react/jsx-runtime": jsx, "react-native": {Platform:{OS:platform},View:"View",TextInput:"Input",Pressable:"Button"},
       "@clerk/expo": {useUser:()=>({user:{fullName:"Personal profile name"}})},
@@ -373,10 +375,13 @@ async function main() {
       "./split-people-field": {...load("../mobile/src/split-people-field.tsx", {"react/jsx-runtime":jsx,"react-native":{},"./app-text":{},"./ui":{}}), PeopleSuggestions:"Suggestions"}, "./split-item-grid": {SplitItemGrid:"Items"}, "../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
       "./add-entry-methods": {AddEntryMethods:"Methods"}, "./upload": loadPhotoUpload(platform),
       "./ai-consent": {useCloudAiConsent:()=>({ensure:async()=>true,prompt:null})},
-      "./upload-selected-file": load("../mobile/src/upload-selected-file.ts", {"expo-file-system":{}, "expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:NativeForm}),
+      "./upload-selected-file": {...load("../mobile/src/upload-selected-file.ts", {"expo-file-system":{}, "expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:NativeForm}), selectedReceiptDraftId: async () => "test-hash"},
       "./session": {useSession:()=>({profileId:"profile",request:async (_path, opts)=>{if (_path.startsWith("split-bill-receipts/preview")) {
           if (_path.includes("&status=")) return {refining:true};
           if (_path.includes("&refine=")) return new Promise((resolve,reject) => { finishRefinement = resolve; interruptRefinement = reject; });
+          const scanId = new URL(_path,"https://clover.test").searchParams.get("scan");
+          assert.ok(scanId);
+          scanIds.push(scanId);
           if (failUploadOnce) { failUploadOnce=false; throw Error("Connection interrupted during upload"); }
           const file = opts.body.get("file");
           assert.equal(file.name,"receipt.jpg");
@@ -433,6 +438,7 @@ async function main() {
       assert.equal(visible,true);
       assert.equal(render().find(n=>n.type==="Methods").props.initialMethod, "manual");
     }
+    assert.equal(new Set(scanIds).size, 3, "Each picker selection starts an independent scan");
     assert.equal(control("label","Name").props.value,"Bakery");
     assert.equal(control("label","Amount").props.value,"12.00");
     control("title","Save Expense").props.onPress();

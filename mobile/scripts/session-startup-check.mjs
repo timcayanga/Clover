@@ -11,7 +11,7 @@ function harness({signedIn=true,rejectRead=false,deny=false,holdLists=false}={})
  const store={get:async key=>key==='cache:bootstrap'?{value:{profiles:[{id:'old',name:'Old'}],defaultCurrency:'USD'},savedAt:Date.now()}:null,set:async()=>{},keys:async()=>[],remove:async()=>{}};
  class ApiError extends Error{constructor(message,status){super(message);this.status=status}}
  class NetworkError extends Error{}
- class Engine{constructor(s,transport){this.store=s;this.transport=transport;this.status={online:true};eng=this}async init(){}async assertLocalAccess(){}async homeOverviewSnapshot(){return holdLists ? {path:"home?workspaceId=old&currency=USD&section=overview",value:{balance:123},savedAt:Date.now()} : null}async presentationCache(){return holdLists ? lists.promise : []}subscribe(){return ()=>{}}async request(...args){return this.transport(...args)}async acceptBootstrap(value){this.saved=value}async dispose(){}async setOnline(){}async clear(){}}
+ class Engine{constructor(s,transport){this.store=s;this.transport=transport;this.status={online:true};eng=this}async init(){if(holdLists) await lists.promise}async assertLocalAccess(){}async homeOverviewSnapshot(){return holdLists ? {path:"home?workspaceId=old&currency=USD&section=overview",value:{balance:123},savedAt:Date.now()} : null}async presentationCache(){return holdLists ? lists.promise : []}subscribe(){return ()=>{}}async request(...args){return this.transport(...args)}async acceptBootstrap(value){this.saved=value}async dispose(){}async setOnline(){}async clear(){}}
  class Queue{subscribe(){}async list(){return []}async close(){}}
  const hook={createContext:()=>({Provider:'Provider'}),useContext(){},useRef:value=>{const i=index++;return slots[i]??(slots[i]={current:value})},useState:value=>{const i=index++;if(!(i in slots))slots[i]=typeof value==='function'?value():value;return [slots[i],next=>{slots[i]=typeof next==='function'?next(slots[i]):next}]},useCallback:(fn,deps)=>{const i=index++,prev=slots[i];if(!prev||deps.some((v,j)=>v!==prev.deps[j]))slots[i]={fn,deps};return slots[i].fn},useEffect:(fn,deps)=>{const i=index++,prev=slots[i];if(!prev||deps.some((v,j)=>v!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()}})}}};
  const exports={};
@@ -63,6 +63,10 @@ function harness({signedIn=true,rejectRead=false,deny=false,holdLists=false}={})
  assert.equal(session.profileId,"old");
  assert.equal(session.cached("home?workspaceId=old&currency=USD&section=overview").balance,123,
    "A valid cached balance is visible while other page snapshots and network bootstrap are still pending");
+ const overview="home?workspaceId=old&currency=USD&section=overview";
+ const refresh=session.request(overview);await tick();
+ assert(h.reads.some(read=>read.path.split("&deferReviews=")[0]===overview),"Home refresh starts while the other cached screens and offline queue are pending");
+ await refresh;
  h.lists.resolve([]);h.response.resolve({profiles:[],needsOnboarding:true,entitlement:{}});await tick();h.close();
 }
 console.log('PASS actual SessionProvider: signed-out guard, parallel storage/network, one fresh-token retry, stale cache exclusion, no mutation replay, suspend and resume');

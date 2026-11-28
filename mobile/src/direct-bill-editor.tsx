@@ -211,6 +211,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
   type SelectedReceipt = {uri:string;name:string;mimeType?:string;size?:number};
   const receiptRequest = useRef<AbortController | null>(null);
   const [slowRead,setSlowRead] = useState(false);
+  const scanId = useRef("");
   const retryFile = useRef<SelectedReceipt | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -261,6 +262,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         file = picked.assets[0];
       }
       if (retryFile.current && retryFile.current.uri !== file.uri) removeUploadCopy(retryFile.current.uri);
+      if (!retry || !scanId.current) scanId.current = Crypto.randomUUID();
       retryFile.current = file;
 
       if (!alive.current) return;
@@ -274,7 +276,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       if (!alive.current) return;
       setDetailStatus("idle");
       const version = ++refinementVersion.current;
-      const path = `split-bill-receipts/preview?workspaceId=${encodeURIComponent(session.profileId)}&progressive=1&scope=${receiptScope(circleId,context?.group?.id,context?.person)}`;
+      const path = `split-bill-receipts/preview?workspaceId=${encodeURIComponent(session.profileId)}&progressive=1&scan=${scanId.current}&scope=${receiptScope(circleId,context?.group?.id,context?.person)}`;
       const controller = new AbortController();
       receiptRequest.current = controller;
       type ReceiptResult = {
@@ -295,34 +297,24 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         };
       };
       let hash: Promise<string> | undefined;
-      let transferred = false;
       const readSavedDraft = async (signal: AbortSignal) => {
         hash ??= selectedReceiptDraftId(file, session.data?.defaultCurrency || "PHP");
         const id = await hash;
         return session.request<ReceiptResult>(path + "&status=" + id + "&sameScope=1", {method:"POST", signal});
       };
-      const result = await finishReceiptRead(
-        async signal => {
-          if (retry) {
-            try {
-              const existing = await readSavedDraft(signal);
-              if (!existing.refining) return existing;
-            } catch (error) {
-              if (!(error instanceof ApiError && error.status === 404)) throw error;
-            }
-          }
-          return uploadSelectedFile<ReceiptResult>(path,
-            (url, options) => session.request(url, {...options, signal}), file, fraction => {
-              transferred = fraction >= 1;
-              setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
-            });
-        },
-        signal => {
-          if (!transferred) return Promise.reject(new Error("Upload is still in progress."));
-          return readSavedDraft(signal);
-        },
-        controller.signal, 10000,
-      );
+      const upload = (signal: AbortSignal) => uploadSelectedFile<ReceiptResult>(path,
+        (url, options) => session.request(url, {...options, signal}), file, fraction => {
+          setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
+        });
+      const result = retry ? await (async () => {
+        try {
+          const existing = await readSavedDraft(controller.signal);
+          if (!existing.refining) return existing;
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+        return upload(controller.signal);
+      })() : await upload(controller.signal);
       if (!alive.current) return;
       retryFile.current = null;
       removeUploadCopy(file.uri);

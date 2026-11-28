@@ -42,6 +42,8 @@ import { removeUploadCopy, type SelectedFile } from "./upload";
 
 type Session = {
   completeOnboarding: (choices: { experience: string; currency: string; locale: string; timeZone: string }) => Promise<void>;
+  presentedHome: string | null;
+  setPresentedHome: (path: string | null) => void;
   cached: <T>(path: string) => T | null;
   fileQueue: FileQueue | null;
   queuedFiles: QueuedFile[];
@@ -96,6 +98,7 @@ export function SessionProvider({
   const [profileId, setProfile] = useState(
     demo ? sampleBootstrap.profiles[0].id : "",
   );
+  const [presentedHome, setPresentedHome] = useState<string | null>(null);
   const pageCache = useRef(new PageCache());
   const refreshImportProfile = useCallback((workspaceId: string) => {
     pageCache.current.clearWorkspace(workspaceId);
@@ -134,7 +137,7 @@ export function SessionProvider({
     Promise.resolve(null),
   );
   const [, showRestoredBalance] = useState(0);
-  const initializedEngine = useRef<OfflineEngine | null>(null);
+  const overviewEngine = useRef<Promise<OfflineEngine | null>>(Promise.resolve(null));
   const [bootstrapRequests] = useState(() => new BootstrapRequests());
   const setupQueue = useRef<OnboardingPersistence | null>(null);
   const setupProfileRevision = useRef(0);
@@ -171,6 +174,8 @@ export function SessionProvider({
       engine: OfflineEngine | null = null,
       unsubscribe: undefined | (() => void),
       network: undefined | (() => void);
+    let resolveOverview!: (engine: OfflineEngine | null) => void;
+    overviewEngine.current = new Promise(resolve => { resolveOverview = resolve; });
     offlineReady.current = (async () => {
       try {
         const store = await openOfflineStore(`${apiBase()}:${userId}`);
@@ -188,13 +193,13 @@ export function SessionProvider({
           }
           return result;
         });
+        const offlineStateReady = engine.init().then(() => ({ok: true as const}), error => ({ok: false as const, error}));
         const [savedProfile, cached] = await Promise.all([
           store.get<string>("selected-profile"),
           store.get<CacheEntry<Bootstrap>>("cache:bootstrap"),
-          engine.init(),
           setupQueue.current.init(),
         ]);
-        if (active) initializedEngine.current = engine;
+        resolveOverview(active ? engine : null);
         preferredProfile.current = savedProfile ?? "";
         if (active && verifiedBootstrap.current && !manuallySelectedProfile.current) {
           setProfile(selectRecentProfile(verifiedBootstrap.current.profiles, preferredProfile.current, ""));
@@ -230,6 +235,10 @@ export function SessionProvider({
           await engine.dispose();
           return null;
         }
+        // Restore the balance before enumerating queued offline mutations.
+        const offlineState = await offlineStateReady;
+        if (!offlineState.ok) throw offlineState.error;
+        if (!active) { await engine.dispose(); return null; }
         void clearTemporaryOfflineCopies().catch(() => {});
         const owner = engine;
         const resumedImports = new Map<string, number>();
@@ -333,6 +342,7 @@ export function SessionProvider({
         });
         return engine;
       } catch (e) {
+        resolveOverview(null);
         if (active)
           setOfflineStatus((s) => ({ ...s, error: (e as Error).message }));
         return null;
@@ -340,7 +350,8 @@ export function SessionProvider({
     })();
     return () => {
       active = false;
-      initializedEngine.current = null;
+      resolveOverview(null);
+      overviewEngine.current = Promise.resolve(null);
       unsubscribe?.();
       network?.();
       void (async () => {
@@ -366,7 +377,7 @@ export function SessionProvider({
       if (path.startsWith("settings/ai-consent")) return transport<T>(path, options);
       const overview = (!options?.method || options.method === "GET") && path.startsWith("home?") &&
         new URLSearchParams(path.split("?")[1]).get("section") === "overview";
-      const engine = (overview && initializedEngine.current) || await offlineReady.current;
+      const engine = await (overview ? overviewEngine.current : offlineReady.current);
       const read = () => engine ? engine.request<T>(path, options, requireNetwork) : transport<T>(path, options);
       if ((options?.method ?? "GET").toUpperCase() !== "GET") {
         if (isReceiptPreview(path)) return read();
@@ -473,7 +484,7 @@ export function SessionProvider({
   return (
     <Context.Provider
       value={{
-        cached,
+        cached, presentedHome, setPresentedHome,
         fileQueue,
         queuedFiles,
         offline,
