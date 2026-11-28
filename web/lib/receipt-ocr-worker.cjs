@@ -635,6 +635,10 @@ async function run(preview, timings) {
     }
     return {
       ...best,
+      dateYearSuggested: /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(best.text) && witness?.text === best.text &&
+        best.confidence >= .96 && witness.confidence >= .95 && runnerUp && runnerUp.confidence < witness.confidence &&
+        runnerUp.text.slice(0,-1) === best.text.slice(0,-1) && /^\d$/.test(runnerUp.text.slice(-1)) &&
+        best.text !== runnerUp.text && best.minConfidence > runnerUp.minConfidence,
       dateDigitsCorroborated: corroboratedTimestamp(best, runnerUp, witness),
       alternatives: [runnerUp, witness].filter(candidate => candidate && /\d/.test(best.text) &&
         candidate.text.trim() !== best.text.trim() && (candidate === runnerUp ||
@@ -660,6 +664,7 @@ async function run(preview, timings) {
       text: line.text,
       box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(clamp),
       confidence: line.confidence,
+      ...(line.dateYearSuggested ? {dateYearSuggested:true} : {}),
       ...(line.dateDigitsCorroborated ? {dateDigitsCorroborated:true} : {}),
       minimumCharacterConfidence: line.minConfidence,
       ...(date && line.weakDigits ? { dateDigitsClear: !line.weakDigits.some(index =>

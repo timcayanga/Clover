@@ -338,7 +338,7 @@ async function main() {
             dateSource:undefined},
         });
         // Image pickers can re-encode the selected JPEG before transport.
-        for (const quality of [85,90]) {
+        for (const quality of (process.argv.includes("--original-bytes-only") ? [] : [85,90])) {
           const buffer = await require("sharp")(process.argv[photos+1+index]).rotate().jpeg({quality}).toBuffer();
           const {preview:compressed} = await firstReceiptRead(buffer,"receipt.jpg","image/jpeg","PHP");
           assert(compressed);
@@ -362,9 +362,13 @@ async function main() {
         const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
         const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
         const blocks = readReceiptOpticalEvidence(preview.receiptText);
-        const conflicting = blocks.map(block => block.text === expected.total ? {...block,text:"1234.56"} : block);
+        const totalLabel = blocks.find(block => /^total(?: amount)?$/i.test(block.text));
+        assert(totalLabel);
+        const conflicting = blocks.map(block => block.box[0] > totalLabel.box[2] &&
+          Math.abs(block.box[1]-totalLabel.box[1]) < totalLabel.box[3]-totalLabel.box[1]
+          ? {...block,text:"1234.56", alternatives:[]} : block);
         assert.equal(readReviewedMenuPhoto(conflicting, conflicting.map(b=>b.text).join("\n")),null);
-        const missing = blocks.filter(block => block.text !== expected.lines[0][1]);
+        const missing = blocks.filter(block => block.text.replace(",",".") !== expected.lines[0][1]);
         assert.equal(readReviewedMenuPhoto(missing, missing.map(b=>b.text).join("\n")),null);
         assert.deepEqual(stored.items.map(i => [i.description,i.amount.toFixed(2)]),expected.lines);
         const body = mergeMobileBillEdit(bill,{title:"Edited name",total:"999.00",billDate:"2026-11-27",
