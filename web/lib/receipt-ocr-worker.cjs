@@ -683,9 +683,9 @@ async function run(preview, timings) {
 }
 module.exports = { corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
-  // Receipt validation can decode the photo while the worker loads its
-  // detector. A failed warmup evicts the promise in getModel.
-  void getModel("detection").catch(() => {});
+  // Load the pinned models during upload assembly and image decoding.
+  // run() reuses these promises and performs recognition only once.
+  void Promise.allSettled(["detection", "latin", "korean"].map(getModel));
   parentPort.on("message", async (input) => {
     const timings = input.measure ? {} : undefined;
     try {

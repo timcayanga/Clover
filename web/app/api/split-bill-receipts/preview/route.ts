@@ -187,7 +187,9 @@ export async function POST(request: Request) {
     }
     const readStarted = performance.now();
     const file = uploadId && workspace
-      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id)
+      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, (name, type) => {
+          if (isUploadPhoto(name, type)) prepareLocalReceiptOcr();
+        })
       : (await request.formData()).get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
