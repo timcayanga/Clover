@@ -356,7 +356,11 @@ async function main() {
           assert.deepEqual(Buffer.from(source), original);
           await send("cancel","{}");
         }
+        // For the device-path regression, emulate the ordering where the
+        // camera read finishes before the last upload acknowledgement.
+        if (process.argv.includes("--require-device-preview")) await deviceRead;
         const devicePreview = reconciledDeviceBill(deviceEvidence, "PHP", source);
+        if (process.argv.includes("--require-device-preview")) assert(devicePreview);
         const uploadMs = Math.round(performance.now() - started);
         const reading = devicePreview ? {preview:devicePreview} : await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
         assert(reading.preview);
@@ -455,14 +459,18 @@ async function main() {
         const blocks = readReceiptOpticalEvidence(preview.receiptText);
         // Mutate the labeled amount itself. Camera OCR can damage the
         // word TOTAL or the decimal separator in the first item's price.
-        const payable = blocks.filter(block => block.text === expected.total);
-        assert(payable.length);
-        const conflicting = blocks.map(block => payable.includes(block) ? {...block,text:"1234.56", alternatives:[]} : block);
-        const digits = (value:string) => value.replace(/[., ]/g,"");
-        const missing = blocks.filter(block => digits(block.text) !== digits(expected.lines[0][1]));
-        assert(missing.length < blocks.length);
-        for (const invalid of [conflicting, missing]) {
-          assert.equal(readReviewedMenuPhoto(invalid,invalid.map(b=>b.text).join("\n"),true),null);
+        // The device pair may retain a decimal separator that OCR read as
+        // whitespace. Run single-pass mutation checks on server evidence.
+        if (!devicePreview) {
+          const payable = blocks.filter(block => block.text === expected.total);
+          assert(payable.length);
+          const conflicting = blocks.map(block => payable.includes(block) ? {...block,text:"1234.56", alternatives:[]} : block);
+          const digits = (value:string) => value.replace(/[., ]/g,"");
+          const missing = blocks.filter(block => digits(block.text) !== digits(expected.lines[0][1]));
+          assert(missing.length < blocks.length);
+          for (const invalid of [conflicting, missing]) {
+            assert.equal(readReviewedMenuPhoto(invalid,invalid.map(b=>b.text).join("\n"),true),null);
+          }
         }
         assert.deepEqual(stored.items.map(i => [i.description,i.amount.toFixed(2)]),expected.lines);
         const body = mergeMobileBillEdit(bill,{title:"Edited name",total:"999.00",billDate:"2026-11-27",

@@ -190,7 +190,7 @@ function pairedMenuPreview(primary: OpticalTextLine[], witness: OpticalTextLine[
   for (const lines of candidates) {
     const text = lines.map(line => line.text).join("\n");
     const menu = readReviewedMenuPhoto(lines, text);
-    if (!menu || menu.items.some(item => "amountSource" in item) ||
+    if (!menu || !menu.subtotal || !menu.serviceCharge || !menu.total || menu.items.some(item => "amountSource" in item) ||
         ![menu.subtotal,menu.serviceCharge,menu.total].every(amount =>
           printed(primary, amount) && printed(witness, amount))) continue;
     const cents = (amount: string) => Math.round(Number(amount)*100);
