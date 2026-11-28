@@ -712,6 +712,10 @@ assert.equal(datedPreview(timestampBox).billDate?.slice(0,10),"2023-05-05");
 assert.equal(datedPreview({...timestampBox, alternatives:[{text:"Transaction Date: 05.05.2022 20:15",confidence:0.96}]}).billDate,null);
 assert.equal(datedPreview({...timestampBox, characterAlternatives:[{index:25,text:"2",confidence:0.4}]}).billDate,null);
 assert(reconcilesPreTaxServiceCharge(preTaxPhoto,"122.00"));
+const printedBreakdown = preTaxPhoto.replace("(Subtotal/Pre-Tax)", "(Subtotai/Pre-Tax) 100.00").replace("(10%)", "(10%) 10.00");
+assert(reconcilesPreTaxServiceCharge(printedBreakdown,"122.00"));
+assert(!reconcilesPreTaxServiceCharge(printedBreakdown.replace("100.00","110.00"),"122.00"));
+assert(!reconcilesPreTaxServiceCharge(printedBreakdown.replace(") 10.00",") 11.00"),"122.00"));
 for (const text of [preTaxPhoto+"\nTotal 125.00",preTaxPhoto.replace("12.00\nAmount","13.00\nAmount"),
     preTaxPhoto.replace("10%)","11%)"), preTaxPhoto+"\nService Charge: 1.00", preTaxPhoto+"\nRefund"]) {
   assert.equal(reconcilesPreTaxServiceCharge(text,"122.00"),false);

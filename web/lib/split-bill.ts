@@ -1,3 +1,4 @@
+import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
@@ -7,7 +8,7 @@ import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
 import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, pairedReceiptSeller, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
-import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
+import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, singleReceiptDate, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
 import { readMerchantPaymentConfirmation } from "./merchant-payment-confirmation";
@@ -2723,11 +2724,26 @@ function hasClippedSettlementLine(body: string) {
   return clipped && !readMerchantPaymentConfirmation(body);
 }
 
+export function suggestedReviewedPurchaseDate(lines: ReturnType<typeof readReceiptOpticalEvidence>) {
+  // A purchase time in its own box can corroborate the role of a faint
+  // date. Retain the rival year and low confidence on this editable draft.
+  const dated = lines.filter(line => singleReceiptDate(line.text));
+  const date = dated.length === 1 ? dated[0] : undefined;
+  const adjacentClock = date?.dateYearSuggested && lines.some(clock =>
+    /^\d{1,2}:\d{2}\s*[AP]M$/i.test(clock.text) && (clock.confidence ?? 0) >= .95 &&
+    clock.box[0] >= (date.box[0]+date.box[2])/2 && Math.abs(clock.box[0]-date.box[2]) < date.box[2]-date.box[0] &&
+    Math.min(date.box[3],clock.box[3])-Math.max(date.box[1],clock.box[1]) > (date.box[3]-date.box[1])/2);
+  const clockInDateBox = date?.dateYearSuggested && /\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(date.text);
+  return (adjacentClock || clockInDateBox) && date && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\s+\d{1,2}:\d{2}\s*[AP]M)?$/i.test(date.text)
+    ? parseBillDateFromText(date.text) : null;
+}
+
 export function parseReceiptPhotoText(source: string, defaultCurrency?: string): ReceiptPreviewResult {
   const optics = receiptOptics(source);
   const { ordered, evidence } = optics;
   let parsed = parseReceiptSource(source, true, optics);
   const transcript = readLocalReceiptOcrText(source);
+  if (parsed.confidence === 0 && detectMultipleReceipts(source, optics.lines)) return parsed;
   const layout = splitReceiptPromotionalFooter(joinReceiptSettlementLines(transcript === null ? ordered : normalizeLocalReceiptOcrText(ordered)));
   // Plain OCR and device envelopes are both readings of the same photo.
   const optical = transcript === null || layout.footer ? layout.body : transcript;
@@ -2802,6 +2818,15 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
     const amounts = [optical, reading].join("\n").match(numberPattern) ?? [];
     if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
       parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+    }
+  }
+  if (transcript && !layout.footer && parsed.currencyMentions.length <= 1 &&
+      parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
+    const menu = readReviewedMenuPhoto(evidence, transcript);
+    if (menu) {
+      const suggestion = suggestedReviewedPurchaseDate(evidence);
+      return {...parsed,...menu,billDate:suggestion ?? parsed.billDate,requiresReview:true,
+        confidence:Math.min(suggestion ? 45 : 65,parsed.confidence)};
     }
   }
   if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;

@@ -15,6 +15,7 @@ export type LocalReceiptOcrTimings = {
 
 let worker: Worker | null = null;
 let busy = false;
+let waitingForWorker = false;
 let inFlight: Promise<void> | null = null;
 let retiring: Promise<void> | null = null;
 let cooldownUntil = 0;
@@ -69,7 +70,22 @@ export async function readLocalReceiptImage(
   preview: ImagePreview,
   timings?: LocalReceiptOcrTimings,
 ): Promise<string | null> {
-  if (busy || inFlight || retiring || Date.now() < cooldownUntil) return null;
+  let timeoutMs = 25_000;
+  // Two different photos can arrive together. Allow one to wait
+  // for active recognition. Never queue behind a timed-out or retiring worker.
+  if (busy && inFlight && !retiring && !waitingForWorker) {
+    const queuedAt = Date.now();
+    waitingForWorker = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([inFlight, new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs); })]);
+    } finally {
+      clearTimeout(timer);
+      waitingForWorker = false;
+      timeoutMs -= Date.now() - queuedAt;
+    }
+  }
+  if (timeoutMs <= 0 || busy || inFlight || retiring || Date.now() < cooldownUntil) return null;
   const startedAt = Date.now();
   try {
     const current = prepareLocalReceiptOcr();
@@ -115,7 +131,7 @@ export async function readLocalReceiptImage(
       };
       // A slow recognition can finish successfully after the caller falls
       // back. Keep the worker reserved until its reply, then reuse it.
-      const timer = setTimeout(() => finish(null, false), 25000);
+      const timer = setTimeout(() => finish(null, false), timeoutMs);
       current.once("message", onMessage);
       current.once("error", onError);
       current.once("exit", onError);

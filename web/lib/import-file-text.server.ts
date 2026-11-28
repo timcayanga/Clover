@@ -1120,7 +1120,13 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   const verifiedPurchase = async (source: string | null, image: ImagePreview | null) => {
     if (!source || !image) return null;
     const text = readLocalReceiptOcrText(source) ?? source;
-    if (resolvePositiveImportDocumentRoute(source)?.mode !== "receipt") return null;
+    const route = resolvePositiveImportDocumentRoute(source);
+    if (route?.mode !== "receipt") return null;
+    if (route.rule === "reviewed_receipt_table") {
+      const rejection = classifyExactPhotoRejection({...params, text}, params.classificationContext);
+      if (rejection) throw rejection;
+      return source;
+    }
     // The shared photo parser withholds clipped or conflicting payable amounts.
     const parsed = parseReceiptPhotoText(source);
     let verified = source;

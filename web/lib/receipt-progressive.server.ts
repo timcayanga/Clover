@@ -7,7 +7,7 @@ import { getR2Client, getLocalImportObjectPath, uploadObject } from "./s3";
 import { getEnv } from "./env";
 import { getBoundedImportImagePreview } from "./import-image-validation.server";
 import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
-import { assessReceiptPreviewQuality, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
+import { assessReceiptPreviewQuality, suggestedReviewedPurchaseDate, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
 import { reconcilesReviewedDiscountPhoto, reconcilesPreTaxServiceCharge, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
@@ -171,15 +171,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     ? lines.map(line => line === dated[0] ? {...line, dateDigitsClear:true, alternatives:[], characterAlternatives:[]} : line)
     : lines;
   const dateUncertain = hasUncertainPhotoDate(source, dateEvidence);
-  // A purchase time in its own box can corroborate the role of a faint
-  // date. Retain the rival year and low confidence on this editable draft.
-  const date = dated.length === 1 ? dated[0] : undefined;
-  const adjacentClock = date?.dateYearSuggested && lines.some(clock =>
-    /^\d{1,2}:\d{2}\s*[AP]M$/i.test(clock.text) && (clock.confidence ?? 0) >= .95 &&
-    clock.box[0] >= (date.box[0]+date.box[2])/2 && Math.abs(clock.box[0]-date.box[2]) < date.box[2]-date.box[0] &&
-    Math.min(date.box[3],clock.box[3])-Math.max(date.box[1],clock.box[1]) > (date.box[3]-date.box[1])/2);
-  const suggestedDate = menu && adjacentClock && date && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}$/.test(date.text)
-    ? parseBillDateFromText(date.text) : null;
+  const suggestedDate = menu && dateUncertain ? suggestedReviewedPurchaseDate(lines) : null;
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items), billDate:dateUncertain ? suggestedDate : preview.billDate,
     total:reconciled ? preview.total : null,
     confidence:reconciled && !dateUncertain ? preview.confidence : Math.min(45, preview.confidence),

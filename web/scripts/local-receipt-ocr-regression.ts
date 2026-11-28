@@ -230,3 +230,11 @@ const amount = {text:"1470.54",weakDigits:[6]};
 assert.equal(strongerDateReading(amount,amount,{text:"1470.59",minConfidence:0.99}),null);
 const leapDate = {text:"02/29/24",weakDigits:[7]};
 assert.equal(strongerDateReading(leapDate,leapDate,{text:"02/29/25",minConfidence:0.99}),null);
+
+const {suggestedDateYear} = require("../lib/receipt-ocr-worker.cjs");
+const bestYear = {text:"11/19/26 10:12 PM", confidence:.97, minConfidence:.7};
+const weakerYear = {text:"11/19/25 10:12 PM", confidence:.94, minConfidence:.6};
+assert.equal(suggestedDateYear(bestYear, weakerYear, bestYear), true);
+assert.equal(suggestedDateYear(bestYear, weakerYear, weakerYear), false);
+assert.equal(suggestedDateYear(bestYear, {...weakerYear,text:"11/18/26 10:12 PM"}, bestYear), false);
+assert.equal(suggestedDateYear(bestYear, {...weakerYear,confidence:.99}, bestYear), false);
