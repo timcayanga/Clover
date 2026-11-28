@@ -77,13 +77,13 @@ export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => voi
   const draft = JSON.parse(data.toString()) as ReceiptDraft;
   // Older drafts may have discarded the total when its printed label was
   // damaged. Reconcile the stored transcript without starting another scan.
-  if (!draft.preview.total && readLocalReceiptOcrText(draft.preview.receiptText)) {
+  if ((!draft.preview.total || !draft.preview.items.length) && readLocalReceiptOcrText(draft.preview.receiptText)) {
     const repaired = singleReadReceiptPreview(draft.preview.receiptText, draft.preview.currency);
     const menu = readReviewedMenuPhoto(readReceiptOpticalEvidence(draft.preview.receiptText), readLocalReceiptOcrText(draft.preview.receiptText)!);
-    if (menu && repaired.total === menu.total && repaired.merchantName === menu.merchantName && repaired.currency === draft.preview.currency) {
+    if (menu && (!draft.preview.total || repaired.total === draft.preview.total) && repaired.total === menu.total && repaired.merchantName === menu.merchantName && repaired.currency === draft.preview.currency) {
       return {...draft, preview:repaired, refining:false, readyForReviewableBill:false, reliableForScopedSplit:false};
     }
-    if (repaired.merchantName === draft.preview.merchantName && repaired.currency === draft.preview.currency &&
+    if (!draft.preview.total && repaired.merchantName === draft.preview.merchantName && repaired.currency === draft.preview.currency &&
         repaired.total && editableReceiptItems(repaired).length && readChargedReceiptTable(readLocalReceiptOcrText(repaired.receiptText)!)?.total === repaired.total) {
       draft.preview = {...repaired, billDate:repaired.billDate === draft.preview.billDate ? repaired.billDate : null, requiresReview:true, confidence:Math.min(45, repaired.confidence)};
       return {...draft, refining:false, readyForReviewableBill:false, reliableForScopedSplit:false};
