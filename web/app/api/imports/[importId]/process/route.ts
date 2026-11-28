@@ -15,16 +15,13 @@ import {
   countTransactionsByImportFileCompat,
   fetchImportFileCompat,
   insertImportFileCompat,
-  loadImportFileExtractionCache,
   loadStatementTemplate,
   loadBestStatementTemplateForInstitution,
   mergeStatementMetadataWithTemplate,
-  findExistingImportedStatement,
   updateImportFileCompat,
   buildStatementFingerprint,
   buildStatementFamilySignatureFromText,
   insertTransactionCompat,
-  resolveImportFileExtractionCacheVersion,
 } from "@/lib/data-engine";
 import { assertWorkspaceAccess } from "@/lib/workspace-access";
 import { enqueueImportProcessing } from "@/lib/import-queue";
@@ -1936,20 +1933,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
           throw error;
         }
       }
-      const earlyImageUpload = isImageUploadFile(effectiveFileName, effectiveFileType);
-      // PDF snapshots are read by the verified byte reader. Parsed rows and
-      // account metadata from an earlier import are never a PDF cache hit.
-      const shouldUseCachedExtractionRecord = earlyImageUpload;
-      const extractionCacheVersion = resolveImportFileExtractionCacheVersion(effectiveFileName);
-      const cachedDocRecordPromise = shouldUseCachedExtractionRecord
-        ? loadImportFileExtractionCache({
-            workspaceId: String(importFile.workspaceId),
-            fileFingerprint,
-            fileType: effectiveFileType || "application/octet-stream",
-            importMode: importMode ?? "statement",
-            cacheVersion: extractionCacheVersion,
-          }).catch(() => null)
-        : null;
       const fingerprintPersistPromise = updateImportFileCompat(importId, {
         sourceFingerprint: fileFingerprint,
         storageKey: rawStorageKey,
@@ -2147,8 +2130,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
         localDev && isStatementImageUpload && !forceInlineProcessing && !hasClientExtractedStatementImageText;
       const shouldDeferRawUploadForKnownBpiScreenshot =
         knownBpiMobileScreenshot && isStatementImageUpload && Boolean(sampleFallbackText);
-      const shouldBypassCachedExtractionForKnownBpiScreenshot =
-        knownBpiMobileScreenshot && isStatementImageUpload && Boolean(sampleFallbackText);
       const shouldQueueDocumentUpload = !isStatementImageUpload && (isImageUpload || Boolean(importMode && importMode !== "statement"));
       const uploadBankHintPromise = upsertUploadBankHint({
         importFileId: importId,
@@ -2157,19 +2138,12 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
         importMode,
         trainingMode: formTrainingMode,
       });
-      const cachedDocRecord = cachedDocRecordPromise ? await cachedDocRecordPromise : null;
       console.info("[import-performance] upload preparation complete", {
         importId,
         importMode: importMode ?? "statement",
         requestPreparationMs: Date.now() - requestStartedAt,
         fileBytes: bytes.length,
-        cacheLookupUsed: Boolean(cachedDocRecordPromise),
       });
-      const hasReusableCachedDocRecord = Boolean(
-        cachedDocRecord?.parsedRows &&
-        cachedDocRecord.statementFingerprint &&
-        cachedDocRecord.metadata
-      );
       const canExtractPdfFromRequestBytes =
         isPdfUpload(effectiveFileName, effectiveFileType) &&
         bytes.length <= 10_000_000 &&
@@ -2253,9 +2227,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
           }),
         ]);
       } else {
-        if (shouldDeferRawUploadForKnownBpiScreenshot || shouldQueueStatementImageAfterUpload || hasReusableCachedDocRecord) {
+        if (shouldDeferRawUploadForKnownBpiScreenshot || shouldQueueStatementImageAfterUpload) {
           await uploadBankHintPromise;
-          if (shouldDeferRawUploadForKnownBpiScreenshot || hasReusableCachedDocRecord) {
+          if (shouldDeferRawUploadForKnownBpiScreenshot) {
             after(async () => {
               await uploadPromise.catch((error) => {
                 console.warn("Unable to finish cached import raw file upload", {
@@ -2333,7 +2307,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
         : formExtractedText.trim()
           ? formExtractedText
           : sampleFallbackText;
-      let cachedDocTextInfo: Awaited<ReturnType<typeof readImportedStatementTextWithCache>> | null = null;
       let preflightText: Awaited<ReturnType<typeof readImportedStatementTextWithCache>> | null = null;
       let statementTextRead: ReturnType<typeof readImportedStatementTextWithCache> | undefined;
       const readStatementTextOnce = () => {
@@ -2362,83 +2335,10 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
       };
 
 
-      if (
-        !shouldBypassCachedExtractionForKnownBpiScreenshot &&
-        cachedDocRecord?.parsedRows &&
-        cachedDocRecord.statementFingerprint &&
-        cachedDocRecord.metadata
-      ) {
-        cachedDocTextInfo = {
-          fileFingerprint,
-          text: String(cachedDocRecord.extractedText ?? ""),
-          cacheHit: true,
-          cacheRecord: cachedDocRecord as unknown as NonNullable<Awaited<ReturnType<typeof readImportedStatementTextWithCache>>["cacheRecord"]>,
-        };
-        const cachedTextInfo = cachedDocTextInfo;
-        preflightText = cachedTextInfo;
-        extractedText = cachedTextInfo.text;
-        metadata =
-          cachedDocRecord.metadata && typeof cachedDocRecord.metadata === "object" && !Array.isArray(cachedDocRecord.metadata)
-            ? (cachedDocRecord.metadata as Record<string, unknown>)
-            : null;
-      }
-
-      if (shouldQueueDocumentUpload && !cachedDocTextInfo) {
+      if (shouldQueueDocumentUpload) {
         return queueBackgroundProcessing(processingBankName || null, requestSource);
       }
 
-      if (cachedDocTextInfo?.cacheRecord?.statementFingerprint && cachedDocTextInfo.cacheRecord?.parsedRows && cachedDocTextInfo.cacheRecord?.metadata) {
-        const earlyDuplicateImportFileId = await findExistingImportedStatement({
-          workspaceId: String(importFile.workspaceId),
-          statementFingerprint: cachedDocTextInfo.cacheRecord.statementFingerprint,
-          sourceFingerprint: fileFingerprint,
-          importFileId: importId,
-        });
-
-        if (earlyDuplicateImportFileId && !allowDuplicateStatement) {
-          const duplicateStatusSnapshot = await loadImportStatusSnapshot(earlyDuplicateImportFileId, {
-            importFile: (await fetchImportFileCompat(earlyDuplicateImportFileId)) ?? importFile,
-            promoteFailedVisibleImport: true,
-          }).catch(() => null);
-          const duplicateAccountSummaries = duplicateStatusSnapshot?.accountSummaries ?? [];
-          const duplicateAccountId =
-            duplicateStatusSnapshot?.importFile.accountId ??
-            (duplicateAccountSummaries.length === 1 ? duplicateAccountSummaries[0]?.accountId ?? null : null);
-          const duplicateConfirmedRows = Number(duplicateStatusSnapshot?.confirmedTransactionsCount ?? 0);
-          const duplicateVisibleImportComplete = Boolean(
-            duplicateStatusSnapshot?.visibleImportComplete ||
-              duplicateConfirmedRows > 0 ||
-              duplicateAccountSummaries.length > 0
-          );
-
-          await updateImportFileCompat(importId, {
-            status: "done",
-            processingPhase: "complete",
-            processingMessage: "Clover found that this statement was already imported and skipped it.",
-          });
-
-          return importJsonResponse({
-            ok: true,
-            queued: false,
-            processed: true,
-            importedRows: 0,
-            duplicate: true,
-            status: "done",
-            importFileId: importId,
-            metadata: cachedDocTextInfo.cacheRecord.metadata,
-            accountId: duplicateAccountId,
-            accountSummaries: duplicateAccountSummaries,
-            confirmedTransactionsCount: duplicateConfirmedRows,
-            insightSummary: null,
-            accountBalance: null,
-            visibleImportComplete: duplicateVisibleImportComplete,
-            finalizationInBackground: false,
-            receiptDocument: null,
-            receiptTransaction: null,
-            duplicateOfImportFileId: earlyDuplicateImportFileId,
-          });
-        }
-      }
       const shouldPreflightPdf = isPdfUpload(effectiveFileName, effectiveFileType) && bytes.length <= 10_000_000 && !shouldAvoidPdfPreflight;
 
       if (shouldPreflightPdf && !preflightText && !extractedText.trim()) {
@@ -2570,9 +2470,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
       });
       const preflightParsedRows = Array.isArray(preflightText?.cacheRecord?.parsedRows)
         ? preflightText.cacheRecord.parsedRows
-        : Array.isArray(cachedDocTextInfo?.cacheRecord?.parsedRows)
-          ? cachedDocTextInfo.cacheRecord.parsedRows
-          : [];
+        : [];
       const preflightSurfaceFingerprint = fingerprintImportSurface({
         importMode,
         fileType: effectiveFileType || "application/octet-stream",
@@ -2733,21 +2631,14 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
           !isPdfUpload(effectiveFileName, effectiveFileType) &&
           ((hasExtractedText && parsedMetadataConfidence >= 95 && bytes.length <= 8_000_000) ||
             (!hasExtractedText && bytes.length <= 2_500_000))) ||
-        shouldProcessInlinePdf ||
-        Boolean(cachedDocTextInfo);
+        shouldProcessInlinePdf;
 
       const shouldProcessInlineRequest =
-        (shouldProcessInline || forceInlineProcessing || Boolean(cachedDocTextInfo)) &&
-        (!shouldQueueDocumentUpload || Boolean(cachedDocTextInfo));
+        (shouldProcessInline || forceInlineProcessing) &&
+        !shouldQueueDocumentUpload;
 
-      // A trained screenshot fallback or durable parsed-image cache is already
-      // a proven deterministic layout. Do not add the post-response queue
-      // handoff before confirming it: that path hides the fast result behind a
-      // second request and is the main source of avoidable latency for repeat
-      // screenshot imports. Unknown screenshots still use the safer deferred
-      // route so their backup reader remains available.
       const shouldProcessStatementAfterResponse =
-        shouldQueueStatementImageAfterUpload && !shouldPreferSampleFallback && !hasReusableCachedDocRecord;
+        shouldQueueStatementImageAfterUpload && !shouldPreferSampleFallback;
 
       if (shouldProcessStatementAfterResponse) {
         return queueBackgroundProcessing(processingBankName || null, {

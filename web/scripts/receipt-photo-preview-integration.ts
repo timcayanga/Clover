@@ -50,7 +50,7 @@ async function verify() {
   });
   let cachedId: string | undefined;
   try {
-    for (const label of ["fresh photo", "identical retry"]) {
+    for (const label of ["fresh photo", "fresh selection of identical bytes"]) {
       const url = request.url + "?progressive=1&workspaceId=qa&scope=main";
       const submit = () => {
         const upload = new Request(url, { method:"POST", headers:{ origin:"https://clover.ph" }, body:data });
@@ -75,10 +75,38 @@ async function verify() {
       assert.ok(result.draftId);
       if (cachedId) assert.equal(result.draftId, cachedId);
       cachedId = result.draftId;
-      assert.equal(retained, 1);
+      assert.equal(retained, label === "fresh photo" ? 1 : 2);
+      assert.match(response.headers.get("server-timing") ?? "", /receipt_ocr/);
       assert.equal(networkCalls, 0);
       assert.equal(allowanceChecks, 0);
       console.log("PASS single-read preview", label, Math.round(performance.now() - start), "ms");
+    }
+    if (process.env.CLOVER_QA_VELVETEEN_PHOTO) {
+      expectedBytes = new Uint8Array(await readFile(process.env.CLOVER_QA_VELVETEEN_PHOTO));
+      const form = new FormData();
+      form.append("file", new File([Buffer.from(expectedBytes)], "receipt.jpg", {type:"image/jpeg"}));
+      const url = request.url + "?progressive=1&workspaceId=qa&scope=main";
+      const scan = "9c83b77d-8075-4386-9298-f6f57b9f55a0";
+      const submit = async (suffix: string, body?: FormData) => {
+        const upload = new Request(url + suffix, {method:"POST", headers:{origin:"https://clover.ph"}, body});
+        return withMobileRequestContext("qa", upload, () => POST(upload));
+      };
+      const started = performance.now();
+      const response = await submit("&scan=" + scan, form);
+      const result = await response.json();
+      assert.equal(response.status, 200, result.error);
+      assert.equal(result.preview.merchantName, "Velveteen House");
+      assert.equal(result.preview.total, "990.00");
+      assert.equal(result.preview.billDate, null);
+      assert.deepEqual(result.preview.items.map((item: { description: string; amount: string }) => [item.description,item.amount]),
+        [["Buttergold","550.00"],["Virgin Dirty Olivia","350.00"]]);
+      assert.equal(result.preview.serviceCharge, "90.00");
+      console.log("PASS fresh Velveteen House preview", Math.round(performance.now()-started), "ms");
+      const status = "&sameScope=1&status=" + result.draftId;
+      assert.equal((await submit(status)).status, 404);
+      assert.equal((await submit(status + "&scan=" + scan.replace(/0$/, "1"))).status, 404);
+      assert.equal((await (await submit(status + "&scan=" + scan)).json()).attemptId, result.attemptId);
+      expectedBytes = bytes;
     }
     const blank = await require("sharp")({create:{width:360,height:480,channels:3,background:"white"}}).jpeg().toBuffer();
     const form = new FormData();

@@ -1,3 +1,4 @@
+import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
 import { purchaseInvoiceHeading } from "./purchase-document-payment";
 import { locateDamagedReceiptPrices, recoverReceiptPrices } from "./receipt-price-column";
@@ -3434,18 +3435,8 @@ export const readUploadedFileText = async (
   const lowerType = importMediaType(file.type);
   const importMode = options?.importMode ?? null;
 
-  if (
-    /\.(?:ofx|qfx|qif|mt940|sta|xml|json)$/.test(lowerName) ||
-    /(?:x-ofx|intu\.qfx|application\/qif|text\/qif|mt940|application\/xml|text\/xml|application\/json)/.test(lowerType)
-  ) {
-    if (options?.sourceBytes || typeof file.arrayBuffer === "function") {
-      return decodeStructuredDelimitedBytes(options?.sourceBytes ?? new Uint8Array(await file.arrayBuffer!()));
-    }
-    if (typeof file.text === "function") return file.text();
-    throw new Error("Unable to read imported financial export.");
-  }
-
-  if (isDelimitedImport(lowerName, lowerType)) {
+  const reader = firstFinancialReader(lowerName, lowerType);
+  if (reader === "structured") {
     if (options?.sourceBytes || typeof file.arrayBuffer === "function") {
       return decodeStructuredDelimitedBytes(options?.sourceBytes ?? new Uint8Array(await file.arrayBuffer!()));
     }
@@ -3457,22 +3448,19 @@ export const readUploadedFileText = async (
     throw new Error("Unable to read imported file.");
   }
 
-  if (lowerName.endsWith('.docx') || lowerType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+  if (reader === "word") {
     if (!options?.sourceBytes && typeof file.arrayBuffer !== 'function') throw new Error('Unable to read imported Word receipt.');
     return decodeWordGrabReceiptBytes(options?.sourceBytes ?? new Uint8Array(await file.arrayBuffer!()));
   }
 
-  if (
-    /\.(?:xlsx|xls|xlsm|xlsb|ods)$/.test(lowerName) ||
-    /(?:spreadsheetml|ms-excel|opendocument\.spreadsheet)/.test(lowerType)
-  ) {
+  if (reader === "workbook") {
     if (!options?.sourceBytes && typeof file.arrayBuffer !== "function") {
       throw new Error("Unable to read imported workbook.");
     }
     return decodeSpreadsheetWorkbookBytes(options?.sourceBytes ?? new Uint8Array(await file.arrayBuffer!()));
   }
 
-  if (lowerName.endsWith(".pdf") || lowerType === "application/pdf") {
+  if (reader === "pdf") {
     if (!options?.sourceBytes && typeof file.arrayBuffer !== "function") {
       throw new Error("Unable to read imported file.");
     }
@@ -3494,7 +3482,7 @@ export const readUploadedFileText = async (
     return extractTextFromPdfBytesWithOcrFallback(data, password, null, aggressiveProfile, file.name);
   }
 
-  if (isUploadPhoto(lowerName, lowerType)) {
+  if (reader === "photo") {
     if (!options?.sourceBytes && typeof file.arrayBuffer !== "function") {
       throw new Error("Unable to read imported file.");
     }
@@ -3531,7 +3519,8 @@ export const readImportedFileTextWithCacheInfo = async (
 ): Promise<ImportedFileTextWithCacheInfo> => {
   const fileType = importDocumentMediaType(params.fileName, params.fileType);
   const lowerName = `${fileType} ${params.fileName}`.toLowerCase();
-  const isPdf = isUploadPdf(params.fileName, fileType);
+  const reader = firstFinancialReader(params.fileName, fileType);
+  const isPdf = reader === "pdf";
   const financialExport = FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS.some(extension => params.fileName.toLowerCase().endsWith(extension)) ||
     FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES.has(fileType);
   const oldRouteWasDelimited = /csv|tab-separated-values/i.test(params.fileName) &&
@@ -3560,6 +3549,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const fileFingerprint = makeImportFileBytesFingerprint(bytes);
   const cacheKey = [
     "text",
+    reader === "photo" ? params.storageKey : "",
     cacheVersion,
     fileFingerprint,
     String(params.workspaceId ?? ""),
@@ -3634,7 +3624,8 @@ export const readImportedFileTextWithCacheInfo = async (
     recordImportWork("text_cache_hit_memory");
     const text = await cachedText;
     let cachedRecord = importedFileTextCacheRecordMap.get(recordKey) ?? null;
-    if (!cachedRecord && params.workspaceId) {
+    if (reader === "photo") cachedRecord = null;
+    if (reader !== "photo" && !cachedRecord && params.workspaceId) {
       cachedRecord = await readImportedFileTextCacheRecord({
         workspaceId: params.workspaceId,
         fileFingerprint,
@@ -3654,7 +3645,7 @@ export const readImportedFileTextWithCacheInfo = async (
     };
   }
 
-  const persistentCache = await readImportedFileTextCacheRecord({
+  const persistentCache = reader === "photo" ? null : await readImportedFileTextCacheRecord({
     workspaceId: params.workspaceId ?? null,
     fileFingerprint,
     fileType,
@@ -3707,35 +3698,17 @@ export const readImportedFileTextWithCacheInfo = async (
       fileFingerprint,
       text: await sharedExtraction,
       cacheHit: true,
-      cacheRecord: importedFileTextCacheRecordMap.get(recordKey) ?? null,
+      cacheRecord: reader === "photo" ? null : importedFileTextCacheRecordMap.get(recordKey) ?? null,
     };
   }
 
   recordImportWork("text_cache_miss");
   const extraction = (async () => {
-    if (lowerName.endsWith('.docx') || fileType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
-      return decodeWordGrabReceiptBytes(bytes);
-    }
-
-    if (isDelimitedImport(params.fileName, fileType)) {
-      return decodeStructuredDelimitedBytes(bytes);
-    }
-
-    if (
-      /\.(?:ofx|qfx|qif|mt940|sta|xml|json)$/.test(lowerName) ||
-      /(?:x-ofx|intu\.qfx|application\/qif|text\/qif|mt940|application\/xml|text\/xml|application\/json)/.test(fileType)
-    ) {
-      return decodeStructuredDelimitedBytes(bytes);
-    }
-
-    if (
-      /\.(?:xlsx|xls|xlsm|xlsb|ods)$/.test(lowerName) ||
-      /(?:spreadsheetml|ms-excel|opendocument\.spreadsheet)/.test(fileType)
-    ) {
-      return decodeSpreadsheetWorkbookBytes(bytes);
-    }
-
-    if (isUploadPhoto(params.fileName ?? "", fileType)) {
+    if (reader === "word") return decodeWordGrabReceiptBytes(bytes);
+    if (reader === "structured") return decodeStructuredDelimitedBytes(bytes);
+    if (reader === "workbook") return decodeSpreadsheetWorkbookBytes(bytes);
+    if (reader === "unsupported") throw new Error("Unsupported financial document format.");
+    if (reader === "photo") {
       const knownStatementImageText = resolveKnownStatementImageFallbackText({
         fileName: params.fileName,
         fileType,

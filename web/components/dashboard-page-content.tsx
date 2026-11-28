@@ -368,7 +368,7 @@ const comparePeriods = (currentTransactions: DashboardTransaction[], previousTra
 
 function DashboardUnavailableContent() {
   return (
-    <section className="dashboard-home dashboard-home--figma">
+    <section className="dashboard-home dashboard-home--figma" data-home-balance-settled>
       <TransientDataRecovery eyebrow="Home" pageLabel="Home" />
     </section>
   );
@@ -1135,6 +1135,7 @@ async function DashboardStream({
       />
       <section className="dashboard-home dashboard-home--figma">
         <article
+          data-home-balance-settled
           className="dashboard-home__hero dashboard-home__hero--fresh dashboard-home__hero--balance glass"
           style={{ background: "linear-gradient(90deg, #03A8C0 0%, #34D3D0 100%)" }}
         >

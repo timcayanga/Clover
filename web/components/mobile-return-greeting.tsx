@@ -7,12 +7,26 @@ import { greetingName } from "../../shared/home-return";
 
 const greeted = new Set<string>();
 
-export function MobileReturnGreeting() {
+export function MobileReturnGreeting({ waitForHome }: { waitForHome: boolean }) {
   const { user, isLoaded } = useUser();
   const userId = user?.id;
   const [phase, setPhase] = useState<"hidden" | "entering" | "leaving">("hidden");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const observer = useRef<MutationObserver | null>(null);
+  const waiting = useRef(waitForHome);
+  waiting.current = waitForHome;
   const dismiss = useCallback(() => {
+    if (waiting.current && !document.querySelector("[data-home-balance-settled]")) {
+      if (!observer.current) {
+        observer.current = new MutationObserver(() => {
+          if (document.querySelector("[data-home-balance-settled]")) dismiss();
+        });
+        observer.current.observe(document.body, {childList:true, subtree:true});
+      }
+      return;
+    }
+    observer.current?.disconnect();
+    observer.current = null;
     clearTimeout(timer.current);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setPhase("hidden");
@@ -27,6 +41,7 @@ export function MobileReturnGreeting() {
     setPhase("hidden");
     if (!userId) { greeted.clear(); return; }
     if (!window.matchMedia("(max-width: 767px)").matches) return;
+    const stopObserving = () => { observer.current?.disconnect(); observer.current = null; };
     const show = () => {
       clearTimeout(timer.current);
       setPhase("entering");
@@ -37,7 +52,8 @@ export function MobileReturnGreeting() {
       show();
     }
     const change = () => {
-      if (document.visibilityState === "hidden") {
+      if (document.visibilityState === "hidden" && (!waiting.current || document.querySelector("[data-home-balance-settled]"))) {
+        stopObserving();
         clearTimeout(timer.current);
         setPhase("hidden");
       }
@@ -45,9 +61,12 @@ export function MobileReturnGreeting() {
     document.addEventListener("visibilitychange", change);
     return () => {
       clearTimeout(timer.current);
+      stopObserving();
       document.removeEventListener("visibilitychange", change);
     };
   }, [dismiss, isLoaded, userId]);
+
+  useEffect(() => { if (!waitForHome && observer.current) dismiss(); }, [waitForHome, dismiss]);
 
   if (!user || phase === "hidden") return null;
   const greeting = greetingName(user.firstName);

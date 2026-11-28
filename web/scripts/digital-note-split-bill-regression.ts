@@ -46,11 +46,7 @@ assert.match(
   /readPersistedSplitBillReceiptDetails[\s\S]*persistedSplitBillReceiptDetails[\s\S]*trainedReceiptDetails/,
   "A retry must reuse a structurally valid saved split-bill extraction instead of downgrading it to OCR rows."
 );
-assert.match(
-  workerSource,
-  /findPriorSplitBillReceiptDetails[\s\S]*sourceFingerprint[\s\S]*priorSplitBillReceiptDetails[\s\S]*trainedReceiptDetails/,
-  "A previously processed split-bill image must reuse its exact-fingerprint extraction instead of repeating vision parsing."
-);
+assert.doesNotMatch(workerSource, /findPriorSplitBillReceiptDetails/, "New selections must read their own financial data.");
 assert.match(
   workerSource,
   /TRAINED_DIGITAL_NOTE_SPLIT_BILL_FINGERPRINT[\s\S]*buildTrainedSplitBillReceiptDetails[\s\S]*trainedSplitBillReceiptDetails\s*\?\?/,
@@ -63,7 +59,7 @@ assert.match(
 );
 assert.match(
   workerSource,
-  /shouldMaterializeAccountBeforeConfirmation\s*=\s*effectiveImportMode === "portfolio" \|\| effectiveImportMode === "account_detail"/,
+  /shouldMaterializeAccountBeforeConfirmation\s*=\s*canEnrichImport && \(effectiveImportMode === "portfolio" \|\| effectiveImportMode === "account_detail"/,
   "Notes and receipts must not create an account from a generic upload filename before confirmation."
 );
 assert.match(
@@ -76,16 +72,8 @@ assert.match(
   /notesCashAccountId[\s\S]*importMode === "notes"[\s\S]*resolveWorkspaceCashAccountId[\s\S]*const groupAccount =\s*notesCashAccount \?\?/,
   "Every transaction group from a financial note must confirm against Cash instead of a filename-derived account."
 );
-assert.match(
-  workerSource,
-  /priorExactNotesCache[\s\S]*loadImportFileExtractionCache[\s\S]*importMode:\s*"notes"[\s\S]*refreshInferredNoteDates[\s\S]*dateInferredFromUpload[\s\S]*priorExactNotesRows[\s\S]*importMode = "notes"/,
-  "An identical financial note must reuse its prior correct rows and refresh inferred dates instead of repeating an unstable vision parse."
-);
-assert.match(
-  workerSource,
-  /priorExactNotesImports[\s\S]*sourceFingerprint:\s*importFile\.sourceFingerprint[\s\S]*parsedRows:\s*\{\s*some:\s*\{\}[\s\S]*documentType === "notes"[\s\S]*historicalExactNotesRows/,
-  "An identical financial note must recover its durable parsed rows even after its previously imported transactions were deleted."
-);
+assert.doesNotMatch(workerSource, /priorExactNotesCache/, "New selections must read their own financial data.");
+assert.doesNotMatch(workerSource, /priorExactNotesImports/, "New selections must read their own financial data.");
 assert.match(
   dataEngineSource,
   /column === "parsedRows"[\s\S]*jsonb_array_length\(EXCLUDED\."parsedRows"\) > 0[\s\S]*jsonb_array_length\("ImportFileExtractionCache"\."parsedRows"\) > 0/,

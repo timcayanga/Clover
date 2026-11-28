@@ -1,3 +1,4 @@
+import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
 import { classifyUnsettledPurchaseDocument } from "@/lib/purchase-document-payment";
 import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
@@ -37,8 +38,6 @@ const sanitizeReceiptFileName = (value: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 120) || "receipt";
 
-const isReceiptImage = (file: Pick<File, "name" | "type">) =>
-  isUploadPhoto(file.name, file.type);
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
 const tryPdfReceiptBackup = async (params: {
@@ -49,14 +48,15 @@ const tryPdfReceiptBackup = async (params: {
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
 }) => {
-  const isPdf = isReceiptPdf(params.file);
-  if (!process.env.OPENAI_API_KEY?.trim() || !isPdf || !assessReceiptPreviewQuality(params.preview).issues.length) {
-    return params.preview;
-  }
-  if ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
-      canUseLocalReceiptPreview(params.receiptText, params.preview)) {
-    return params.preview;
-  }
+  if (!isReceiptPdf(params.file) || !process.env.OPENAI_API_KEY?.trim()) return params.preview;
+  const reconciled = !assessReceiptPreviewQuality(params.preview).issues.length ||
+    ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
+      canUseLocalReceiptPreview(params.receiptText, params.preview));
+  const route = decideImportParserRoute({
+    importMode: "receipt", fileType: "application/pdf",
+    receiptEvidence: reconciled ? "reconciled" : "needs_review",
+  });
+  if (!route.shouldRenderPageImages) return params.preview;
 
   try {
     if (!(await mayUseImportCloudAi(params.consentUserId))) return params.preview;
@@ -177,10 +177,15 @@ export async function POST(request: Request) {
     const currency = normalizeRegionalPreferences(user.regionalPreferences).baseCurrency;
     const statusOnly = params.has("status");
     const refineId = statusOnly ? params.get("status") : params.get("refine");
-    const prefixFor = (id: string) => `receipt-drafts/${user.id}/${workspace!.id}/${id}`;
+    const scan = params.get("scan");
+    if (scan !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(scan)) return NextResponse.json({error:"Invalid scan identifier."}, {status:400});
+    const prefixFor = (id: string) => `receipt-drafts/${user.id}/${workspace!.id}/${id}${scan ? "." + billAttemptForReceipt(id,scope) + "." + scan : ""}`;
     const attachmentFor = (id: string) => `split-bill-receipts/${user.id}/${workspace!.id}/${id}.${billAttemptForReceipt(id,scope)}.source`;
     if (refineId || statusOnly) {
       if (!refineId || !progressive || !/^[a-f0-9]{64}$/.test(refineId)) return NextResponse.json({error:"Invalid receipt draft."}, {status:400});
+      // Older clients poll by file hash while uploading. Only a scan-specific poll can
+      // distinguish this selection from an earlier completed read of the same bytes.
+      if (statusOnly && params.has("sameScope") && !scan) return NextResponse.json({error:"Receipt draft unavailable."}, {status:404});
       const cached = await cachedReceiptDraft(prefixFor(refineId));
       if (!cached || (params.has("sameScope") && cached.receiptStorageKey !== attachmentFor(refineId))) return NextResponse.json({error:"Receipt draft unavailable."}, {status:404});
       return NextResponse.json({...cached, receiptStorageKey:attachmentFor(refineId), attemptId:billAttemptForReceipt(refineId,scope)});
@@ -224,24 +229,14 @@ export async function POST(request: Request) {
       "split-bill-receipts", user.id, randomUUID() + "-" + sanitizeReceiptFileName(selectedFile.name),
     ].join("/");
     const draftMeta = {fileName:selectedFile.name, mimeType:selectedFile.type, receiptStorageKey};
-    let pendingDecode: ReturnType<typeof validateImportImageDecode> | undefined;
-    if (prefix && draftId && !refineId) {
-      // Prepare pixels during the legacy lookup. A saved draft still bypasses recognition.
-      const cached = await cachedReceiptDraft(prefix, () => {
-        if (isReceiptImage(selectedFile)) prepareLocalReceiptOcr();
-        pendingDecode = validateImportImageDecode(validationInput);
-      });
-      if (cached) {
-        if (cached.receiptStorageKey !== receiptStorageKey) await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type);
-        return NextResponse.json({...cached, ...draftMeta, attemptId:billAttemptForReceipt(draftId,scope)});
-      }
-    }
-    const decodeError = await (pendingDecode ?? validateImportImageDecode(validationInput));
+    const reader = firstFinancialReader(selectedFile.name, selectedFile.type);
+    if (reader === "photo") prepareLocalReceiptOcr();
+    const decodeError = await validateImportImageDecode(validationInput);
     if (decodeError) return NextResponse.json({error:decodeError, code:"I-101", retryable:false}, {status:400});
     let receiptText = "";
     let localPreview: ReceiptPreviewResult;
     try {
-      if (isReceiptImage(selectedFile)) {
+      if (reader === "photo") {
         const key = prefix ? JSON.stringify([prefix, scope, selectedFile.name, selectedFile.type]) : null;
         return await sharePhotoPreview(key, async () => {
           const ocrStarted = performance.now();
