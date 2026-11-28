@@ -2730,6 +2730,11 @@ export function suggestedReviewedPurchaseDate(lines: ReturnType<typeof readRecei
   // date. Retain the rival year and low confidence on this editable draft.
   const dated = lines.filter(line => singleReceiptDate(line.text));
   const date = dated.length === 1 ? dated[0] : undefined;
+  // A clock locates the purchase date but cannot distinguish two credible
+  // readings of its year. Keep the date open when the optical scores are close.
+  if (date?.alternatives?.some(other => singleReceiptDate(other.text) &&
+      singleReceiptDate(other.text) !== singleReceiptDate(date.text) &&
+      (other.confidence ?? 0) >= .9 && (date.confidence ?? 0) - (other.confidence ?? 0) < .05)) return null;
   const adjacentClock = date?.dateYearSuggested && lines.some(clock =>
     /^\d{1,2}:\d{2}\s*[AP]M$/i.test(clock.text) && (clock.confidence ?? 0) >= .95 &&
     clock.box[0] >= (date.box[0]+date.box[2])/2 && Math.abs(clock.box[0]-date.box[2]) < date.box[2]-date.box[0] &&
