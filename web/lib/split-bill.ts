@@ -144,6 +144,7 @@ export type ReceiptPreviewResult = {
   splitAllocations: ReceiptPreviewSplitAllocation[];
   receiptAccountMatch: ReceiptPreviewAccountMatch | null;
   confidence: number;
+  itemAmountsNeedReview?: boolean;
   requiresReview?: boolean;
   backupParser?: {
     model: string | null;
@@ -2557,7 +2558,7 @@ export const parseReceiptText = (receiptText: string): ReceiptPreviewResult =>
     ? parseReceiptPhotoText(receiptText)
     : parseReceiptSource(receiptText, false);
 
-function receiptOptics(source: string) {
+export function receiptOptics(source: string) {
   const evidence = readReceiptOpticalEvidence(source);
   const lines = readReceiptOpticalLines(source, evidence);
   return { evidence, lines, ordered: readReceiptOpticalLayout(source, lines) };
@@ -2738,8 +2739,7 @@ export function suggestedReviewedPurchaseDate(lines: ReturnType<typeof readRecei
     ? parseBillDateFromText(date.text) : null;
 }
 
-export function parseReceiptPhotoText(source: string, defaultCurrency?: string): ReceiptPreviewResult {
-  const optics = receiptOptics(source);
+export function parseReceiptPhotoText(source: string, defaultCurrency?: string, optics = receiptOptics(source)): ReceiptPreviewResult {
   const { ordered, evidence } = optics;
   let parsed = parseReceiptSource(source, true, optics);
   const transcript = readLocalReceiptOcrText(source);
