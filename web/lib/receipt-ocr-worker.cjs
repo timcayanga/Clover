@@ -42,6 +42,8 @@ async function getModel(name) {
             executionProviders: ["cpu"],
             intraOpNumThreads: threads,
             interOpNumThreads: 1,
+            // Idle model pools share the same CPU quota with the active recognizer.
+            extra: { session: { intra_op: { allow_spinning: "0" } } },
           }),
           dictionary,
           // In the Korean model, Latin letters and digits sit beyond class 11,500.
@@ -374,7 +376,7 @@ async function recognize(lines, language, normalize = true) {
   const model = await getModel(language);
   const results = new Map();
   const { numericGlyphs } = model;
-  const batchLimit = language === "latin" ? 8 : 4;
+  const batchLimit = threads <= 2 ? 2 : language === "latin" ? 8 : 4;
   for (let start = 0; start < lines.length;) {
     const width = Math.max(320, lines[start].width);
     // Keep the exact original padding. A wider neighbour changes the model's

@@ -158,11 +158,11 @@ async function owned(id: string, userId: string, workspaceId: string) {
     );
   return row;
 }
-async function assembleUpload(row: Upload) {
+async function assembleUpload(row: Upload, concurrency = 4) {
   const count = Math.ceil(row.size / NATIVE_UPLOAD_PART_SIZE);
   const assembled = Buffer.allocUnsafe(row.size);
   // Bound R2 concurrency while preserving exact byte order and per-part validation.
-  await transferUploadParts(count, 4, async index => {
+  await transferUploadParts(count, concurrency, async index => {
     const digest = row.parts[String(index)];
     if (!digest) throw new NativeInputError("Some upload parts are missing. Resume the upload.");
     const part = await getPart(row.id, index);
@@ -181,7 +181,8 @@ export async function readReceiptUpload(id: string, userId: string, workspaceId:
   const row = await owned(id, userId, workspaceId);
   if (row.state !== "uploading") throw new NativeInputError("Choose the receipt again.");
   beforeAssemble?.(row.fileName, row.contentType);
-  const bytes = await assembleUpload(row);
+  // Fetch the parts of a typical full-resolution phone JPEG in one R2 round trip.
+  const bytes = await assembleUpload(row, 6);
   // A multipart receipt is already assembled and verified. Pass those exact
   // bytes to the reader without cloning the whole upload through a File.
   return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes };
@@ -199,6 +200,7 @@ export async function nativeUploadRequest(
   workspaceId: string,
   action: string,
   processor: ImportProcessor = processImport,
+  onStart?: (name: string, type: string) => void,
 ) {
   z.string().uuid().parse(id);
   if (action === "start") {
@@ -266,6 +268,7 @@ export async function nativeUploadRequest(
       throw new NativeInputError(
         "This upload expired or was cancelled. Choose the file again.",
       );
+    if (row.state === "uploading") onStart?.(row.fileName, row.contentType);
     return Response.json(publicState(row));
   }
   if (action === "cancel") {
