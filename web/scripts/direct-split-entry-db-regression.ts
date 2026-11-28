@@ -310,9 +310,10 @@ async function main() {
     // Supply the two private originals locally. Never store the photos in Git.
     const photos = process.argv.indexOf("--receipt-photos");
     if (photos >= 0) {
-      const {firstReceiptRead} = await import("../lib/receipt-progressive.server");
+      const {firstReceiptRead, cachedReceiptDraft, storeReceiptDraft} = await import("../lib/receipt-progressive.server");
       const {shutdownLocalReceiptOcr} = await import("../lib/local-receipt-ocr.server");
       const {editableReceiptItems} = await import("../../shared/split-bill-experience");
+      const {mobileApiResponse} = await import("../lib/mobile-api-response");
       const {mergeMobileBillEdit} = await import("../lib/mobile-split-bill-edit");
       const {PATCH} = await import("../app/api/split-bills/[billId]/route");
       for (const [index, expected] of [
@@ -343,7 +344,10 @@ async function main() {
           assert.deepEqual(Buffer.from(source), original);
           await send("cancel","{}");
         }
-        const {preview} = await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
+        const reading = await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
+        assert(reading.preview);
+        const {preview} = mobileApiResponse("split-receipt-preview", reading) as {preview: Pick<typeof reading.preview,
+          "merchantName" | "total" | "billDate" | "currency" | "currencyWarning" | "items" | "serviceCharge" | "receiptText" | "confidence">};
         const elapsed = Math.round(performance.now() - started);
         await shutdownLocalReceiptOcr();
         assert(preview);
@@ -352,6 +356,16 @@ async function main() {
         assert.equal(preview.billDate?.slice(0,10) ?? null, expected.date);
         const rows = editableReceiptItems(preview);
         assert.deepEqual(rows.map(i => [i.description,i.amount]), expected.lines);
+        // Earlier clients could retry a partial preview which had the total but no rows.
+        const prefix = "receipt-drafts/qa/" + randomUUID();
+        await storeReceiptDraft(prefix, {
+          draftId:prefix, fileName:"receipt.jpg", mimeType:"image/jpeg", attemptId:randomUUID(),
+          receiptStorageKey:"receipt", reliableForScopedSplit:false, refining:false,
+          preview:{...reading.preview, merchantName:"Unreadable merchant", items:[], serviceCharge:null}
+        });
+        const recovered = await cachedReceiptDraft(prefix);
+        assert.equal(recovered?.preview.merchantName, expected.name);
+        assert.deepEqual(editableReceiptItems(recovered!.preview).map(i => [i.description,i.amount]), expected.lines);
         const input = mobileSplitBillInput.parse({
           expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true},
           title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:expected.date ?? "",

@@ -22,6 +22,9 @@ import { assertTrustedRequestOrigin } from "../lib/request-security";
 import { getSessionContext, isLocalDevHost } from "../lib/auth";
 
 async function main() {
+  const transport = {binaryParts:true, binaryPartsPerRequest:2};
+  assert.deepEqual(mobileApiResponse("split-receipt-preview", {...transport, state:"uploading", parts:[], userId:"private"}), transport);
+  assert.deepEqual(mobileApiResponse("split-receipt-preview", {ok:true}), {ok:true});
   for (const reliableForScopedSplit of [true, false, undefined]) {
     const projected = mobileApiResponse("split-receipt-preview", { reliableForScopedSplit, receiptStorageKey: "receipt", preview: { total: "80.00" } });
     assert.deepEqual(projected, { reliableForScopedSplit: reliableForScopedSplit === true, receiptStorageKey: "receipt", preview: { total: "80.00" } });
