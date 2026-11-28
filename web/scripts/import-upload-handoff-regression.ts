@@ -965,10 +965,10 @@ const main = async () => {
     /const canonicalVisible = Boolean\([\s\S]{0,300}canonicalParsedRows > 0/,
     "Parsed staging rows must not make an import visible or eligible as a duplicate."
   );
-  assert.match(
+  assert.doesNotMatch(
     processRouteSource,
-    /const cachedDocRecordPromise = shouldUseCachedExtractionRecord[\s\S]{0,1800}?const canonicalCandidatesPromise = !allowDuplicateStatement/,
-    "The extraction-cache lookup should overlap canonical-import election instead of waiting behind it."
+    /loadImportFileExtractionCache\(/,
+    "New uploads must not query a previous parsed result before reading."
   );
   assert.match(
     processRouteSource,
@@ -1085,7 +1085,6 @@ const main = async () => {
   );
   const pdfOcrRoutingSource = section(importFileTextSource, "const shouldPreferPdfOcrFirst", "const shouldAvoidPdfRenderForServerless");
   assert.doesNotMatch(pdfOcrRoutingSource, /bank cert|bank-cert|bankstatementandbankcert/);
-  assert.match(processRouteSource, /resolveImportFileExtractionCacheVersion\(effectiveFileName\)/);
   assert.match(importFileTextSource, /v12-pdf-text-first|resolveImportFileExtractionCacheVersion/);
   assert.match(importProcessorSource, /SELECT pg_advisory_xact_lock/);
   assert.match(importProcessorSource, /SELECT 1::int AS acquired FROM confirmation_lock/);

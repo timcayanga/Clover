@@ -68,10 +68,9 @@ export async function readReceiptObject(key: string) {
   }
 }
 
-export async function cachedReceiptDraft(prefix: string, onFinalMiss?: () => void) {
+export async function cachedReceiptDraft(prefix: string) {
   let data = await readReceiptObject(prefix + ".final.json");
   if (!data) {
-    onFinalMiss?.();
     data = await readReceiptObject(prefix + ".early.json");
   }
   if (!data) return null;

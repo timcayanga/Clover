@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  firstFinancialReader,
   assessImportFastScan,
   decideImportParserRoute,
   fingerprintImportSurface,
@@ -10,6 +11,19 @@ import { detectStatementMetadata, parseImportText } from "@/lib/import-parser";
 import { detectStatementMetadataFromText } from "@/lib/data-engine";
 
 const main = () => {
+  for (const [file, type, reader] of [
+    ["camera.JPG", "application/octet-stream", "photo"],
+    ["scan", "application/pdf; charset=binary", "pdf"],
+    ["transactions.csv", "application/vnd.ms-excel", "structured"],
+    ["portfolio.xlsx", "", "workbook"], ["receipt.docx", "", "word"],
+    ["data", "application/x-ofx", "structured"], ["other.bin", "", "unsupported"],
+  ]) assert.equal(firstFinancialReader(file, type), reader);
+  for (const receiptEvidence of ["reconciled", "needs_review"] as const) {
+    assert.equal(decideImportParserRoute({importMode:"receipt", imageImport:true, receiptEvidence}).route, "deterministic");
+    assert.equal(decideImportParserRoute({importMode:"receipt", fileType:"application/pdf", receiptEvidence}).route,
+      receiptEvidence === "reconciled" ? "deterministic" : "backup_openai");
+  }
+
   assert.equal(
     shouldPreferBackupParserForTemplateFamily({
       templateFamilyMatches: true,

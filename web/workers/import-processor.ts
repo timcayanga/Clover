@@ -340,50 +340,6 @@ const readPersistedSplitBillReceiptDetails = (rawPayload: unknown): ImportedRece
   return extraction.receiptDetails;
 };
 
-const findPriorSplitBillReceiptDetails = async (params: {
-  workspaceId: string;
-  importFileId: string;
-  sourceFingerprint: string | null;
-}): Promise<ImportedReceiptDetails | null> => {
-  if (!params.sourceFingerprint) {
-    return null;
-  }
-
-  const priorImport = await prisma.importFile
-    .findFirst({
-      where: {
-        workspaceId: params.workspaceId,
-        id: { not: params.importFileId },
-        sourceFingerprint: params.sourceFingerprint,
-        status: "done",
-        documentImport: {
-          is: {
-            receiptDocument: {
-              isNot: null,
-            },
-          },
-        },
-      },
-      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-      select: {
-        documentImport: {
-          select: {
-            receiptDocument: {
-              select: {
-                rawPayload: true,
-              },
-            },
-          },
-        },
-      },
-    })
-    .catch(() => null);
-
-  return readPersistedSplitBillReceiptDetails(
-    priorImport?.documentImport?.receiptDocument?.rawPayload ?? null
-  );
-};
-
 const POST_VISIBLE_IMPORT_DELAY_MS = 5_000;
 const RECEIPT_VISIBLE_TARGET_MS = 8_000;
 const RECEIPT_VISIBLE_SLOW_BUDGET_MS = 12_000;
@@ -8944,7 +8900,7 @@ const processImportFileTextImpl = async (
   const isDocumentImportMode =
     importMode === "receipt" || importMode === "portfolio" || importMode === "account_detail" || importMode === "notes";
   const persistedSplitBillReceiptDetailsPromise = (async () => {
-    if (previouslyVisibleRows !== 0 || (importMode !== "receipt" && importMode !== "notes")) {
+    if (autoRerunAttempt === 0 || previouslyVisibleRows !== 0 || (importMode !== "receipt" && importMode !== "notes")) {
       return null;
     }
     const [hasDocumentImportTable, hasReceiptDocumentTable] = await Promise.all([
@@ -8970,32 +8926,6 @@ const processImportFileTextImpl = async (
       )
       .catch(() => null);
   })();
-  const priorSplitBillReceiptDetailsPromise = persistedSplitBillReceiptDetailsPromise.then((persistedDetails) =>
-    !persistedDetails &&
-    previouslyVisibleRows === 0 &&
-    (importMode === "receipt" || importMode === "notes")
-      ? findPriorSplitBillReceiptDetails({
-          workspaceId: String(importFile.workspaceId),
-          importFileId,
-          sourceFingerprint:
-            typeof importFile.sourceFingerprint === "string" && importFile.sourceFingerprint.trim()
-              ? importFile.sourceFingerprint
-              : null,
-        })
-      : null
-  );
-  const priorExactNotesCachePromise =
-    imageImport &&
-    typeof importFile.sourceFingerprint === "string" &&
-    importFile.sourceFingerprint.trim()
-      ? loadImportFileExtractionCache({
-          workspaceId: String(importFile.workspaceId),
-          fileFingerprint: importFile.sourceFingerprint,
-          fileType,
-          importMode: "notes",
-          cacheVersion: resolveImportFileExtractionCacheVersion(fileName),
-        }).catch(() => null)
-      : Promise.resolve(null);
   // Receipt results can include Profile defaults and capture context. Keep
   // them scoped to this upload and separate from the source-only OCR cache.
   const receiptParseCacheVersion = [
@@ -9013,7 +8943,7 @@ const processImportFileTextImpl = async (
     ]))),
   ].join(":");
   const priorExactReceiptCachePromise =
-    imageImport && autoRerunAttempt === 0 && !options.text && !submittedDeviceText && !receiptRegion && savedSourceFingerprint
+    imageImport && autoRerunAttempt > 0 && !options.text && !submittedDeviceText && !receiptRegion && savedSourceFingerprint
       ? loadImportFileExtractionCache({
           workspaceId: String(importFile.workspaceId),
           fileFingerprint: savedSourceFingerprint,
@@ -9026,47 +8956,6 @@ const processImportFileTextImpl = async (
           return record;
         }).catch(() => null)
       : Promise.resolve(null);
-  const priorExactNotesImportsPromise = priorExactNotesCachePromise.then((cacheRecord) =>
-    (!Array.isArray(cacheRecord?.parsedRows) || cacheRecord.parsedRows.length === 0) &&
-    imageImport &&
-    typeof importFile.sourceFingerprint === "string" &&
-    importFile.sourceFingerprint.trim()
-      ? prisma.importFile
-          .findMany({
-            where: {
-              workspaceId: String(importFile.workspaceId),
-              sourceFingerprint: importFile.sourceFingerprint,
-              id: { not: importFileId },
-              status: "done",
-              parsedRows: { some: {} },
-            },
-            orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
-            take: 8,
-            select: {
-              parsedRows: {
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: {
-                  institution: true,
-                  accountNumber: true,
-                  accountName: true,
-                  date: true,
-                  amount: true,
-                  currency: true,
-                  merchantRaw: true,
-                  merchantClean: true,
-                  type: true,
-                  categoryName: true,
-                  confidence: true,
-                  categoryReason: true,
-                  statementFingerprint: true,
-                  rawPayload: true,
-                },
-              },
-            },
-          })
-          .catch(() => [])
-      : []
-  );
   if (
     !options.allowDuplicateStatement &&
     previouslyVisibleRows === 0 &&
@@ -9399,18 +9288,8 @@ const processImportFileTextImpl = async (
   });
 
   let text = receiptRegion?.text ?? usableDeviceText ?? (options.text || options.textCacheInfo?.text || "");
-  const [
-    persistedSplitBillReceiptDetails,
-    priorSplitBillReceiptDetails,
-    priorExactNotesCache,
-    priorExactReceiptCache,
-    priorExactNotesImports,
-  ] = await Promise.all([
-    persistedSplitBillReceiptDetailsPromise,
-    priorSplitBillReceiptDetailsPromise,
-    priorExactNotesCachePromise,
-    priorExactReceiptCachePromise,
-    priorExactNotesImportsPromise,
+  const [persistedSplitBillReceiptDetails, priorExactReceiptCache] = await Promise.all([
+    persistedSplitBillReceiptDetailsPromise, priorExactReceiptCachePromise,
   ]);
   const cachedReceiptExtractionCandidate = readPersistedReceiptExtraction(priorExactReceiptCache?.metadata ?? null);
   let cachedReceiptExtraction =
@@ -9431,54 +9310,6 @@ const processImportFileTextImpl = async (
       validation_score: cachedReceiptExtraction.validationScore,
       openai_call_avoided: true,
     });
-  }
-  const refreshInferredNoteDates = (rows: Array<Record<string, unknown>>) =>
-    rows.map((row): Record<string, unknown> => {
-        const rawPayload =
-          row.rawPayload && typeof row.rawPayload === "object" && !Array.isArray(row.rawPayload)
-            ? (row.rawPayload as Record<string, unknown>)
-            : null;
-        return rawPayload?.dateInferredFromUpload === true
-          ? ({ ...row, date: importFile.uploadedAt.toISOString() } as Record<string, unknown>)
-          : row;
-      });
-  const cachedExactNotesRows: Array<Record<string, unknown>> = Array.isArray(priorExactNotesCache?.parsedRows)
-    ? refreshInferredNoteDates(priorExactNotesCache.parsedRows as Array<Record<string, unknown>>)
-    : [];
-  const historicalExactNotesRows =
-    priorExactNotesImports
-      .map((candidate) =>
-        candidate.parsedRows.filter((row) => {
-          const rawPayload =
-            row.rawPayload && typeof row.rawPayload === "object" && !Array.isArray(row.rawPayload)
-              ? (row.rawPayload as Record<string, unknown>)
-              : null;
-          return rawPayload?.documentType === "notes";
-        })
-      )
-      .find((rows) => rows.length > 0)
-      ?.map((row) => ({
-        institution: row.institution,
-        accountNumber: row.accountNumber,
-        accountName: row.accountName,
-        date: row.date?.toISOString() ?? importFile.uploadedAt.toISOString(),
-        amount: row.amount?.toString() ?? "0",
-        currency: row.currency,
-        merchantRaw: row.merchantRaw,
-        merchantClean: row.merchantClean,
-        type: row.type,
-        categoryName: row.categoryName,
-        confidence: row.confidence,
-        categoryReason: row.categoryReason,
-        statementFingerprint: row.statementFingerprint,
-        rawPayload: row.rawPayload,
-      })) ?? [];
-  const priorExactNotesRows =
-    cachedExactNotesRows.length > 0
-      ? cachedExactNotesRows
-      : refreshInferredNoteDates(historicalExactNotesRows as Array<Record<string, unknown>>);
-  if (priorExactNotesRows.length > 0 && importMode === "statement") {
-    importMode = "notes";
   }
   if (
     isTrainedNotesFixture(
@@ -9505,7 +9336,7 @@ const processImportFileTextImpl = async (
     trainedSplitBillReceiptDetails ??
     (trainedReceiptFixture
       ? buildReceiptDetailsFromTrainingFixture(trainedReceiptFixture)
-      : persistedSplitBillReceiptDetails ?? priorSplitBillReceiptDetails);
+      : persistedSplitBillReceiptDetails);
   let deterministicAirlineReceiptPreview: ReturnType<typeof parseAirlineTicketReceiptText> = null;
   let pageImages: Array<{ page: number; dataUrl: string }> | null = null;
   let pdfFileDataBase64: string | null = null;
@@ -9955,6 +9786,7 @@ const processImportFileTextImpl = async (
   const cachedParsePreservesMobileScreenshotIdentity =
     !freshMobileScreenshotInstitution || cachedMetadataForCacheGate?.institution === freshMobileScreenshotInstitution;
   const canReuseCachedStatementParse =
+    !imageImport &&
     importMode === "statement" &&
     Boolean(textCacheInfo?.cacheHit) &&
     cachedParsedRows.length > 0 &&
@@ -10251,7 +10083,7 @@ const processImportFileTextImpl = async (
           fileName,
           importFile.uploadedAt,
           typeof importFile.sourceFingerprint === "string" ? importFile.sourceFingerprint : null
-        ) ?? priorExactNotesRows
+        )
       : null;
   const parsedRowsInitial = trainedNotesRows ?? (canReuseCachedStatementParse
     ? ((cachedParseRecord?.parsedRows as Array<Record<string, unknown>> | null | undefined) ?? []) as Array<ReturnType<typeof parseImportText>[number]>

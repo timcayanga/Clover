@@ -1971,7 +1971,7 @@ export function CloverShell({
     <CloverChromeContext.Provider value={{ closeChrome, setMobileOverlayChrome }}>
       <AmountPasteHandler />
       <RegionalPreferencesSync />
-      <MobileReturnGreeting />
+      <MobileReturnGreeting waitForHome={active === "dashboard"} />
       <div className={`app-shell ${isSidebarOpen ? "is-sidebar-open" : ""}`} ref={shellRef}>
       <div
         className={`mobile-pull-refresh mobile-pull-refresh--${mobileRefreshState}`}

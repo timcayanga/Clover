@@ -1,5 +1,21 @@
 import type { DetectedStatementMetadata } from "@/lib/import-parser";
 
+import { importMediaType, isDelimitedImport } from "./import-format-policies";
+import { isUploadPhoto, isUploadPdf } from "../../shared/native-upload";
+
+// Choose the first reader from picker metadata before opening the file. Optical
+// quality and ledger reconciliation can only be assessed after this step.
+export function firstFinancialReader(name: string, type?: string | null) {
+  const mime = importMediaType(type);
+  if (isDelimitedImport(name, mime) || /\.(?:ofx|qfx|qif|mt940|sta|xml|json)$/i.test(name) ||
+      /(?:x-ofx|intu\.qfx|application\/qif|text\/qif|mt940|application\/xml|text\/xml|application\/json)/.test(mime)) return "structured";
+  if (/\.docx$/i.test(name) || mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "word";
+  if (/\.(?:xlsx|xls|xlsm|xlsb|ods)$/i.test(name) || /spreadsheetml|ms-excel|opendocument\.spreadsheet/.test(mime)) return "workbook";
+  if (isUploadPdf(name, mime)) return "pdf";
+  if (isUploadPhoto(name, mime)) return "photo";
+  return "unsupported";
+}
+
 export type ImportParserRoute = "deterministic" | "hybrid_openai" | "backup_openai";
 
 export type ImportParserRouteDecision = {
@@ -48,6 +64,7 @@ export type ImportSurfaceFingerprint = {
 };
 
 type DecideImportParserRouteParams = {
+  receiptEvidence?: "reconciled" | "needs_review";
   importMode?: string | null;
   fileType?: string | null;
   fileName?: string | null;
@@ -296,6 +313,19 @@ export const decideImportParserRoute = (params: DecideImportParserRouteParams): 
   const fileType = String(params.fileType ?? "").toLowerCase();
   const imageImport = Boolean(params.imageImport);
   const isPdf = fileType === "application/pdf";
+  if (importMode === "receipt" && params.receiptEvidence) {
+    const needsBackup = isPdf && params.receiptEvidence === "needs_review";
+    return {
+      route: needsBackup ? "backup_openai" : "deterministic",
+      confidence: needsBackup ? 90 : 95,
+      reason: needsBackup ? "Receipt PDF needs visual recovery" :
+        params.receiptEvidence === "reconciled" ? "Printed receipt fields reconcile" :
+        "Keep uncertain photo fields editable after one optical read",
+      targetDecisionWindowMs: 0,
+      shouldRenderPageImages: needsBackup,
+      shouldPreferOpenAiPrimary: needsBackup,
+    };
+  }
   const parsedRowsCount = Math.max(0, Number(params.parsedRowsCount ?? 0));
   const parsedDateCoverage = Math.max(0, Math.min(1, Number(params.parsedDateCoverage ?? 0)));
   const metadataConfidence = Number(params.detectedMetadata?.confidence ?? 0);
