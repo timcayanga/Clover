@@ -241,8 +241,8 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
             "Allow camera access to take a photo, or add the bill manually.",
           );
         const photo = source === "camera"
-          ? await ImagePicker.launchCameraAsync({ quality: 0.85 })
-          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.85 });
+          ? await ImagePicker.launchCameraAsync({ quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
         if (photo.canceled || !alive.current) return;
         const image = photo.assets[0];
         file = {

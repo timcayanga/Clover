@@ -33,12 +33,13 @@ type Transfer = {
 };
 export type EditableBill = {
   transactionId?: string | null;
-  rawPayload?: {directEntryWorkspaceId?:string;receiptDateMissing?:boolean;receiptNeedsReview?:boolean} | null;
+  rawPayload?: {directEntryWorkspaceId?:string;receiptDateMissing?:boolean;receiptDateSource?:string;receiptNeedsReview?:boolean} | null;
   id: string;
   title: string;
   total: string;
   currency: string;
   billDate: string;
+  categoryName?: string | null;
   settlementStatus: string;
   resolved?: boolean;
   payments?: {
@@ -361,7 +362,11 @@ export function BillDetails({
         <InlineDetailRow label="Currency" value={currency}
           options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
           onSave={value => saveField({currency:value})}/>
-        <InlineDetailRow label="Date" value={bill.billDate.slice(0,10)} onSave={value => saveField({billDate:value})}/>
+        <InlineDetailRow label="Date" value={bill.billDate.slice(0,10)}
+          displayValue={bill.rawPayload?.receiptDateSource === "upload" ? bill.billDate.slice(0,10) + " (upload date)" : undefined} onSave={value => saveField({billDate:value})}/>
+        {bill.categoryName && <View style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:12}}>
+          <Body>Category</Body><Body muted={false}>{bill.categoryName}</Body>
+        </View>}
         {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
       </Card>
