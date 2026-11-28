@@ -133,6 +133,7 @@ export default function SplitBills() {
   const params = useLocalSearchParams<{ billId?: string; transactionId?: string }>();
   const session = useSession();
   const { colors, dark } = useTheme();
+  const billMetadataStyle = { color: colors.muted, fontSize: 12 };
   const [statusFilter, setStatusFilter] = useState("All");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [entity, setEntity] = useState<{
@@ -498,11 +499,11 @@ export default function SplitBills() {
                           <View style={{ flex: 1 }}>
                             <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 14 }}>{bill.title}</Text>
                             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                              <Text style={{ color: colors.muted, fontSize: 12 }}>{bill.billDate.slice(0,10)}</Text>
+                              <Text style={billMetadataStyle}>{bill.billDate.slice(0,10)}</Text>
                               <BillPeople participants={bill.participants ?? []} people={options.data?.people ?? []} demo={session.demo}/>
                               <View style={{flexDirection:"row",alignItems:"center",gap:4}}>
                                 {(bill.rawPayload?.receiptNeedsReview || !Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text accessibilityLabel="Bill needs attention">⚠️</Text>}
-                                {(!Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text style={{color:colors.muted}}>{Number(bill.total) ? "Add people" : (bill.participants?.length ?? 0) < 2 ? "Add amount and people" : "Add amount"}</Text>}
+                                {(!Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text style={billMetadataStyle}>{Number(bill.total) ? "Add people" : (bill.participants?.length ?? 0) < 2 ? "Add amount and people" : "Add amount"}</Text>}
                               </View>
                             </View>
                           </View>
@@ -510,7 +511,7 @@ export default function SplitBills() {
                             <Body muted={false}>
                               {Number(bill.total) ? money(bill.total, bill.currency) : "—"}
                             </Body>
-                            <Body>{billListStatus(bill) === "awaiting_payer" ? "Assign Payer" : billListStatus(bill).replaceAll("_"," ").replace(/^./, c=>c.toUpperCase())}</Body>
+                            <Text style={billMetadataStyle}>{billListStatus(bill) === "awaiting_payer" ? "Assign Payer" : billListStatus(bill).replaceAll("_"," ").replace(/^./, c=>c.toUpperCase())}</Text>
                           </View>
                           <Text
                             style={{ fontSize: 26, color: colors.ink }}
