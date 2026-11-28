@@ -116,6 +116,10 @@ async function sharePhotoPreview(key: string | null, build: () => Promise<Respon
   }
 }
 
+function prepareReceiptPhoto(name: string, type: string) {
+  if (isUploadPhoto(name, type)) prepareLocalReceiptOcr();
+}
+
 export async function POST(request: Request) {
   try {
     if (!(await isLocalDevHost())) {
@@ -148,7 +152,7 @@ export async function POST(request: Request) {
     if (action) {
       if (!workspace || !uploadId || !["start", "part", "cancel"].includes(action))
         return NextResponse.json({ error: "Invalid receipt upload." }, { status: 400 });
-      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action);
+      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action, undefined, prepareReceiptPhoto);
     }
     const recordUsage = workspace
       ? (usage: OpenAIImportModelUsage) => {
@@ -192,9 +196,7 @@ export async function POST(request: Request) {
     }
     const readStarted = performance.now();
     const file = uploadId && workspace
-      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, (name, type) => {
-          if (isUploadPhoto(name, type)) prepareLocalReceiptOcr();
-        })
+      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto)
       : (await request.formData()).get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
