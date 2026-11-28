@@ -220,7 +220,7 @@ export function reconciledDeviceBill(evidence: unknown, currency: string, bytes:
   if (read.source === "apple_vision" && witness?.source === read.source && witness.complete &&
       witness.opticalLines?.length && !classifyUnsettledPurchaseDocument(read.text + "\n" + witness.text)) {
     const matched = pairedMenuPreview(read.opticalLines, witness.opticalLines, currency);
-    if (matched) return matched;
+    if (matched && matched.receiptText.length <= 200_000) return matched;
   }
   return null;
 }
