@@ -196,7 +196,7 @@ export async function POST(request: Request) {
     }
     const readStarted = performance.now();
     const file = uploadId && workspace
-      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto)
+      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto,params.get("directETag"))
       : (await request.formData()).get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));

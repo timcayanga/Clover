@@ -11,6 +11,7 @@ export async function stageReceipt(
   post: (action: "start" | "part" | "cancel", id: string, body: object) => Promise<unknown>,
   progress?: (fraction: number) => void,
   postBinaryPart?: (index: number, length: number) => Promise<unknown>,
+  putOriginal?: (url: string) => Promise<string>,
 ) {
   if (file.size > NATIVE_UPLOAD_MAX_SIZE) throw new Error("Choose a receipt up to 25 MB.");
   const session = await post("start", id, file);
@@ -18,6 +19,12 @@ export async function stageReceipt(
   const partsPerRequest = useBinary && postBinaryPart && "binaryPartsPerRequest" in session &&
     session.binaryPartsPerRequest === RECEIPT_PARTS_PER_REQUEST ? RECEIPT_PARTS_PER_REQUEST : 1;
   try {
+    if (putOriginal && session && typeof session === "object" && "originalTransfer" in session) {
+      const target = session.originalTransfer;
+      if (!target || typeof target !== "object" || !("url" in target) || typeof target.url !== "string")
+        throw Error("Clover could not start the receipt upload.");
+      return await putOriginal(target.url);
+    }
     const count = Math.ceil(file.size / NATIVE_UPLOAD_PART_SIZE);
     let uploaded = 0;
     await transferUploadParts(Math.ceil(count / partsPerRequest), 2, async batch => {
