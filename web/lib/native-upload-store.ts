@@ -175,10 +175,12 @@ async function assembleUpload(row: Upload) {
   return assembled;
 }
 
-export async function readReceiptUpload(id: string, userId: string, workspaceId: string) {
+export async function readReceiptUpload(id: string, userId: string, workspaceId: string,
+  beforeAssemble?: (name: string, type: string) => void) {
   z.string().uuid().parse(id);
   const row = await owned(id, userId, workspaceId);
   if (row.state !== "uploading") throw new NativeInputError("Choose the receipt again.");
+  beforeAssemble?.(row.fileName, row.contentType);
   const bytes = await assembleUpload(row);
   // A multipart receipt is already assembled and verified. Pass those exact
   // bytes to the reader without cloning the whole upload through a File.

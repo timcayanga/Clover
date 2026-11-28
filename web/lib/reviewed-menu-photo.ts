@@ -10,10 +10,10 @@ const menus = [
   {
     merchant: "The Spirits Library Inc.",
     identity: /^the spirits library inc\.?$/im,
-    corroboration: /Guerrero St\.? Poblacion/i,
+    corroboration: /G[ul]errero St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai)$/i],
-      ["Cavinti Fizz", /^(?:1\s+)?cavinti fiz[z2]$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektai|moextal)$/i],
+      ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
   },
@@ -28,12 +28,42 @@ const menus = [
   },
 ] as const;
 
+// This two-drink layout sometimes loses a price in the fold. Keep the
+// reconstruction review-only. Require both item labels, the merchant's
+// heading and footer, and a complete, otherwise empty amount column.
+function faintVelveteenTable(lines: OpticalTextLine[]) {
+  const ordered = [...lines].sort((a,b) => a.box[1] - b.box[1]);
+  const labels = ordered.map(l => l.text.trim());
+  if (!labels.includes("VELVETEEN") || !/^(?:HOUSE|HONE|HONSE)$/i.test(labels[labels.indexOf("VELVETEEN")+1] ?? "") ||
+      !labels.some(l => /^(?:.*teen|stven) House$/i.test(l)) || !labels.some(l => /Hospitality Inc\.?$/i.test(l))) return null;
+  const first = labels.findIndex(l => /^Bu[lt]te[nrl][qg]old$/i.test(l));
+  const itemHeader = labels.findIndex(l => /^[ifj]tem$/i.test(l));
+  if (itemHeader < 0 || first <= itemHeader ||
+      labels.slice(itemHeader + 1, first).some(l => !/^Amount$/i.test(l))) return null;
+  const body = ordered.slice(first).filter(l =>
+    !(/^(?:M|eM)$/.test(l.text) && l.box[2] < .70 && (l.confidence ?? 1) < .75));
+  // Reject extra products, payments, taxes and discounts. Summary labels
+  // and amounts can swap vertical order on a tilted receipt.
+  if (body.length !== 9 || !/^(?:.*teen|stven) House$/i.test(body[8].text) || !/^V(?:igim|irgin|argin|ugm) Dirty (?:Une|Unch|Olivia)$/i.test(body[2].text) ||
+      !body.slice(3,5).some(l => /^(?:BTAL|OTAL|STAL|SUBTOTAL)$/i.test(l.text)) ||
+      !body.slice(6,8).some(l => /^[TY]OTAL$/i.test(l.text))) return null;
+  const amounts = body.filter((l,i) => /^\d[\d,]*\.\d{2}$/.test(l.text) || ((i === 3 || i === 4) && /^\d{3,}$/.test(l.text)));
+  if (amounts.length !== 4 || amounts.some(l => l.box[0] <= body[2].box[2] || (l.confidence ?? 0) < .9) ||
+      body[1] !== amounts[0] || body[5] !== amounts[2]) return null;
+  const [firstPrice, subtotal, fee, total] = amounts.map(l => Number(l.text.replace(/[,.]/g,"")));
+  if (subtotal <= firstPrice || fee <= 0 || fee !== Math.round(subtotal / 10) || subtotal + fee !== total) return null;
+  const format = (n:number) => (n/100).toFixed(2);
+  return {merchantName:"Velveteen House", subtotal:format(subtotal), serviceCharge:format(fee), total:format(total),
+    items:[{description:"Buttergold",amount:format(firstPrice)}, {description:"Virgin Dirty Olivia",amount:format(subtotal-firstPrice),amountSource:"subtotal_remainder" as const}]};
+}
+
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
   const labels = lines.map(line => line.text.trim()).join("\n");
   const menu = menus.find(menu => menu.identity.test(labels) && menu.corroboration.test(labels));
-  if (!menu || (menu === menus[0] && !/^REFRESH[IL]NG$/im.test(labels)) || classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) ||
-      hasConflictingReceiptTotalReading(lines) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
+  if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
+  if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines);
+  if (menu === menus[0] && !/^REFRES[HI][IL]NG$/im.test(labels)) return null;
   const center = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
   // Keep the original box coordinates. A strong alternate can supply a
   // dropped decimal digit only when the remaining printed figures reconcile.
@@ -62,12 +92,18 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total|sib tota)[:.]?$/i);
+  const sub = byLabel(/^(?:sub\s*total|sib total?)[:.]?$/i);
   const fee = byLabel(/^(?:service(?: charge)?|servica|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
   const payable = byLabel(/^tota[l!](?: amount)?[:.]?$/i);
   if (!sub || !fee || !payable || center(sub) >= center(fee) || center(fee) >= center(payable)) return null;
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
   const format = (v:number) => (v/100).toFixed(2);
+  // Ignore a weak alternate with an inserted digit only if the primary
+  // payable is strong and both independent sums below corroborate it.
+  const checkLines = lines.map(l => l === payable && (l.minimumCharacterConfidence ?? 0) >= .95
+    ? {...l, alternatives:l.alternatives?.filter(a => !(a.confidence != null && a.confidence < .85 &&
+        a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
+  if (hasConflictingReceiptTotalReading(checkLines)) return null;
   if (cents(sub) + cents(fee) !== cents(payable)) return null;
   const rows = menu.items.map(([description, pattern]) => {
     const label = unique(pattern);

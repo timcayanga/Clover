@@ -717,3 +717,28 @@ for (const text of [preTaxPhoto+"\nTotal 125.00",preTaxPhoto.replace("12.00\nAmo
   assert.equal(reconcilesPreTaxServiceCharge(text,"122.00"),false);
 }
 assert.equal(parseReceiptPhotoText("Juniper Bay Market\nSALES RECEIPT\nTea 10.00\nTotal 10.00","PHP").merchantName,"Juniper Bay Market");
+
+
+// A fold can hide a single price. Derive it only for a fully identified,
+// two-item review draft whose subtotal and 10% charge reconcile exactly.
+const foldedMenu = [
+  "VELVETEEN","HONE","operated by The","Hospitality Inc.","Amount","ftem",
+  "Bultenqold","210.00","Vigim Dirty Une","600.00","BTAL","60.00","TOTAL","660.00","steen House",
+].map((text,i): OpticalTextLine => {
+  const x = /^\d/.test(text) ? .72 : .25;
+  return {text,box:[x,i/20,x+.2,i/20+.04],confidence:.98};
+});
+function foldedDraft(lines: OpticalTextLine[]) {
+  return singleReadReceiptPreview(encodeLocalReceiptOcr({opticalLines:lines,text:lines.map(l => l.text).join("\n")}),"PHP");
+}
+const folded = foldedDraft(foldedMenu);
+assert.equal(folded.merchantName,"Velveteen House");
+assert.equal(folded.total,"660.00");
+assert.equal(folded.requiresReview,true);
+assert.deepEqual(editableReceiptItems(folded).map(i=>i.amount),["210.00","390.00","60.00"]);
+for (const changed of [
+  foldedMenu.map(l => l.text==="660.00" ? {...l,text:"680.00"} : l),
+  foldedMenu.filter(l => l.text !== "Vigim Dirty Une"),
+  foldedMenu.map(l => l.text==="BTAL" ? {...l,text:"Refund"} : l),
+  [...foldedMenu,{...foldedMenu[6],text:"Another drink",box:[.25,.29,.45,.30] as OpticalTextLine["box"]}],
+]) assert(!foldedDraft(changed).items.some(i=>i.description==="Virgin Dirty Olivia" && i.amount==="390.00"));
