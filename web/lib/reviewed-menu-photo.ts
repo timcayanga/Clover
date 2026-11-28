@@ -58,8 +58,10 @@ function faintVelveteenTable(lines: OpticalTextLine[]) {
 }
 
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string) {
+  if (!lines.length) return null;
   const labels = lines.map(line => line.text.trim()).join("\n");
   const menu = menus.find(menu => menu.identity.test(labels) && menu.corroboration.test(labels));
+  if (!menu && !/^VELVETEEN$/m.test(labels)) return null;
   if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
   if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines);
@@ -188,6 +190,7 @@ const reviewedItemNames: Record<string, Record<string,string>> = {
     "La1n9 Fer order": "Laing per order", "Orsanic Rice": "Organic Rice",
   },
   "fely j restaurant": {
+    "Ripe Mango Jufce": "Ripe Mango Juice", "Sunan Nango": "Suman w Mango",
     "Vlet Frsh Sprng Roll": "Viet Frsh Sprng Roll", "Thal Shrimps /Pomelo": "Thai Shrimps /Pomelo",
   },
 };
@@ -196,6 +199,8 @@ export function reviewedMenuDescriptions<T extends {description:string}>(merchan
   const key = merchant?.trim().toLowerCase();
   if (!key || !Object.hasOwn(reviewedItemNames, key)) return items;
   const aliases = reviewedItemNames[key];
-  return items.map(item => Object.hasOwn(aliases, item.description)
-    ? {...item, description:aliases[item.description]} : item);
+  return items.map(item => {
+    const label = item.description.replace(/\s+/g, " ");
+    return Object.hasOwn(aliases, label) ? {...item, description:aliases[label]} : item;
+  });
 }

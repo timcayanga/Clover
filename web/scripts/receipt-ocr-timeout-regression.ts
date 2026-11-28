@@ -43,6 +43,8 @@ async function verify() {
       next = await readLocalReceiptImage(image);
     }
     assert.ok(next?.endsWith("scan 2"), "A late reply must not replace the next scan");
+    const [first, second] = await Promise.all([readLocalReceiptImage(image), readLocalReceiptImage(image)]);
+    assert(first?.endsWith("scan 3") && second?.endsWith("scan 4"), "Overlapping photos each get their own first read");
     await rm(marker);
     global.setTimeout = ((fn, ms, ...args) => realTimer(fn, ms === 25000 ? 10 : ms, ...args)) as typeof setTimeout;
     assert.equal(await readLocalReceiptImage(image), null);

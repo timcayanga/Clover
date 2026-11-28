@@ -221,11 +221,17 @@ export async function nativeUploadRequest(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`native-upload:${userId}`}))`;
       // The mobile API passes the verified Clerk subject; User.id is a different ID.
       const [existing] = await tx.$queryRaw<
-        ((Upload | { id: null }) & { ownerExists: boolean; deleting: boolean })[]
-      >`SELECT session.*, identity.*
+        ((Upload | { id: null }) & { ownerExists: boolean; deleting: boolean; daily: bigint; active: bigint; importExists: boolean })[]
+      >`SELECT session.*, identity.*, limits.*
         FROM (SELECT EXISTS(SELECT 1 FROM "User" WHERE "clerkUserId"=${userId}) AS "ownerExists",
                      EXISTS(SELECT 1 FROM "ClerkIdentityDeletion" WHERE "clerkUserId"=${userId}) AS deleting) identity
-        LEFT JOIN "NativeUploadSession" session ON session."id"=${id}`;
+        LEFT JOIN "NativeUploadSession" session ON session."id"=${id}
+        LEFT JOIN LATERAL (
+          SELECT EXISTS(SELECT 1 FROM "ImportFile" WHERE "id"=${id}) AS "importExists",
+                 COUNT(*) FILTER (WHERE "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours') AS daily,
+                 COUNT(*) FILTER (WHERE "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP) AS active
+          FROM "NativeUploadSession" WHERE "userId"=${userId} AND session."id" IS NULL
+        ) limits ON true`;
       if (!existing.ownerExists) throw new NativeInputError("Your account is unavailable. Please sign in again.");
       if (existing.deleting) throw new NativeInputError("This account is being deleted.");
       if (existing.id !== null) {
@@ -239,21 +245,15 @@ export async function nativeUploadRequest(
           throw new NativeInputError("Upload ID belongs to another file.");
         return existing;
       }
-      const [limits] = await tx.$queryRaw<
-        { importExists: boolean; daily: bigint; active: bigint }[]
-      >`SELECT EXISTS(SELECT 1 FROM "ImportFile" WHERE "id"=${id}) AS "importExists",
-          COUNT(*) FILTER (WHERE "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours') AS daily,
-          COUNT(*) FILTER (WHERE "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP) AS active
-        FROM "NativeUploadSession" WHERE "userId"=${userId}`;
-      if (limits.importExists)
+      if (existing.importExists)
         throw new NativeInputError(
           "This import ID is already in use. Choose the file again.",
         );
-      if (Number(limits.daily) >= 100)
+      if (Number(existing.daily) >= 100)
         throw new NativeInputError(
           "Too many upload sessions today. Please try again tomorrow.",
         );
-      if (Number(limits.active) >= 10)
+      if (Number(existing.active) >= 10)
         throw new NativeInputError(
           "Finish or cancel a pending upload before adding another.",
         );

@@ -170,7 +170,7 @@ async function detect(cv, image, size, slenderBoxes) {
   const edge = Math.max(image.width, image.height);
   // Small thumbnails can contain text narrower than a detection cell.
   // Enlarge the detection grid only, then recognize crops of the source pixels.
-  const ratio = edge < 720 ? Math.min(2, 720 / edge) : Math.min(1, size / edge);
+  const ratio = edge < 720 ? Math.min(4, 1250 / edge) : Math.min(1, size / edge);
   const w = Math.max(32, Math.round((image.width * ratio) / 32) * 32),
     h = Math.max(32, Math.round((image.height * ratio) / 32) * 32);
   const bytes = await sharp(image.data, {
@@ -234,6 +234,7 @@ async function detect(cv, image, size, slenderBoxes) {
 }
 async function crops(cv, image, boxes, slenderBoxes) {
   if (!boxes.length) return [];
+  const small = Math.max(image.width, image.height) < 720;
   const src = cv.matFromArray(
       image.height,
       image.width,
@@ -257,8 +258,10 @@ async function crops(cv, image, boxes, slenderBoxes) {
         );
       if (h > w * 1.5) slenderBoxes.add(box);
       if (w * h > 3000000 || (slenderBoxes.has(box) && (h > w * 3 || Math.max(w, h) > 64))) continue;
+      const rw = Math.min(2048, Math.max(1, Math.ceil((w * 48) / h)));
+      const targetWidth = small ? rw : w, targetHeight = small ? 48 : h;
       const from = cv.matFromArray(4, 1, cv.CV_32FC2, box.flat()),
-        to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
+        to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, targetWidth, 0, targetWidth, targetHeight, 0, targetHeight]);
       const transform = cv.getPerspectiveTransform(from, to),
         dst = new cv.Mat();
       try {
@@ -266,12 +269,17 @@ async function crops(cv, image, boxes, slenderBoxes) {
           src,
           dst,
           transform,
-          new cv.Size(w, h),
+          new cv.Size(targetWidth, targetHeight),
           cv.INTER_CUBIC,
           cv.BORDER_REPLICATE,
           new cv.Scalar(),
         );
-        const rw = Math.min(2048, Math.max(1, Math.ceil((w * 48) / h)));
+        if (small) {
+          // Resample tiny glyphs directly from the original frame. Warping
+          // onto another thumbnail first loses strokes in prices and years.
+          result.push({ box, data: Buffer.from(dst.data), width: rw });
+          continue;
+        }
         const data = await sharp(Buffer.from(dst.data), {
           raw: { width: w, height: h, channels: 3 },
         })
@@ -517,6 +525,17 @@ function corroboratedTimestamp(primary, alternate, witness) {
     /\d/.test(primary.text[disputed[0]]) && /\d/.test(alternate.text[disputed[0]]) &&
     primary.weakDigits?.includes(disputed[0]) && alternate.weakDigits?.includes(disputed[0]);
 }
+// A rival last year digit stays in the evidence even when two recognizers
+// support a suggested date. The preview still requires review.
+function suggestedDateYear(primary, alternate, witness) {
+  const date = /^(\d{1,2}\/\d{1,2}\/\d)(\d)(\s+\d{1,2}:\d{2}\s*[AP]M)?$/i.exec(primary.text);
+  if (!date || !alternate || witness?.text !== primary.text || witness.confidence < .95 ||
+      primary.confidence < .95 || primary.confidence <= alternate.confidence ||
+      witness.confidence <= alternate.confidence || primary.minConfidence <= alternate.minConfidence) return false;
+  const rival = alternate.text[date[1].length];
+  return /^\d$/.test(rival) && rival !== date[2] &&
+    alternate.text === date[1] + rival + (date[3] ?? "");
+}
 function strongerDateReading(primary, variant, witness) {
   if (!variant || !witness || !(witness.minConfidence >= 0.93) || witness.characterAlternatives?.length ||
       primary.text !== variant.text || primary.text.length !== witness.text.length ||
@@ -584,7 +603,18 @@ async function run(preview, timings) {
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
   const numericBoxes = new Set(latin.filter(isClearNumericBox).map(line => line.box));
-  const korean = await recognize(lineImages.filter(line => !numericBoxes.has(line.box)), "korean");
+  // Faint year strokes can disappear in the normalized crops. Enhance only
+  // uncertain dates for the independent recognizer in the existing pass.
+  const weakDates = new Map(latin.filter(line => line.weakDigits?.length &&
+    /^\d{1,2}\/\d{1,2}\/\d{2}(?:\s+\d{1,2}:\d{2}\s*[AP]M)?$/i.test(line.text)).map(line => [line.box,line.text]));
+  const witnessImages = await Promise.all(lineImages.map(async line => {
+    const date = weakDates.get(line.box);
+    if (!date) return line;
+    const pixels = sharp(line.data, {raw:{width:line.width,height:48,channels:3}});
+    const enhanced = date.includes(" ") ? pixels.sharpen({sigma:1.5}).normalise() : pixels.sharpen({sigma:1});
+    return {...line, data:await enhanced.raw().toBuffer()};
+  }));
+  const korean = await recognize(witnessImages.filter(line => !numericBoxes.has(line.box)), "korean");
   const hasKoreanText = line => !slenderBoxes.has(line.box) && line.confidence > 0.65 && /[가-힣]{2}/.test(line.text);
   if (numericBoxes.size && korean.some(hasKoreanText)) {
     korean.push(...await recognize(lineImages.filter(line => numericBoxes.has(line.box)), "korean"));
@@ -635,10 +665,7 @@ async function run(preview, timings) {
     }
     return {
       ...best,
-      dateYearSuggested: /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(best.text) && witness?.text === best.text &&
-        best.confidence >= .96 && witness.confidence >= .95 && runnerUp && runnerUp.confidence < witness.confidence &&
-        runnerUp.text.slice(0,-1) === best.text.slice(0,-1) && /^\d$/.test(runnerUp.text.slice(-1)) &&
-        best.text !== runnerUp.text && best.minConfidence > runnerUp.minConfidence,
+      dateYearSuggested: suggestedDateYear(best, runnerUp, witness),
       dateDigitsCorroborated: corroboratedTimestamp(best, runnerUp, witness),
       alternatives: [runnerUp, witness].filter(candidate => candidate && /\d/.test(best.text) &&
         candidate.text.trim() !== best.text.trim() && (candidate === runnerUp ||
@@ -686,7 +713,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

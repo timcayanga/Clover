@@ -320,7 +320,30 @@ async function main() {
         {name:"Velveteen House", total:"990.00", date:null, lines:[["Buttergold","550.00"],["Virgin Dirty Olivia","350.00"],["Service Charge","90.00"]]},
       ].entries()) {
         const started = performance.now();
-        const {preview} = await firstReceiptRead(require("node:fs").readFileSync(process.argv[photos+1+index]), "receipt.jpg","image/jpeg","PHP");
+        const original = require("node:fs").readFileSync(process.argv[photos+1+index]) as Buffer;
+        let source: Uint8Array = original;
+        const {stageReceipt, receiptMultipartLimit} = await import("../../shared/receipt-upload");
+        if (original.length > receiptMultipartLimit) {
+          const {readReceiptUpload, nativeUploadRequest} = await import("../lib/native-upload-store");
+          const {NATIVE_UPLOAD_PART_SIZE} = await import("../../shared/native-upload");
+          const id = randomUUID();
+          const send = async (action: string, body: BodyInit, index?: number) => {
+            const request = new Request("http://localhost/receipt" + (index === undefined ? "" : "?index="+index), {
+              method:"POST", headers:{"content-type":index === undefined ? "application/json" : "application/octet-stream"}, body,
+            });
+            const response = await nativeUploadRequest(request,id,user.clerkUserId,workspace.id,action);
+            assert.equal(response.status,200);
+            return response.json();
+          };
+          await stageReceipt(id,{name:"receipt.jpg",mimeType:"image/jpeg",size:original.length},
+            async () => {throw Error("Expected binary upload");},
+            (action,_id,body) => send(action,JSON.stringify(body)),undefined,
+            (part,length) => send("part",Uint8Array.from(original.subarray(part*NATIVE_UPLOAD_PART_SIZE,part*NATIVE_UPLOAD_PART_SIZE+length)),part));
+          source = (await readReceiptUpload(id,user.clerkUserId,workspace.id)).sourceBytes;
+          assert.deepEqual(Buffer.from(source), original);
+          await send("cancel","{}");
+        }
+        const {preview} = await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
         const elapsed = Math.round(performance.now() - started);
         await shutdownLocalReceiptOcr();
         assert(preview);

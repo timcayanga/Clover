@@ -6,6 +6,7 @@ import { extname, join, relative, sep } from "node:path";
 import sharp from "sharp";
 import { getBoundedImportImagePreview } from "../lib/import-image-validation.server";
 import { readImportedFileImageDataUrls, readUploadedFileText, shutdownImportOcrWorkers } from "../lib/import-file-text.server";
+import { firstReceiptRead } from "../lib/receipt-progressive.server";
 import { parseReceiptPhotoText } from "../lib/split-bill";
 
 const printed = "268.80";
@@ -62,10 +63,11 @@ async function main() {
       join(homedir(), "Documents", "Clover File Organization", "Receipt Photo QA", "original-receipt-labels.json");
     const corpus = JSON.parse(await readFile(labels, "utf8")) as { cases: Array<{
       id: string; sourcePath: string; sha256: string; total: { state: string; value?: string };
+      date: {value?:string}; merchant: {value?:string}; items: {description:{value:string}; lineAmount:{value:string}}[];
     }> };
     for (const [id, condition] of [
       ["photo-02", "original_perspective"], ["photo-06", "original_faded"],
-      ["photo-08", "original_fold"], ["photo-10", "original_cropped_header"],
+      ["photo-08", "original_fold"], ["photo-10", "original_cropped_header"], ["photo-11","original_thumbnail"],
     ]) {
       const label = corpus.cases.find(item => item.id === id);
       assert(label?.total.state === "observed" && label.total.value);
@@ -73,6 +75,15 @@ async function main() {
       assert(["Actual Receipts", "Organized Samples"].some(folder => relative(root, path).startsWith(folder + sep)));
       const bytes = await readFile(path);
       assert.equal(digest(bytes), label.sha256);
+      if (condition === "original_thumbnail") {
+        const {preview} = await firstReceiptRead(bytes, "receipt.jpg", "image/jpeg", "PHP");
+        assert(preview);
+        assert.equal(preview.merchantName,label.merchant.value);
+        assert.equal(preview.billDate?.slice(0,10),label.date.value);
+        assert.equal(preview.total,label.total.value);
+        assert.deepEqual(preview.items.map(item=>[item.description,item.amount]),
+          label.items.map(item=>[item.description.value,item.lineAmount.value]));
+      }
       cases.push({ id: condition, extension: extname(path), bytes, total: label.total.value });
     }
   }
