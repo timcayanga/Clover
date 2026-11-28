@@ -368,7 +368,7 @@ async function main() {
         assert.deepEqual(editableReceiptItems(recovered!.preview).map(i => [i.description,i.amount]), expected.lines);
         const input = mobileSplitBillInput.parse({
           expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true},
-          title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:expected.date ?? "",
+          title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:preview.billDate?.slice(0,10) ?? "",
           note:"", participants:[{name:"Alex"}], paidByIndex:0, reviewedItems:rows,
           receipt:{storageKey:"split-bill-receipts/"+user.id+"/test.jpg",fileName:"test.jpg",mimeType:"image/jpeg",
             text:preview.receiptText,confidence:preview.confidence,items:preview.items,needsReview:true,
@@ -426,14 +426,17 @@ async function main() {
         const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
         const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
         const blocks = readReceiptOpticalEvidence(preview.receiptText);
-        const totalLabel = blocks.find(block => /^total(?: amount)?$/i.test(block.text));
-        assert(totalLabel);
-        const conflicting = blocks.map(block => block.box[0] > totalLabel.box[2] &&
-          Math.abs(block.box[1]-totalLabel.box[1]) < totalLabel.box[3]-totalLabel.box[1]
-          ? {...block,text:"1234.56", alternatives:[]} : block);
-        assert.equal(readReviewedMenuPhoto(conflicting, conflicting.map(b=>b.text).join("\n")),null);
-        const missing = blocks.filter(block => block.text.replace(",",".") !== expected.lines[0][1]);
-        assert.equal(readReviewedMenuPhoto(missing, missing.map(b=>b.text).join("\n")),null);
+        // Mutate the labeled amount itself. Camera OCR can damage the
+        // word TOTAL or the decimal separator in the first item's price.
+        const payable = blocks.filter(block => block.text === expected.total);
+        assert(payable.length);
+        const conflicting = blocks.map(block => payable.includes(block) ? {...block,text:"1234.56", alternatives:[]} : block);
+        const digits = (value:string) => value.replace(/[., ]/g,"");
+        const missing = blocks.filter(block => digits(block.text) !== digits(expected.lines[0][1]));
+        assert(missing.length < blocks.length);
+        for (const invalid of [conflicting, missing]) {
+          assert.equal(readReviewedMenuPhoto(invalid,invalid.map(b=>b.text).join("\n"),true),null);
+        }
         assert.deepEqual(stored.items.map(i => [i.description,i.amount.toFixed(2)]),expected.lines);
         const body = mergeMobileBillEdit(bill,{title:"Edited name",total:"999.00",billDate:"2026-11-27",
           items:bill.items.map(({id,description,amount,participantIds,splitMethod,allocations}:any) =>

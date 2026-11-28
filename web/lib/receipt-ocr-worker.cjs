@@ -569,6 +569,31 @@ function isClearNumericBox(line) {
       /^(?:\d{1,3}\s+)?(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2}(?:\s+(?:[₱$€£¥]\s*)?\d[\d,]*\.\d{2})*$/.test(text));
 }
 
+// Keep a competing year as a suggestion for review. Both an enhanced date
+// cell and an independent model reading the whole timestamp must support it.
+async function timestampSuggestion(cv, image, latin, lineImages) {
+  const dates = latin.filter(l => /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(l.text));
+  if (dates.length !== 1) return null;
+  const date = dates[0], box = date.box;
+  const height = distance(box[0], box[3]);
+  const clocks = latin.filter(l => /^\d{1,2}:\d{2} [AP]M$/i.test(l.text) &&
+    l.box[0][0] >= box[1][0] && l.box[0][0]-box[1][0] < distance(box[0],box[1]) &&
+    Math.abs(l.box[0][1]-box[1][1]) < height*.75);
+  if (clocks.length !== 1) return null;
+  const cell = lineImages.find(c => c.box === box);
+  const enhance = (c,sigma) => sharp(c.data,{raw:{width:c.width,height:48,channels:3}})
+    .sharpen({sigma}).linear(4,-405).raw().toBuffer();
+  const [candidate] = await recognize([{...cell,data:await enhance(cell,1.6)}],"latin");
+  if (!candidate || candidate.minConfidence < .7 || !/^\d{1,2}\/\d{1,2}\/\d{2}$/.test(candidate.text) ||
+      candidate.text.slice(0,-1) !== date.text.slice(0,-1) || candidate.text === date.text) return null;
+  const clock = clocks[0];
+  const [joined] = await crops(cv,image,[[box[0],clock.box[1],clock.box[2],box[3]]],new Set());
+  if (!joined) return null;
+  const [witness] = await recognize([{...joined,data:await enhance(joined,1)}],"korean");
+  return witness && witness.minConfidence >= .7 && witness.text === candidate.text+" "+clock.text
+    ? {box,text:candidate.text} : null;
+}
+
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
   // The vision runtime and the pinned model files initialize independently.
@@ -665,6 +690,7 @@ async function run(preview, timings) {
   }
   const itemWordCorrections = [];
   const dateCorrections = [];
+  const timestamp = language === "latin" ? await timestampSuggestion(cv,image,latin,lineImages) : null;
   const lines = first.map((line) => {
     const other = alternateByBox.get(line.box);
     const best = other?.confidence > line.confidence ? other : line;
@@ -706,6 +732,7 @@ async function run(preview, timings) {
     const y = line.box.map(point => point[1] / image.height);
     return {
       text: line.text,
+      ...(timestamp?.box === line.box ? {timestampSuggestion:timestamp.text} : {}),
       box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(clamp),
       confidence: line.confidence,
       ...(line.dateYearSuggested ? {dateYearSuggested:true} : {}),
