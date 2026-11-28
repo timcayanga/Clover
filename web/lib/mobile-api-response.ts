@@ -104,7 +104,7 @@ export function mobileApiResponse(operation: string, value: unknown) {
   if (operation === "preview") return pick(data,["settlement"]);
   // Upload start/part/cancel all use the same endpoint as the final preview.
   if (operation === "split-receipt-preview" && !data.preview)
-    return pick(data, ["ok", "binaryParts", "binaryPartsPerRequest"]);
+    return pick(data, ["ok", "binaryParts", "binaryPartsPerRequest", "originalTransfer"]);
   if (operation === "split-receipt-preview") return { ...pick(data, ["draftId","attemptId","refining","readyForReviewableBill"]), reliableForScopedSplit: data.reliableForScopedSplit === true, receiptStorageKey: data.receiptStorageKey, preview: pick(data.preview, ["merchantName", "billDate", "currency", "total", "receiptText", "confidence", "requiresReview", "currencyWarning", "serviceCharge", "items"]) };
   if (operation === "adviser-chat") return {
     ...pick(data, ["reply", "degraded", "scopeRejected", "answerSource"]),
