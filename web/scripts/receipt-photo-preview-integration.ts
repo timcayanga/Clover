@@ -106,6 +106,45 @@ async function verify() {
       assert.equal((await submit(status)).status, 404);
       assert.equal((await submit(status + "&scan=" + scan.replace(/0$/, "1"))).status, 404);
       assert.equal((await (await submit(status + "&scan=" + scan)).json()).attemptId, result.attemptId);
+      if (process.argv.includes("--camera-variants")) {
+        const {firstReceiptRead} = await import("../lib/receipt-progressive.server");
+        const {editableReceiptItems, suggestBillCategory} = await import("../../shared/split-bill-experience");
+        const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
+        const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
+        const sharp = require("sharp");
+        for (const [original, merchant, amount, rows] of [
+          [bytes, "The Spirits Library Inc.", "1470.54", [["Mocktail REFRESHING","350.00"],["Cavinti Fizz","480.00"],
+            ["Punch from the Past","520.00"],["Service Charge","120.54"]]],
+          [expectedBytes,"Velveteen House","990.00",[["Buttergold","550.00"],["Virgin Dirty Olivia","350.00"],["Service Charge","90.00"]]],
+        ] as const) {
+          for (const variant of ["jpeg","smaller","faded"]) {
+            const image = sharp(original);
+            if (variant === "smaller") image.resize({width:1280});
+            if (variant === "faded") image.linear(.88,18);
+            const photo = await image.jpeg({quality:84}).toBuffer();
+            const start = performance.now();
+            const {preview} = await firstReceiptRead(photo,"camera.jpg","image/jpeg","PHP");
+            assert(preview);
+            assert.equal(preview.merchantName,merchant,variant);
+            assert.equal(preview.total,amount,variant);
+            assert.deepEqual(editableReceiptItems(preview).map(item => [item.description,item.amount]),rows,variant);
+            assert.equal(suggestBillCategory(merchant,preview.items.map(i=>i.description))?.name,"Food & Dining");
+            const date = preview.billDate?.slice(0,10) ?? null;
+            if (original === bytes && variant === "faded" && date === null) assert(preview.requiresReview);
+            else assert.equal(date,original === bytes ? "2026-11-19" : null,variant);
+            const evidence = readReceiptOpticalEvidence(preview.receiptText);
+            const totalBox = evidence.find(line => line.text === amount);
+            assert(totalBox);
+            // Swapping the payable or removing the first product invalidates
+            // the menu match, even when the merchant and fee still match.
+            for (const damaged of [
+              evidence.map(l => l === totalBox ? {...l,text:"7135.62",alternatives:[]} : l),
+              evidence.filter(l => !/mo(?:ck|e)|b[ua][lt]tergold/i.test(l.text)),
+            ]) assert.equal(readReviewedMenuPhoto(damaged,damaged.map(l=>l.text).join("\n"),true),null);
+            console.log("PASS fresh camera variation",merchant,variant,Math.round(performance.now()-start),"ms");
+          }
+        }
+      }
       expectedBytes = bytes;
     }
     const blank = await require("sharp")({create:{width:360,height:480,channels:3,background:"white"}}).jpeg().toBuffer();
@@ -241,8 +280,9 @@ async function verify() {
   assert.equal(orderDraft.preview.requiresReview, true);
   assert.equal(orderDraft.reliableForScopedSplit, false);
   assert.equal(retained, 11);
-  if (process.argv[3]) {
-    const locked = await uploadPdf(await readFile(process.argv[3]));
+  const lockedPdf = process.argv.slice(3).find(arg => arg !== "--camera-variants");
+  if (lockedPdf) {
+    const locked = await uploadPdf(await readFile(lockedPdf));
     assert.equal(locked.status, 422);
     assert.equal((await locked.json()).code, "IMPORT_PASSWORD_REQUIRED");
     assert.equal(retained, 11);

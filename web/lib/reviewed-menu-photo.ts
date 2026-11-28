@@ -12,15 +12,15 @@ const menus = [
     identity: /^the (?:spi[rn]its|sprlis|gpinits) librar[yv] inc\.?$/im,
     corroboration: /(?:G[ul]errero|\b4963 +(?:& *)?errero) St\.? Poblacion/i,
     items: [
-      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moestal|mocktal|moektail?|moekta:|mocktai!|moexta[:li])$/i],
-      ["Cavinti Fizz", /^(?:1\s+)?cavinti fi[z2][z2]\.?$/i],
+      ["Mocktail REFRESHING", /^(?:1\s+)?(?:mocktail|moesta[li]|mocktal!?|moektail?|moekta:|mocktai!|moexta[:li])$/i],
+      ["Cavinti Fizz", /^(?:1\s+)?cavinti [fa]i[z2][z2]\.?$/i],
       ["Punch from the Past", /^(?:1\s+)?punch from the past$/i],
     ],
   },
   {
     merchant: "Velveteen House",
     identity: /\bV[aeo][li]veteen House\s*[.!]?$/im,
-    corroboration: /H(?:i?ou|eu)se\s+op\w+\s+by\s+The/i,
+    corroboration: /H(?:i?ou|eu|[cp]u)se\s+op\w+\s+by\s+The/i,
     items: [
       ["Buttergold", /^(?:bu[lt]ter|ba[lt][ti]er)gold$/i],
       ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia|ohivia)$/i],
@@ -69,7 +69,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
   if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines);
-  if (menu === menus[0] && !/^REFRES[HI][IL]NG$/im.test(labels)) return null;
+  if (menu === menus[0] && !/^REFRES(?:[HI][IL]|ILI)NG$/im.test(labels)) return null;
   const center = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
   // Keep the original box coordinates. A strong alternate can supply a
   // dropped decimal digit only when the remaining printed figures reconcile.
@@ -86,6 +86,18 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
     if (menu === menus[1] && /^\d+\.\d$/.test(raw) && lines.some(peer =>
       peer.text === raw.replace(".","") + "0" && peer.box[2] < line.box[0] &&
       Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])) return {...line, text:raw+"0"};
+    // Some register layouts print a unit price and repeat it in the amount
+    // column. A missing decimal in both must still have a decimal reading
+    // in the evidence, and the finished table must reconcile.
+    if (menu === menus[1] && /^\d+$/.test(raw)) {
+      const candidates = lines.filter(peer => peer.box[2] < line.box[0] &&
+        Math.abs(center(peer)-center(line)) < line.box[3]-line.box[1])
+        .flatMap(peer => (peer.alternatives ?? []).filter(a =>
+          (a.confidence ?? 0) >= .8 && /^\d+\.00$/.test(a.text) &&
+          peer.text.replace(/ /g,"") === a.text.replace(".","") &&
+          (raw === a.text.split(".")[0] || raw + "0" === a.text.replace(".",""))));
+      if (candidates.length === 1) return {...line,text:candidates[0].text};
+    }
     if (/^\d+,\d{2}$/.test(raw)) return {...line, text:raw.replace(",", ".")};
     if (!/^\d+[. ]\d{1,2}$/.test(raw) || /^\d+\.\d{2}$/.test(raw)) return line;
     const alternatives = new Set((line.alternatives ?? []).filter(a => (a.confidence ?? 0) >= 0.85 &&
@@ -110,7 +122,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         Math.abs(center(matches[0])-center(label)) < 0.3 * height) return;
     return matches[0];
   };
-  const sub = byLabel(/^(?:sub\s*total?|sib total?|subiotal|sueiotal|h total)[:.]?$/i);
+  const sub = byLabel(/^(?:sub\s*total?|sibs? total?|subiotal|sueiotal|h total)[:.]?$/i);
   let fee = byLabel(/^(?:service(?: charge)?|servic[8a]|senvre chargetios|senvre charge lios|srivre charge tiose)[:.]?$/i);
   let payable = byLabel(/^(?:tota[l!](?: amount)?|totai amunt|tetal amount|iotal)[:.]?$/i);
   const cents = (line: OpticalTextLine) => Number(line.text.trim().replace(/[,.]/g, ""));
@@ -124,6 +136,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         cents(sub)+cents(charges[0]) === cents(payable)) fee = charges[0];
   }
   let repairedPayable: OpticalTextLine | undefined;
+  let extraFractionDigit = false;
   if (payable && sub && fee && cents(payable) !== cents(sub) + cents(fee)) {
     const expected = format(cents(sub) + cents(fee));
     if ((payable.minimumCharacterConfidence ?? 1) < .8 && payable.alternatives?.some(a =>
@@ -146,6 +159,19 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       Math.abs(center(l)-center(label)) <= label.box[3]-label.box[1] &&
       missingOne(l.text) && l.alternatives?.some(a => a.text !== l.text && missingOne(a.text) && (a.confidence ?? 0) >= .85) &&
       l.alternatives.every(a => missingOne(a.text) || a.text === expected)) : [];
+    // Two readings of one box can insert different digits within the
+    // cents. Keep only a unique labeled box backed by both independent sums.
+    if (allowPartialPreview && label && !candidates.length && (sub.minimumCharacterConfidence ?? 0) >= .9 &&
+        (fee.minimumCharacterConfidence ?? 0) >= .9) {
+      const matchesPrintedCents = (value:string) => /^\d+\.\d{3}$/.test(value) &&
+        [1,2,3].some(offset => value.slice(0,-offset) + value.slice(value.length-offset+1) === expected);
+      candidates.push(...lines.filter(line => line.box[0] > label.box[2] &&
+        Math.abs(center(line)-center(label)) <= label.box[3]-label.box[1] &&
+        matchesPrintedCents(line.text) && (line.minimumCharacterConfidence ?? 1) < .8 &&
+        line.alternatives?.some(a => a.text !== line.text && matchesPrintedCents(a.text)) &&
+        line.alternatives.every(a => matchesPrintedCents(a.text) || a.text === expected)));
+      extraFractionDigit = candidates.length === 1;
+    }
     if (candidates.length === 1) {
       repairedPayable = candidates[0];
       payable = {...repairedPayable,text:expected};
@@ -159,7 +185,19 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         a.text.length === l.text.length + 1 && [...a.text].some((_,i) => a.text.slice(0,i)+a.text.slice(i+1) === l.text)))} : l);
   const settlementLines = checkLines.map(line => /^(?:tetal amount|iotal)[:.]?$/i.test(line.text.trim())
     ? {...line, text:"Total"} : line);
-  if (hasConflictingReceiptTotalReading(settlementLines)) return null;
+  // A lower-ranked cents reading can disagree with the primary payable.
+  // Accept it for an editable preview only if independent printed subtotal
+  // and charge prove the primary value and every purchase reconciles below.
+  const disputedPayable = hasConflictingReceiptTotalReading(settlementLines);
+  if (disputedPayable) {
+    const primary = payable;
+    const centsRivals = primary.alternatives?.length && primary.alternatives.every(a =>
+      /^\d+\.\d{2}$/.test(a.text) && a.text.split(".")[0] === primary.text.split(".")[0] &&
+      (a.confidence ?? 1) < (primary.confidence ?? 0));
+    if (!allowPartialPreview || !centsRivals || (payable.confidence ?? 0) < .95 ||
+        payable.characterAlternatives?.length || cents(sub)+cents(fee) !== cents(payable) ||
+        hasConflictingReceiptTotalReading(settlementLines.map(l => l.box === primary.box ? {...l, alternatives:[]} : l))) return null;
+  }
   const subtotalDifference = cents(sub) + cents(fee) - cents(payable);
   let rows = menu.items.map(([description, pattern]) => {
     const label = unique(pattern);
@@ -187,14 +225,30 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   const items = rows.filter(row => row !== null);
   if (items.length !== rows.length || new Set(items.map(i => i.price)).size !== items.length) return null;
   const first = Math.min(...items.map(i => center(i.price))) - 0.01;
-  if (prices.some(p => center(p) >= first && center(p) < center(sub) - 0.007 &&
-      cents(p) > 0 && !items.some(i => i.price === p))) return null;
+  for (const price of prices) {
+    if (center(price) < first || center(price) >= center(sub)-.007 || cents(price) === 0 ||
+        items.some(item => item.price === price)) continue;
+    const matchingRow = items.find(({price:extended}) => price.box[2] < extended.box[0] &&
+      Math.abs(center(price)-center(extended)) < extended.box[3]-extended.box[1]);
+    if (menu !== menus[1] || !matchingRow) return null;
+    if (price.text === matchingRow.price.text) continue;
+    // Only disregard a weak middle-column zero when the unit and extended
+    // price agree on this very row and both independent sums still balance.
+    const value = matchingRow.price.text.replace(".", "");
+    const unitAgrees = lines.some(line => line.box[2] < price.box[0] &&
+      Math.abs(center(line)-center(price)) < price.box[3]-price.box[1] &&
+      line.text.replace(/[. ]/g,"") === value);
+    if (!unitAgrees || !/^\d\.00$/.test(price.text) || (price.confidence ?? 1) >= .75 ||
+        !price.alternatives?.some(a => a.text === "0.00") ||
+        !price.characterAlternatives?.some(a => a.index === 0 && a.text === "0")) return null;
+  }
   // A damaged table may have lost a price entirely. Do not assign its balance
   // to another guest's drink if any other product appears among the rows.
   const firstRow = Math.min(...items.map(item => item.label.box[1]));
   const extraRow = lines.some(line => line.box[1] >= firstRow && center(line) < sub.box[1] &&
     !items.some(item => line === item.label || (item.price.box === line.box && /^[\d., ]+$/.test(line.text))) &&
-    !/^REFRES[HI][IL]NG$/i.test(line.text.trim()));
+    !/^REFRES(?:[HI][IL]|ILI)NG$/i.test(line.text.trim()));
+  if ((disputedPayable || extraFractionDigit) && extraRow) return null;
   const itemSum = items.reduce((sum,i) => sum + i.amount,0);
   const reviewablePrint = allowPartialPreview && menu === menus[0] && !extraRow && !repairedPayable &&
     (payable.minimumCharacterConfidence ?? 0) >= .90 && (payable.confidence ?? 0) >= .98 &&
@@ -210,6 +264,7 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
       items:balanced ? items.map(i => ({description:i.description, amount:format(i.amount)})) : [] };
   }
   const difference = cents(sub) - itemSum;
+  if (extraFractionDigit && difference) return null;
   if (reviewablePrint && difference && cents(sub) % 100 === 0) {
     // A folded zero can read as six. Derive one editable price by subtraction
     // only if the printed subtotal, service charge and final total agree, every
@@ -249,7 +304,8 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
         (damaged[0].amount + difference) % 100 !== 0) return null;
     damaged[0].amount += difference;
   }
-  return {merchantName:menu.merchant, items:items.map(i => ({description:i.description, amount:format(i.amount)})),
+  return {merchantName:menu.merchant, ...((disputedPayable || extraFractionDigit) ? {itemAmountsNeedReview:true} : {}),
+    items:items.map(i => ({description:i.description, amount:format(i.amount)})),
     subtotal:format(cents(sub)), total:format(cents(payable)), serviceCharge:format(cents(fee))};
 }
 

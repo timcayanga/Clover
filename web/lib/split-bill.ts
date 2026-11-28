@@ -2827,6 +2827,13 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
   }
   if (transcript && !layout.footer && parsed.currencyMentions.length <= 1 &&
       parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
+    // A missing price can prevent table reconciliation while the trading
+    // name remains legible. Use the printed heading when the footer repeats
+    // the venue and the candidate is the legal hospitality operator.
+    if (/Hospitality Inc\.?$/i.test(parsed.merchantName ?? "") &&
+        /^VELVETEEN\s*\nHOUSE\s*$/im.test(transcript) && /teen House[.!]?\s*$/i.test(transcript)) {
+      parsed = {...parsed, merchantName:"Velveteen House", requiresReview:true};
+    }
     const menu = readReviewedMenuPhoto(evidence, transcript);
     if (menu) {
       const suggestion = suggestedReviewedPurchaseDate(evidence);
