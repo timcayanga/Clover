@@ -210,7 +210,14 @@ for (const text of ["125.00", "Tea 2"]) {
   assert.ok(!agreedWordLine({...clearWord, text}, {...clearWord, text}));
 }
 
-const { strongerDateReading } = require("../lib/receipt-ocr-worker.cjs");
+const { strongerDateReading, corroboratedTimestamp } = require("../lib/receipt-ocr-worker.cjs");
+const datedBox = {text:"11/19/26 10:12 PM",confidence:0.97,weakDigits:[7]};
+const competingYear = {...datedBox,text:"11/19/25 10:12 PM"};
+assert(corroboratedTimestamp(datedBox,datedBox,datedBox));
+assert(corroboratedTimestamp(datedBox,competingYear,{...datedBox,weakDigits:[]}));
+assert(!corroboratedTimestamp(datedBox,competingYear,datedBox));
+assert(!corroboratedTimestamp(datedBox,datedBox,competingYear));
+assert(!corroboratedTimestamp(datedBox,datedBox,{...datedBox,confidence:0.70}));
 const faintDate = {text:"11/19/25",weakDigits:[7]};
 const clearDate = {text:"11/19/26",minConfidence:0.95};
 assert.equal(strongerDateReading(faintDate, faintDate, clearDate), clearDate);

@@ -1,3 +1,4 @@
+import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
@@ -195,6 +196,7 @@ export const mobileSplitBillInput = z
 
 export function mobileSplitBillPayload(
   input: z.infer<typeof mobileSplitBillInput>,
+  timeZone = "Asia/Manila",
 ) {
   // Receipt evidence stays untouched. Only explicitly reviewed, reconciled items
   // become editable allocations; older clients retain their equal-total behavior.
@@ -226,7 +228,7 @@ export function mobileSplitBillPayload(
     title: input.title,
     note: input.note,
     // The database requires a sorting date. Keep the unknown purchase date explicit.
-    billDate: input.billDate || new Date().toISOString().slice(0, 10),
+    billDate: input.billDate || reportDay(new Date(), timeZone),
     currency: input.currency,
     total: input.total || null,
     sourceType: input.receipt ? "receipt" : "manual",
@@ -246,8 +248,7 @@ export function mobileSplitBillPayload(
               confidence: input.receipt.confidence,
             },
             receiptNeedsReview: needsReview,
-            ...(input.receipt.dateSource ? {receiptDateSource:input.receipt.dateSource} : {}),
-            ...(!input.billDate ? {receiptDateMissing:true} : {}),
+            ...(!input.billDate || input.receipt.dateSource === "upload" ? {receiptDateSource:"upload"} : {}),
             allocationMethod: needsReview ? "receipt-review-pending" : input.reviewedItems
               ? "user-reviewed-items"
               : "user-confirmed-equal-total",

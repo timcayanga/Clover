@@ -299,7 +299,7 @@ async function main() {
         if (query === "?page=1") {
           const pendingRows = payload.bills.filter(row=>row.id===pendingId);
           assert.equal(pendingRows.length,1);
-          assert.deepEqual(pendingRows[0].rawPayload,{receiptNeedsReview:true,receiptDateMissing:true});
+          assert.deepEqual(pendingRows[0].rawPayload,{receiptNeedsReview:true,receiptDateSource:"upload"});
         }
         const bill = payload.bills.find(row=>row.id===id);
         assert.equal(bill?.group.id,group.id);
@@ -330,13 +330,23 @@ async function main() {
         const rows = editableReceiptItems(preview);
         assert.deepEqual(rows.map(i => [i.description,i.amount]), expected.lines);
         const input = mobileSplitBillInput.parse({
-          expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true,categoryId:category.id},
-          title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:expected.date ?? "2026-11-28",
+          expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true},
+          title:preview.merchantName, total:preview.total, currency:preview.currency, billDate:expected.date ?? "",
           note:"", participants:[{name:"Alex"}], paidByIndex:0, reviewedItems:rows,
           receipt:{storageKey:"split-bill-receipts/"+user.id+"/test.jpg",fileName:"test.jpg",mimeType:"image/jpeg",
             text:preview.receiptText,confidence:preview.confidence,items:preview.items,needsReview:true,
-            dateSource:expected.date ? undefined : "upload"},
+            dateSource:undefined},
         });
+        // Image pickers can re-encode the selected JPEG before transport.
+        for (const quality of [85,90]) {
+          const buffer = await require("sharp")(process.argv[photos+1+index]).rotate().jpeg({quality}).toBuffer();
+          const {preview:compressed} = await firstReceiptRead(buffer,"receipt.jpg","image/jpeg","PHP");
+          assert(compressed);
+          assert.equal(compressed.merchantName,expected.name);
+          assert.equal(compressed.total,expected.total);
+          assert.deepEqual(editableReceiptItems(compressed).map(i=>[i.description,i.amount]),expected.lines);
+          assert.equal(compressed.billDate?.slice(0,10) ?? null,expected.date);
+        }
         const before = await db.splitBill.count({where:{userId:user.id}});
         const saved = await post(mobileSplitBillPayload(input));
         assert.equal(saved.status,201,JSON.stringify(await saved.clone().json()));
@@ -346,9 +356,9 @@ async function main() {
         assert.equal(await db.splitBill.count({where:{userId:user.id}}),before+1);
         const stored = await db.splitBill.findUniqueOrThrow({where:{id:bill.id},include:{items:{orderBy:{sortOrder:"asc"}}}});
         assert.equal(stored.total?.toFixed(2),expected.total);
-        assert.equal(stored.billDate.toISOString().slice(0,10),input.billDate);
+        assert.equal(stored.billDate.toISOString().slice(0,10),expected.date ?? new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
         assert.equal((stored.rawPayload as Record<string,unknown>).categoryName,"Food & Dining");
-        assert.equal((stored.rawPayload as Record<string,unknown>).receiptDateSource,input.receipt?.dateSource);
+        assert.equal((stored.rawPayload as Record<string,unknown>).receiptDateSource,expected.date ? undefined : "upload");
         const {readReviewedMenuPhoto} = await import("../lib/reviewed-menu-photo");
         const {readReceiptOpticalEvidence} = await import("../lib/local-receipt-ocr-envelope");
         const blocks = readReceiptOpticalEvidence(preview.receiptText);
