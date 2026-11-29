@@ -144,6 +144,46 @@ assert.equal(supportsReceiptCapture(null), false);
 for (const browser of [{userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X)",platform:"MacIntel",maxTouchPoints:0},{userAgent:"Mozilla/5.0 (Windows NT 10.0)",platform:"Win32",maxTouchPoints:10}]) assert.equal(supportsReceiptCapture(browser),false,"Desktop, including touch laptops, uses files");
 for (const browser of [{userAgent:"Mozilla/5.0 (iPhone)"},{userAgent:"Mozilla/5.0 (Linux; Android 16)"},{userAgent:"Mozilla/5.0 (Macintosh)",platform:"MacIntel",maxTouchPoints:5}]) assert.equal(supportsReceiptCapture(browser),true,"Phones and iPads retain photo capture");
 async function main() {
+  {
+    const {directoryCovers} = load("../shared/split-group-cover.ts");
+    const groups = Array.from({length:8}, (_,index)=>({id:String(index),avatarUrl:"/assets/split-group-covers/shape-4.jpg"}));
+    groups.push({id:"custom",avatarUrl:"data:image/jpeg;base64,example"});
+    const covers = directoryCovers(groups);
+    assert.equal(new Set(covers.map(g=>g.avatarUrl)).size,9);
+    assert.deepEqual([...directoryCovers([...groups].reverse())].reverse(),covers);
+    assert.equal(covers[8].avatarUrl,groups[8].avatarUrl);
+  }
+  {
+    const ui = hooks(), writes = [], shares = [];
+    const {ScopedPaymentRequest} = load("../mobile/src/scoped-payment-request.tsx",{
+      react:ui.h,"react/jsx-runtime":jsx, "react-native":{View:"View",Share:{sharedAction:"shared",
+        share:async payload=>{shares.push(payload.message);return {action:"shared"};}}},
+      "../../shared/split-debts":load("../shared/split-debts.ts"),
+      "../../shared/split-bill-experience":load("../shared/split-bill-experience.ts"),
+      "./api":{apiBase:()=>"https://example.test"}, "./plan-ui":{PlanAction:"Action",usePlanData:()=>({data:{profiles:[{id:"cash",currency:"PHP",isDefault:true}]}})},
+      "./ui":{Button:"Button",Card:"Card",Body:"Body",money:String}, "./session":{useSession:()=>({profileId:"test",request:async(path,options)=>{
+        writes.push(JSON.parse(options.body));return {request:{shareUrl:"/example"}};}})},
+    });
+    const transfer=(name,to)=>({fromParticipantName:name,fromParticipantId:name,toParticipantName:to,toParticipantId:to,amount:40});
+    const bill={id:"lunch",title:"Lunch",currency:"PHP",recorder:"Alex",settlement:{transfers:[transfer("Mia","You"),transfer("Ari","You"),transfer("You","Mia")]}};
+    const show=(person)=>ui.render(()=>ScopedPaymentRequest({viewer:"Alex",person,bills:[bill,{...bill,id:"closed",resolved:true}]}));
+    show().props.onPress();
+    assert.equal(show().props.entries.length,2);
+    const individual=show("Mia");
+    assert.equal(individual.props.entries.length,1);
+    ui.state.length=0; // RequestChoices mounts as a separate component.
+    const choice=ui.render(()=>individual.type(individual.props));
+    const share=nodes(choice).find(n=>n.props?.title==="Choose contact or share");
+    assert.equal(writes.length,0);
+    assert.equal(share.props.disabled,false);
+    share.props.onPress();
+    await flush();
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].recipientParticipantId,"Mia");
+    assert.equal(writes[0].amount,"40");
+    assert.match(shares[0],/Hi Mia!/);
+  }
+
   for (const currency of [false,true]) {
     const renderer = hooks(), writes = [];
     const {InlineDetailRow} = load("../mobile/src/inline-detail-row.tsx",{

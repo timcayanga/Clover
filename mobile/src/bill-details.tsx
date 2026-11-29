@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiBase } from "./api";
 import { Pressable, View, Share } from "react-native";
 import { useSession } from "./session";
-import { Body, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
+import { Body, Button, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
 import { PlanAction } from "./plan-ui";
 export type BillItem = {
   id: string;
@@ -550,9 +550,8 @@ export function BillDetails({
             <Card key={`${t.fromParticipantId}-${t.toParticipantId}`}>
               <Body>{t.fromParticipantName} → {t.toParticipantName}</Body>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <PlanAction
+              <Button
                 title="Request Payment"
-                tone="primary"
                 onPress={() => {
                   setPaymentProfileId(
                     (

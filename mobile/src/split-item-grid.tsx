@@ -44,7 +44,7 @@ export function SplitItemGrid({
     );
   const width = Math.max(
     310,
-    182 + people.length * 116 + (onAddPerson ? 44 : 0),
+    142 + people.length * 72 + 40 + (onAddPerson ? 44 : 0),
   );
   const Section = flat ? View : Card;
   const method = items[0]?.splitMethod ?? "equal";
@@ -70,7 +70,7 @@ export function SplitItemGrid({
               {people.map((p) => (
                 <View
                   key={p.id}
-                  style={{ width: 116, alignItems: "center", gap: 4 }}
+                  style={{ width: 72, alignItems: "center", gap: 1 }}
                 >
                   <PersonAvatar
                     name={p.name.trim().split(/\s+/)[0]}
@@ -112,7 +112,7 @@ export function SplitItemGrid({
                 }}
               >
                 <View style={{ width: 142, paddingRight: 10, gap: 4 }}>
-                  <TextInput
+                  <TextInput underlineColorAndroid="transparent"
                     accessibilityLabel={`Item ${index + 1}`}
                     editable={!fixedItems}
                     multiline
@@ -127,10 +127,10 @@ export function SplitItemGrid({
                       color: colors.ink,
                       fontFamily: "Poppins-Medium",
                       fontSize: 14,
-                      minHeight: 32, borderBottomWidth: 1, borderBottomColor: colors.line,
+                      minHeight: 32,
                     }}
                   />
-                  <TextInput
+                  <TextInput underlineColorAndroid="transparent"
                     accessibilityLabel={`Amount ${index + 1}`}
                     editable={!fixedItems}
                     placeholder="Amount"
@@ -143,8 +143,8 @@ export function SplitItemGrid({
                     style={{
                       color: colors.muted,
                       fontFamily: "Poppins-Regular",
-                      fontSize: 12,
-                      minHeight: 28, borderBottomWidth: 1, borderBottomColor: colors.line,
+                      fontSize: 14,
+                      minHeight: 32,
                     }}
                   />
                 </View>
@@ -153,7 +153,7 @@ export function SplitItemGrid({
                   return (
                     <View
                       key={p.id}
-                      style={{ width: 116, alignItems: "center", gap: 8 }}
+                      style={{ width: 72, alignItems: "center", gap: 8 }}
                     >
                       <Pressable
                         accessibilityRole="checkbox"
@@ -237,37 +237,6 @@ export function SplitItemGrid({
                 ) : null}
               </View>
             ))}
-            {!circleSplitControls && <View
-              style={{
-                flexDirection: "row",
-                paddingVertical: 14,
-                borderTopWidth: 1,
-                borderColor: colors.line,
-              }}
-            >
-              <View style={{ width: 142 }}>
-                <Body muted={false}>To Pay</Body>
-              </View>
-              {people.map((p) => (
-                <View key={p.id} style={{ width: 116 }}>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.7}
-                    style={{
-                      color: colors.teal,
-                      fontFamily: "Poppins-SemiBold",
-                      fontSize: 12,
-                      textAlign: "center",
-                    }}
-                  >
-                    {money(String(totals[p.id] ?? 0), currency)}
-                  </Text>
-                </View>
-              ))}
-            </View>}
-          </View>
-        </ScrollView>
         {!fixedItems ? (
           <Pressable
             accessibilityRole="button"
@@ -291,6 +260,37 @@ export function SplitItemGrid({
             </Text>
           </Pressable>
         ) : null}
+            {!circleSplitControls && <View
+              style={{
+                flexDirection: "row",
+                paddingVertical: 14,
+                borderTopWidth: 1,
+                borderColor: colors.line,
+              }}
+            >
+              <View style={{ width: 142 }}>
+                <Text style={{color: colors.ink, fontFamily: "Poppins-SemiBold"}}>To Pay</Text>
+              </View>
+              {people.map((p) => (
+                <View key={p.id} style={{ width: 72 }}>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.7}
+                    style={{
+                      color: colors.teal,
+                      fontFamily: "Poppins-SemiBold",
+                      fontSize: 12,
+                      textAlign: "center",
+                    }}
+                  >
+                    {money(String(totals[p.id] ?? 0), currency)}
+                  </Text>
+                </View>
+              ))}
+            </View>}
+          </View>
+        </ScrollView>
       </Section>
       <Section>
         {circleSplitControls}

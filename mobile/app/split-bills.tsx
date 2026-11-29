@@ -7,11 +7,11 @@ import { TogetherEntry } from "../src/together-entry";
 import { onContextBillEntry, onBillSaved } from "../src/bill-entry-events";
 import { BillEditor } from "../src/direct-bill-editor";
 import { usePageAskScope } from "../src/page-ask-context";
-import { useUser } from "@clerk/expo";
+import { SplitBillRow, billListStatus } from "../src/split-bill-row";
 import { type AccountCardPalette, accountCardPalette } from "../../shared/visual-identity";
 import { SplitItemGrid } from "../src/split-item-grid";
 import { paymentLines } from "../../shared/payment-display";
-import { suggestBillCategory, type SplitItem } from "../../shared/split-bill-experience";
+import { type SplitItem } from "../../shared/split-bill-experience";
 import { useBillDeletion } from "../src/use-bill-deletion";
 import { SwipeDeleteRow } from "../src/swipe-delete-row";
 import { AdaptiveGrid } from "../src/adaptive";
@@ -28,14 +28,13 @@ import * as DocumentPicker from "expo-document-picker";
 import { BillDetails, type BillItem } from "../src/bill-details";
 import { Platform, View, Pressable, Image } from "react-native";
 import { fileProblem, removeUploadCopy } from "../src/upload";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSession } from "../src/session";
 import {
   Body,
   Button,
   Card,
-  CategoryMark,
   Icon,
   Field,
   Notice,
@@ -51,6 +50,7 @@ import {
   usePlanData,
 } from "../src/plan-ui";
 import { AccountSummaryGrid } from "../src/account-summary-grid";
+import { directoryCovers } from "../../shared/split-group-cover";
 import { GroupCover } from "../src/group-cover";
 type Bill = {
   id: string;
@@ -109,32 +109,10 @@ const optionsSample = {
     brandPalette?:AccountCardPalette;
   }[],
 };
-function BillPeople({ demo, ...props }: {demo: boolean; participants: {id: string; name: string}[]; people: {id: string; name: string; avatarUrl?: string | null}[]}) {
-  return demo ? <BillAvatars {...props}/> : <SignedInBillAvatars {...props}/>;
-}
-function SignedInBillAvatars(props: {participants: {id: string; name: string}[]; people: {id: string; name: string; avatarUrl?: string | null}[]}) {
-  const { user } = useUser();
-  return <BillAvatars {...props} ownName={user?.firstName ?? user?.fullName ?? undefined} ownPhoto={user?.imageUrl}/>;
-}
-function BillAvatars({participants, people, ownName, ownPhoto}: {participants: {id:string; name:string}[]; people: {id:string; name:string; avatarUrl?:string|null}[]; ownName?:string; ownPhoto?:string}) {
-  return <View accessibilityLabel={participants.map(p => /^(you|me)$/i.test(p.name) ? ownName ?? p.name : p.name).join(", ")} style={{flexDirection:"row"}}>
-    {participants.slice(0,5).map((person,index) => <View key={person.id} style={{marginLeft:index ? -7 : 0, borderWidth:2, borderColor:"white",borderRadius:14}}>
-      <PersonAvatar name={/^(you|me)$/i.test(person.name) ? ownName ?? person.name : person.name}
-        imageUrl={/^(you|me)$/i.test(person.name) ? ownPhoto : people.find(p=>p.id===person.id || p.name===person.name)?.avatarUrl} size={22}/>
-    </View>)}
-  </View>;
-}
-function billListStatus(bill: Bill) {
-  if (bill.resolved) return "resolved";
-  if (!Number(bill.total) || (bill.participants?.length ?? 0) < 2 || bill.rawPayload?.receiptNeedsReview) return "open";
-  return bill.settlementStatus || "open";
-}
-
 export default function SplitBills() {
   const params = useLocalSearchParams<{ billId?: string; transactionId?: string }>();
   const session = useSession();
   const { colors, dark } = useTheme();
-  const billMetadataStyle = { color: colors.muted, fontSize: 12 };
   const [statusFilter, setStatusFilter] = useState("All");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [entity, setEntity] = useState<{
@@ -182,6 +160,7 @@ export default function SplitBills() {
     if (!session.demo) balance.reload();
   }), [session.profileId, session.demo, balance.reload, setData]);
   const options = usePlanData("together-options", optionsSample);
+  const groups = useMemo(() => directoryCovers(options.data?.groups ?? []), [options.data?.groups]);
   const [paymentDetail, setPaymentDetail] = useState<
     (typeof optionsSample.profiles)[number] | null
   >(null);
@@ -267,7 +246,7 @@ export default function SplitBills() {
         key={session.profileId}
         {...entity}
         parentDeletion={deletion}
-        group={options.data?.groups.find(g=>g.id===entity.group?.id)??entity.group}
+        group={groups.find(g=>g.id===entity.group?.id)??entity.group}
         savedPeople={options.data?.people ?? []}
         onPersonSaved={updated=>options.setData(current=>current && ({...current,people:current.people.map(p=>p.id===updated.id ? updated : p)}))}
         onClose={() => setEntity(null)}
@@ -468,7 +447,7 @@ export default function SplitBills() {
                   <SplitBillQuickActions onSelect={method => { setInitialMethod(method); setAdding(true); }} />
 
                   {visibleBills.length ? (
-                    visibleBills
+                    <View>{visibleBills
                       .filter(
                         (b) =>
                           b.title
@@ -483,48 +462,10 @@ export default function SplitBills() {
                                   billListStatus(b) !== "settled"))),
                       )
                       .map((bill) => (
-                        <SwipeDeleteRow key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => setSelected(bill)} onDelete={() => deleteBill(bill.id)}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`View ${bill.title}`}
-                          onPress={() => setSelected(bill)}
-                          style={{
-                            flexDirection: "row",
-                            gap: 12,
-                            alignItems: "center",
-                            backgroundColor: colors.white, borderRadius: 12, paddingHorizontal: 12, marginBottom: 8,
-                            paddingVertical: 14,
-                            borderBottomWidth: 1,
-                            borderColor: colors.line,
-                          }}
-                        >
-                          <CategoryMark name={bill.categoryName || suggestBillCategory(bill.title)?.name} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 14 }}>{bill.title}</Text>
-                            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                              <Text style={billMetadataStyle}>{bill.billDate.slice(0,10)}</Text>
-                              <BillPeople participants={bill.participants ?? []} people={options.data?.people ?? []} demo={session.demo}/>
-                              <View style={{flexDirection:"row",alignItems:"center",gap:4}}>
-                                {(bill.rawPayload?.receiptNeedsReview || !Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text accessibilityLabel="Bill needs attention">⚠️</Text>}
-                                {(!Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text style={billMetadataStyle}>{Number(bill.total) ? "Add people" : (bill.participants?.length ?? 0) < 2 ? "Add amount and people" : "Add amount"}</Text>}
-                              </View>
-                            </View>
-                          </View>
-                          <View style={{ alignItems: "flex-end" }}>
-                            <Body muted={false}>
-                              {Number(bill.total) ? money(bill.total, bill.currency) : "—"}
-                            </Body>
-                            <Text style={billMetadataStyle}>{billListStatus(bill) === "awaiting_payer" ? "Assign Payer" : billListStatus(bill).replaceAll("_"," ").replace(/^./, c=>c.toUpperCase())}</Text>
-                          </View>
-                          <Text
-                            style={{ fontSize: 26, color: colors.ink }}
-                            accessibilityElementsHidden
-                          >
-                            ›
-                          </Text>
-                        </Pressable>
+                        <SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => setSelected(bill)} onDelete={() => deleteBill(bill.id)}>
+                        <SplitBillRow bill={bill} people={options.data?.people ?? []} demo={session.demo} onOpen={() => setSelected(bill)} />
                         </SwipeDeleteRow>
-                      ))
+                      ))}</View>
                   ) : null}
                   {page > 1 ? (
                     <PlanAction
@@ -552,8 +493,8 @@ export default function SplitBills() {
             <Body>Loading {tab.toLowerCase()}…</Body>
           ) : tab === "Groups" ? (
             <>
-              {options.data.groups.length ? (
-                <AdaptiveGrid>{options.data.groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map((group) => (
+              {groups.length ? (
+                <AdaptiveGrid>{groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map((group) => (
                   <Pressable key={group.id} onPress={() => setEntity({ group })}>
                   <LinearGradient
                     colors={

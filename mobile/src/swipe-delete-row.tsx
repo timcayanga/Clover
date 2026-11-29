@@ -6,7 +6,7 @@ import { useTheme } from "./ui";
 import { useAccessibilityPreferences } from "./accessibility-preferences";
 
 const WIDTH = 88;
-export function SwipeDeleteRow({ children, label, message, immediate = false, onDelete, onOpen, onSelect, onReview, disabled = false, wallet = false, expanded = false }: {
+export function SwipeDeleteRow({ children, label, message, immediate = false, onDelete, onOpen, onSelect, onReview, disabled = false, wallet = false, flush = false, expanded = false }: {
   children: ReactNode;
   label: string;
   message?: string;
@@ -17,6 +17,7 @@ export function SwipeDeleteRow({ children, label, message, immediate = false, on
   onReview?: () => void;
   disabled?: boolean;
   wallet?: boolean;
+  flush?: boolean;
   expanded?: boolean;
 }) {
   const { colors, dark } = useTheme();
@@ -53,7 +54,7 @@ export function SwipeDeleteRow({ children, label, message, immediate = false, on
     finally { pending.current = false; setBusy(false); }
   }
   return <View style={{ minWidth: 0, marginBottom: 0 }}>
-    <View style={{ overflow: "hidden", borderTopLeftRadius: wallet ? 16 : 12, borderTopRightRadius: wallet ? 16 : 12, borderBottomLeftRadius: wallet ? 0 : 12, borderBottomRightRadius: wallet ? 0 : 12 }} {...responder.panHandlers}
+    <View style={{ overflow: "hidden", borderTopLeftRadius: wallet ? 16 : flush ? 0 : 12, borderTopRightRadius: wallet ? 16 : flush ? 0 : 12, borderBottomLeftRadius: wallet || flush ? 0 : 12, borderBottomRightRadius: wallet || flush ? 0 : 12 }} {...responder.panHandlers}
       accessible={!disabled && !confirming && !open} accessibilityLabel={label}
       accessibilityActions={[...(onSelect ? [{name:"select",label:"Select transaction"}] : []), ...(onReview ? [{name:"review",label:"Keep or delete transaction"}] : []), ...(onOpen ? [{ name: "activate", label: "Open details" }] : []), { name: "delete", label: `Delete ${label}` }]}
       onAccessibilityAction={event => { if (event.nativeEvent.actionName === "delete") confirm(); else if (event.nativeEvent.actionName === "activate") onOpen?.(); else if(event.nativeEvent.actionName === "select") onSelect?.(); else if(event.nativeEvent.actionName === "review") onReview?.(); }}>

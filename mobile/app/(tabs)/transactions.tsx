@@ -384,7 +384,7 @@ export default function Transactions() {
           alignSelf: "center",
         }}
         renderItem={({ item }) => (
-          <SwipeDeleteRow label={item.merchantClean ?? item.merchantRaw ?? "Transaction"} disabled={demo || selection.length > 0} onSelect={()=>toggleSelection(item.id)} onReview={transactionReviewReasons(item).length ? ()=>{setActionError("");setAction({ids:[item.id],kind:"review"});} : undefined} onOpen={() => openDetails(item.id)} onDelete={async () => {
+          <SwipeDeleteRow flush label={item.merchantClean ?? item.merchantRaw ?? "Transaction"} disabled={demo || selection.length > 0} onSelect={()=>toggleSelection(item.id)} onReview={transactionReviewReasons(item).length ? ()=>{setActionError("");setAction({ids:[item.id],kind:"review"});} : undefined} onOpen={() => openDetails(item.id)} onDelete={async () => {
             await request(`transactions/${item.id}?workspaceId=${encodeURIComponent(profileId)}`, { method: "DELETE" });
             setRows(current => current.filter(row => row.id !== item.id));
             setTotal(current => Math.max(0, current - 1));
