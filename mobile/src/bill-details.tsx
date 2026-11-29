@@ -33,6 +33,7 @@ type Transfer = {
 };
 export type EditableBill = {
   transactionId?: string | null;
+  detectedReceiptItems?: {description:string;amount:string|null}[];
   rawPayload?: {directEntryWorkspaceId?:string;receiptDateMissing?:boolean;receiptDateSource?:string;receiptNeedsReview?:boolean} | null;
   id: string;
   title: string;
@@ -357,18 +358,26 @@ export function BillDetails({
   return (
     <>
       <DetailRows>
-        <InlineDetailRow label="Name" value={title} onSave={value => saveField({title:value})}/>
-        <InlineDetailRow label="Amount" value={bill.total || ""} numeric displayValue={Number(bill.total) ? money(bill.total, currency) : "Not set"} onSave={value => saveField({total:value})}/>
-        <InlineDetailRow label="Currency" value={currency}
+        <InlineDetailRow editInPlace label="Name" value={title} onSave={value => saveField({title:value})}/>
+        <InlineDetailRow editInPlace label="Amount" value={bill.total || ""} numeric displayValue={Number(bill.total) ? money(bill.total, currency) : "Not set"} onSave={value => saveField({total:value})}/>
+        <InlineDetailRow editInPlace label="Currency" value={currency}
           options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
           onSave={value => saveField({currency:value})}/>
-        <InlineDetailRow label="Date" value={bill.billDate.slice(0,10)}
+        <InlineDetailRow editInPlace label="Date" value={bill.billDate.slice(0,10)}
           displayValue={bill.rawPayload?.receiptDateSource === "upload" ? dateLabel(bill.billDate) + " (upload date)" : dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
         {bill.categoryName && <View style={{flexDirection:"row",alignItems:"center",minHeight:48,paddingHorizontal:12,gap:8}}>
           <Text style={{width:70,fontSize:12,color:colors.muted}}>Category</Text>
           <Text style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
         </View>}
       </DetailRows>
+      {bill.detectedReceiptItems?.length ? <Card>
+        <Text accessibilityLabel="Receipt needs confirmation">⚠️ Check the printed total before splitting</Text>
+        {bill.detectedReceiptItems.map((item,index) => <View key={index} style={{flexDirection:"row",justifyContent:"space-between"}}>
+          <Body>{item.description}</Body><Body>{item.amount ? money(item.amount,currency) : "—"}</Body>
+        </View>)}
+        <PlanAction title="Confirm printed total" disabled={busy || changed}
+          onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), reviewedReceipt:true})}/>
+      </Card> : null}
       {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
       {addingPerson ? (

@@ -1,7 +1,8 @@
 import type { CorrectionScope } from "../../shared/category-correction";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
-import { Text } from "./app-text";
+import { currencyMark } from "../../shared/currency-mark";
+import { Text, TextInput } from "./app-text";
 import { Button, Card, Field, Icon, Notice, useTheme } from "./ui";
 import { ChoiceField } from "./transaction-entry";
 export function DetailRows({ children }: { children: ReactNode }) {
@@ -15,6 +16,7 @@ export function InlineDetailRow({
   icon,
   options,
   numeric,
+  editInPlace,
   onSave,
   futureCategoryMatch,
 }: {
@@ -24,6 +26,7 @@ export function InlineDetailRow({
   icon?: ReactNode;
   options?: { value: string; label: string }[];
   numeric?: boolean;
+  editInPlace?: boolean;
   futureCategoryMatch?: string;
   onSave: (value: string, scope: CorrectionScope) => Promise<void>;
 }) {
@@ -39,7 +42,15 @@ export function InlineDetailRow({
   }, [value]);
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      <Pressable
+      {editing && editInPlace ? (
+        options ? <ChoiceField label={label} options={options} value={draft} onChange={setDraft} disabled={busy} initiallyOpen/> :
+        <View style={{minHeight:48,paddingHorizontal:12,flexDirection:"row",gap:8,alignItems:"center"}}>
+          <Text style={{color:colors.muted,fontSize:12,width:70}}>{label}</Text>
+          <TextInput accessibilityLabel={label} autoFocus editable={!busy} value={draft} onChangeText={setDraft}
+            keyboardType={numeric ? "decimal-pad" : "default"}
+            style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}/>
+        </View>
+      ) : <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Edit ${label}`}
         disabled={busy}
@@ -70,15 +81,15 @@ export function InlineDetailRow({
             textAlign: "right",
           }}
         >
-          {displayValue ??
+          {label === "Currency" ? currencyMark(value) + " " : ""}{displayValue ??
             options?.find((option) => option.value === value)?.label ??
             (value || "Not set")}
         </Text>
         <Icon line name="create-outline" size={14} />
-      </Pressable>
+      </Pressable>}
       {editing ? (
         <View style={{ padding: 12, gap: 10 }}>
-          {options ? (
+          {editInPlace ? null : options ? (
             <ChoiceField
               label={label}
               value={draft}
