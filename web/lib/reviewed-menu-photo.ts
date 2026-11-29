@@ -389,6 +389,9 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
 // Exact spellings from reviewed menus. Never create items or infer a price
 // from these aliases, and leave ambiguous merchant identities uncorrected.
 const reviewedItemNames: Record<string, Record<string,string>> = {
+  "dirty hands": {
+    "MEAL Tombik · Beef, PARIS PARIS, Dh icea Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
+  },
   "cafe madrid": {
     "CRUNCHY CALAHARES": "CRUNCHY CALAMARES",
     "TERRY'S CEASAR SALAD": "TERRY'S CAESAR SALAD",
