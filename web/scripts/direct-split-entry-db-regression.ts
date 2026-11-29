@@ -307,10 +307,19 @@ async function main() {
         assert.equal(bill.rawPayload?.receiptNeedsReview,true);
       }
     }
+    // The owner can inspect detected rows even when there is no allocatable total.
+    {
+      const {mobileApiResponse} = await import("../lib/mobile-api-response");
+      const evidence = [{description:"Coffee",amount:"80.00"}];
+      const bill = {sourceType:"receipt",items:[],rawPayload:{receiptNeedsReview:true,receipt:{items:evidence}}};
+      const detail = (canReviewReceipt:boolean) => (mobileApiResponse("split-bill", {bill:{...bill,canReviewReceipt}}) as {bill:{detectedReceiptItems?:unknown}}).bill;
+      assert.deepEqual(detail(true).detectedReceiptItems,evidence);
+      assert.equal(detail(false).detectedReceiptItems,undefined);
+    }
     // An external manifest keeps customer photos and labels outside the checkout.
     const manifest = process.argv.indexOf("--camera-cases");
     if (manifest >= 0) {
-      const { firstReceiptRead, reconciledDeviceBill, canSaveReceiptForReview } = await import("../lib/receipt-progressive.server");
+      const { firstReceiptRead, reconciledDeviceBill, singleReadReceiptPreview, canSaveReceiptForReview } = await import("../lib/receipt-progressive.server");
       const { shutdownLocalReceiptOcr } = await import("../lib/local-receipt-ocr.server");
       const { editableReceiptItems } = await import("../../shared/split-bill-experience");
       const fs = await import("node:fs/promises");
@@ -318,8 +327,10 @@ async function main() {
       try {
         for (const expected of cases) {
           const started = performance.now();
-          const bytes = await fs.readFile(expected.path);
-          const {preview} = await firstReceiptRead(bytes,"receipt.jpg","image/jpeg","PHP");
+          const bytes = expected.path ? await fs.readFile(expected.path) : Buffer.alloc(0);
+          const preview = expected.savedPreview
+            ? singleReadReceiptPreview(JSON.parse(await fs.readFile(expected.savedPreview,"utf8")).preview.receiptText,"PHP")
+            : (await firstReceiptRead(bytes,"receipt.jpg","image/jpeg","PHP")).preview;
           if (expected.opticalEvidence) {
             const evidence = JSON.parse(await fs.readFile(expected.opticalEvidence,"utf8"));
             const metadata = {version:1, source:"apple_vision", durationMs:1000};
@@ -360,6 +371,11 @@ async function main() {
           assert.equal(stored.billDate.toISOString().slice(0,10),expected.date ?? new Intl.DateTimeFormat("en-CA",
             {timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
           assert.deepEqual(stored.items.map(item => [item.description,item.amount.toFixed(2)]),expected.lines);
+          const {GET:detail} = await import("../app/api/split-bills/[billId]/route");
+          const {mobileApiResponse} = await import("../lib/mobile-api-response");
+          const opened = await detail(new Request("https://clover.test"),{params:Promise.resolve({billId:bill.id})});
+          const projected = mobileApiResponse("split-bill", await opened.json()) as {bill:{items:{description:string;amount:string}[]}};
+          assert.deepEqual(projected.bill.items.map(item=>[item.description,Number(item.amount).toFixed(2)]), expected.lines);
           console.log(expected.name,elapsed,"ms to local preview. Verified persisted fields and one bill after retry.");
         }
       } finally { await shutdownLocalReceiptOcr(); }

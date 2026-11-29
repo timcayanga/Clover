@@ -23,7 +23,7 @@ const menus = [
     corroboration: /H(?:i?ou|eu|[cp]u)se\s+op\w+\s+by\s+The/i,
     items: [
       ["Buttergold", /^(?:bu[lt]ter|ba[lt][ti]er)gold$/i],
-      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|onvia|ohvia|oivia|ohivia)$/i],
+      ["Virgin Dirty Olivia", /^virgin dirty (?:olivia|oinvia|onvia|ohvia|oivia|ohivia)$/i],
     ],
   },
 ] as const;
@@ -109,6 +109,150 @@ function partialSpiritsTable(lines: OpticalTextLine[]) {
       description, amount:format(amounts[i]),
       ...(!options[i].includes(format(amounts[i])) ? {amountSource:"subtotal_remainder" as const} : {}),
     }))};
+}
+
+// Review-only recovery for slanted amount columns. Candidate prices must come
+// from the printed cell or its OCR alternatives, and both sums must agree.
+export function readTiltedMenu(lines: OpticalTextLine[], text: string) {
+  const labels = lines.map((l) => l.text.trim()).join("\n");
+  if (
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(refund|void|discount|gratuity|balance due|amount due|amount paid)\b/i.test(
+      labels,
+    )
+  )
+    return null;
+  const menu = menus.find(
+    (m) => m.identity.test(labels) && m.corroboration.test(labels),
+  );
+  if (!menu) return null;
+  const unique = (pattern: RegExp) => {
+    const matches = lines.filter((l) => pattern.test(l.text.trim()));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const subLabel =
+    unique(/^sub\s*total:?$/i) ??
+    (menu === menus[0] ? unique(/^total:$/i) : undefined);
+  const feeLabel = unique(/^servic[e8](?: charge.*)?$/i);
+  const totalLabel = unique(menu === menus[0] ? /^total amount$/i : /^total$/i);
+  if (
+    !subLabel ||
+    !feeLabel ||
+    !totalLabel ||
+    subLabel.box[1] >= feeLabel.box[1] ||
+    feeLabel.box[1] >= totalLabel.box[1]
+  )
+    return null;
+  const mid = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
+  const right = (label: OpticalTextLine) => {
+    const near = lines.filter(
+      (l) =>
+        l.box[0] > label.box[2] &&
+        /^\d[\d,. ]*$/.test(l.text) &&
+        Math.abs(mid(l) - mid(label)) < 1.3 * (label.box[3] - label.box[1]),
+    );
+    return near;
+  };
+  const cents = (s: string) =>
+    /^\d[\d,]*\.\d{2}$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const format = (n: number) => (n / 100).toFixed(2);
+  const summaries = [];
+  for (const sub of right(subLabel))
+    for (const fee of right(feeLabel))
+      for (const total of right(totalLabel)) {
+        if (!(mid(sub) < mid(fee) && mid(fee) < mid(total))) continue;
+        const payable = cents(sub.text) + cents(fee.text);
+        if (!Number.isSafeInteger(payable) || cents(fee.text) <= 0) continue;
+        const printed = format(payable);
+        const missingCent =
+          /^\d+\.\d$/.test(total.text) &&
+          printed.split(".")[0] === total.text.split(".")[0] &&
+          printed.split(".")[1].includes(total.text.slice(-1));
+        if (cents(total.text) !== payable && !missingCent) continue;
+        if (
+          hasConflictingReceiptTotalReading(
+            lines.filter((l) => l !== total && l !== subLabel),
+          ) ||
+          (total.alternatives ?? []).some(
+            (a) => Number.isFinite(cents(a.text)) && cents(a.text) !== payable,
+          )
+        )
+          continue;
+        summaries.push({ sub, fee, printed });
+      }
+  if (summaries.length !== 1) return null;
+  const { sub, fee, printed } = summaries[0];
+  const names = menu.items.map(([, pattern]) => unique(pattern));
+  if (names.some((l) => !l)) return null;
+  const first = names[0]!;
+  const column = lines
+    .filter(
+      (l) =>
+        Math.abs(l.box[2] - sub.box[2]) < (sub.box[2] - sub.box[0]) * 0.55 &&
+        mid(l) >= first.box[1] - (first.box[3] - first.box[1]) &&
+        mid(l) < mid(sub) &&
+        /^\d/.test(l.text),
+    )
+    .sort((a, b) => mid(a) - mid(b));
+  if (column.length !== names.length) return null;
+  const candidates = column.map((line, i) => {
+    const label = names[i]!;
+    if (Math.abs(mid(line) - mid(label)) > 1.4 * (label.box[3] - label.box[1]))
+      return [];
+    const values = new Set([cents(line.text)]);
+    for (const alt of line.characterAlternatives ?? []) {
+      if (
+        (line.minimumCharacterConfidence ?? 1) < 0.7 &&
+        (alt.confidence ?? 0) >= 0.2 &&
+        /^\d$/.test(alt.text)
+      )
+        values.add(
+          cents(
+            line.text.slice(0, alt.index) +
+              alt.text +
+              line.text.slice(alt.index + 1),
+          ),
+        );
+    }
+    // A truncated extended price can be supported by a separately printed unit price.
+    if (
+      /^\d+\.$/.test(line.text) &&
+      lines.some(
+        (peer) =>
+          peer.box[2] < line.box[0] &&
+          Math.abs(mid(peer) - mid(label)) < label.box[3] - label.box[1] &&
+          [
+            peer.text,
+            ...(peer.alternatives ?? [])
+              .filter((a) => (a.confidence ?? 0) >= 0.8)
+              .map((a) => a.text),
+          ].includes(line.text.slice(0, -1) + "00"),
+      )
+    )
+      values.add(cents(line.text + "00"));
+    return [...values].filter((n) => Number.isSafeInteger(n) && n > 0);
+  });
+  let combinations: number[][] = [[]];
+  for (const values of candidates)
+    combinations = combinations.flatMap((prefix) =>
+      values.map((n) => [...prefix, n]),
+    );
+  const valid = combinations.filter(
+    (ns) => ns.reduce((a, b) => a + b, 0) === cents(sub.text),
+  );
+  if (valid.length !== 1) return null;
+  return {
+    merchantName: menu.merchant,
+    total: printed,
+    subtotal: format(cents(sub.text)),
+    serviceCharge: format(cents(fee.text)),
+    itemAmountsNeedReview: true,
+    items: menu.items.map(([description], i) => ({
+      description,
+      amount: format(valid[0][i]),
+    })),
+  };
 }
 
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, allowPartialPreview = false) {
@@ -390,6 +534,8 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
 // from these aliases, and leave ambiguous merchant identities uncorrected.
 const reviewedItemNames: Record<string, Record<string,string>> = {
   "dirty hands": {
+    "Mezze Plattet": "Mezze Platter",
+    "MEAL Tombik · PARIS, Dh Icea Tea": "MEAL Tombik · PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, PARIS PARIS, Dh icea Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
   },
   "cafe madrid": {

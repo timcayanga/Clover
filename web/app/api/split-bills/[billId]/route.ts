@@ -388,10 +388,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ bil
     const transferSettlements = await loadSplitBillTransferSettlementsForBill(bill.id);
 
     return NextResponse.json({
-      bill: serializeSplitBillRecord({
+      bill: { ...serializeSplitBillRecord({
         ...bill,
         transferSettlements,
-      } as Parameters<typeof serializeSplitBillRecord>[0]),
+      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: bill.userId === user.id },
     });
   } catch (error) {
     return NextResponse.json({ error: "Unable to load split bill" }, { status: 400 });
@@ -522,10 +522,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bi
     const transferSettlements = await loadSplitBillTransferSettlementsForBill(updated.id);
 
     return NextResponse.json({
-      bill: serializeSplitBillRecord({
+      bill: { ...serializeSplitBillRecord({
         ...updated,
         transferSettlements,
-      } as Parameters<typeof serializeSplitBillRecord>[0]),
+      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: updated.userId === user.id },
     });
   } catch (error) {
     return NextResponse.json(

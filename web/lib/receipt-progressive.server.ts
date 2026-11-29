@@ -1,7 +1,7 @@
 import { readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
-import { readReviewedMenuPhoto, reviewedMenuDescriptions } from "./reviewed-menu-photo";
+import { readReviewedMenuPhoto, readTiltedMenu, reviewedMenuDescriptions } from "./reviewed-menu-photo";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -275,8 +275,10 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const lines = optics.evidence;
   const documentState = classifyUnsettledPurchaseDocument(text);
   const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) : null;
-  const menu = parsed.currency !== "MIXED" && !parsed.currencyWarning
-    ? invoice ?? readReviewedMenuPhoto(lines, text, true) : null;
+  const singleCurrency = parsed.currency !== "MIXED" && !parsed.currencyWarning;
+  const matched = singleCurrency ? invoice ?? readReviewedMenuPhoto(lines, text, true) : null;
+  const tilted = !matched && singleCurrency ? readTiltedMenu(lines, text) : null;
+  const menu = matched ?? tilted;
   const dated = lines.filter(line => singleReceiptDate(line.text));
   const timestamp = dated.length === 1 && (dated[0].dateDigitsClear || dated[0].dateDigitsCorroborated) && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
     ? dated[0].text : null;
@@ -301,7 +303,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const clearPurchaseDate = timestamp && !dateUncertain && dated[0].dateDigitsClear
     ? parseBillDateFromText(timestamp) : null;
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
-    billDate:invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
+    billDate:tilted && !timestamp && !dated[0]?.dateDigitsCorroborated ? null : invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
     total:reconciled ? preview.total : printedSuggestion,
     ...(printedSuggestion ? {itemAmountsNeedReview:true} : {}),
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
