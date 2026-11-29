@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, URLSearchParams, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { exports, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -225,7 +225,18 @@ for (const platform of ['ios', 'android']) {
   const bytes = Buffer.alloc(4 * 1024 * 1024 + 107, 31);
   bytes[limits.NATIVE_UPLOAD_PART_SIZE] = 47;
   let openHandles = 0;
+  let failDirect = false;
+  const etag = '"'+'a'.repeat(32)+'"';
   class NativeFile {
+    async upload(url,options) {
+      assert.equal(new URL(url).host,'qa.r2.cloudflarestorage.com');
+      assert.equal(options.httpMethod,'PUT');
+      assert.equal(options.headers['Content-Length'],String(bytes.length));
+      assert.equal(options.headers.Authorization,undefined);
+      if (failDirect) throw Error('storage unavailable');
+      options.onProgress({bytesSent:bytes.length,totalBytes:bytes.length});
+      return {status:200,headers:{ETag:etag}};
+    }
     get size() { return bytes.length; }
     open(mode) {
       assert.equal(mode, 'read');
@@ -296,6 +307,33 @@ for (const platform of ['ios', 'android']) {
     },receipt);
     assert.equal(supplied, platform==='ios' && ready);
     if (releaseRead) releaseRead({sha256:'a'.repeat(64),primary:optical,witness:optical});
+  }
+
+  if (platform==='ios') {
+    // Let the intentionally delayed reader from the preceding case release its slot.
+    await new Promise(resolve=>setImmediate(resolve));
+    for (failDirect of [false,true]) {
+      let cancelled=0,partCount=0,starts=0;
+      await native.uploadSelectedFile(main,async (path, options) => {
+        const params=new URL(path,'https://example.test').searchParams;
+        switch(params.get('action')){
+          case 'start':
+            starts++;
+            releaseRead?.({sha256:'a'.repeat(64),primary:optical,witness:optical});
+            if (params.has('originalTransfer')) return {originalTransfer:{url:'https://qa.r2.cloudflarestorage.com/receipt'}};
+            return {binaryParts:true,binaryPartsPerRequest:2};
+          case 'cancel': cancelled++; return {};
+          case 'part': partCount++; return {};
+          default:
+            assert.equal(params.get('directETag'),failDirect?null:etag);
+            assert(options.body);
+            return {};
+        }
+      },receipt);
+      assert.equal(starts,failDirect?2:1);
+      assert.equal(cancelled,Number(failDirect));
+      assert.equal(partCount,failDirect?2:0);
+    }
   }
 
 }

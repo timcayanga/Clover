@@ -39,16 +39,18 @@ export async function uploadSelectedFile<T>(
     if (useNativeXhr) body.append("file", {uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream"} as unknown as Blob);
     return request<T>(path, { method: "POST", body, onUploadProgress: progress });
   }
-  // Use only a read that finishes during transfer. A slow OCR engine must
-  // never hold up the preview request after the original has arrived.
+  // Start the optical read before initiating the network request.
+  let deviceRead: Promise<unknown> | undefined;
+  const selectedAt = Date.now();
   let evidence: { primary: DeviceTextEvidence; witness: DeviceTextEvidence; sha256: string } | undefined;
-  if (Platform.OS === "ios" && file.uri.startsWith("file://") &&
+  const parallelReceipt = Platform.OS === "ios" && file.uri.startsWith("file://") &&
       path.split("?")[0] === "split-bill-receipts/preview" &&
       new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""]) && size <= 10 * 1024 * 1024 &&
-      isUploadPhoto(file.name, file.mimeType) && CloverLocalAI?.readSplitReceipt) {
+      isUploadPhoto(file.name, file.mimeType);
+  if (parallelReceipt && CloverLocalAI?.readSplitReceipt) {
     const readReceipt = CloverLocalAI.readSplitReceipt.bind(CloverLocalAI);
     const started = Date.now();
-    void tryRunLocalOcr(async () => {
+    deviceRead = tryRunLocalOcr(async () => {
       const reads = await readReceipt(file.uri);
       const metadata = {version: 1, source: "apple_vision",
         durationMs: Date.now() - started};
@@ -57,19 +59,60 @@ export async function uploadSelectedFile<T>(
       if (primary?.complete && witness?.complete) evidence = {primary, witness, sha256: reads.sha256};
     }).catch(() => {});
   }
-  const id = randomUUID();
   const read = blob ? (index: number) => browserReceiptPart(blob, index) : selectedUploadPartReader(file);
-  const uploadUrl = path + (path.includes("?") ? "&" : "?") + "uploadId=" + id;
-  const postBinaryPart = async (index: number, length: number) => {
-    const body = blob ? receiptBlobPart(blob, index, length) : await readReceiptFilePart(file.uri, index, length);
-    return request(uploadUrl + "&action=part&index=" + index, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body,
-    });
+  let uploaded = 0;
+  const notify = (fraction: number) => {
+    uploaded = Math.max(uploaded,Math.min(1,fraction));
+    progress?.(uploaded);
   };
-  await stageReceipt(id, { name: file.name, mimeType: file.mimeType || "application/octet-stream", size }, read,
-    (action, _uploadId, data) => request(uploadUrl + "&action=" + action, { method: "POST", body: JSON.stringify(data) }),
-    progress, blob || file.uri.startsWith("file://") ? postBinaryPart : undefined);
-  return request<T>(uploadUrl, evidence
+  let triedStorage = false;
+  const putOriginal = parallelReceipt ? async (url: string) => {
+    triedStorage = true;
+    const target = new URL(url);
+    if (target.protocol !== "https:" || !target.hostname.endsWith(".r2.cloudflarestorage.com"))
+      throw Error("Invalid receipt storage destination.");
+    const response = await new File(file.uri).upload(url, {
+      httpMethod:"PUT", headers:{"Content-Length":String(size)}, sessionType:"foreground",
+      onProgress:event => notify(event.bytesSent/size)
+    });
+    const etag = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "etag")?.[1];
+    if (response.status < 200 || response.status >= 300 || !etag || !/^"[a-f0-9]{32}"$/i.test(etag))
+      throw Error("Clover could not finish the receipt upload. Please try again.");
+    notify(1);
+    return etag;
+  } : undefined;
+  async function transfer(direct?: (url: string) => Promise<string>) {
+    const id = randomUUID();
+    const url = path + (path.includes("?") ? "&" : "?") + "uploadId=" + id;
+    const sendPart = async (index: number, length: number) => {
+      const body = blob ? receiptBlobPart(blob,index,length) : await readReceiptFilePart(file.uri,index,length);
+      return request(url + "&action=part&index=" + index, {
+        method:"POST", headers:{"Content-Type":"application/octet-stream"}, body,
+      });
+    };
+    const etag = await stageReceipt(id, {name:file.name,mimeType:file.mimeType || "application/octet-stream",size:size!}, read,
+      (action,_id,data) => request(url + "&action=" + action + (direct && action === "start" ? "&originalTransfer=1" : ""),
+        {method:"POST",body:JSON.stringify(data)}),
+      notify,blob || file.uri.startsWith("file://") ? sendPart : undefined,direct);
+    return {url,etag};
+  }
+  // A network can allow Clover while blocking the storage host. Keep the
+  // current scan and local read while switching back to the app's part route.
+  const {url:uploadUrl,etag} = await transfer(putOriginal).catch(error => {
+    if (!triedStorage) throw error;
+    return transfer();
+  });
+  // A direct PUT can beat the second optical rendering on fast networks.
+  // Give an already-running read a short head start over remote recognition.
+  const remaining = Math.min(1500, 4500 - (Date.now() - selectedAt));
+  if (etag && !evidence && deviceRead && remaining > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([deviceRead,new Promise<void>(resolve => { timer = setTimeout(resolve,remaining); })]);
+    } finally { clearTimeout(timer); }
+  }
+  const previewUrl = etag ? uploadUrl + "&directETag="+encodeURIComponent(etag) : uploadUrl;
+  return request<T>(previewUrl, evidence
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ opticalEvidence: evidence }) }
     : { method: "POST" });
 }
