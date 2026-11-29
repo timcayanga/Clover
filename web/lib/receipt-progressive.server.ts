@@ -253,6 +253,20 @@ function hasUncertainPhotoDate(source: string, evidence = readReceiptOpticalEvid
   });
 }
 
+// A printed payable can be editable evidence even when the purchase table is incomplete.
+function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
+  if (classifyUnsettledPurchaseDocument(text) || hasConflictingReceiptTotalReading(lines) ||
+      hasConflictingCashSettlement(text) || /\b(?:refund|void)\b/i.test(text)) return null;
+  const labels = text.split(/\r?\n/).filter(line =>
+    /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\b/i.test(line) &&
+    !/^\s*total (?:items|quantity|qty)\b/i.test(line));
+  const amounts = labels.map(line => line.match(
+    /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\s*[:：]?\s*(?:[A-Z]{3}\s*|[₱$€£¥])?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\s*$/i
+  )).map(match => match && match[1].replace(/,/g, "") + "." + match[2]);
+  const amount = amounts[0];
+  return amount && Number(amount) > 0 && amounts.every(value => value === amount) ? amount : null;
+}
+
 export function singleReadReceiptPreview(source: string, currency: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
   const optics = receiptOptics(source);
@@ -276,12 +290,17 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const dateUncertain = hasUncertainPhotoDate(source, dateEvidence);
   const suggestedDate = menu && dateUncertain ? suggestedReviewedPurchaseDate(lines) : null;
   const paperDate = dateUncertain ? suggestedDate : preview.billDate;
+  const printedSuggestion = !reconciled && preview.currency !== "MIXED" && !preview.currencyWarning
+    ? editablePrintedTotal(text, lines) : null;
   const damagedTable = preview.itemAmountsNeedReview;
   const timestampSuggestion = menu && damagedTable && dated.length === 1 && dated[0].timestampSuggestion
     ? parseBillDateFromText(dated[0].timestampSuggestion) : null;
+  const clearPurchaseDate = timestamp && !dateUncertain && dated[0].dateDigitsClear
+    ? parseBillDateFromText(timestamp) : null;
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
-    billDate:timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? null : paperDate),
-    total:reconciled ? preview.total : null,
+    billDate:timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
+    total:reconciled ? preview.total : printedSuggestion,
+    ...(printedSuggestion ? {itemAmountsNeedReview:true} : {}),
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
