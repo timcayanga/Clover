@@ -1,3 +1,4 @@
+import { readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { readReviewedMenuPhoto, reviewedMenuDescriptions } from "./reviewed-menu-photo";
@@ -272,15 +273,17 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const optics = receiptOptics(source);
   const parsed = parseReceiptPhotoText(source, currency, optics);
   const lines = optics.evidence;
+  const documentState = classifyUnsettledPurchaseDocument(text);
+  const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) : null;
   const menu = parsed.currency !== "MIXED" && !parsed.currencyWarning
-    ? readReviewedMenuPhoto(lines, text, true) : null;
+    ? invoice ?? readReviewedMenuPhoto(lines, text, true) : null;
   const dated = lines.filter(line => singleReceiptDate(line.text));
   const timestamp = dated.length === 1 && (dated[0].dateDigitsClear || dated[0].dateDigitsCorroborated) && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\d{2})?\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(dated[0].text.trim())
     ? dated[0].text : null;
   const preview: typeof parsed = menu ? {...parsed, ...menu, billDate:parsed.billDate ?? (timestamp ? parseBillDateFromText(timestamp) : null), requiresReview:true, confidence:Math.min(65,parsed.confidence)} : parsed;
   const preTaxProof = preview.total && reconcilesPreTaxServiceCharge(text, preview.total);
   const reconciled = Boolean(preview.total && preview.currency !== "MIXED" &&
-    !classifyUnsettledPurchaseDocument(text) && (menu || hasPrintedItemizedTotal(text, preview.total) ||
+    (!documentState || invoice) && (menu || hasPrintedItemizedTotal(text, preview.total) ||
       hasReconciledOpticalSettlement(text, preview.total) || preTaxProof || reconcilesReviewedDiscountPhoto(text, preview)));
   // A reconciled menu stays editable and requires review. Only accept a
   // corroborated timestamp when it is the sole date and parses unambiguously.
@@ -298,7 +301,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const clearPurchaseDate = timestamp && !dateUncertain && dated[0].dateDigitsClear
     ? parseBillDateFromText(timestamp) : null;
   return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
-    billDate:timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
+    billDate:invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
     total:reconciled ? preview.total : printedSuggestion,
     ...(printedSuggestion ? {itemAmountsNeedReview:true} : {}),
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
