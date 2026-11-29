@@ -1,7 +1,7 @@
 import { ScrollView, View, Pressable, TextInput } from "react-native";
 import { Text } from "./app-text";
 import { PersonAvatar } from "./person-avatar";
-import { Body, Card, Field, SectionTitle, money, useTheme } from "./ui";
+import { Body, ButtonGradient, Card, Field, SectionTitle, money, useTheme } from "./ui";
 import { useState } from "react";
 import {
   splitItemTotals,
@@ -320,6 +320,7 @@ export function SplitItemGrid({
                 )
               }
             >
+              {method === m.value && <ButtonGradient />}
               <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: method === m.value ? "white" : colors.ink, fontSize: 13 }}>
                 {m.icon} {{ equal: circleSplitControls ? "Equal" : equalLabel, exact: "Amount", percentage: "Percent" }[m.value]}
               </Text>

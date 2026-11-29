@@ -144,6 +144,32 @@ assert.equal(supportsReceiptCapture(null), false);
 for (const browser of [{userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X)",platform:"MacIntel",maxTouchPoints:0},{userAgent:"Mozilla/5.0 (Windows NT 10.0)",platform:"Win32",maxTouchPoints:10}]) assert.equal(supportsReceiptCapture(browser),false,"Desktop, including touch laptops, uses files");
 for (const browser of [{userAgent:"Mozilla/5.0 (iPhone)"},{userAgent:"Mozilla/5.0 (Linux; Android 16)"},{userAgent:"Mozilla/5.0 (Macintosh)",platform:"MacIntel",maxTouchPoints:5}]) assert.equal(supportsReceiptCapture(browser),true,"Phones and iPads retain photo capture");
 async function main() {
+  for (const currency of [false,true]) {
+    const renderer = hooks(), writes = [];
+    const {InlineDetailRow} = load("../mobile/src/inline-detail-row.tsx",{
+      react:renderer.h, "react/jsx-runtime":jsx, "react-native":{View:"View",Pressable:"Pressable"},
+      "../../shared/currency-mark":{currencyMark:code => code === "PHP" ? "🇵🇭" : "🇺🇸"},
+      "./app-text":{Text:"Text",TextInput:"TextInput"}, "./transaction-entry":{}, "./ui":{useTheme:()=>({colors:{}})},
+    });
+    const view = () => nodes(renderer.render(() => InlineDetailRow({
+      editInPlace:true, label:currency ? "Currency" : "Name", value:currency ? "PHP" : "Before",
+      options:currency ? [{value:"USD",label:"USD"}] : undefined, onSave:async value => writes.push(value),
+    })));
+    view().find(n=>n.type==="Pressable").props.onPress();
+    const editing = view();
+    assert(!editing.some(n => n.props.title === "Save" || n.props.title === "Cancel"));
+    if (currency) {
+      editing.find(n=>n.type==="Pressable" && text(n).includes("🇺🇸")).props.onPress();
+    } else {
+      const input = editing.find(n=>n.type === "TextInput");
+      const event = {nativeEvent:{text:"After"}};
+      input.props.onEndEditing(event);
+      input.props.onEndEditing(event);
+    }
+    await flush();
+    assert.deepEqual(writes,[currency ? "USD" : "After"]);
+    assert(!view().some(n=>n.type==="TextInput"));
+  }
   const {finishReceiptRead} = load("../shared/receipt-refinement.ts");
   let reads = 0;
   const recovered = await finishReceiptRead(
@@ -188,7 +214,9 @@ async function main() {
     assert.equal(++browserReads, 1, "A multipart upload should read its selection once");
     return new Response(photoBytes, { headers: { "content-type": "image/jpeg" } });
   };
+  const opticalDeps = {"../modules/clover-local-ai":{}, "./offline/local-ocr-slot":{}, "../../shared/device-text-evidence":{}, "../../shared/native-upload":{isUploadPhoto:()=>true}};
   const browserUpload = load("../mobile/src/upload-selected-file.ts", {
+    ...opticalDeps,
     "expo-file-system":{}, "expo-crypto": {}, "./offline/file-storage": {}, "../../shared/receipt-upload": {receiptMultipartLimit:1572864},
     "react-native": { Platform: { OS: "web" } },
     "./upload": load("../mobile/src/upload.ts", {
@@ -375,7 +403,7 @@ async function main() {
       "./split-people-field": {...load("../mobile/src/split-people-field.tsx", {"react/jsx-runtime":jsx,"react-native":{},"./app-text":{},"./ui":{}}), PeopleSuggestions:"Suggestions"}, "./split-item-grid": {SplitItemGrid:"Items"}, "../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
       "./add-entry-methods": {AddEntryMethods:"Methods"}, "./upload": loadPhotoUpload(platform),
       "./ai-consent": {useCloudAiConsent:()=>({ensure:async()=>true,prompt:null})},
-      "./upload-selected-file": {...load("../mobile/src/upload-selected-file.ts", {"expo-file-system":{}, "expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:NativeForm}), selectedReceiptDraftId: async () => "test-hash"},
+      "./upload-selected-file": {...load("../mobile/src/upload-selected-file.ts", {...opticalDeps, "expo-file-system":{}, "expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:NativeForm}), selectedReceiptDraftId: async () => "test-hash"},
       "./session": {useSession:()=>({profileId:"profile",request:async (_path, opts)=>{if (_path.startsWith("split-bill-receipts/preview")) {
           if (_path.includes("&status=")) return {refining:true};
           if (_path.includes("&refine=")) return new Promise((resolve,reject) => { finishRefinement = resolve; interruptRefinement = reject; });

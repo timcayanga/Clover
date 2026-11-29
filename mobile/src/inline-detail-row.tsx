@@ -1,5 +1,5 @@
 import type { CorrectionScope } from "../../shared/category-correction";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { currencyMark } from "../../shared/currency-mark";
 import { Text, TextInput } from "./app-text";
@@ -40,13 +40,32 @@ export function InlineDetailRow({
   useEffect(() => {
     setDraft(value);
   }, [value]);
+  const saving = useRef(false);
+  async function finishEdit(next: string) {
+    if (saving.current) return;
+    setError("");
+    if (next === value) {
+      setEditing(false);
+      return;
+    }
+    saving.current = true;
+    setBusy(true);
+    try {
+      await onSave(next, "transaction");
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t save this change. Tap the field to retry.");
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      {editing && editInPlace ? (
-        options ? <ChoiceField label={label} options={options} value={draft} onChange={setDraft} disabled={busy} initiallyOpen/> :
+      {editing && editInPlace && !options ? (
         <View style={{minHeight:48,paddingHorizontal:12,flexDirection:"row",gap:8,alignItems:"center"}}>
           <Text style={{color:colors.muted,fontSize:12,width:70}}>{label}</Text>
-          <TextInput accessibilityLabel={label} autoFocus editable={!busy} value={draft} onChangeText={setDraft}
+          <TextInput accessibilityLabel={label} autoFocus editable={!busy} value={draft} onChangeText={setDraft} returnKeyType="done" onEndEditing={event => void finishEdit(event.nativeEvent.text)}
             keyboardType={numeric ? "decimal-pad" : "default"}
             style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}/>
         </View>
@@ -85,11 +104,20 @@ export function InlineDetailRow({
             options?.find((option) => option.value === value)?.label ??
             (value || "Not set")}
         </Text>
-        <Icon line name="create-outline" size={14} />
+        <Icon line name={editInPlace && options ? (editing ? "chevron-up" : "chevron-down") : "create-outline"} size={14} />
       </Pressable>}
-      {editing ? (
+      {editing && editInPlace && options?.map(option => (
+        <Pressable key={option.value} accessibilityRole="button" disabled={busy}
+          accessibilityState={{ selected: option.value === value }}
+          onPress={() => void finishEdit(option.value)}
+          style={{ minHeight: 44, paddingHorizontal: 16, alignItems: "flex-end", justifyContent: "center" }}>
+          <Text style={{ color: colors.ink }}>{label === "Currency" && currencyMark(option.value)} {option.label}</Text>
+        </Pressable>
+      ))}
+      {editInPlace && error ? <Notice>{error}</Notice> : null}
+      {editing && !editInPlace ? (
         <View style={{ padding: 12, gap: 10 }}>
-          {editInPlace ? null : options ? (
+          {options ? (
             <ChoiceField
               label={label}
               value={draft}

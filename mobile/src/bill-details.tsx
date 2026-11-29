@@ -364,7 +364,7 @@ export function BillDetails({
           options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
           onSave={value => saveField({currency:value})}/>
         <InlineDetailRow editInPlace label="Date" value={bill.billDate.slice(0,10)}
-          displayValue={bill.rawPayload?.receiptDateSource === "upload" ? dateLabel(bill.billDate) + " (upload date)" : dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
+          displayValue={dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
         {bill.categoryName && <View style={{flexDirection:"row",alignItems:"center",minHeight:48,paddingHorizontal:12,gap:8}}>
           <Text style={{width:70,fontSize:12,color:colors.muted}}>Category</Text>
           <Text style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
