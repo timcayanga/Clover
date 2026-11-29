@@ -7,6 +7,7 @@ import { getEnv } from "./env";
 import { NATIVE_UPLOAD_MAX_SIZE } from "../../shared/native-upload";
 
 let client: S3Client | null = null;
+let receiptSigner: S3Client | null = null;
 
 const getLocalImportStorageRoot = () => {
   const configuredRoot = process.env.CLOVER_IMPORT_STORAGE_DIR?.trim();
@@ -27,17 +28,17 @@ export const getLocalImportObjectPath = (key: string) => join(getLocalImportStor
 
 export const getLegacyLocalImportObjectPath = (key: string) => join(getLegacyLocalImportStorageRoot(), sanitizeStorageKey(key));
 
-export const getR2Client = () => {
+const createR2Client = (signUploadPart = false) => {
   if (isLocalImportStorageFallback()) {
     throw new Error("Local import storage fallback active");
   }
-  if (client) return client;
   const env = getEnv();
   if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) {
     throw new Error("Missing R2/S3 credentials");
   }
 
-  client = new S3Client({
+  return new S3Client({
+    ...(signUploadPart ? {requestChecksumCalculation:"WHEN_REQUIRED" as const} : {}),
     region: "auto",
     // Bounded uploads can send their body immediately on the pooled connection.
     // Keep the 100-continue handshake for objects above the native upload limit.
@@ -49,8 +50,11 @@ export const getR2Client = () => {
     },
   });
 
-  return client;
 };
+export const getR2Client = () => client ??= createR2Client();
+// The signed request has no local body. Let R2 checksum the actual uploaded
+// part instead of signing an SDK-generated checksum of an empty body.
+export const getReceiptPartSigner = () => receiptSigner ??= createR2Client(true);
 
 export const createUploadUrl = async (key: string, contentType: string) => {
   if (isLocalImportStorageFallback()) {

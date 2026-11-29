@@ -1,6 +1,5 @@
-import type { OpticalTextLine } from "../../shared/device-text-evidence";
-import { hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
-import { hasConflictingCashSettlement } from "./receipt-item-table";
+import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
+import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { readReviewedMenuPhoto, reviewedMenuDescriptions } from "./reviewed-menu-photo";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -13,7 +12,7 @@ import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-rece
 import { assessReceiptPreviewQuality, receiptOptics, suggestedReviewedPurchaseDate, hasReconciledOpticalSettlement, parseBillDateFromText, parseReceiptPhotoText, type ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText, singleReceiptDate, receiptDateDisagreements, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
-import { reconcilesReviewedDiscountPhoto, reconcilesPreTaxServiceCharge, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
+import { hasConflictingCashSettlement, reconcilesReviewedDiscountPhoto, reconcilesPreTaxServiceCharge, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { getClearLocalPhotoRejection } from "./financial-upload-scope";
 
@@ -124,6 +123,106 @@ export async function storeReceiptDraft(prefix: string, draft: ReceiptDraft) {
   } finally {
     await rm(temporary, {force:true});
   }
+}
+
+// Readings may disagree on a faded amount. Test each exposure's printed digits
+// as one set, keeping the primary geometry. Both printed summaries and the
+// item sum must independently agree before an editable result is returned.
+function pairedMenuPreview(primary: OpticalTextLine[], witness: OpticalTextLine[], currency: string) {
+  if ([primary,witness].some(lines => {
+    const text = lines.map(line => line.text).join("\n");
+    return classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) ||
+      hasConflictingReceiptTotalReading(lines) || /\b(refund|void|discount|gratuity|amount paid)\b/i.test(text);
+  })) return null;
+  const money = /^\d[\d,]*[. ]\d{2}$/;
+  const value = (s: string) => Number(s.replace(/,/g, "").replace(" ", "."));
+  const printed = (rows: OpticalTextLine[], amount: string) =>
+    rows.some(line => {
+      // A three-or-more digit whole part rules out an ordinary clock time.
+      const figure = /^\d{3,}:\d{2}$/.test(line.text) || /^\d+,\d{2}$/.test(line.text) ? line.text.replace(/[:,]/, ".") : line.text;
+      return money.test(figure) && value(figure) === Number(amount);
+    });
+  const dates = (rows: OpticalTextLine[]) => [...new Set(rows.map(line => singleReceiptDate(line.text)).filter(Boolean))];
+  const firstDates = dates(primary), otherDates = dates(witness);
+  if (firstDates.length > 1 || firstDates.length !== otherDates.length || firstDates[0] !== otherDates[0]) return null;
+  const moneyCell = (text: string) => /^[0-9][0-9,. :]*[0-9]$/.test(text) &&
+    /[.,: ]\d{2}$/.test(text);
+  const corrections: Array<{index:number; text:string}> = [];
+  const base = primary.map((line,index) => {
+    const [x,y,r,b] = line.box;
+    const matches = witness.filter(({box:[l,t,h,v]}) =>
+      Math.min(r,h)-Math.max(x,l) > .7*Math.max(r-x,h-l) &&
+      Math.min(b,v)-Math.max(y,t) > .65*Math.max(b-y,v-t));
+    if (matches.length !== 1 || matches[0].text === line.text) return line;
+    const alternate = matches[0].text;
+    if (moneyCell(line.text) && moneyCell(alternate)) corrections.push({index,text:alternate});
+    // A stylized second heading line can resemble a digit. Require the other
+    // optical rendering to read the full word in the same position.
+    if (/^hou[9s][el]$/i.test(line.text) && alternate === "HOUSE") return {...line,text:alternate};
+    if (/by the$/i.test(line.text) && /house operated by the$/i.test(alternate)) return {...line,text:alternate};
+    return line;
+  });
+  const candidates = [base];
+  if (corrections.length <= 3) for (const {index,text} of corrections) {
+    for (const lines of [...candidates]) candidates.push(lines.map((line,i) => i === index ? {...line,text} : line));
+  }
+  // Ordinary itemized receipts can qualify without a known menu. Both
+  // renderings must independently yield the same complete printed table.
+  function readTable(lines: OpticalTextLine[]) {
+    const text = lines.map(line => line.text).join("\n");
+    if (!readChargedReceiptTable(text)) return null;
+    const preview = singleReadReceiptPreview(encodeLocalReceiptOcr({text, opticalLines:lines, engine:"apple_vision"}), currency);
+    return completeChargedReceipt(preview) && !preview.itemAmountsNeedReview &&
+      preview.merchantName && lines.some(line => line.text.toLowerCase() === preview.merchantName!.toLowerCase()) ? preview : null;
+  }
+  const first = readTable(primary);
+  if (first) {
+    const other = readTable(witness);
+    if (other && first.merchantName === other.merchantName && first.total === other.total &&
+        first.currency === other.currency && first.billDate === other.billDate &&
+        first.serviceCharge === other.serviceCharge && JSON.stringify(first.items) === JSON.stringify(other.items)) {
+      return {...first, requiresReview:true, receiptText:encodeLocalReceiptOcr({
+        engine:"apple_vision", text:primary.map(line => line.text).join("\n"), opticalLines:primary, witness
+      })};
+    }
+  }
+  let result: ReturnType<typeof singleReadReceiptPreview> | null = null;
+  for (const lines of candidates) {
+    const text = lines.map(line => line.text).join("\n");
+    const menu = readReviewedMenuPhoto(lines, text);
+    if (!menu || !menu.subtotal || !menu.serviceCharge || !menu.total || menu.items.some(item => "amountSource" in item) ||
+        ![menu.subtotal,menu.serviceCharge,menu.total].every(amount =>
+          printed(primary, amount) && printed(witness, amount))) continue;
+    const cents = (amount: string) => Math.round(Number(amount)*100);
+    if (menu.items.reduce((sum,item) => sum+cents(item.amount),0) !== cents(menu.subtotal) ||
+        cents(menu.subtotal)+cents(menu.serviceCharge) !== cents(menu.total)) continue;
+    const source = encodeLocalReceiptOcr({engine:"apple_vision", opticalLines:lines, primary, witness, text});
+    const parsed = singleReadReceiptPreview(source, currency);
+    if (parsed.currencyWarning || parsed.currency === "MIXED" || parsed.itemAmountsNeedReview ||
+        parsed.total !== menu.total || parsed.serviceCharge !== menu.serviceCharge ||
+        JSON.stringify(parsed.items) !== JSON.stringify(menu.items) || parsed.merchantName !== menu.merchantName ||
+        (firstDates.length ? parsed.billDate !== parseBillDateFromText(firstDates[0]!) : !!parsed.billDate)) continue;
+    if (result && JSON.stringify(result.items) !== JSON.stringify(parsed.items)) return null;
+    result = {...parsed, requiresReview:true};
+  }
+  return result;
+}
+
+// A complete printed purchase table may replace server OCR for an editable
+// personal bill. Incomplete or contradictory evidence falls back to the photo.
+export function reconciledDeviceBill(evidence: unknown, currency: string, bytes: Uint8Array) {
+  if (!evidence || typeof evidence !== "object" || !("primary" in evidence) ||
+      !("sha256" in evidence) || typeof evidence.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(evidence.sha256) ||
+      evidence.sha256 !== createHash("sha256").update(bytes).digest("hex")) return null;
+  const read = normalizeDeviceTextEvidence(evidence.primary);
+  if (!read?.complete || read.pagesRead !== 1 || !read.opticalLines?.length) return null;
+  const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
+  if (read.source === "apple_vision" && witness?.source === read.source && witness.complete &&
+      witness.opticalLines?.length && !classifyUnsettledPurchaseDocument(read.text + "\n" + witness.text)) {
+    const matched = pairedMenuPreview(read.opticalLines, witness.opticalLines, currency);
+    if (matched && matched.receiptText.length <= 200_000) return matched;
+  }
+  return null;
 }
 
 export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings) {

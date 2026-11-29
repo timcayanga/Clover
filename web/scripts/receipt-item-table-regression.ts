@@ -1,4 +1,5 @@
-import {completeChargedReceipt, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
+import {createHash} from "node:crypto";
+import {completeChargedReceipt, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
 import {editableReceiptItems} from "../../shared/split-bill-experience";
 import { splitBillDraftFromReceiptPreview } from "../lib/split-bill";
 import { mergeReceiptBackup } from "../lib/receipt-backup-preview";
@@ -792,6 +793,33 @@ assert(priceReviewWithDate.requiresReview);
 
 
 assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...line,text:"450 00"} : line)).total,null);
+
+// No menu-specific rule exists for this merchant. Verify a new original,
+// a mismatched photo, an incomplete read and a conflicting second reading.
+{
+  const bytes = Buffer.from("synthetic camera input");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  function reading(total: string, date: string) {
+    const text = ["Green Cafe","Official Receipt",date,"Coffee 8.00","Tea 3.00",
+      "Subtotal 11.00","Service Charge: 1.10","Total "+total].join("\n");
+    return {version:1,source:"apple_vision",pagesRead:1,totalPages:1,complete:true,
+      durationMs:100,text,opticalLines:text.split("\n").map((text,i) => ({
+        text,confidence:1,box:[.1,.05+i*.06,.75,.09+i*.06]
+      }))};
+  }
+  const primary = reading("12.10","11/19/2026");
+  const pair = {primary,witness:primary,sha256};
+  const preview = reconciledDeviceBill(pair,"PHP",bytes);
+  assert.equal(preview?.merchantName,"Green Cafe");
+  assert.equal(preview?.total,"12.10");
+  assert.equal(preview?.billDate?.slice(0,10),"2026-11-19");
+  assert.equal(preview?.requiresReview,true);
+  assert.deepEqual(editableReceiptItems(preview!).map(item=>item.amount),["8.00","3.00","1.10"]);
+  assert.equal(reconciledDeviceBill(pair,"PHP",Buffer.from("another photo")),null);
+  for (const witness of [reading("13.10","11/19/2026"),reading("12.10","11/19/2025"),{...primary,complete:false}]) {
+    assert.equal(reconciledDeviceBill({...pair,witness},"PHP",bytes),null);
+  }
+}
 const incompleteItems = "Green Cafe\nOfficial Receipt\n2026-11-19\nCoffee 8.00\nTotal 12.10";
 const suggested = singleReadReceiptPreview(incompleteItems, "PHP");
 assert.equal(suggested.total, "12.10");

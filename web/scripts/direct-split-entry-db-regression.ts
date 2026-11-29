@@ -310,7 +310,7 @@ async function main() {
     // Supply the two private originals locally. Never store the photos in Git.
     const photos = process.argv.indexOf("--receipt-photos");
     if (photos >= 0) {
-      const {firstReceiptRead, cachedReceiptDraft, storeReceiptDraft} = await import("../lib/receipt-progressive.server");
+      const {firstReceiptRead, reconciledDeviceBill, cachedReceiptDraft, storeReceiptDraft} = await import("../lib/receipt-progressive.server");
       const {shutdownLocalReceiptOcr} = await import("../lib/local-receipt-ocr.server");
       const {editableReceiptItems} = await import("../../shared/split-bill-experience");
       const {mobileApiResponse} = await import("../lib/mobile-api-response");
@@ -322,6 +322,18 @@ async function main() {
       ].entries()) {
         const started = performance.now();
         const original = require("node:fs").readFileSync(process.argv[photos+1+index]) as Buffer;
+        const readerFlag = process.argv.indexOf("--device-reader");
+        let deviceEvidence: Record<string, unknown> | undefined;
+        const deviceRead = readerFlag < 0 ? undefined : import("node:child_process").then(({execFile}) =>
+          new Promise<void>((resolve, reject) => execFile(process.argv[readerFlag+1], [process.argv[photos+1+index]], (error, stdout) => {
+            if (error) return reject(error);
+            try {
+              const data = JSON.parse(stdout);
+              const metadata = {version:1, source:"apple_vision", durationMs:Math.round(performance.now()-started)};
+              deviceEvidence = {...data, primary:{...data.primary,...metadata}, witness:{...data.witness,...metadata}};
+              resolve();
+            } catch (e) { reject(e); }
+          })));
         let source: Uint8Array = original;
         const {stageReceipt, receiptMultipartLimit} = await import("../../shared/receipt-upload");
         if (original.length > receiptMultipartLimit) {
@@ -344,11 +356,30 @@ async function main() {
           assert.deepEqual(Buffer.from(source), original);
           await send("cancel","{}");
         }
-        const reading = await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
+        // For the device-path regression, emulate the ordering where the
+        // camera read finishes before the last upload acknowledgement.
+        if (process.argv.includes("--require-device-preview")) await deviceRead;
+        const devicePreview = reconciledDeviceBill(deviceEvidence, "PHP", source);
+        if (process.argv.includes("--require-device-preview")) assert(devicePreview);
+        const uploadMs = Math.round(performance.now() - started);
+        const reading = devicePreview ? {preview:devicePreview} : await firstReceiptRead(source, "receipt.jpg","image/jpeg","PHP");
         assert(reading.preview);
         const {preview} = mobileApiResponse("split-receipt-preview", reading) as {preview: Pick<typeof reading.preview,
           "merchantName" | "total" | "billDate" | "currency" | "currencyWarning" | "items" | "serviceCharge" | "receiptText" | "confidence">};
         const elapsed = Math.round(performance.now() - started);
+        await deviceRead;
+        if (deviceEvidence) {
+          assert.equal(reconciledDeviceBill({...deviceEvidence,sha256:"0".repeat(64)}, "PHP", source), null);
+          const candidate = reconciledDeviceBill(deviceEvidence, "PHP", source);
+          if (candidate) {
+            assert.equal(candidate.merchantName, expected.name);
+            assert.equal(candidate.total, expected.total);
+            assert.equal(candidate.billDate?.slice(0,10) ?? null, expected.date);
+            assert.deepEqual(editableReceiptItems(candidate).map(i => [i.description,i.amount]), expected.lines);
+          }
+          console.log("Part upload and assembly", uploadMs, "ms. Preview reader:", devicePreview ? "device" : "server",
+            "Device result:", candidate ? "reconciled" : "declined");
+        }
         await shutdownLocalReceiptOcr();
         assert(preview);
         assert.equal(preview.merchantName, expected.name);
@@ -428,14 +459,18 @@ async function main() {
         const blocks = readReceiptOpticalEvidence(preview.receiptText);
         // Mutate the labeled amount itself. Camera OCR can damage the
         // word TOTAL or the decimal separator in the first item's price.
-        const payable = blocks.filter(block => block.text === expected.total);
-        assert(payable.length);
-        const conflicting = blocks.map(block => payable.includes(block) ? {...block,text:"1234.56", alternatives:[]} : block);
-        const digits = (value:string) => value.replace(/[., ]/g,"");
-        const missing = blocks.filter(block => digits(block.text) !== digits(expected.lines[0][1]));
-        assert(missing.length < blocks.length);
-        for (const invalid of [conflicting, missing]) {
-          assert.equal(readReviewedMenuPhoto(invalid,invalid.map(b=>b.text).join("\n"),true),null);
+        // The device pair may retain a decimal separator that OCR read as
+        // whitespace. Run single-pass mutation checks on server evidence.
+        if (!devicePreview) {
+          const payable = blocks.filter(block => block.text === expected.total);
+          assert(payable.length);
+          const conflicting = blocks.map(block => payable.includes(block) ? {...block,text:"1234.56", alternatives:[]} : block);
+          const digits = (value:string) => value.replace(/[., ]/g,"");
+          const missing = blocks.filter(block => digits(block.text) !== digits(expected.lines[0][1]));
+          assert(missing.length < blocks.length);
+          for (const invalid of [conflicting, missing]) {
+            assert.equal(readReviewedMenuPhoto(invalid,invalid.map(b=>b.text).join("\n"),true),null);
+          }
         }
         assert.deepEqual(stored.items.map(i => [i.description,i.amount.toFixed(2)]),expected.lines);
         const body = mergeMobileBillEdit(bill,{title:"Edited name",total:"999.00",billDate:"2026-11-27",

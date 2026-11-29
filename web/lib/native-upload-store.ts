@@ -4,11 +4,13 @@ import { measureImportTiming } from "./import-timing";
 import { NativeInputError } from "./native-input-error";
 import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
-import { GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand,
+  UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { z } from "zod";
 import { prisma } from "./prisma";
 import { getEnv } from "./env";
-import { getR2Client, uploadObject, getLocalImportObjectPath } from "./s3";
+import { getR2Client, getReceiptPartSigner, uploadObject, getLocalImportObjectPath } from "./s3";
 import {
   validateImportFileMetadata,
   validateImportFileBytes,
@@ -70,7 +72,62 @@ const getPart = async (id: string, index: number) => {
     );
   return Buffer.from(await result.Body.transformToByteArray());
 };
+// A signed part can write only this upload's temporary object and exact byte
+// count. Completing or aborting the multipart upload revokes the write URL.
+const receiptObject = (id: string) => ({Bucket:getEnv().R2_BUCKET_NAME, Key:key(id,0)});
+async function abortReceiptPart(id: string, upload: string) {
+  await getR2Client().send(new AbortMultipartUploadCommand({...receiptObject(id),UploadId:upload}))
+    .catch(error => {if (error.name !== "NoSuchUpload") throw error;});
+}
+async function directReceiptTransfer(row: Upload) {
+  let created: string | undefined;
+  try {
+    const upload = await prisma.$transaction(async tx => {
+      const [current] = await tx.$queryRaw<Upload[]>`SELECT * FROM "NativeUploadSession" WHERE "id"=${row.id}
+        AND "userId"=${row.userId} AND "workspaceId"=${row.workspaceId} FOR UPDATE`;
+      if (!current || current.state !== "uploading" || current.expiresAt <= new Date() ||
+          Object.keys(current.parts).length) throw new NativeInputError("Choose the receipt again.");
+      if (typeof current.response?.receiptMultipart === "string") return current.response.receiptMultipart;
+      created = (await getR2Client().send(new CreateMultipartUploadCommand({
+        ...receiptObject(row.id), ContentType:row.contentType
+      }))).UploadId;
+      if (!created) throw Error("Receipt storage is unavailable.");
+      await tx.$executeRaw`UPDATE "NativeUploadSession" SET "response"=${JSON.stringify({receiptMultipart:created})}::jsonb WHERE "id"=${row.id}`;
+      return created;
+    }, {timeout:15000});
+    const url = await getSignedUrl(getReceiptPartSigner(), new UploadPartCommand({
+      ...receiptObject(row.id), UploadId:upload, PartNumber:1, ContentLength:row.size
+    }), {expiresIn:120, signableHeaders:new Set(["content-length"])});
+    return {url};
+  } catch (error) {
+    if (created) await abortReceiptPart(row.id,created).catch(() => {});
+    throw error;
+  }
+}
+
+async function readDirectReceipt(row: Upload, etag: string) {
+  if (!/^"[a-f0-9]{32}"$/i.test(etag)) throw new NativeInputError("Invalid receipt upload acknowledgement.");
+  await prisma.$transaction(async tx => {
+    const [locked] = await tx.$queryRaw<Upload[]>`SELECT * FROM "NativeUploadSession" WHERE "id"=${row.id}
+      AND "userId"=${row.userId} AND "workspaceId"=${row.workspaceId} FOR UPDATE`;
+    const upload = locked?.response?.receiptMultipart;
+    if (!locked || locked.state !== "uploading" || locked.expiresAt <= new Date() ||
+        typeof upload !== "string") throw new NativeInputError("Choose the receipt again.");
+    try {
+      await getR2Client().send(new CompleteMultipartUploadCommand({...receiptObject(row.id),
+        UploadId:upload,MultipartUpload:{Parts:[{ETag:etag,PartNumber:1}]}}));
+    } catch (error) {
+      // A previous completion can commit at storage before the response arrives.
+      // Only an existing object for this owned upload can recover that result.
+      if ((error as Error).name !== "NoSuchUpload") throw error;
+    }
+  }, {timeout:15000});
+  const bytes = await getPart(row.id,0);
+  if (bytes.length !== row.size || etag.toLowerCase() !== '"'+createHash("md5").update(bytes).digest("hex")+'"') throw new NativeInputError("Upload verification failed. Choose the original file again.");
+  return bytes;
+}
 async function cleanup(row: Upload) {
+  if (typeof row.response?.receiptMultipart === "string") await abortReceiptPart(row.id,row.response.receiptMultipart);
   // Delete every possible part, including any object written before a lost DB acknowledgement.
   for (let i = 0; i < Math.ceil(row.size / NATIVE_UPLOAD_PART_SIZE); i++) {
     if (process.env.NODE_ENV !== "production")
@@ -176,13 +233,13 @@ async function assembleUpload(row: Upload, concurrency = 4) {
 }
 
 export async function readReceiptUpload(id: string, userId: string, workspaceId: string,
-  beforeAssemble?: (name: string, type: string) => void) {
+  beforeAssemble?: (name: string, type: string) => void, directETag?: string | null) {
   z.string().uuid().parse(id);
   const row = await owned(id, userId, workspaceId);
   if (row.state !== "uploading") throw new NativeInputError("Choose the receipt again.");
   beforeAssemble?.(row.fileName, row.contentType);
   // Fetch the parts of a typical full-resolution phone JPEG in one R2 round trip.
-  const bytes = await assembleUpload(row, 6);
+  const bytes = directETag ? await readDirectReceipt(row,directETag) : await assembleUpload(row, 6);
   // A multipart receipt is already assembled and verified. Pass those exact
   // bytes to the reader without cloning the whole upload through a File.
   return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes };
@@ -269,6 +326,10 @@ export async function nativeUploadRequest(
         "This upload expired or was cancelled. Choose the file again.",
       );
     if (row.state === "uploading") onStart?.(row.fileName, row.contentType);
+    if (onStart && process.env.NODE_ENV === "production" && new URL(request.url).searchParams.get("originalTransfer") === "1" &&
+        isUploadPhoto(row.fileName,row.contentType) && row.size <= 10 * 1024 * 1024 && row.size > 4 * 1024 * 1024) {
+      return Response.json({...publicState(row),originalTransfer:await directReceiptTransfer(row)});
+    }
     return Response.json(publicState(row));
   }
   if (action === "cancel") {
@@ -290,7 +351,7 @@ export async function nativeUploadRequest(
         >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id} AND "userId"=${userId} AND "workspaceId"=${workspaceId} FOR UPDATE`;
         if (!current || current.expiresAt <= new Date())
           throw new NativeInputError("This upload session expired. Choose the file again.");
-        if (current.state !== "uploading")
+        if (current.state !== "uploading" || current.response?.receiptMultipart)
           throw new NativeInputError(
             "This upload is no longer accepting parts.",
           );

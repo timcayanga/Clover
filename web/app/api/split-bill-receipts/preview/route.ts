@@ -20,7 +20,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, reconciledDeviceBill, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -196,7 +196,7 @@ export async function POST(request: Request) {
     }
     const readStarted = performance.now();
     const file = uploadId && workspace
-      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto)
+      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto,params.get("directETag"))
       : (await request.formData()).get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
@@ -243,7 +243,13 @@ export async function POST(request: Request) {
         return await sharePhotoPreview(key, async () => {
           const ocrStarted = performance.now();
           const optical: LocalReceiptOcrTimings = {};
-          const {preview} = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical);
+          let devicePreview = null;
+          if (mobileContext && uploadId && params.get("scope") === JSON.stringify(["","",""]) &&
+              request.headers.get("content-type")?.startsWith("application/json")) {
+            const input = await request.json().catch(() => null);
+            devicePreview = reconciledDeviceBill(input?.opticalEvidence, currency, validationInput.bytes);
+          }
+          const preview = devicePreview ?? (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical)).preview;
           const storageStarted = performance.now();
           if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
@@ -255,6 +261,7 @@ export async function POST(request: Request) {
             : null;
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
+            "receipt_device;desc=" + (devicePreview ? "accepted" : "server"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
             `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
