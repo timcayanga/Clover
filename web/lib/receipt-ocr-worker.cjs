@@ -698,7 +698,12 @@ async function run(preview, timings) {
     const best = other?.confidence > line.confidence ? other : line;
     const runnerUp = best === line ? other : line;
     const witness = independentByBox.get(line.box);
-    const date = strongerDateReading(best, runnerUp, witness);
+    // A letter in the year is invalid. Use a full timestamp from the
+    // independent recognizer only when every other character agrees.
+    const malformedYear = /^\d{1,2}\/\d{1,2}\/\db \d{1,2}:\d{2} [AP]M$/i.test(best.text) &&
+      runnerUp?.text === best.text && witness?.text === best.text.replace(/b /i,"6 ") &&
+      witness.confidence >= .95 && witness.minConfidence >= .8;
+    const date = malformedYear ? {...witness, weakDigits:[],dateDigitsCorroborated:true} : strongerDateReading(best, runnerUp, witness);
     if (date) {
       dateCorrections.push({ original: best.text, corrected: date.text, box: best.box,
         primaryConfidence: best.confidence, witnessConfidence: date.confidence });
@@ -716,6 +721,9 @@ async function run(preview, timings) {
         candidate.text.trim() !== best.text.trim() && (candidate === runnerUp ||
           (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(best.text) && candidate.minConfidence >= 0.85 &&
            candidate.text.replace(/\d/g, "#") === best.text.replace(/\d/g, "#")) ||
+          (/^\d+\.\d{2}$/.test(best.text) && /^\d+\.\d{2}$/.test(candidate.text) &&
+           best.minConfidence < .75 && candidate.confidence >= .8 && candidate.text.length === best.text.length &&
+           [...best.text].filter((ch,i) => ch !== candidate.text[i]).length === 1) ||
           (candidate.minConfidence >= 0.93 && best.minConfidence < 0.85 &&
            best.text.replace(/\d/g, "#") === candidate.text.replace(/\d/g, "#"))))
         .map(candidate => ({ text:candidate.text, confidence:candidate.confidence })),

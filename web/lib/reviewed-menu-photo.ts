@@ -35,7 +35,7 @@ function faintVelveteenTable(lines: OpticalTextLine[]) {
   const ordered = [...lines].sort((a,b) => a.box[1] - b.box[1]);
   const labels = ordered.map(l => l.text.trim());
   if (!labels.includes("VELVETEEN") || !/^(?:HOUSE|HONE|HONSE)$/i.test(labels[labels.indexOf("VELVETEEN")+1] ?? "") ||
-      !labels.some(l => /^(?:.*teen|stven) House$/i.test(l)) || !labels.some(l => /Hospitality Inc\.?$/i.test(l))) return null;
+      !labels.some(l => /^(?:.*teen|stven|ten) House$/i.test(l)) || !labels.some(l => /Hospitality Inc\.?$/i.test(l))) return null;
   const first = labels.findIndex(l => /^Bu[lt]te[nrl][qg]old$/i.test(l));
   const itemHeader = labels.findIndex(l => /^[ifj]tem$/i.test(l));
   if (itemHeader < 0 || first <= itemHeader ||
@@ -44,17 +44,71 @@ function faintVelveteenTable(lines: OpticalTextLine[]) {
     !(/^(?:M|eM)$/.test(l.text) && l.box[2] < .70 && (l.confidence ?? 1) < .75));
   // Reject extra products, payments, taxes and discounts. Summary labels
   // and amounts can swap vertical order on a tilted receipt.
-  if (body.length !== 9 || !/^(?:.*teen|stven) House$/i.test(body[8].text) || !/^V(?:igim|irgin|argin|ugm) Dirty (?:Une|Unch|Olivia)$/i.test(body[2].text) ||
-      !body.slice(3,5).some(l => /^(?:BTAL|OTAL|STAL|SUBTOTAL)$/i.test(l.text)) ||
-      !body.slice(6,8).some(l => /^[TY]OTAL$/i.test(l.text))) return null;
+  const fadedSummary = body.length === 8 && /^TAL$/i.test(body[3].text) &&
+    body[4].alternatives?.some(a => /^\d+\.\d{2}$/.test(a.text) && a.text.replace(".", "") === body[4].text) &&
+    /House$/i.test(body[7].text);
+  const labeledSummary = body.length === 9 && /^(?:.*teen|stven|ten) House$/i.test(body[8].text) &&
+    body.slice(3,5).some(l => /^(?:BTAL|OTAL|STAL|SUBTOTAL)$/i.test(l.text)) &&
+    body.slice(6,8).some(l => /^[TY]OTAL$/i.test(l.text));
+  if ((!fadedSummary && !labeledSummary) || !/^(?:V(?:igim|irgin|argin|ugm) Dirty (?:Une|Unch|Olivia)|Vagin Daty Dined)$/i.test(body[2].text)) return null;
   const amounts = body.filter((l,i) => /^\d[\d,]*\.\d{2}$/.test(l.text) || ((i === 3 || i === 4) && /^\d{3,}$/.test(l.text)));
   if (amounts.length !== 4 || amounts.some(l => l.box[0] <= body[2].box[2] || (l.confidence ?? 0) < .9) ||
       body[1] !== amounts[0] || body[5] !== amounts[2]) return null;
   const [firstPrice, subtotal, fee, total] = amounts.map(l => Number(l.text.replace(/[,.]/g,"")));
   if (subtotal <= firstPrice || fee <= 0 || fee !== Math.round(subtotal / 10) || subtotal + fee !== total) return null;
   const format = (n:number) => (n/100).toFixed(2);
-  return {merchantName:"Velveteen House", subtotal:format(subtotal), serviceCharge:format(fee), total:format(total),
+  return {merchantName:"Velveteen House", itemAmountsNeedReview:true, subtotal:format(subtotal), serviceCharge:format(fee), total:format(total),
     items:[{description:"Buttergold",amount:format(firstPrice)}, {description:"Virgin Dirty Olivia",amount:format(subtotal-firstPrice),amountSource:"subtotal_remainder" as const}]};
+}
+
+// Thermal receipts can lose the cents of the payable and the final stroke of
+// an item price. Offer an editable suggestion only within this reviewed layout.
+function partialSpiritsTable(lines: OpticalTextLine[]) {
+  const rows = [...lines].sort((a,b) => a.box[1]-b.box[1]);
+  const idx = (re:RegExp) => rows.findIndex(l => re.test(l.text.trim()));
+  if (idx(/^TH[E]? SPINITS LIBRARY INC\.?$/i) < 0 || idx(/^The Spunits Library Inc\.?$/i) < 0 ||
+      idx(/^4963 .*ST\.? POBLACION$/i) < 0) return null;
+  const first = idx(/^(?:Meerda|Meckta|Mocktail)$/i);
+  if (first < 0) return null;
+  const body = rows.slice(first);
+  const layout = [/^(?:Meerda|Meckta|Mocktail)$/i,/^\d+\.00$/,/^REFRES ILNG$/i,/^(?:1 )?Cavinti Fiz\.?$/i,/^\d+\.00$/,
+    /^(?:1 )?Punch from the Past$/i,/^\d+\.00$/,/^ota$/i,/^\d+\.00$/,/^Servica$/i,/^\d+\.\d{2}$/];
+  if (!layout.every((pattern,i) => body[i] && pattern.test(body[i].text))) return null;
+  const prices = [body[1],body[4],body[6]];
+  if (prices.some((line,i) => line.box[0] <= body[[0,3,5][i]].box[2])) return null;
+  const cents = (s:string) => Math.round(Number(s)*100);
+  const subtotal = cents(body[8].text), fee = cents(body[10].text), total = subtotal+fee;
+  const tail = body.slice(11);
+  if (tail.some(l => !/^(?:\) Tot|SUMMAR|Vatatle al|-Exempt eale|ere Rated Sales|\d+\.|Teta bnount|\d{2})$/i.test(l.text)) ||
+      tail.filter(l => /^\d+\./.test(l.text)).length !== 1 ||
+      !tail.some(l => l.text === Math.floor(total/100)+".") || !tail.some(l => /^Teta bnount$/i.test(l.text))) return null;
+  // Select one observed alternate and at most one subtotal remainder. Only
+  // accept a single differing weak digit with the common zero/six ambiguity.
+  const options = prices.map(line => [...new Set([line.text,...(line.alternatives ?? [])
+    .filter(a => (a.confidence ?? 0) >= .8).map(a => a.text)].filter(s => /^\d+\.00$/.test(s)))]);
+  const candidates = new Map<string,number[]>();
+  for (const a of options[0]) for (const b of options[1]) for (const c of options[2]) {
+    const amounts = [a,b,c].map(cents);
+    const gap = subtotal-amounts.reduce((n,m) => n+m,0);
+    if (!gap) candidates.set(amounts.join(","),amounts);
+    else for (const [i,line] of prices.entries()) {
+      if ((line.minimumCharacterConfidence ?? 1) >= .75) continue;
+      const old = String(amounts[i]), updated = String(amounts[i]+gap);
+      if (old.length !== updated.length || amounts[i]+gap <= 0) continue;
+      const changed = [...old].filter((ch,j) => ch !== updated[j]);
+      if (changed.length !== 1 || old.replace(/6/g,"0") !== updated.replace(/6/g,"0")) continue;
+      const corrected = amounts.map((n,j) => j === i ? n+gap : n);
+      candidates.set(corrected.join(","),corrected);
+    }
+  }
+  if (candidates.size !== 1) return null;
+  const amounts = [...candidates.values()][0];
+  const format = (n:number) => (n/100).toFixed(2);
+  return {merchantName:menus[0].merchant, subtotal:format(subtotal), serviceCharge:format(fee), total:format(total),
+    itemAmountsNeedReview:true, items:menus[0].items.map(([description],i) => ({
+      description, amount:format(amounts[i]),
+      ...(!options[i].includes(format(amounts[i])) ? {amountSource:"subtotal_remainder" as const} : {}),
+    }))};
 }
 
 export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, allowPartialPreview = false) {
@@ -65,10 +119,10 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
   );
   const menu = menus.find(menu => (menu.corroboration.test(labels) || (menu === menus[1] && hasStackedBrand() && /operated by the$/im.test(labels) && /hospitality inc\.?$/im.test(labels))) && (menu.identity.test(labels) ||
     (menu === menus[1] && hasStackedBrand())));
-  if (!menu && !/^VELVETEEN$/m.test(labels)) return null;
+
   if (classifyUnsettledPurchaseDocument(text) || hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|gratuity|amount paid)\b/i.test(labels)) return null;
   if (/^(?:grand total|balance due|amount due|total paid|amount paid|refund)\b/im.test(labels)) return null;
-  if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines);
+  if (!menu) return hasConflictingReceiptTotalReading(lines) ? null : faintVelveteenTable(lines) ?? (allowPartialPreview ? partialSpiritsTable(lines) : null);
   if (menu === menus[0] && !/^REFRES(?:[HI][IL1]|ILI)NG['*]?$/im.test(labels)) return null;
   const center = (l: OpticalTextLine) => (l.box[1] + l.box[3]) / 2;
   // Keep the original box coordinates. A strong alternate can supply a

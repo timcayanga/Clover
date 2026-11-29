@@ -307,6 +307,63 @@ async function main() {
         assert.equal(bill.rawPayload?.receiptNeedsReview,true);
       }
     }
+    // An external manifest keeps customer photos and labels outside the checkout.
+    const manifest = process.argv.indexOf("--camera-cases");
+    if (manifest >= 0) {
+      const { firstReceiptRead, reconciledDeviceBill, canSaveReceiptForReview } = await import("../lib/receipt-progressive.server");
+      const { shutdownLocalReceiptOcr } = await import("../lib/local-receipt-ocr.server");
+      const { editableReceiptItems } = await import("../../shared/split-bill-experience");
+      const fs = await import("node:fs/promises");
+      const cases = JSON.parse(await fs.readFile(process.argv[manifest+1], "utf8"));
+      try {
+        for (const expected of cases) {
+          const started = performance.now();
+          const bytes = await fs.readFile(expected.path);
+          const {preview} = await firstReceiptRead(bytes,"receipt.jpg","image/jpeg","PHP");
+          if (expected.opticalEvidence) {
+            const evidence = JSON.parse(await fs.readFile(expected.opticalEvidence,"utf8"));
+            const metadata = {version:1, source:"apple_vision", durationMs:1000};
+            const device = reconciledDeviceBill({...evidence,primary:{...evidence.primary,...metadata},
+              witness:{...evidence.witness,...metadata}}, "PHP", bytes);
+            if (device) {
+              assert.equal(device.merchantName,expected.name);
+              assert.equal(device.total,expected.total);
+              assert.equal(device.billDate?.slice(0,10) ?? null,expected.date);
+              assert.deepEqual(editableReceiptItems(device).map(i=>[i.description,i.amount]),expected.lines);
+            }
+          }
+          assert(preview);
+          const elapsed = Math.round(performance.now()-started);
+          assert.equal(preview.merchantName,expected.name);
+          assert.equal(preview.billDate?.slice(0,10) ?? null,expected.date);
+          if (expected.reviewAmounts) {
+            assert(preview.itemAmountsNeedReview);
+            assert.equal(canSaveReceiptForReview(preview),false);
+          }
+          const items = editableReceiptItems(preview);
+          const input = mobileSplitBillInput.parse({
+            expense:{workspaceId:workspace.id,attemptId:randomUUID(),splitOnly:true},
+            title:preview.merchantName,total:preview.total,currency:preview.currency,billDate:preview.billDate?.slice(0,10) ?? "",
+            note:"",participants:[{name:"Alex"}],paidByIndex:0,reviewedItems:items,
+            receipt:{storageKey:"split-bill-receipts/"+user.id+"/"+randomUUID()+".jpg",fileName:"receipt.jpg",
+              mimeType:"image/jpeg",text:preview.receiptText,confidence:preview.confidence,items:preview.items,needsReview:true},
+          });
+          const count = await db.splitBill.count({where:{userId:user.id}});
+          const saved = await post(mobileSplitBillPayload(input));
+          assert.equal(saved.status,201,JSON.stringify(await saved.clone().json()));
+          const {bill} = await saved.json();
+          assert.equal((await (await post(mobileSplitBillPayload(input))).json()).bill.id,bill.id);
+          assert.equal(await db.splitBill.count({where:{userId:user.id}}),count+1);
+          const stored = await db.splitBill.findUniqueOrThrow({where:{id:bill.id},include:{items:{orderBy:{sortOrder:"asc"}}}});
+          assert.equal(stored.title,expected.name);
+          assert.equal(stored.total?.toFixed(2),expected.total);
+          assert.equal(stored.billDate.toISOString().slice(0,10),expected.date ?? new Intl.DateTimeFormat("en-CA",
+            {timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
+          assert.deepEqual(stored.items.map(item => [item.description,item.amount.toFixed(2)]),expected.lines);
+          console.log(expected.name,elapsed,"ms to local preview. Verified persisted fields and one bill after retry.");
+        }
+      } finally { await shutdownLocalReceiptOcr(); }
+    }
     // Supply the two private originals locally. Never store the photos in Git.
     const photos = process.argv.indexOf("--receipt-photos");
     if (photos >= 0) {
