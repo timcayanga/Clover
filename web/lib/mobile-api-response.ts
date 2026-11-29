@@ -79,6 +79,9 @@ const splitDetail = (value: unknown) => {
   const bill = record(value), settlement = record(bill.settlement);
   return { ...splitSummary(bill), ...pick(bill, ["recorder"]),
     ...(record(bill.rawPayload).receiptNeedsReview === true ? {rawPayload:{receiptNeedsReview:true, ...(record(bill.rawPayload).receiptDateSource === "upload" ? {receiptDateSource:"upload"} : {}), ...(record(bill.rawPayload).receiptDateMissing === true ? {receiptDateMissing:true} : {})}} : {}),
+    ...("recorder" in bill && record(bill.rawPayload).receiptNeedsReview === true &&
+      bill.sourceType === "receipt" && rows(bill.items, ["description"]).some(item => item.description === "Unitemized amount")
+      ? {detectedReceiptItems:rows(record(record(bill.rawPayload).receipt).items, ["description","amount"])} : {}),
     group: bill.group ? {...pick(bill.group, ["id","name"]),...("recorder" in bill ? {members:rows(record(bill.group).members,["name","previousNames"])}:{})} : null,
     categoryName: typeof record(record(bill.transaction).category).name === "string" ? record(record(bill.transaction).category).name : typeof bill.categoryName === "string" ? bill.categoryName : suggestBillCategory(String(bill.title??""), rows(bill.items, ["description"]).map(item=>String(item.description??"")))?.name ?? null,
     payments: rows(bill.payments, ["id", "participantId", "amount", "note"]),

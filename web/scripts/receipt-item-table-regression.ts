@@ -782,4 +782,19 @@ extraCents.push({text:"Service",box:[.4,.70,.52,.73],confidence:.99,minimumChara
 const overprint = foldedDraft(extraCents);
 assert.equal(overprint.total,"770.00");
 assert(overprint.requiresReview);
+// Reviewing a damaged price must not discard a separately legible purchase timestamp.
+const priceReviewWithDate = foldedDraft([...extraCents, {
+  text:"11/19/26 10:12 PM", box:[.2,.35,.5,.38], confidence:.99, dateDigitsClear:true,
+}]);
+assert.equal(priceReviewWithDate.itemAmountsNeedReview,true);
+assert.equal(priceReviewWithDate.billDate?.slice(0,10),"2026-11-19");
+assert(priceReviewWithDate.requiresReview);
+
+
 assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...line,text:"450 00"} : line)).total,null);
+const incompleteItems = "Green Cafe\nOfficial Receipt\n2026-11-19\nCoffee 8.00\nTotal 12.10";
+const suggested = singleReadReceiptPreview(incompleteItems, "PHP");
+assert.equal(suggested.total, "12.10");
+assert.equal(suggested.itemAmountsNeedReview, true);
+assert.equal(suggested.requiresReview, true);
+assert.equal(singleReadReceiptPreview(incompleteItems + "\nGrand Total 13.10", "PHP").total, null);
