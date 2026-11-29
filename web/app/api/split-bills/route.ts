@@ -648,6 +648,7 @@ export async function GET(request: Request) {
           transferSettlements: transferSettlementsByBillId.get(bill.id) ?? [],
         } as Parameters<typeof serializeSplitBillRecord>[0]),
         ...(bill.userId === user.id && bill.rawPayload && typeof bill.rawPayload === "object" && "categoryName" in bill.rawPayload && typeof bill.rawPayload.categoryName === "string" ? {categoryName:bill.rawPayload.categoryName} : {}),
+        ...(native && bill.userId === user.id ? {canReviewReceipt:true} : {}),
         ...(ledger ? {recorder: bill.userId===user.id ? getUserDisplayName(user) : [bill.user?.firstName,bill.user?.lastName].filter(Boolean).join(" ") || undefined} : {}),
       })),
     });

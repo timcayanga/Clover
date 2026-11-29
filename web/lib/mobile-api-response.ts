@@ -79,7 +79,7 @@ const splitDetail = (value: unknown) => {
   const bill = record(value), settlement = record(bill.settlement);
   return { ...splitSummary(bill), ...pick(bill, ["recorder"]),
     ...(record(bill.rawPayload).receiptNeedsReview === true ? {rawPayload:{receiptNeedsReview:true, ...(record(bill.rawPayload).receiptDateSource === "upload" ? {receiptDateSource:"upload"} : {}), ...(record(bill.rawPayload).receiptDateMissing === true ? {receiptDateMissing:true} : {})}} : {}),
-    ...("recorder" in bill && record(bill.rawPayload).receiptNeedsReview === true &&
+    ...(bill.canReviewReceipt === true && record(bill.rawPayload).receiptNeedsReview === true &&
       bill.sourceType === "receipt" && rows(bill.items, ["description"]).some(item => item.description === "Unitemized amount")
       ? {detectedReceiptItems:rows(record(record(bill.rawPayload).receipt).items, ["description","amount"])} : {}),
     group: bill.group ? {...pick(bill.group, ["id","name"]),...("recorder" in bill ? {members:rows(record(bill.group).members,["name","previousNames"])}:{})} : null,
