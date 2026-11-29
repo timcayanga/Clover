@@ -62,6 +62,7 @@ type Bill = {
   settlementStatus: string;
   resolved?: boolean;
   group?: { id: string; name: string } | null;
+  detectedReceiptItems?: {description:string;amount:string|null}[];
   rawPayload?: {receiptNeedsReview?:boolean; receiptDateMissing?:boolean; directEntryWorkspaceId?: string} | null;
   categoryName?: string | null;
   participants?: { id: string; name: string }[];
@@ -367,7 +368,9 @@ export default function SplitBills() {
           ) : (
             <BillDetails
               key={`${selected.id}-${JSON.stringify(selected.items)}`}
-              bill={selected}
+              bill={selected.rawPayload?.receiptNeedsReview && !selected.detectedReceiptItems
+                ? {...selected,detectedReceiptItems:data?.bills.find(row => row.id === selected.id)?.detectedReceiptItems}
+                : selected}
               peopleProfiles={options.data?.people ?? []}
               relatedBills={data?.bills ?? []}
               paymentProfiles={options.data?.profiles ?? []}
