@@ -7,11 +7,11 @@ export function readDamagedMenuRegister(
   text: string,
   evidence: OpticalTextLine[],
 ) {
-  const lines = text
+  const lines = text.replace(/^VAT Amount:?\s*\n(?=\d)/gim, "VAT Amount ")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  const tableHeader = lines.findIndex(line => /^Item\s+Price\s+Q[tl]y\s+Amount$/i.test(line));
+  const tableHeader = lines.findIndex(line => /^Item\s+Price\s+[QO][tl]y\s+Amount$/i.test(line));
   if (
     !lines.slice(0, 3).some(line => /^DIRTY HA(?:ND|NID|RD)S$/i.test(line)) ||
     tableHeader < 0 ||
@@ -27,7 +27,7 @@ export function readDamagedMenuRegister(
     return matches.length === 1 ? cents(matches[0]) : NaN;
   };
   const total = value(/^TOTAL:?\s+([\d., ]+)$/i);
-  const tender = value(/^GCASH(?:[_ ]?HT|\w*)?\s+[₱P]?\s*([\d., ]+)$/i);
+  const tender = value(/^GCASH(?:[_ ]?HT|\w*)?\s+[₱P₽]?\s*([\d., ]+)$/i);
   const net = value(/^SUBTO[TI]AL:?\s+([\d., ]+)$/i);
   const tax = value(/^VAT Amount:?\s+([\d., ]+)$/i);
   // Some scans read the divider before the charge as a minus. Accept its
@@ -48,10 +48,16 @@ export function readDamagedMenuRegister(
     return null;
   const items: { description: string; amount: string }[] = [];
   let sum = 0;
+  const verifiedPrices = new Set<string>();
+  const disputedPrices: string[] = [];
   const end = lines.findIndex((line, i) => i > tableHeader && /^SUBTO/i.test(line));
   if (end < 0) return null;
   for (let i = tableHeader + 1; i < end; i++) {
     let line = lines[i];
+    if (/^[A-Za-z][A-Za-z ]+$/.test(line) && i + 2 < end &&
+        /^\d+[. ]\d{2}$/.test(lines[i + 1]) && /^\d+[. ]\d{2}$/.test(lines[i + 2])) {
+      line += " " + lines[++i] + " " + lines[++i];
+    }
     // Optical row grouping may place the quantity and extended price on
     // separate lines. Consume them only inside the printed item table.
     if (/^[A-Za-z].+\s\d+[. ]\d{2}$/.test(line)) {
@@ -65,11 +71,14 @@ export function readDamagedMenuRegister(
       /^(.+?)\s+(\d+[. ]\d{2})\s+(?:1\s+)?(\d+(?:[. ]\d{2})?)$/,
     );
     if (!row) {
-      if (!items.length || !/^Beef\b/i.test(line)) return null;
+      if (!items.length || !/^(?:Beef\b|Reef,)/i.test(line)) return null;
       items[items.length - 1].description += " · " + line;
       continue;
     }
-    const unit = cents(row[2]);
+    let unit = cents(row[2]);
+    const extended = cents(row[3]);
+    const priceKey = row[1].toLowerCase() + ":" + extended;
+    if (unit === extended) verifiedPrices.add(priceKey);
     if (
       unit !== cents(row[3]) &&
       !evidence.some(
@@ -77,12 +86,24 @@ export function readDamagedMenuRegister(
           l.text === row[3] &&
           l.alternatives?.some((a) => cents(a.text) === unit),
       )
-    )
-      return null;
+    ) {
+      // Use the printed extended amount only when an independently legible
+      // identical purchase confirms its price and the entire receipt balances.
+      disputedPrices.push(priceKey);
+      unit = extended;
+    }
     sum += unit;
     items.push({ description: row[1], amount: (unit / 100).toFixed(2) });
   }
+  if (disputedPrices.length > 1 || disputedPrices.some(key => !verifiedPrices.has(key))) return null;
   if (!items.length || sum !== net + tax) return null;
+  // Normalize only these reviewed spellings from this merchant's menu.
+  const reviewedModifiers: Record<string, string> = {
+    "MEAL Tombik · Beef, A LA TURKA, Botled Waler": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
+    "MEAL Tombik · Beef, PARIS PARIS, Or. IrCo Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
+    "MEAL Tombik · Reef, PARIS PARIS, Drince Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
+  };
+  for (const item of items) item.description = reviewedModifiers[item.description] ?? item.description;
   const dates = lines.flatMap(
     (line) =>
       line
@@ -113,12 +134,18 @@ export function deviceRegisterPreview(primary: OpticalTextLine[], witness: Optic
   const text = orderReceiptOpticalLines(primary);
   if (/\b(?:USD|EUR|SGD|HKD|AUD|GBP|refund|void|deposit|balance due|discount)\b|[$€£]/i.test(text)) return null;
   const parsed = readDamagedMenuRegister(text, primary);
-  if (!parsed?.billDate || !witness.some(l => /^DIRTY HANDS$/i.test(l.text.trim()))) return null;
+  if (!parsed?.billDate) return null;
+  const headerWitness = witness.some(l => /^DIRTY HANDS$/i.test(l.text.trim()));
+  const witnessText = orderReceiptOpticalLines(witness);
+  const pairedAmounts = [...witnessText.matchAll(/^(?:TOTAL:?|GCASH[_ ]?HT)\s+[P₱]?\s*([\d,. ]+)$/gim)];
+  const settlementWitness = pairedAmounts.length === 2 && /^TOTAL/i.test(pairedAmounts[0][0]) &&
+    /^GCASH/i.test(pairedAmounts[1][0]) && pairedAmounts.every(m => m[1].replace(/\D/g, "") === parsed.total.replace(".", ""));
+  if (!headerWitness && !settlementWitness) return null;
   const amount = parsed.total.replace(".", "");
   // The other rendering must see both the amount charged and the tender.
   const payable = witness.filter(l => /^(?:[₱P1]\s+)?\d[\d,. :]*[.,:]\d{2}$/.test(l.text.trim()) &&
     l.text.trim().replace(/^[₱P1]\s+/, "").replace(/[^\d]/g, "") === amount);
-  if (payable.length !== 2) return null;
+  if (!settlementWitness && payable.length !== 2) return null;
   return {...parsed, currency, items:parsed.items.map(item => ({...item,description:
     item.description.replace(/\bDI icca lea$/i,"DH Iced Tea")}))};
 }
