@@ -1,3 +1,5 @@
+import { deviceRegisterPreview } from "../../shared/register-preview";
+import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
@@ -219,7 +221,19 @@ export function reconciledDeviceBill(evidence: unknown, currency: string, bytes:
   if (!read?.complete || read.pagesRead !== 1 || !read.opticalLines?.length) return null;
   const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
   if (read.source === "apple_vision" && witness?.source === read.source && witness.complete &&
-      witness.opticalLines?.length && !classifyUnsettledPurchaseDocument(read.text + "\n" + witness.text)) {
+      witness.opticalLines?.length) {
+    const state = classifyUnsettledPurchaseDocument(read.text + "\n" + witness.text);
+    if (state && state !== "unverified_invoice") return null;
+    const register = deviceRegisterPreview(read.opticalLines, witness.opticalLines, currency);
+    if (register) {
+      const source = encodeLocalReceiptOcr({engine:"apple_vision", text:orderReceiptOpticalLines(read.opticalLines), opticalLines:read.opticalLines, witness:witness.opticalLines});
+      const preview = singleReadReceiptPreview(source,currency);
+      if (preview.merchantName === register.merchantName && preview.total === register.total &&
+          preview.billDate === register.billDate && preview.serviceCharge === register.serviceCharge &&
+          editableReceiptItems(preview).length === register.items.length + 1)
+        return {...preview, items:register.items, requiresReview:true};
+    }
+    if (state) return null;
     const matched = pairedMenuPreview(read.opticalLines, witness.opticalLines, currency);
     if (matched && matched.receiptText.length <= 200_000) return matched;
   }
@@ -256,7 +270,10 @@ function hasUncertainPhotoDate(source: string, evidence = readReceiptOpticalEvid
 
 // A printed payable can be editable evidence even when the purchase table is incomplete.
 function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
-  if (classifyUnsettledPurchaseDocument(text) || hasConflictingReceiptTotalReading(lines) ||
+  const state = classifyUnsettledPurchaseDocument(text);
+  // A sales invoice can show a final payable even if its damaged purchase
+  // rows need review. Require an independent, exact payment-line match.
+  if ((state && state !== "unverified_invoice") || hasConflictingReceiptTotalReading(lines) ||
       hasConflictingCashSettlement(text) || /\b(?:refund|void)\b/i.test(text)) return null;
   const labels = text.split(/\r?\n/).filter(line =>
     /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\b/i.test(line) &&
@@ -265,7 +282,15 @@ function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
     /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\s*[:：]?\s*(?:[A-Z]{3}\s*|[₱$€£¥])?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\s*$/i
   )).map(match => match && match[1].replace(/,/g, "") + "." + match[2]);
   const amount = amounts[0];
-  return amount && Number(amount) > 0 && amounts.every(value => value === amount) ? amount : null;
+  if (!amount || Number(amount) <= 0 || !amounts.every(value => value === amount)) return null;
+  if (state === "unverified_invoice") {
+    const tenders = text.split(/\r?\n/).flatMap(line => {
+      const match = /^(?:gcash(?:[_ ]ht)?|cash paid|payment received|visa|mastercard)\s*:?\s+(?:₱|PHP|P)?\s*(\d[\d,]*\.\d{2})$/i.exec(line);
+      return match ? [match[1].replace(/,/g,"")] : [];
+    });
+    if (tenders.length !== 1 || tenders[0] !== amount) return null;
+  }
+  return amount;
 }
 
 export function singleReadReceiptPreview(source: string, currency: string) {

@@ -853,3 +853,9 @@ assert.equal(registerPreview.merchantName,"DIRTY HANDS");
 assert.equal(registerPreview.serviceCharge,"50.00");
 assert.deepEqual(registerPreview.items.map(i=>i.description),["MEAL Tombik","Falafel"]);
 assert.equal(readDamagedMenuRegister(wornHeader.replace("P90500","P85500"),[]),null);
+const wrappedRegister = wornHeader.replace("qty","Qty").replace("Falafel 260.00 260.00","Falafel 260.00\n1\n260.00")
+  .replace("(8%) -50.00","(6.25%) 35000");
+assert.equal(readDamagedMenuRegister(wrappedRegister,[])?.total,"905.00");
+assert.equal(readDamagedMenuRegister(wrappedRegister.replace("6.25%","7%"),[]),null);
+assert.equal(readDamagedMenuRegister(wrappedRegister.replace("1\n260.00","2\n260.00"),[]),null);
+assert.equal(readDamagedMenuRegister(wrappedRegister.replace("35000","350.00"),[]),null);

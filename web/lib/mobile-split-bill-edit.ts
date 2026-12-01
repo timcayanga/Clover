@@ -116,6 +116,12 @@ export function mergeMobileBillEdit(
       participantIds:participants.map(person => person.id), splitMethod:"equal", allocations:[]});
   }
   const newItems = body.items.reduce((sum, i) => sum + Number(i.amount), 0);
+  if (body.reviewedReceipt && bill.sourceType === "receipt" && bill.rawPayload?.receiptNeedsReview && body.items.length) {
+    const payable = Number(body.total ?? body.missingTotal ?? bill.total);
+    const itemCents = body.items.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
+    if (!(payable > 0) || Math.round(payable * 100) !== itemCents)
+      throw new Error("Check the bill amount and line items before splitting this receipt.");
+  }
   const calculated = Number(bill.total ?? oldItems) + newItems - oldItems;
   const entered = body.total ?? body.missingTotal;
   const total = entered ? Number(entered) : calculated;
