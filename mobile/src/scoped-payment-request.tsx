@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Share, View } from "react-native";
+import { Pressable, Share, View } from "react-native";
 import { paymentRequestMessage } from "../../shared/split-bill-experience";
 import { participantName, personKey } from "../../shared/split-debts";
 import { apiBase } from "./api";
@@ -82,9 +82,15 @@ function RequestChoices({
   const session = useSession();
   const options = usePlanData("together-options", sample);
   const [selected, setSelected] = useState(
-    () => new Set(entries.map((e) => e.key)),
+    () =>
+      new Set(
+        entries
+          .filter((e) => e.recipient === entries[0]?.recipient)
+          .map((e) => e.key),
+      ),
   );
-  const [profiles, setProfiles] = useState<Record<string, string>>({});
+  const [profiles, setProfiles] = useState<Record<string, string[]>>({});
+  const [expanded, setExpanded] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -92,9 +98,12 @@ function RequestChoices({
   const currencies = [...new Set(chosen.map((e) => e.bill.currency))];
   const matching = (currency: string) =>
     (options.data?.profiles ?? []).filter((p) => p.currency === currency);
-  const profileId = (currency: string) =>
+  const profileIds = (currency: string) =>
     profiles[currency] ??
-    (matching(currency).find((p) => p.isDefault) ?? matching(currency)[0])?.id;
+    [
+      (matching(currency).find((p) => p.isDefault) ?? matching(currency)[0])
+        ?.id,
+    ].filter((id): id is string => Boolean(id));
   async function share() {
     if (lock.current || !chosen.length) return;
     lock.current = true;
@@ -107,7 +116,13 @@ function RequestChoices({
       >();
       for (const { bill, transfer, recipient } of chosen) {
         const amount = String(transfer.amount);
-        const result = await session.request<{ request: { shareUrl: string } }>(
+        const result = await session.request<{
+          request: {
+            shareUrl: string;
+            payeeName: string;
+            bankDetails: string[];
+          };
+        }>(
           `split-bills/${bill.id}/payment-requests?workspaceId=${encodeURIComponent(session.profileId)}`,
           {
             method: "POST",
@@ -116,13 +131,15 @@ function RequestChoices({
               payeeParticipantId: transfer.toParticipantId,
               amount,
               currency: bill.currency,
-              paymentProfileId: profileId(bill.currency),
+              paymentProfileIds: profileIds(bill.currency),
             }),
           },
         );
         const rows = messages.get(recipient) ?? [];
         rows.push({
           title: bill.title,
+          payeeName: result.request.payeeName,
+          bankDetails: result.request.bankDetails,
           currency: bill.currency,
           amount,
           date: bill.billDate,
@@ -149,7 +166,7 @@ function RequestChoices({
   }
   return (
     <Card>
-      <Body muted={false}>Choose the shares to request</Body>
+      <Body muted={false}>Choose shares for one payer</Body>
       {entries.map((e) => (
         <PlanAction
           key={e.key}
@@ -157,7 +174,14 @@ function RequestChoices({
           title={`${selected.has(e.key) ? "✓ " : ""}${e.recipient} · ${e.bill.title} · ${money(String(e.transfer.amount), e.bill.currency)}`}
           onPress={() =>
             setSelected((previous) => {
-              const next = new Set(previous);
+              const next = new Set(
+                [...previous].filter((key) =>
+                  entries.some(
+                    (other) =>
+                      other.key === key && other.recipient === e.recipient,
+                  ),
+                ),
+              );
               if (next.has(e.key)) next.delete(e.key);
               else next.add(e.key);
               return next;
@@ -167,17 +191,44 @@ function RequestChoices({
       ))}
       {currencies.map((currency) => (
         <View key={currency}>
-          <Body>Payment option · {currency}</Body>
-          {matching(currency).map((p) => (
-            <PlanAction
-              key={p.id}
-              disabled={busy}
-              title={(profileId(currency) === p.id ? "✓ " : "") + p.label}
-              onPress={() =>
-                setProfiles((current) => ({ ...current, [currency]: p.id }))
-              }
-            />
-          ))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: expanded === currency }}
+            onPress={() => setExpanded(expanded === currency ? "" : currency)}
+          >
+            <Body>Payment methods · {currency} ⌄</Body>
+            <Body>
+              {matching(currency)
+                .filter((p) => profileIds(currency).includes(p.id))
+                .map((p) => p.label)
+                .join(", ") || "Choose payment methods"}
+            </Body>
+          </Pressable>
+          {expanded === currency &&
+            matching(currency).map((p) => {
+              const ids = profileIds(currency),
+                checked = ids.includes(p.id);
+              return (
+                <Pressable
+                  key={p.id}
+                  disabled={busy}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked }}
+                  onPress={() =>
+                    setProfiles((previous) => ({
+                      ...previous,
+                      [currency]: checked
+                        ? ids.filter((id) => id !== p.id)
+                        : [...ids, p.id],
+                    }))
+                  }
+                >
+                  <Body>
+                    {checked ? "☑" : "☐"} {p.label}
+                  </Body>
+                </Pressable>
+              );
+            })}
           {options.data && !matching(currency).length && (
             <Body>
               Add a {currency} payment option in Payments to continue.
@@ -189,7 +240,9 @@ function RequestChoices({
       <Button
         title={busy ? "Preparing…" : "Choose contact or share"}
         disabled={
-          busy || !chosen.length || currencies.some((c) => !profileId(c))
+          busy ||
+          !chosen.length ||
+          currencies.some((c) => !profileIds(c).length)
         }
         onPress={() => void share()}
       />

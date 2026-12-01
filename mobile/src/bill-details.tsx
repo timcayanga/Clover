@@ -114,7 +114,7 @@ export function BillDetails({
   const [requestCurrency, setRequestCurrency] = useState(bill.currency);
   const [billAmount, setBillAmount] = useState("");
   const [paymentOptionsOpen, setPaymentOptionsOpen] = useState(false);
-  const [paymentProfileId, setPaymentProfileId] = useState("");
+  const [paymentProfileIds, setPaymentProfileIds] = useState<string[]>([]);
   const availableProfiles = paymentProfiles.filter(
     (profile) => profile.currency === requestCurrency,
   );
@@ -171,6 +171,8 @@ export function BillDetails({
       currency: string;
       date: string;
       url: string;
+      payeeName?:string;
+      bankDetails?:string[];
       note: string;
     }[] = [];
     try {
@@ -182,7 +184,7 @@ export function BillDetails({
           entry.bill.id === bill.id
             ? requestAmount
             : String(entry.transfer.amount);
-        const result = await session.request<{ request: { shareUrl: string } }>(
+        const result = await session.request<{ request: { shareUrl: string; payeeName:string; bankDetails:string[] } }>(
           `split-bills/${entry.bill.id}/payment-requests?workspaceId=${encodeURIComponent(session.profileId)}`,
           {
             method: "POST",
@@ -193,7 +195,7 @@ export function BillDetails({
               currency: requestCurrency,
               billAmount:
                 requestCurrency === bill.currency ? undefined : billAmount,
-              paymentProfileId,
+              paymentProfileIds,
               note,
             }),
           },
@@ -204,6 +206,7 @@ export function BillDetails({
           currency: requestCurrency,
           date: entry.bill.billDate,
           url: `${apiBase()}${result.request.shareUrl}`,
+          payeeName: result.request.payeeName, bankDetails: result.request.bankDetails,
           note,
         });
       }
@@ -553,7 +556,8 @@ export function BillDetails({
               <Button
                 title="Request Payment"
                 onPress={() => {
-                  setPaymentProfileId(
+                  setPaymentOptionsOpen(false);
+                  setPaymentProfileIds([
                     (
                       paymentProfiles.find(
                         (profile) =>
@@ -564,7 +568,7 @@ export function BillDetails({
                         (profile) => profile.currency === bill.currency,
                       )
                     )?.id ?? "",
-                  );
+                  ].filter(Boolean));
                   setExtraBills([]);
                   setRequestCurrency(bill.currency);
                   setBillAmount("");
@@ -622,7 +626,7 @@ export function BillDetails({
               setRequestCurrency(c);
               setRequestAmount("");
               setBillAmount("");
-              setPaymentProfileId("");
+              setPaymentProfileIds([]);
               setExtraBills([]);
             }}
           />
@@ -673,40 +677,26 @@ export function BillDetails({
             onPress={() => setPaymentOptionsOpen((v) => !v)}
           >
             <Body muted={false}>Payment Option ⌄</Body>
-            {availableProfiles.find((p) => p.id === paymentProfileId) ? (
-              <PaymentOptionMark
-                provider={
-                  availableProfiles.find((p) => p.id === paymentProfileId)!
-                    .provider
-                }
-                label={
-                  availableProfiles.find((p) => p.id === paymentProfileId)!
-                    .label
-                }
-              />
-            ) : (
-              <Body>Choose Payment Option</Body>
-            )}
+            <Body>{availableProfiles.filter(p=>paymentProfileIds.includes(p.id)).map(p=>p.label).join(", ") || "Choose payment methods"}</Body>
           </Pressable>
           {paymentOptionsOpen ? (
             <>
               {availableProfiles.map((profile) => (
                 <Pressable
                   key={profile.id}
-                  accessibilityRole="radio"
+                  accessibilityRole="checkbox"
                   accessibilityState={{
-                    checked: paymentProfileId === profile.id,
+                    checked: paymentProfileIds.includes(profile.id),
                   }}
                   onPress={() => {
-                    setPaymentProfileId(profile.id);
-                    setPaymentOptionsOpen(false);
+                    setPaymentProfileIds(ids=>ids.includes(profile.id) ? ids.filter(id=>id!==profile.id) : [...ids,profile.id]);
                   }}
                   style={{
                     padding: 14,
                     borderWidth: 1,
                     borderRadius: 12,
                     borderColor:
-                      paymentProfileId === profile.id
+                      paymentProfileIds.includes(profile.id)
                         ? colors.teal
                         : colors.line,
                   }}
@@ -714,8 +704,8 @@ export function BillDetails({
                   <PaymentOptionMark
                     provider={profile.provider}
                     identity={profile}
-                    label={profile.label}
-                    selected={paymentProfileId === profile.id}
+                    label={`${paymentProfileIds.includes(profile.id) ? "☑" : "☐"} ${profile.label}`}
+                    selected={paymentProfileIds.includes(profile.id)}
                   />
                 </Pressable>
               ))}
@@ -743,7 +733,7 @@ export function BillDetails({
             disabled={
               busy ||
               !availableProfiles.some(
-                (profile) => profile.id === paymentProfileId,
+                (profile) => paymentProfileIds.includes(profile.id),
               )
             }
             onPress={() => void prepareRequests()}
