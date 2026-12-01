@@ -826,3 +826,22 @@ assert.equal(suggested.total, "12.10");
 assert.equal(suggested.itemAmountsNeedReview, true);
 assert.equal(suggested.requiresReview, true);
 assert.equal(singleReadReceiptPreview(incompleteItems + "\nGrand Total 13.10", "PHP").total, null);
+
+import {readDamagedMenuRegister} from "../lib/register-receipt-table";
+const damagedRegister = `DIRTY HARDS
+Receipt Date 2026 11.19
+Item Price qty Amount
+MEAL Tombik 595.00 595.00
+Falafel 260.00 260.00
+SUBTOIAL 800.00
+Service Charge (8) 50 00
+TOTAL 905.00
+GCASHHI P90500
+VAT Amount 55.00`;
+assert.equal(readDamagedMenuRegister(damagedRegister,[])?.total,"905.00");
+for (const mismatch of [
+  damagedRegister.replace("P90500","P80500"),
+  damagedRegister.replace("800.00","700.00"),
+  damagedRegister.replace("260.00 260.00","260.00 268.00"),
+  damagedRegister.replace("DIRTY HARDS","UNRELATED CAFE"),
+]) assert.equal(readDamagedMenuRegister(mismatch,[]),null);

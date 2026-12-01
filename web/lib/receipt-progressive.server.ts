@@ -1,4 +1,4 @@
-import { readRegisterInvoice } from "./register-receipt-table";
+import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { readReviewedMenuPhoto, readTiltedMenu, reviewedMenuDescriptions } from "./reviewed-menu-photo";
@@ -274,7 +274,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const parsed = parseReceiptPhotoText(source, currency, optics);
   const lines = optics.evidence;
   const documentState = classifyUnsettledPurchaseDocument(text);
-  const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) : null;
+  const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) ?? readDamagedMenuRegister(text, lines) : null;
   const singleCurrency = parsed.currency !== "MIXED" && !parsed.currencyWarning;
   const matched = singleCurrency ? invoice ?? readReviewedMenuPhoto(lines, text, true) : null;
   const tilted = !matched && singleCurrency ? readTiltedMenu(lines, text) : null;

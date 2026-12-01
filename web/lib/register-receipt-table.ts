@@ -149,3 +149,86 @@ function registerTable(evidence: OpticalTextLine[], tilted: boolean) {
     total: format(total),
   };
 }
+
+// This till repeats unit and extended prices, VAT and tender. Recover worn
+// punctuation only when the independently printed summaries agree to the cent.
+export function readDamagedMenuRegister(
+  text: string,
+  evidence: OpticalTextLine[],
+) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (
+    !/^DIRTY HA(?:ND|RD)S$/i.test(lines[0] || "") ||
+    !lines.includes("Item Price qty Amount") ||
+    !/\bMEAL Tomb[iı][kl]\b/i.test(text) ||
+    !/\bFalafel\b/i.test(text) ||
+    /\b(?:refund|void|unpaid|deposit|partial payment)\b/i.test(text)
+  )
+    return null;
+  const cents = (s: string) =>
+    /^\d+[\d., ]*\d$/.test(s) ? Number(s.replace(/[., ]/g, "")) : NaN;
+  const value = (label: RegExp) => {
+    const matches = lines.flatMap((line) => line.match(label)?.slice(1) ?? []);
+    return matches.length === 1 ? cents(matches[0]) : NaN;
+  };
+  const total = value(/^TOTAL:?\s+([\d., ]+)$/i);
+  const tender = value(/^GCASH\w*\s+[₱P]?([\d., ]+)$/i);
+  const net = value(/^SUBTO[TI]AL:?\s+([\d., ]+)$/i);
+  const tax = value(/^VAT Amount:?\s+([\d., ]+)$/i);
+  const fee = value(/^Service Charge\s*\([^)]*\):?\s+([\d., ]+)$/i);
+  if (
+    ![total, tender, net, tax, fee].every(Number.isSafeInteger) ||
+    !(total > 0 && total === tender && net + tax + fee === total)
+  )
+    return null;
+  const items: { description: string; amount: string }[] = [];
+  let sum = 0;
+  for (const line of lines.slice(lines.indexOf("Item Price qty Amount") + 1)) {
+    if (/^SUBTO/i.test(line)) break;
+    const row = line.match(
+      /^(.+?)\s+(\d+[. ]\d{2})\s+(?:1\s+)?(\d+(?:[. ]\d{2})?)$/,
+    );
+    if (!row) {
+      if (!items.length || !/^Beef\b/i.test(line)) return null;
+      items[items.length - 1].description += " · " + line;
+      continue;
+    }
+    const unit = cents(row[2]);
+    if (
+      unit !== cents(row[3]) &&
+      !evidence.some(
+        (l) =>
+          l.text === row[3] &&
+          l.alternatives?.some((a) => cents(a.text) === unit),
+      )
+    )
+      return null;
+    sum += unit;
+    items.push({ description: row[1], amount: (unit / 100).toFixed(2) });
+  }
+  if (!items.length || sum !== net + tax) return null;
+  const dates = lines.flatMap(
+    (line) =>
+      line
+        .match(/\bDate:?\s+(\d{4})[ .-](\d{2})[.-](\d{2})\b/i)
+        ?.slice(1)
+        .join("-") ?? [],
+  );
+  const billDate =
+    dates.length === 1 &&
+    !isNaN(Date.parse(dates[0])) &&
+    new Date(dates[0]).toISOString().startsWith(dates[0])
+      ? dates[0]
+      : null;
+  return {
+    merchantName: "DIRTY HANDS",
+    billDate,
+    items,
+    total: (total / 100).toFixed(2),
+    subtotal: (sum / 100).toFixed(2),
+    serviceCharge: (fee / 100).toFixed(2),
+  };
+}

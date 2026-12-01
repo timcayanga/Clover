@@ -534,6 +534,10 @@ export function readReviewedMenuPhoto(lines: OpticalTextLine[], text: string, al
 // from these aliases, and leave ambiguous merchant identities uncorrected.
 const reviewedItemNames: Record<string, Record<string,string>> = {
   "dirty hands": {
+    "Mezza Platter": "Mezze Platter",
+    "MEAL Tombil · Beef A LA TURKA, Bonled Water": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
+    "MEAL Tombik · Beef. A LA TURKA. DH ICed Tea": "MEAL Tombik · Beef, A LA TURKA, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, DI ceo Tra": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "Mezze Plattet": "Mezze Platter",
     "MEAL Tombik · PARIS, Dh Icea Tea": "MEAL Tombik · PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, PARIS PARIS, Dh icea Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
