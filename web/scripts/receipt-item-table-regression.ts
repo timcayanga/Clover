@@ -859,3 +859,11 @@ assert.equal(readDamagedMenuRegister(wrappedRegister,[])?.total,"905.00");
 assert.equal(readDamagedMenuRegister(wrappedRegister.replace("6.25%","7%"),[]),null);
 assert.equal(readDamagedMenuRegister(wrappedRegister.replace("1\n260.00","2\n260.00"),[]),null);
 assert.equal(readDamagedMenuRegister(wrappedRegister.replace("35000","350.00"),[]),null);
+
+// A damaged unit digit can be recovered from the extended price, a matching
+// purchase and the tax-inclusive subtotal. A lone inconsistent line cannot.
+const repeatedPurchase = damagedRegister.replace("Falafel 260.00 260.00", "MEAL Tombik 555.00 595.00\nFalafel 260.00 260.00")
+  .replace("800.00","1395.00").replaceAll("905","1500");
+assert.equal(readDamagedMenuRegister(repeatedPurchase, [])?.items.length, 3);
+assert.equal(readDamagedMenuRegister(repeatedPurchase.replace("MEAL Tombik 555", "Other dish 555"), []), null);
+assert.equal(readDamagedMenuRegister(repeatedPurchase.replace("1395.00","1394.00"), []), null);

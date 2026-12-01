@@ -367,6 +367,7 @@ async function main() {
           assert.equal(await db.splitBill.count({where:{userId:user.id}}),count+1);
           const stored = await db.splitBill.findUniqueOrThrow({where:{id:bill.id},include:{items:{orderBy:{sortOrder:"asc"}}}});
           assert.equal(stored.title,expected.name);
+          if (expected.category) assert.equal((stored.rawPayload as {categoryName?:string})?.categoryName, expected.category);
           assert.equal(stored.total?.toFixed(2),expected.total);
           assert.equal(stored.billDate.toISOString().slice(0,10),expected.date ?? new Intl.DateTimeFormat("en-CA",
             {timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
