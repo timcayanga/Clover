@@ -327,7 +327,7 @@ export async function nativeUploadRequest(
       );
     if (row.state === "uploading") onStart?.(row.fileName, row.contentType);
     if (onStart && process.env.NODE_ENV === "production" && new URL(request.url).searchParams.get("originalTransfer") === "1" &&
-        isUploadPhoto(row.fileName,row.contentType) && row.size <= 10 * 1024 * 1024 && row.size > 4 * 1024 * 1024) {
+        isUploadPhoto(row.fileName,row.contentType) && row.size <= 10 * 1024 * 1024 && row.size >= 1024 * 1024) {
       return Response.json({...publicState(row),originalTransfer:await directReceiptTransfer(row)});
     }
     return Response.json(publicState(row));

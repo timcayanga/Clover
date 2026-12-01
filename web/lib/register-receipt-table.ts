@@ -160,9 +160,10 @@ export function readDamagedMenuRegister(
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+  const tableHeader = lines.findIndex(line => /^Item\s+Price\s+Qty\s+Amount$/i.test(line));
   if (
-    !/^DIRTY HA(?:ND|RD)S$/i.test(lines[0] || "") ||
-    !lines.includes("Item Price qty Amount") ||
+    !lines.slice(0, 3).some(line => /^DIRTY HA(?:ND|NID|RD)S$/i.test(line)) ||
+    tableHeader < 0 ||
     !/\bMEAL Tomb[iı][kl]\b/i.test(text) ||
     !/\bFalafel\b/i.test(text) ||
     /\b(?:refund|void|unpaid|deposit|partial payment)\b/i.test(text)
@@ -178,7 +179,9 @@ export function readDamagedMenuRegister(
   const tender = value(/^GCASH\w*\s+[₱P]?([\d., ]+)$/i);
   const net = value(/^SUBTO[TI]AL:?\s+([\d., ]+)$/i);
   const tax = value(/^VAT Amount:?\s+([\d., ]+)$/i);
-  const fee = value(/^Service Charge\s*\([^)]*\):?\s+([\d., ]+)$/i);
+  // Some scans read the divider before the charge as a minus. Accept its
+  // magnitude only when both payable and tender prove it was added.
+  const fee = value(/^Service Charge\s*\([^)]*\):?\s+-?([\d., ]+)$/i);
   if (
     ![total, tender, net, tax, fee].every(Number.isSafeInteger) ||
     !(total > 0 && total === tender && net + tax + fee === total)
@@ -186,7 +189,7 @@ export function readDamagedMenuRegister(
     return null;
   const items: { description: string; amount: string }[] = [];
   let sum = 0;
-  for (const line of lines.slice(lines.indexOf("Item Price qty Amount") + 1)) {
+  for (const line of lines.slice(tableHeader + 1)) {
     if (/^SUBTO/i.test(line)) break;
     const row = line.match(
       /^(.+?)\s+(\d+[. ]\d{2})\s+(?:1\s+)?(\d+(?:[. ]\d{2})?)$/,

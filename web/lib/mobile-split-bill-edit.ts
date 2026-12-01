@@ -112,7 +112,7 @@ export function mergeMobileBillEdit(
   if (body.total && Number(body.total) !== Number(bill.total) && (bill.transferSettlements?.length || bill.paymentRequests?.length))
     throw new Error("Resolve outstanding requests and settlements before changing the amount.");
   if (body.total && !body.items.length) {
-    body.items.push({id:`${bill.id}-total`, description:"Total", amount:body.total,
+    body.items.push({id:`${bill.id}-total`, description:bill.rawPayload?.receiptNeedsReview && bill.sourceType === "receipt" ? "Unitemized amount" : "Total", amount:body.total,
       participantIds:participants.map(person => person.id), splitMethod:"equal", allocations:[]});
   }
   const newItems = body.items.reduce((sum, i) => sum + Number(i.amount), 0);

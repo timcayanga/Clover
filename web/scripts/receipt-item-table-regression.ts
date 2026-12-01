@@ -845,3 +845,11 @@ for (const mismatch of [
   damagedRegister.replace("260.00 260.00","260.00 268.00"),
   damagedRegister.replace("DIRTY HARDS","UNRELATED CAFE"),
 ]) assert.equal(readDamagedMenuRegister(mismatch,[]),null);
+const wornHeader = damagedRegister.replace("DIRTY HARDS","g\nDIRTY HANIDS")
+  .replace("qty","Qty").replace("(8) 50 00","(8%) -50.00");
+const registerPreview = singleReadReceiptPreview(wornHeader, "PHP");
+assert.equal(registerPreview.total,"905.00");
+assert.equal(registerPreview.merchantName,"DIRTY HANDS");
+assert.equal(registerPreview.serviceCharge,"50.00");
+assert.deepEqual(registerPreview.items.map(i=>i.description),["MEAL Tombik","Falafel"]);
+assert.equal(readDamagedMenuRegister(wornHeader.replace("P90500","P85500"),[]),null);
