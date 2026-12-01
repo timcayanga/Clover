@@ -73,22 +73,24 @@ assert.equal(suggestBillCategory("Unknown")?.name, undefined);
 const message = paymentRequestMessage("Jamie", [
   {
     title: "Lunch",
+    payeeName:"Alex",bankDetails:["Test bank · 1234"],
     amount: "375",
     currency: "PHP",
     date: "2026-10-22",
-    url: "https://clover.ph/split-bill/request/one",
+    url: "https://clover.ph/split-bill/request/aaaaaaaaaaaaaaaaaaaa",
   },
   {
     title: "Taxi",
     amount: "100",
     currency: "PHP",
-    url: "https://clover.ph/split-bill/request/two",
+    url: "https://clover.ph/split-bill/request/bbbbbbbbbbbbbbbbbbbb",
   },
 ]);
 assert.match(message, /Hi Jamie!/);
-assert.match(message, /Lunch \(2026-10-22\)/);
-assert.match(message, /Taxi/);
-assert.match(message, /no Clover account needed/);
+assert.match(message, /Alex is requesting PHP 475.00/);
+assert.match(message, /Bank details\nTest bank · 1234/);
+assert.match(message, /request\/bills#aaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbb/);
+assert.match(message, /Already paid\? Let Alex know/);
 const input = {
   title: "Lunch",
   note: "",

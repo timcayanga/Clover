@@ -83,7 +83,7 @@ assert.match(paymentMessageLink("email", "fixture@example.com", "Your bill")!, /
 assert.match(shareDialogSource, /navigator\.clipboard\.writeText/, "Payment requests must retain a copy-link fallback.");
 assert.match(
   paymentRequestRoute,
-  /where: \{ id: body\.paymentProfileId, userId: user\.id \}/,
+  /where:\s*\{\s*userId:\s*user\.id,\s*currency:\s*amounts\.currency,\s*id:\s*\{\s*in:\s*ids\s*\}/,
   "Only the owner may attach a saved payment option to a request.",
 );
 

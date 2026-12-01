@@ -13,7 +13,11 @@ export const prisma:any={
  $transaction:async(fn)=>fn(prisma),
  splitBill:{findFirst:async()=>bill(),findUniqueOrThrow:async()=>bill(),update:async()=>bill()},
  splitBillTransferSettlement:{findMany:async()=>settlements,create:async({data})=>{const r={id:'s'+settlements.length,...data};settlements.push(r);return r;}},
- splitBillPaymentProfile:{findFirst:async({where})=>({id:where.id,currency:where.id==='usd'?'USD':'PHP'})},
+ splitBillPaymentProfile:{findMany:async({where})=>[
+   {id:'usd',userId:'owner',currency:'USD',provider:'Sample Bank',accountNumber:'1234'},
+   {id:'usd-qr',userId:'owner',currency:'USD',provider:'Sample QR'},
+   {id:'foreign',userId:'other',currency:'USD'},
+ ].filter(p=>p.userId===where.userId && p.currency===where.currency && where.id.in.includes(p.id))},
  splitBillPaymentRequest:{
   findFirst:async({where,include})=>{const r=requests.find(r=>matches(r,where));return r?{...r,...(include?.bill?{bill:bill()}: {})}:null;},
   findMany:async({where})=>requests.filter(r=>matches(r,where)),

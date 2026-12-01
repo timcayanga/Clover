@@ -1970,6 +1970,7 @@ model SplitBillPaymentProfile {
 }
 
 model SplitBillPaymentRequest {
+  additionalProfileIds   String[] @default([])
   id                     String                        @id @default(cuid())
   billId                 String
   paymentProfileId       String?

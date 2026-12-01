@@ -154,15 +154,50 @@ export function paymentRequestMessage(
     currency: string;
     date?: string;
     url: string;
+    payeeName?: string;
+    bankDetails?: string[];
     note?: string | null;
   }[],
 ) {
-  const greeting = `Hi ${recipient || "there"}!`;
-  const details = entries
+  const payee = entries[0]?.payeeName || "Your contact";
+  const totals = new Map<string, number>();
+  for (const entry of entries)
+    totals.set(
+      entry.currency,
+      (totals.get(entry.currency) ?? 0) +
+        Math.round(Number(entry.amount) * 100),
+    );
+  const amount = [...totals]
     .map(
-      (e) =>
-        `${e.title}${e.date ? ` (${e.date.slice(0, 10)})` : ""} · ${e.currency} ${Number(e.amount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n${e.url}${e.note ? `\n${e.note}` : ""}`,
+      ([currency, cents]) =>
+        currency +
+        " " +
+        (cents / 100).toLocaleString("en-PH", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }),
     )
+    .join(" and ");
+  const banks = [...new Set(entries.flatMap((e) => e.bankDetails ?? []))];
+  const urls = entries.map((e) => new URL(e.url));
+  const tokens = urls.map(
+    (url) =>
+      url.pathname.match(
+        /^\/split-bill\/request\/([A-Za-z0-9_-]{20,100})$/,
+      )?.[1],
+  );
+  const links =
+    urls.length > 1 &&
+    tokens.every(Boolean) &&
+    urls.every((url) => url.origin === urls[0].origin)
+      ? urls[0].origin + "/split-bill/request/bills#" + tokens.join(",")
+      : entries.map((e) => e.url).join("\n");
+  return [
+    `Hi ${recipient || "there"}! ${payee} is requesting ${amount}.`,
+    banks.length ? "Bank details\n" + banks.join("\n") : "",
+    `You can check the breakdown at ${links}. Thanks!`,
+    `Already paid? Let ${payee} know through the Clover link!`,
+  ]
+    .filter(Boolean)
     .join("\n\n");
-  return `${greeting} Here’s ${entries.length === 1 ? "your share" : "a quick round-up of your shares"} whenever you’re ready:\n\n${details}\n\nThe link${entries.length === 1 ? " has" : "s have"} the breakdown and payment details—no Clover account needed. Thanks! 🌿`;
 }

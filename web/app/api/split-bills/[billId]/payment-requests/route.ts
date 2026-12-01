@@ -154,6 +154,35 @@ export async function POST(
         );
         if (!lockedTransfer)
           throw new Error("There is no open balance for this payment request.");
+        const ids = [
+          ...new Set(
+            body.paymentProfileIds ??
+              (body.paymentProfileId ? [body.paymentProfileId] : []),
+          ),
+        ].sort();
+        const methods = await tx.splitBillPaymentProfile.findMany({
+          where: {
+            userId: user.id,
+            currency: amounts.currency,
+            id: { in: ids },
+          },
+          select: {
+            id: true,
+            provider: true,
+            accountName: true,
+            accountNumber: true,
+            routingCode: true,
+          },
+        });
+        if (methods.length !== ids.length)
+          throw new Error("Choose payment methods in the request currency.");
+        const bankDetails = methods
+          .filter((m) => m.accountNumber || m.routingCode)
+          .map((m) =>
+            [m.provider, m.accountName, m.accountNumber, m.routingCode]
+              .filter(Boolean)
+              .join(" · "),
+          );
         const existing = await tx.splitBillPaymentRequest.findFirst({
           where: {
             billId,
@@ -171,14 +200,35 @@ export async function POST(
                 ? [{ billAmount: null, billCurrency: null }]
                 : []),
             ],
-            paymentProfileId: body.paymentProfileId || null,
+
             note: body.note || null,
             dueDate: parsedDueDate,
           },
           include: { paymentProfile: true },
         });
-        if (existing)
-          return NextResponse.json({ request: serializeRequest(existing) });
+        if (existing) {
+          const unchanged =
+            existing.paymentProfileId === (ids[0] ?? null) &&
+            JSON.stringify(existing.additionalProfileIds) ===
+              JSON.stringify(ids.slice(1));
+          if (!unchanged && existing.status === "payment_reported")
+            throw new Error(
+              "Payment has already been reported for this request.",
+            );
+          const reused = unchanged
+            ? existing
+            : await tx.splitBillPaymentRequest.update({
+                where: { id: existing.id },
+                data: {
+                  paymentProfileId: ids[0] ?? null,
+                  additionalProfileIds: ids.slice(1),
+                },
+                include: { paymentProfile: true },
+              });
+          return NextResponse.json({
+            request: { ...serializeRequest(reused), bankDetails },
+          });
+        }
         const activeRequests = await tx.splitBillPaymentRequest.findMany({
           where: {
             billId,
@@ -204,26 +254,18 @@ export async function POST(
             `This request can be up to ${bill.currency.toUpperCase()} ${Math.max(0, remainingAfterRequests).toFixed(2)}.`,
           );
         }
-        if (body.paymentProfileId) {
-          const profile = await tx.splitBillPaymentProfile.findFirst({
-            where: { id: body.paymentProfileId, userId: user.id },
-            select: { id: true, currency: true },
-          });
-          if (profile && profile.currency.toUpperCase() !== amounts.currency)
-            throw new Error("Choose a payment option in the request currency.");
-          if (!profile) {
-            throw new Error("Payment option not found.");
-          }
-        }
-
         const entry = await tx.splitBillPaymentRequest.create({
           data: {
             billId,
-            paymentProfileId: body.paymentProfileId || null,
+            paymentProfileId: ids[0] ?? null,
+            additionalProfileIds: ids.slice(1),
             recipientParticipantId: recipient.id,
             payeeParticipantId: payee.id,
             recipientName: recipient.name,
-            payeeName: payee.name,
+            payeeName: /^(you|me|myself)$/i.test(payee.name)
+              ? [user.firstName, user.lastName].filter(Boolean).join(" ") ||
+                "Your contact"
+              : payee.name,
             recipientEmail: body.recipientEmail || null,
             amount: amounts.amount.toFixed(2),
             currency: amounts.currency,
@@ -237,7 +279,7 @@ export async function POST(
         });
 
         return NextResponse.json(
-          { request: serializeRequest(entry) },
+          { request: { ...serializeRequest(entry), bankDetails } },
           { status: 201 },
         );
       },

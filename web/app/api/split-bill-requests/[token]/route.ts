@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 const publicRequestInclude = {
   bill: {
     select: {
+      userId: true,
       title: true,
       billDate: true,
       currency: true,
@@ -29,6 +30,7 @@ const publicRequestInclude = {
       currency: true,
       accountName: true,
       accountNumber: true,
+      routingCode: true,
       qrPayload: true,
       qrImageData: true,
     },
@@ -50,10 +52,26 @@ export async function GET(
       { status: 404 },
     );
   }
+  const additional = entry.additionalProfileIds.length
+    ? await prisma.splitBillPaymentProfile.findMany({
+        where: {
+          id: { in: entry.additionalProfileIds },
+          userId: entry.bill.userId,
+          currency: entry.currency,
+        },
+        select: publicRequestInclude.paymentProfile.select,
+      })
+    : [];
+  const paymentProfiles = [
+    ...(entry.paymentProfile ? [entry.paymentProfile] : []),
+    ...additional,
+  ].map((p) => ({ ...p, ...paymentOptionBrand(p.provider, p.label) }));
   return NextResponse.json({
     request: {
       id: entry.id,
       recipientName: entry.recipientName,
+      payeeName: entry.payeeName,
+      paymentProfiles,
       amount: entry.amount.toString(),
       currency: entry.currency,
       billAmount: entry.billAmount?.toString() ?? entry.amount.toString(),

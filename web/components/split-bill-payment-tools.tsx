@@ -9,7 +9,10 @@ import { AccountBrandMark } from "./account-brand-mark";
 import { PaymentRequestShareDialog } from "./payment-request-share-dialog";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { formatSplitBillAmount, type SplitBillSerializedBill } from "@/lib/split-bill";
+import {
+  formatSplitBillAmount,
+  type SplitBillSerializedBill,
+} from "@/lib/split-bill";
 
 type PaymentProfile = {
   id: string;
@@ -29,6 +32,10 @@ type PaymentRequest = {
   payeeParticipantId: string;
   recipientName: string;
   recipientEmail: string | null;
+  payeeName: string;
+  bankDetails?: string[];
+  paymentProfileId?: string;
+  additionalProfileIds?: string[];
   amount: string;
   currency: string;
   dueDate: string | null;
@@ -60,7 +67,7 @@ const emptyRequest = {
   billAmount: "",
   recipientEmail: "",
   dueDate: "",
-  paymentProfileId: "",
+  paymentProfileIds: [] as string[],
   note: "",
 };
 
@@ -141,7 +148,8 @@ export function SplitBillPaymentTools({
       transfer.toParticipantId === requestDraft.payeeParticipantId,
   );
   const receivingPerson =
-    selectedTransfer?.toParticipantName ?? transferOptions[0]?.toParticipantName;
+    selectedTransfer?.toParticipantName ??
+    transferOptions[0]?.toParticipantName;
   const availableProfiles = useMemo(
     () =>
       profiles.filter(
@@ -170,11 +178,15 @@ export function SplitBillPaymentTools({
           ? (firstTransfer?.amount.toFixed(2) ?? "")
           : ""),
       currency: current.currency || bill.currency,
-      paymentProfileId: availableProfiles.some(
-        (profile) => profile.id === current.paymentProfileId,
+      paymentProfileIds: current.paymentProfileIds.some((id) =>
+        availableProfiles.some((p) => p.id === id),
       )
-        ? current.paymentProfileId
-        : fallbackProfile?.id || "",
+        ? current.paymentProfileIds.filter((id) =>
+            availableProfiles.some((p) => p.id === id),
+          )
+        : fallbackProfile
+          ? [fallbackProfile.id]
+          : [],
     }));
   }, [availableProfiles, transferOptions]);
 
@@ -189,6 +201,22 @@ export function SplitBillPaymentTools({
           date: bill.billDate,
           url: `${window.location.origin}${entry.shareUrl}`,
           note: entry.note,
+          payeeName: entry.payeeName,
+          bankDetails:
+            entry.bankDetails ??
+            profiles
+              .filter(
+                (p) =>
+                  [
+                    entry.paymentProfileId,
+                    ...(entry.additionalProfileIds ?? []),
+                  ].includes(p.id) && p.accountNumber,
+              )
+              .map((p) =>
+                [p.provider, p.accountName, p.accountNumber]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
         },
       ]),
     );
@@ -217,7 +245,10 @@ export function SplitBillPaymentTools({
   const matchingBills = candidates.filter(({ bill }) =>
     bill.title.toLowerCase().includes(normalizedSearch),
   );
-  const renderBillRow = ({ bill: entry, transfer }: (typeof candidates)[number]) => (
+  const renderBillRow = ({
+    bill: entry,
+    transfer,
+  }: (typeof candidates)[number]) => (
     <label className="split-payment-bill-row" key={entry.id}>
       <input
         type="checkbox"
@@ -229,7 +260,10 @@ export function SplitBillPaymentTools({
           );
         }}
       />
-      <CategoryBrandMark categoryName={entry.categoryName ?? "Other"} size={28} />
+      <CategoryBrandMark
+        categoryName={entry.categoryName ?? "Other"}
+        size={28}
+      />
       <span className="split-payment-bill-row__title">
         {entry.title}
         <small>{billDateFormat.format(new Date(entry.billDate))}</small>
@@ -277,6 +311,8 @@ export function SplitBillPaymentTools({
           date: bill.billDate,
           url: `${window.location.origin}${request.shareUrl}`,
           note: request.note,
+          payeeName: request.payeeName,
+          bankDetails: request.bankDetails,
         },
       ];
       for (const entry of candidates.filter((c) =>
@@ -309,6 +345,8 @@ export function SplitBillPaymentTools({
           date: entry.bill.billDate,
           url: `${window.location.origin}${result.request.shareUrl}`,
           note: result.request.note,
+          payeeName: result.request.payeeName,
+          bankDetails: result.request.bankDetails,
         });
       }
       setPreparedEmail(request.recipientEmail ?? "");
@@ -413,7 +451,7 @@ export function SplitBillPaymentTools({
                   currency: e.target.value,
                   amount: "",
                   billAmount: "",
-                  paymentProfileId: "",
+                  paymentProfileIds: [] as string[],
                 }));
               }}
             >
@@ -465,7 +503,11 @@ export function SplitBillPaymentTools({
             <fieldset className="split-payment-options">
               <legend>Include Other Bills</legend>
               {candidates
-                .filter((entry, index) => index < recentBillCount || extraBills.includes(entry.bill.id))
+                .filter(
+                  (entry, index) =>
+                    index < recentBillCount ||
+                    extraBills.includes(entry.bill.id),
+                )
                 .map(renderBillRow)}
               {candidates.length > recentBillCount ? (
                 <>
@@ -504,77 +546,64 @@ export function SplitBillPaymentTools({
                       onChange={(event) => setBillSearch(event.target.value)}
                     />
                     <div className="split-payment-bill-picker__rows">
-                      {matchingBills.length
-                        ? matchingBills.map(renderBillRow)
-                        : <p>No matching bills</p>}
+                      {matchingBills.length ? (
+                        matchingBills.map(renderBillRow)
+                      ) : (
+                        <p>No matching bills</p>
+                      )}
                     </div>
                   </dialog>
                 </>
               ) : null}
             </fieldset>
           ) : null}
-          <div className="split-payment-field"><span className="split-payment-field__label">Payment Option</span><details className="split-payment-dropdown">
-            <summary>
-              {(() => {
-                const p = availableProfiles.find(
-                  (p) => p.id === requestDraft.paymentProfileId,
-                );
-                return p ? (
-                  <span className="split-payment-option">
-                    <AccountBrandMark
-                      accountBrand={getAccountBrand({
-                        institution: p.provider,
-                        name: p.label,
-                        type: "bank",
-                      })}
-                      label={p.provider}
+          <div className="split-payment-field">
+            <span className="split-payment-field__label">Payment Option</span>
+            <details className="split-payment-dropdown">
+              <summary>
+                {availableProfiles
+                  .filter((p) => requestDraft.paymentProfileIds.includes(p.id))
+                  .map((p) => p.label)
+                  .join(", ") || "Choose payment methods"}
+              </summary>
+              <div className="split-payment-method-grid">
+                {availableProfiles.map((profile) => (
+                  <label key={profile.id} className="split-payment-option">
+                    <input
+                      type="checkbox"
+                      checked={requestDraft.paymentProfileIds.includes(
+                        profile.id,
+                      )}
+                      onChange={() =>
+                        setRequestDraft((current) => ({
+                          ...current,
+                          paymentProfileIds: current.paymentProfileIds.includes(
+                            profile.id,
+                          )
+                            ? current.paymentProfileIds.filter(
+                                (id) => id !== profile.id,
+                              )
+                            : [...current.paymentProfileIds, profile.id],
+                        }))
+                      }
                     />
-                    {paymentOptionLabel(p.provider, p.label)}
-                  </span>
-                ) : (
-                  <span>Choose Payment Option</span>
-                );
-              })()}
-            </summary>
-            <div className="split-payment-method-grid">
-              {availableProfiles.map((profile) => (
-                <button
-                  key={profile.id}
-                  type="button"
-                  aria-pressed={requestDraft.paymentProfileId === profile.id}
-                  className="split-payment-option"
-                  onClick={(e) => {
-                    setRequestDraft((current) => ({
-                      ...current,
-                      paymentProfileId: profile.id,
-                    }));
-                    e.currentTarget.closest("details")?.removeAttribute("open");
-                  }}
-                >
-                  <AccountBrandMark
-                    accountBrand={getAccountBrand({
-                      institution: profile.provider,
-                      name: profile.label,
-                      type: "bank",
-                    })}
-                    label={profile.provider}
-                  />
-                  <span>
                     {paymentOptionLabel(profile.provider, profile.label)}
-                  </span>
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  className="split-payment-option split-payment-option--add"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new Event("clover:open-payment-option"),
+                    )
+                  }
+                >
+                  + Add Payment Option
                 </button>
-              ))}
-              <button
-                type="button"
-                className="split-payment-option split-payment-option--add"
-                onClick={() =>
-                  window.dispatchEvent(new Event("clover:open-payment-option"))
-                }
-              >
-                + Add Payment Option
-              </button>
-            </div>
-          </details></div>
+              </div>
+            </details>
+          </div>
           <label>
             <span>
               Email <small>Optional</small>
@@ -629,7 +658,7 @@ export function SplitBillPaymentTools({
             disabled={
               isCreating ||
               !requestDraft.amount ||
-              !requestDraft.paymentProfileId
+              !requestDraft.paymentProfileIds.length
             }
           >
             {isCreating ? "Preparing…" : "Choose contact or share"}
