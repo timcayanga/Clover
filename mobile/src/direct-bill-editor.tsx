@@ -1,3 +1,4 @@
+import { setLocalBillPreview } from "./local-bill-previews";
 import { ApiError } from "./api";
 import {finishReceiptRead} from "../../shared/receipt-refinement";
 import {publishSavedBill} from "./bill-entry-events";
@@ -147,6 +148,8 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     [categoryId, setCategoryId] = useState("");
   const [manualAttempt] = useState(() => Crypto.randomUUID());
   const attemptId = useRef<string>(manualAttempt);
+  const clearLocal = () => setLocalBillPreview(manualAttempt,session.profileId,null);
+  useEffect(() => () => setLocalBillPreview(manualAttempt,session.profileId,null),[manualAttempt,session.profileId]);
   const originalRows = useRef<ReturnType<typeof editableReceiptItems>>([]);
   const originalDate = useRef("");
   const activeDraft = useRef("");
@@ -302,10 +305,14 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         const id = await hash;
         return session.request<ReceiptResult>(path + "&status=" + id + "&sameScope=1", {method:"POST", signal});
       };
+      let awaitingPreview = true;
       const upload = (signal: AbortSignal) => uploadSelectedFile<ReceiptResult>(path,
         (url, options) => session.request(url, {...options, signal}), file, fraction => {
           setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
-        });
+        }, {currency:session.data?.defaultCurrency || "PHP", show:preview => {
+          if (awaitingPreview && alive.current && !signal.aborted && version === refinementVersion.current)
+            setLocalBillPreview(manualAttempt, session.profileId, preview);
+        }}).finally(() => {awaitingPreview = false;});
       const result = retry ? await (async () => {
         try {
           const existing = await readSavedDraft(controller.signal);
@@ -323,6 +330,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       const initialItems = editableReceiptItems(p);
       const readyToSave = Boolean(!p.currencyWarning && p.merchantName && p.billDate && Number(p.total) > 0 && (initialItems.length || (!p.requiresReview && !p.items.length)));
       if (result.attemptId) attemptId.current = result.attemptId;
+      if (!readyToSave) clearLocal();
       const mainReceipt = standalone && !context?.group && !context?.person;
       const amount = /mixed currencies|multiple currencies/i.test(p.currencyWarning ?? "") ? "" : p.total ?? "";
       const scopedReady = readyToSave && Boolean(context?.group || context?.person || circleId) &&
@@ -400,6 +408,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         void refine();
       }
     } catch (e) {
+      clearLocal();
       if (alive.current)
         setError(e instanceof Error ? e.message : "Receipt upload failed.");
     } finally {
@@ -588,10 +597,12 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           : await createBill();
       if (!result.bill) throw new Error("Could not find the saved receipt.");
       if (alive.current) {
+        clearLocal();
         setSaved(true);
         onSaved(result.bill, Boolean(receipt && !visible));
       }
     } catch (e) {
+      clearLocal();
       setError(e instanceof Error ? e.message : "Unable to create bill.");
     } finally {
       inFlight.current = false;

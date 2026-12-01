@@ -1,3 +1,5 @@
+import { deviceRegisterPreview } from "../../shared/register-preview";
+import type { LocalBillPreview } from "./local-bill-previews";
 import { CryptoDigestAlgorithm, digest, randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
 import { selectedUploadPartReader } from "./offline/file-storage";
@@ -26,6 +28,7 @@ export async function uploadSelectedFile<T>(
   request: <R>(path: string, options: RequestInit & { onUploadProgress?: (fraction: number) => void }) => Promise<R>,
   selected: SelectedFile,
   progress?: (fraction: number) => void,
+  local?: { currency: string; show: (preview: LocalBillPreview) => void },
 ) {
   const file = Platform.OS === "web" ? selected : resolveSelectedFile(selected);
   const blob = Platform.OS === "web" ? await (await fetch(file.uri)).blob() : null;
@@ -56,7 +59,11 @@ export async function uploadSelectedFile<T>(
         durationMs: Date.now() - started};
       const primary = normalizeDeviceTextEvidence({...reads.primary, ...metadata});
       const witness = normalizeDeviceTextEvidence({...reads.witness, ...metadata});
-      if (primary?.complete && witness?.complete) evidence = {primary, witness, sha256: reads.sha256};
+      if (primary?.complete && witness?.complete) {
+        evidence = {primary, witness, sha256: reads.sha256};
+        const preview = local && deviceRegisterPreview(primary.opticalLines ?? [], witness.opticalLines ?? [], local.currency);
+        if (preview) local?.show(preview);
+      }
     }).catch(() => {});
   }
   const read = blob ? (index: number) => browserReceiptPart(blob, index) : selectedUploadPartReader(file);

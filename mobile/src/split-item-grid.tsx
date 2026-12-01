@@ -16,6 +16,7 @@ export function SplitItemGrid({
   currency,
   onChange,
   adjustment = 0,
+  amountsPending = false,
   onAddPerson,
   fixedItems = false,
   circleSplitControls,
@@ -29,6 +30,7 @@ export function SplitItemGrid({
   equalLabel?: "Equal" | "Equally";
   circleSplitControls?: React.ReactNode;
   adjustment?: number;
+  amountsPending?: boolean;
   onAddPerson?: () => void;
   people: SplitPerson[];
   items: SplitItem[];
@@ -284,7 +286,7 @@ export function SplitItemGrid({
                       textAlign: "center",
                     }}
                   >
-                    {money(String(totals[p.id] ?? 0), currency)}
+                    {amountsPending ? "—" : money(String(totals[p.id] ?? 0), currency)}
                   </Text>
                 </View>
               ))}

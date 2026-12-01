@@ -28,7 +28,8 @@ import * as DocumentPicker from "expo-document-picker";
 import { BillDetails, type BillItem } from "../src/bill-details";
 import { Platform, View, Pressable, Image } from "react-native";
 import { fileProblem, removeUploadCopy } from "../src/upload";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { getLocalBillPreviews, subscribeLocalBillPreviews } from "../src/local-bill-previews";
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSession } from "../src/session";
 import {
@@ -126,6 +127,9 @@ export default function SplitBills() {
     error,
     reload: reloadBills,
   } = usePlanData(`split-bills?page=${page}`, sample);
+  const pending = useSyncExternalStore(subscribeLocalBillPreviews,getLocalBillPreviews,getLocalBillPreviews)
+    .filter(p => p.profile === session.profileId && page === 1);
+  const [expandedLocal,setExpandedLocal] = useState("");
   const balance = usePlanData("split-bills?summaryOnly=true", balanceSample);
   const reload = () => {
     reloadBills();
@@ -135,7 +139,7 @@ export default function SplitBills() {
   // A read started before the receipt was saved may finish after the save event.
   const [recent, setRecent] = useState<{profileId: string; bills: Bill[]}>({profileId: "", bills: []});
   const fresh = recent.profileId === session.profileId && page === 1 ? recent.bills : [];
-  const data = fetched ?? (fresh.length ? { ...sample, bills: [] } : null);
+  const data = fetched ?? (fresh.length || pending.length ? { ...sample, bills: [] } : null);
   const listed = data?.bills ?? [];
   const missing = fresh.filter(bill => !listed.some(row => row.id === bill.id));
   const visibleBills = (missing.length ? [...missing, ...listed].sort((a,b) => b.billDate.localeCompare(a.billDate)) : listed)
@@ -399,7 +403,7 @@ export default function SplitBills() {
                   />
                 </>
               ) : null}
-              {error ? (
+              {error && !pending.length ? (
                 <>
                   <Notice>{error}</Notice>
                   <PlanAction title="Try again" onPress={reloadBills} />
@@ -439,13 +443,22 @@ export default function SplitBills() {
                       onChange={setStatusFilter}
                     />
                   ) : null}
-                  {!visibleBills.length && <View style={{alignItems:"center",gap:6}}>
+                  {!visibleBills.length && !pending.length && <View style={{alignItems:"center",gap:6}}>
                     <CloverMascot pose="circles" size={88} />
                     <Text style={{color:colors.ink,fontFamily:"Poppins-SemiBold"}}>No bills yet</Text>
                     <Body>Upload a receipt or add a split bill.</Body>
                   </View>}
                   <SplitBillQuickActions onSelect={method => { setInitialMethod(method); setAdding(true); }} />
 
+                  {pending.filter(({preview}) => (statusFilter === "All" || statusFilter === "Open") && preview.merchantName.toLowerCase().includes(search.toLowerCase())).map(({id,preview}) => <View key={id} style={{backgroundColor:colors.white,padding:12}}>
+                    <Pressable accessibilityRole="button" accessibilityState={{expanded:expandedLocal===id}} onPress={()=>setExpandedLocal(expandedLocal===id?"":id)}>
+                      <View style={{flexDirection:"row",justifyContent:"space-between"}}>
+                        <Body>{preview.merchantName}</Body><Body>{money(preview.total,preview.currency)}</Body>
+                      </View>
+                      <Body>{preview.billDate} · Saving…</Body>
+                    </Pressable>
+                    {expandedLocal===id && [...preview.items,{description:"Service Charge",amount:preview.serviceCharge}].map((item,i)=><View key={i} style={{flexDirection:"row",justifyContent:"space-between",gap:8}}><Text style={{flex:1,color:colors.ink}}>{item.description}</Text><Body>{money(item.amount,preview.currency)}</Body></View>)}
+                  </View>)}
                   {visibleBills.length ? (
                     <View>{visibleBills
                       .filter(

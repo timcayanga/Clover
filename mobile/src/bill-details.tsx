@@ -137,6 +137,9 @@ export function BillDetails({
   const [preview, setPreview] = useState(bill.settlement);
   const adjustment = !Number(bill.total) ? 0 : Number(bill.total) -
     originalItems.reduce((sum, item) => sum + Number(item.amount), 0);
+  const amountsPending = reviewingLines && (!Number(bill.total) ||
+    items.some(item => !/^\d+(?:\.\d{1,2})?$/.test(item.amount) || Number(item.amount) <= 0) ||
+    items.reduce((sum,item) => sum + Math.round(Number(item.amount)*100),0) !== Math.round(Number(bill.total)*100));
   const instantTotals = splitItemTotals(
     [...(bill.participants ?? []), ...addedParticipants],
     items,
@@ -262,6 +265,7 @@ export function BillDetails({
         })),
       );
   useEffect(() => {
+    if (amountsPending) { setPreview(undefined); return; }
     if (!changed || session.demo) {
       setPreview(bill.settlement);
       return;
@@ -291,6 +295,7 @@ export function BillDetails({
   }, [
     payload,
     changed,
+    amountsPending,
     bill.id,
     bill.settlement,
     session.demo,
@@ -425,7 +430,8 @@ export function BillDetails({
         }))}
         onAddPerson={() => setAddingPerson(true)}
         items={items}
-        adjustment={adjustment}
+        adjustment={reviewingLines ? 0 : adjustment}
+        amountsPending={amountsPending}
         currency={currency}
         onChange={(next) =>
           setItems(
@@ -438,6 +444,7 @@ export function BillDetails({
           )
         }
       />
+      {amountsPending ? <Notice>Check the amount and line items before splitting this receipt.</Notice> : null}
       {error ? <Notice>{error}</Notice> : null}
       {message ? <Body>{message}</Body> : null}
       {shareUrl ? (
@@ -513,8 +520,8 @@ export function BillDetails({
                   </View>
                   {[
                     money(String(paid), currency),
-                    money(String(share), currency),
-                    Math.abs(balance) < 0.005
+                    amountsPending ? "—" : money(String(share), currency),
+                    amountsPending ? "—" : Math.abs(balance) < 0.005
                       ? "Settled"
                       : `${balance > 0 ? "Is owed" : "Owes"} ${money(String(Math.abs(balance)), currency)}`,
                   ].map((v, i) => (
@@ -531,7 +538,7 @@ export function BillDetails({
       <PlanAction
         title={busy ? "Saving…" : "Save changes"}
         tone="primary"
-        disabled={busy || !changed || !preview}
+        disabled={busy || !changed || !preview || amountsPending}
         onPress={() =>
           action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), ...(reviewingLines ? {reviewedReceipt:true,...(bill.rawPayload?.receiptDateMissing ? {billDate:bill.billDate.slice(0,10)} : {})} : {})})
         }
