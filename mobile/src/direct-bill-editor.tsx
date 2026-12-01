@@ -610,7 +610,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     if (visible || !processing) return;
     const timer = setTimeout(()=>setSlowRead(true),30000);
     return () => clearTimeout(timer);
-  },[visible,processing,uploaded,detailStatus]);
+  },[visible,processing,detailStatus]);
   const canStop = processing && slowRead;
   const needsAction = canStop || detailStatus === "retry" || Boolean(error && !reading && !busy);
   const retryAction = useRef<()=>void>(()=>{});
@@ -620,7 +620,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     else if (retryFile.current) void uploadReceipt("file",retryFile.current);
     else setVisible(true);
   };
-  const progressPercent = saved ? 100 : reading ? Math.round(uploaded * 75) : detailStatus === "reading" ? 85 : 95;
+  const progressPercent = saved ? 100 : reading ? 5 + Math.round(uploaded * 70) : detailStatus === "reading" ? 85 : 95;
   const showProgress = processing || busy || saved || scopedSave.current;
   const status = saved ? "Bill saved" : canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
     : detailStatus === "reading" ? "Checking receipt items…" : detailStatus === "retry" ? "Retry receipt check ›"

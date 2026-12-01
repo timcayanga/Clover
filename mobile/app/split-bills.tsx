@@ -346,7 +346,7 @@ export default function SplitBills() {
             <Notice>{detailError}</Notice>
           ) : (
             <BillDetails
-              key={`${selected.id}-${JSON.stringify(selected.items)}`}
+              key={`${selected.id}-${JSON.stringify(selected.items)}-${JSON.stringify(selected.detectedReceiptItems)}`}
               bill={selected.rawPayload?.receiptNeedsReview && !selected.detectedReceiptItems
                 ? {...selected,detectedReceiptItems:data?.bills.find(row => row.id === selected.id)?.detectedReceiptItems}
                 : selected}

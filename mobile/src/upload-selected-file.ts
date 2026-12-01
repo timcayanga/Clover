@@ -32,7 +32,11 @@ export async function uploadSelectedFile<T>(
   const size = blob?.size ?? file.size;
   const problem = fileProblem({ ...file, size });
   if (problem || !size) throw new Error(problem || "The file is empty.");
-  if (size <= receiptMultipartLimit) {
+  const parallelReceipt = Platform.OS === "ios" && file.uri.startsWith("file://") &&
+      path.split("?")[0] === "split-bill-receipts/preview" &&
+      new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""]) && size <= 10 * 1024 * 1024 &&
+      isUploadPhoto(file.name, file.mimeType);
+  if (size <= receiptMultipartLimit && !(parallelReceipt && size >= 1024 * 1024 && CloverLocalAI?.readSplitReceipt)) {
     const useNativeXhr = progress && Platform.OS !== "web";
     const body = useNativeXhr ? new FormData() : await receiptPhotoForm(file, blob);
     // RN XMLHttpRequest resolves URI parts through its native networking module.
@@ -43,10 +47,6 @@ export async function uploadSelectedFile<T>(
   let deviceRead: Promise<unknown> | undefined;
   const selectedAt = Date.now();
   let evidence: { primary: DeviceTextEvidence; witness: DeviceTextEvidence; sha256: string } | undefined;
-  const parallelReceipt = Platform.OS === "ios" && file.uri.startsWith("file://") &&
-      path.split("?")[0] === "split-bill-receipts/preview" &&
-      new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""]) && size <= 10 * 1024 * 1024 &&
-      isUploadPhoto(file.name, file.mimeType);
   if (parallelReceipt && CloverLocalAI?.readSplitReceipt) {
     const readReceipt = CloverLocalAI.readSplitReceipt.bind(CloverLocalAI);
     const started = Date.now();

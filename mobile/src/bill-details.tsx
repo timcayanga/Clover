@@ -119,8 +119,13 @@ export function BillDetails({
     (profile) => profile.currency === requestCurrency,
   );
   const { currency, title } = bill;
+  const detected = bill.detectedReceiptItems ?? [];
+  const reviewingLines = detected.length > 0 && !(bill.items ?? []).some(i => i.description !== "Unitemized amount");
+  const originalItems: BillItem[] = reviewingLines ? detected.map((row,index) => ({
+    id:`receipt-${index}`,description:row.description,amount:row.amount ?? "",participantIds:[],
+  })) : bill.items ?? [];
   const [items, setItems] = useState(() =>
-    (bill.items ?? []).map((i) => ({
+    originalItems.map((i) => ({
       ...i,
       participantIds: i.participantIds?.length
         ? i.participantIds
@@ -130,9 +135,8 @@ export function BillDetails({
     })),
   );
   const [preview, setPreview] = useState(bill.settlement);
-  const adjustment =
-    Number(bill.total) -
-    (bill.items ?? []).reduce((sum, item) => sum + Number(item.amount), 0);
+  const adjustment = !Number(bill.total) ? 0 : Number(bill.total) -
+    originalItems.reduce((sum, item) => sum + Number(item.amount), 0);
   const instantTotals = splitItemTotals(
     [...(bill.participants ?? []), ...addedParticipants],
     items,
@@ -241,9 +245,10 @@ export function BillDetails({
   const payload = JSON.stringify({
     title,
     items,
+    ...(reviewingLines && Number(bill.total) > 0 ? {total:bill.total} : {}),
     ...(addedParticipants.length ? { addedParticipants } : {}),
   });
-  const changed =
+  const changed = reviewingLines ||
     addedParticipants.length > 0 ||
     JSON.stringify(items) !==
       JSON.stringify(
@@ -351,7 +356,7 @@ export function BillDetails({
     }
   }
   const saveField = (patch: Record<string,string>) => action(
-    `split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), ...patch}, true,
+    `split-bills/${bill.id}`, "PATCH", {...(reviewingLines ? {title,items:bill.items ?? []} : JSON.parse(payload)), ...patch}, true,
   );
   const update = (id: string, patch: Partial<BillItem>) =>
     setItems((current) =>
@@ -366,21 +371,13 @@ export function BillDetails({
         <InlineDetailRow editInPlace label="Currency" value={currency}
           options={[...new Set([currency, ...(session.data?.currencyChoices ?? []).map(c => c.code), "PHP", "USD", "EUR", "SGD", "THB", "JPY", "GBP", "IDR"])].map(code => ({value:code,label:code}))}
           onSave={value => saveField({currency:value})}/>
-        <InlineDetailRow editInPlace label="Date" value={bill.billDate.slice(0,10)}
+        <InlineDetailRow editInPlace calendar label="Date" value={bill.billDate.slice(0,10)}
           displayValue={dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
         {bill.categoryName && <View style={{flexDirection:"row",alignItems:"center",minHeight:48,paddingHorizontal:12,gap:8}}>
           <Text style={{width:70,fontSize:12,color:colors.muted}}>Category</Text>
           <Text style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
         </View>}
       </DetailRows>
-      {bill.detectedReceiptItems?.length ? <Card>
-        <Text accessibilityLabel="Receipt needs confirmation">⚠️ Check the printed total before splitting</Text>
-        {bill.detectedReceiptItems.map((item,index) => <View key={index} style={{flexDirection:"row",justifyContent:"space-between"}}>
-          <Body>{item.description}</Body><Body>{item.amount ? money(item.amount,currency) : "—"}</Body>
-        </View>)}
-        <PlanAction title="Confirm printed total" disabled={busy || changed}
-          onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), reviewedReceipt:true})}/>
-      </Card> : null}
       {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
       {addingPerson ? (
@@ -416,7 +413,7 @@ export function BillDetails({
       ) : null}
       {bill.settlementStatus === "awaiting_payer" && !bill.payments?.length && <ChoiceField
         label="Assign Payer" value="" options={(bill.participants ?? []).map(p => ({value:p.id,label:p.name}))}
-        onChange={payerId => void action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), payerId})} />}
+        onChange={payerId => void action(`split-bills/${bill.id}`, "PATCH", {...(reviewingLines ? {title,items:bill.items ?? []} : JSON.parse(payload)), payerId})} />}
       <SplitItemGrid
         people={people.map((p) => ({
           ...p,
@@ -536,7 +533,7 @@ export function BillDetails({
         tone="primary"
         disabled={busy || !changed || !preview}
         onPress={() =>
-          action(`split-bills/${bill.id}`, "PATCH", JSON.parse(payload))
+          action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), ...(reviewingLines ? {reviewedReceipt:true,...(bill.rawPayload?.receiptDateMissing ? {billDate:bill.billDate.slice(0,10)} : {})} : {})})
         }
       />
       {bill.resolved ? (
