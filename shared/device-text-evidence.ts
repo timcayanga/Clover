@@ -5,6 +5,10 @@ export type OpticalTextLine = {
   text: string;
   box: [left: number, top: number, right: number, bottom: number];
   confidence?: number;
+  dateYearSuggested?: boolean;
+  timestampSuggestion?: string;
+  dateDigitsClear?: boolean;
+  dateDigitsCorroborated?: boolean;
   minimumCharacterConfidence?: number;
   alternatives?: OpticalTextAlternative[];
   characterAlternatives?: Array<OpticalTextAlternative & { index: number }>;
@@ -34,6 +38,12 @@ export function normalizeOpticalTextLines(value: unknown, clipImageEdges = false
       for (const entry of line.alternatives.slice(0, 2)) {
         if (!entry || typeof entry.text !== "string" || entry.text.length > 400) continue;
         const candidate = entry.text.replace(/\u0000/g, "").trim();
+        // Keep the strongest observation of a repeated alternative without
+        // changing the order of distinct OCR candidates.
+        const previous = alternatives.find(alternative => alternative.text === candidate);
+        if (previous && isConfidence(entry.confidence) && entry.confidence > (previous.confidence ?? -1)) {
+          previous.confidence = entry.confidence;
+        }
         if (!candidate || /[\r\n]/.test(candidate) || seen.has(candidate) || alternateLength + candidate.length > 12_000) continue;
         seen.add(candidate);
         alternateLength += candidate.length;
@@ -56,6 +66,12 @@ export function normalizeOpticalTextLines(value: unknown, clipImageEdges = false
     lines.push({
       text, box: [left, top, right, bottom],
       ...(isConfidence(line.confidence) ? { confidence: line.confidence } : {}),
+      ...(typeof line.timestampSuggestion === "string" && /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(line.timestampSuggestion) &&
+        line.timestampSuggestion.length === text.length && line.timestampSuggestion.slice(0,-1) === text.slice(0,-1)
+        ? {timestampSuggestion:line.timestampSuggestion} : {}),
+      ...(line.dateYearSuggested === true ? { dateYearSuggested:true } : {}),
+      ...(line.dateDigitsCorroborated === true ? {dateDigitsCorroborated:true} : {}),
+      ...(typeof line.dateDigitsClear === "boolean" ? {dateDigitsClear:line.dateDigitsClear} : {}),
       ...(isConfidence(line.minimumCharacterConfidence) ? { minimumCharacterConfidence: line.minimumCharacterConfidence } : {}),
       ...(alternatives.length ? { alternatives } : {}),
       ...(characterAlternatives.length ? { characterAlternatives } : {}),

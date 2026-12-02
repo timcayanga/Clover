@@ -7,11 +7,11 @@ export function readDamagedMenuRegister(
   text: string,
   evidence: OpticalTextLine[],
 ) {
-  const lines = text.replace(/^VAT Amount:?\s*\n(?=\d)/gim, "VAT Amount ")
+  const lines = text.replace(/^Item\s+Price\s*\n(?=[QO][til]y Amount$)/gim, "Item Price ").replace(/^VAT Amount:?\s*\n(?=\d)/gim, "VAT Amount ")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  const tableHeader = lines.findIndex(line => /^Item\s+Price\s+[QO][tl]y\s+Amount$/i.test(line));
+  const tableHeader = lines.findIndex(line => /^Item\s+Price\s+[QO][til]y\s+Amount$/i.test(line));
   if (
     !lines.slice(0, 3).some(line => /^DIRTY HA(?:ND|NID|RD)S$/i.test(line)) ||
     tableHeader < 0 ||
@@ -67,6 +67,18 @@ export function readDamagedMenuRegister(
         i = next;
       }
     }
+    const ambiguousQty = line.match(/^(.+?)\s+(\d+[. ]\d{2})\s+([2-9])\s+(\d+[. ]\d{2})$/);
+    if (ambiguousQty) {
+      const [, name, unit, digit, extended] = ambiguousQty;
+      // A single disputed quantity may mean one only when its OCR alternative,
+      // both printed prices and the invoice-wide sum independently agree.
+      const candidates = evidence.filter(candidate => candidate.text === digit);
+      if (cents(unit) !== cents(extended) || candidates.length !== 1 ||
+          !candidates[0].alternatives?.some(a => a.text === "1" && (a.confidence ?? 0) >= 0.9) ||
+          !evidence.some(price => price.text === extended && price.box[0] > candidates[0].box[2] &&
+            Math.min(price.box[3], candidates[0].box[3]) > Math.max(price.box[1], candidates[0].box[1]))) return null;
+      line = name + " " + unit + " 1 " + extended;
+    }
     const row = line.match(
       /^(.+?)\s+(\d+[. ]\d{2})\s+(?:1\s+)?(\d+(?:[. ]\d{2})?)$/,
     );
@@ -99,6 +111,8 @@ export function readDamagedMenuRegister(
   if (!items.length || sum !== net + tax) return null;
   // Normalize only these reviewed spellings from this merchant's menu.
   const reviewedModifiers: Record<string, string> = {
+    "MEAL Tombik · Beef, PARIS PARIS, DH IcCa Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, Dh inco Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, A LA TURKA, Botled Waler": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
     "MEAL Tombik · Beef, PARIS PARIS, Or. IrCo Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Reef, PARIS PARIS, Drince Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
@@ -145,7 +159,25 @@ export function deviceRegisterPreview(primary: OpticalTextLine[], witness: Optic
   // The other rendering must see both the amount charged and the tender.
   const payable = witness.filter(l => /^(?:[₱P1]\s+)?\d[\d,. :]*[.,:]\d{2}$/.test(l.text.trim()) &&
     l.text.trim().replace(/^[₱P1]\s+/, "").replace(/[^\d]/g, "") === amount);
-  if (!settlementWitness && payable.length !== 2) return null;
+  // A clipped payable sometimes loses its cents. Require the complete tender,
+  // matching subtotal and the same purchase prices from the second rendering.
+  const clippedPayable = witnessText.match(/^TOTAL:?\s+(\d[\d,]*)$/im);
+  const tender = witnessText.match(/^G[CO]ASH[_ ]?HT\s+(?:[P₱1]\s+)?([\d,. ]+)$/im);
+  const subtotal = witnessText.match(/^SUBTOTAL:?\s+([\d,. ]+)$/im);
+  const primarySubtotal = text.match(/^SUBTOTAL:?\s+([\d,. ]+)$/im);
+  const digits = (value?: string) => value?.replace(/\D/g, "");
+  const witnessedPrices = witness.map(line => line.text.trim())
+    .filter(value => /^\d+[., ]\d{2}$/.test(value)).map(digits);
+  const corroboratedItems = parsed.items.every(item => {
+    const index = witnessedPrices.indexOf(digits(item.amount));
+    if (index < 0) return false;
+    witnessedPrices.splice(index, 1);
+    return true;
+  });
+  const matchedClipped = headerWitness && clippedPayable && digits(clippedPayable[1]) === amount.slice(0, -2) &&
+    digits(tender?.[1]) === amount && subtotal && primarySubtotal &&
+    digits(subtotal[1]) === digits(primarySubtotal[1]) && corroboratedItems;
+  if (!settlementWitness && payable.length !== 2 && !matchedClipped) return null;
   return {...parsed, currency, items:parsed.items.map(item => ({...item,description:
     item.description.replace(/\bDI icca lea$/i,"DH Iced Tea")}))};
 }
