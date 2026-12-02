@@ -38,6 +38,12 @@ export function normalizeOpticalTextLines(value: unknown, clipImageEdges = false
       for (const entry of line.alternatives.slice(0, 2)) {
         if (!entry || typeof entry.text !== "string" || entry.text.length > 400) continue;
         const candidate = entry.text.replace(/\u0000/g, "").trim();
+        // Keep the strongest observation of a repeated alternative without
+        // changing the order of distinct OCR candidates.
+        const previous = alternatives.find(alternative => alternative.text === candidate);
+        if (previous && isConfidence(entry.confidence) && entry.confidence > (previous.confidence ?? -1)) {
+          previous.confidence = entry.confidence;
+        }
         if (!candidate || /[\r\n]/.test(candidate) || seen.has(candidate) || alternateLength + candidate.length > 12_000) continue;
         seen.add(candidate);
         alternateLength += candidate.length;

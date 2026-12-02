@@ -867,3 +867,12 @@ const repeatedPurchase = damagedRegister.replace("Falafel 260.00 260.00", "MEAL 
 assert.equal(readDamagedMenuRegister(repeatedPurchase, [])?.items.length, 3);
 assert.equal(readDamagedMenuRegister(repeatedPurchase.replace("MEAL Tombik 555", "Other dish 555"), []), null);
 assert.equal(readDamagedMenuRegister(repeatedPurchase.replace("1395.00","1394.00"), []), null);
+
+const quantityVariant = damagedRegister.replace("qty","Qiy").replace("595.00 595.00","595.00 7 595.00");
+const qtyEvidence = {text:"7", box:[.5,.4,.52,.42] as [number,number,number,number],
+  alternatives:[{text:"1",confidence:.51},{text:"1",confidence:.99}]};
+const adjacentPrice = {text:"595.00",box:[.7,.4,.8,.42] as [number,number,number,number]};
+import {normalizeOpticalTextLines as normalizeQuantityEvidence} from "../../shared/device-text-evidence";
+assert.equal(readDamagedMenuRegister(quantityVariant, normalizeQuantityEvidence([qtyEvidence,adjacentPrice]))?.total,"905.00");
+assert.equal(readDamagedMenuRegister(quantityVariant,[{...qtyEvidence,alternatives:[]},adjacentPrice]),null);
+assert.equal(readDamagedMenuRegister(quantityVariant,[qtyEvidence,{...adjacentPrice,box:[.7,.5,.8,.52]}]),null);

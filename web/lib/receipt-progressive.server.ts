@@ -293,6 +293,23 @@ function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
   return amount;
 }
 
+// Keep a clearly printed identity and sale date even when the purchase rows
+// need review. The register footer contains unrelated licensing dates.
+function registerHeaderFields(text: string, evidence: OpticalTextLine[]) {
+  const header = text.split(/\bItem\s+Price\b/i)[0];
+  if (header === text || !header.split(/\r?\n/).slice(0, 3).some(line => line.trim() === "DIRTY HANDS") ||
+      !/\bRegister\b/i.test(header) || !/\bTransaction\s*#/i.test(header)) return null;
+  const pattern = /\bDate:?\s+(\d{4})[. -](\d{2})[.-](\d{2})\b/i;
+  const candidates = evidence.filter(line => header.includes(line.text) && pattern.test(line.text));
+  const date = candidates[0]?.text.match(pattern)?.slice(1).join("-");
+  const trustworthy = candidates.length === 1 && candidates[0].dateDigitsClear && date &&
+    !(candidates[0].alternatives ?? []).some(a => {
+      const alternate = a.text.match(pattern);
+      return alternate && alternate.slice(1).join("-") !== date;
+    }) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  return {merchantName:"DIRTY HANDS", billDate:trustworthy ? date : null};
+}
+
 export function singleReadReceiptPreview(source: string, currency: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
   const optics = receiptOptics(source);
@@ -300,6 +317,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const lines = optics.evidence;
   const documentState = classifyUnsettledPurchaseDocument(text);
   const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) ?? readDamagedMenuRegister(text, lines) : null;
+  const registerHeader = invoice ? null : registerHeaderFields(text, lines);
   const singleCurrency = parsed.currency !== "MIXED" && !parsed.currencyWarning;
   const matched = singleCurrency ? invoice ?? readReviewedMenuPhoto(lines, text, true) : null;
   const tilted = !matched && singleCurrency ? readTiltedMenu(lines, text) : null;
@@ -327,8 +345,8 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     ? parseBillDateFromText(dated[0].timestampSuggestion) : null;
   const clearPurchaseDate = timestamp && !dateUncertain && dated[0].dateDigitsClear
     ? parseBillDateFromText(timestamp) : null;
-  return { ...preview, items:reviewedMenuDescriptions(preview.merchantName, preview.items),
-    billDate:tilted && !timestamp && !dated[0]?.dateDigitsCorroborated ? null : invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
+  return { ...preview, merchantName:registerHeader?.merchantName ?? preview.merchantName, items:reviewedMenuDescriptions(registerHeader?.merchantName ?? preview.merchantName, preview.items),
+    billDate:registerHeader ? registerHeader.billDate : tilted && !timestamp && !dated[0]?.dateDigitsCorroborated ? null : invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
     total:reconciled ? preview.total : printedSuggestion,
     ...(printedSuggestion ? {itemAmountsNeedReview:true} : {}),
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
