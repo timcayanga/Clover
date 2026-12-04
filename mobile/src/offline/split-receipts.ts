@@ -1,5 +1,8 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
-import { receiptServiceChargeItem } from "../../../shared/split-bill-experience";
+import {
+  receiptServiceChargeItem,
+  reconcileReceiptRows,
+} from "../../../shared/split-bill-experience";
 import type { OfflineStore } from "./types";
 import type { QueuedFile, UploadPartReader } from "./file-queue";
 import type { ReceiptEvidence } from "../upload-selected-file";
@@ -25,7 +28,13 @@ export type RemoteReceipt = {
   receiptStorageKey: string;
   reliableForScopedSplit?: boolean;
 };
-type Fields = { title: string; total: string; currency: string; date: string; items: Line[] };
+type Fields = {
+  title: string;
+  total: string;
+  currency: string;
+  date: string;
+  items: Line[];
+};
 export type ReceiptSeed = {
   file: QueuedFile;
   date: string;
@@ -59,14 +68,19 @@ type Services = {
     parts: UploadPartReader,
     progress: (fraction: number) => void,
   ) => Promise<RemoteReceipt>;
-  save: (bill: PendingBill, body: ReturnType<typeof saveBody>, recover: boolean) => Promise<SavedBill>;
+  save: (
+    bill: PendingBill,
+    body: ReturnType<typeof saveBody>,
+    recover: boolean,
+  ) => Promise<SavedBill>;
   changed: (rows: PendingBill[]) => void;
   saved: (workspace: string, bill: SavedBill) => void;
 };
 const prefix = "split-draft:";
 const partsPrefix = "split-part:";
 const cents = (value: string) => Math.round(Number(value) * 100);
-const positive = (value: string) => /^\d+(\.\d{1,2})?$/.test(value) && cents(value) > 0;
+const positive = (value: string) =>
+  /^\d+(\.\d{1,2})?$/.test(value) && cents(value) > 0;
 export function issue(row: PendingBill) {
   const { title, total, items, date, currency } = row.fields;
   if (!title.trim()) return "Enter a name";
@@ -77,11 +91,15 @@ export function issue(row: PendingBill) {
   )
     return "Choose a date";
   if (!/^[A-Z]{3}$/.test(currency)) return "Choose a currency";
-  if (!total && row.participants.length > 1) return "Enter the amount before splitting";
+  if (!total && row.participants.length > 1)
+    return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";
   if (items.some((i) => !i.description.trim() || !positive(i.amount)))
     return "Check the item names and amounts";
-  if (items.length && items.reduce((sum, i) => sum + cents(i.amount), 0) !== cents(total))
+  if (
+    items.length &&
+    items.reduce((sum, i) => sum + cents(i.amount), 0) !== cents(total)
+  )
     return "Check the items against the printed total";
   return "";
 }
@@ -90,8 +108,9 @@ export function needsApproval(row: PendingBill) {
     !!row.remote &&
     !row.deferred &&
     !row.approved &&
-    ((row.participants.length > 1 &&
-      (!row.remote.reliableForScopedSplit || Object.keys(row.edited).length > 0)) ||
+    row.participants.length > 1 &&
+    (!row.remote.reliableForScopedSplit ||
+      Object.keys(row.edited).length > 0 ||
       !!row.remote.preview.currencyWarning ||
       !!row.remote.preview.itemAmountsNeedReview)
   );
@@ -106,18 +125,38 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     p.serviceCharge &&
     positive(p.serviceCharge) &&
     !items.some((item) => /service|gratuity/i.test(item.description)) &&
-    items.reduce((sum, item) => sum + cents(item.amount), 0) !== cents(p.total ?? "")
+    items.reduce((sum, item) => sum + cents(item.amount), 0) !==
+      cents(p.total ?? "")
   ) {
     items.push({ description: "Service Charge", amount: p.serviceCharge });
   }
   const old = row.fields;
   const edited = row.edited;
+  const total = edited.total ? old.total : p.total || old.total;
+  const cleaned = reconcileReceiptRows(
+    p.merchantName || old.title,
+    items,
+    total,
+  );
+  const balances = (lines: Line[], amount: string) =>
+    positive(amount) &&
+    lines.length > 0 &&
+    lines.every((i) => positive(i.amount)) &&
+    lines.reduce((n, i) => n + cents(i.amount), 0) === cents(amount);
+  // A later partial read must not erase a balanced first read.
+  const keep =
+    cents(old.total) === cents(total) &&
+    balances(old.items, old.total) &&
+    !balances(cleaned, total);
   const fields = {
     title: edited.title ? old.title : p.merchantName || old.title,
     date: edited.date ? old.date : p.billDate?.slice(0, 10) || old.date,
-    currency: edited.currency || !/^[A-Z]{3}$/.test(p.currency) ? old.currency : p.currency,
-    total: edited.total ? old.total : p.total || old.total,
-    items: edited.items || !items.length ? old.items : items,
+    currency:
+      edited.currency || !/^[A-Z]{3}$/.test(p.currency)
+        ? old.currency
+        : p.currency,
+    total,
+    items: edited.items || !cleaned.length || keep ? old.items : cleaned,
   };
   return { ...row, fields };
 }
@@ -147,9 +186,24 @@ export function saveBody(row: PendingBill) {
       storageKey: receiptStorageKey,
       text: p.receiptText,
       confidence: p.confidence,
-      items: p.items.map(({ description, amount }) => ({ description, amount: amount ?? "" })),
-      dateSource: !row.edited.date && !p.billDate && date === row.date ? "upload" : undefined,
-      needsReview: !row.approved && !!(p.requiresReview || !p.billDate || !total || !items.length),
+      items: p.items.map(({ description, amount }) => ({
+        description,
+        amount: amount ?? "",
+      })),
+      dateSource:
+        !row.edited.date && !p.billDate && date === row.date
+          ? "upload"
+          : undefined,
+      needsReview:
+        !row.approved &&
+        !!(
+          p.requiresReview ||
+          p.itemAmountsNeedReview ||
+          p.currencyWarning ||
+          !p.billDate ||
+          !total ||
+          !items.length
+        ),
     },
     reviewedItems: items.length
       ? items.map((item) => ({
@@ -168,6 +222,7 @@ export class SplitReceiptQueue {
   private rows = new Map<string, PendingBill>();
   private editing = new Set<string>();
   private reconnect = new Set<string>();
+  private firstReads = new Map<string, ReturnType<Services["read"]>>();
   private running = new Set<string>();
   private writes = Promise.resolve();
   private online = false;
@@ -209,6 +264,23 @@ export class SplitReceiptQueue {
         delete row.readingOnDevice;
         await this.store.set(key, row);
       }
+      if (
+        !row.posting &&
+        !row.conflict &&
+        !row.approved &&
+        !row.edited.items &&
+        !row.edited.total
+      ) {
+        const items = reconcileReceiptRows(
+          row.fields.title,
+          row.fields.items,
+          row.fields.total,
+        );
+        if (JSON.stringify(items) !== JSON.stringify(row.fields.items)) {
+          row.fields = { ...row.fields, items };
+          await this.store.set(key, row);
+        }
+      }
       this.rows.set(row.file.id, row);
     }
     for (const key of await this.store.keys(partsPrefix)) {
@@ -219,11 +291,13 @@ export class SplitReceiptQueue {
   }
   close() {
     this.closed = true;
+    this.firstReads.clear();
     return this.writes;
   }
   reset() {
     this.rows.clear();
     this.editing.clear();
+    this.firstReads.clear();
     this.progress.clear();
     this.reconnect.clear();
     this.publish();
@@ -238,9 +312,14 @@ export class SplitReceiptQueue {
     for (const id of this.rows.keys()) void this.run(id, retry);
   }
   private async removeParts(id: string) {
-    for (const key of await this.store.keys(partsPrefix + id + ":")) await this.store.remove(key);
+    for (const key of await this.store.keys(partsPrefix + id + ":"))
+      await this.store.remove(key);
   }
-  async add(seed: ReceiptSeed, read: UploadPartReader) {
+  async add(
+    seed: ReceiptSeed,
+    read: UploadPartReader,
+    firstRead?: ReturnType<Services["read"]>,
+  ) {
     const { id, size, workspaceId } = seed.file;
     await this.serial(async () => {
       if (this.closed) throw Error("Reopen Split Bills to add the receipt.");
@@ -249,12 +328,21 @@ export class SplitReceiptQueue {
       try {
         for (let i = 0; i < Math.ceil(size / NATIVE_UPLOAD_PART_SIZE); i++)
           await this.store.set(partsPrefix + id + ":" + i, await read(i));
+        if (firstRead) this.firstReads.set(id, firstRead);
         await this.put({
           ...seed,
+          readingOnDevice: firstRead ? true : undefined,
           edited: {},
-          fields: { title: "Receipt", date: seed.date, currency: seed.currency, total: "", items: [] },
+          fields: {
+            title: "Receipt",
+            date: seed.date,
+            currency: seed.currency,
+            total: "",
+            items: [],
+          },
         });
       } catch (error) {
+        this.firstReads.delete(id);
         await this.removeParts(id);
         throw error;
       }
@@ -276,14 +364,20 @@ export class SplitReceiptQueue {
       return { items };
     });
   }
-  update(id: string, change: Partial<Fields> | ((fields: Fields) => Partial<Fields>), approve = false) {
+  update(
+    id: string,
+    change: Partial<Fields> | ((fields: Fields) => Partial<Fields>),
+    approve = false,
+  ) {
     return this.serial(async () => {
       const row = this.rows.get(id);
-      if (!row || row.posting) throw Error("This bill is syncing. Open it again after it saves.");
+      if (!row || row.posting)
+        throw Error("This bill is syncing. Open it again after it saves.");
       await this.service.access(row.file.workspaceId);
       const patch = typeof change === "function" ? change(row.fields) : change;
       const edited = { ...row.edited };
-      for (const key of Object.keys(patch) as (keyof Fields)[]) edited[key] = true;
+      for (const key of Object.keys(patch) as (keyof Fields)[])
+        edited[key] = true;
       await this.put({
         ...row,
         edited,
@@ -295,9 +389,11 @@ export class SplitReceiptQueue {
   }
   async discard(id: string) {
     await this.serial(async () => {
-      if (this.rows.get(id)?.posting) throw Error("Check the saved bill before removing this copy.");
+      if (this.rows.get(id)?.posting)
+        throw Error("Check the saved bill before removing this copy.");
       await this.store.remove(prefix + id);
       this.rows.delete(id);
+      this.firstReads.delete(id);
       this.progress.delete(id);
       this.publish();
       await this.removeParts(id);
@@ -307,7 +403,11 @@ export class SplitReceiptQueue {
     return this.serial(async () => {
       const row = this.rows.get(id);
       if (row?.deferred && !this.editing.has(id))
-        await this.put({ ...merge(row, row.deferred), deferred: undefined, approved: false });
+        await this.put({
+          ...merge(row, row.deferred),
+          deferred: undefined,
+          approved: false,
+        });
     });
   }
   private accept(row: PendingBill, preview: Preview) {
@@ -336,12 +436,16 @@ export class SplitReceiptQueue {
           return true;
         });
         if (!marked) return;
-        const local = await this.service.read(row.file, parts, row.currency);
+        const local = await (this.firstReads.get(id) ??
+          this.service.read(row.file, parts, row.currency));
+        this.firstReads.delete(id);
         await this.serial(async () => {
           const current = this.rows.get(id);
           if (current)
             await this.put({
-              ...(local.preview ? this.accept(current, local.preview) : current),
+              ...(local.preview
+                ? this.accept(current, local.preview)
+                : current),
               readingOnDevice: undefined,
               evidence: local.evidence,
               error: undefined,
@@ -354,12 +458,13 @@ export class SplitReceiptQueue {
       if (!row.remote) {
         await this.serial(async () => {
           const current = this.rows.get(id);
-          if (current) await this.put({ ...current, started: true, error: undefined });
+          if (current)
+            await this.put({ ...current, started: true, error: undefined });
         });
         if (!this.rows.has(id) || this.closed || !this.online) return;
         await this.service.access(row.file.workspaceId);
         const remote = await this.service.upload(row, parts, (fraction) => {
-          const percent = Math.round(fraction * 85);
+          const percent = Math.min(100, Math.round(fraction * 100));
           if (percent > this.percent(id)) {
             this.progress.set(id, percent);
             this.publish();
@@ -370,7 +475,11 @@ export class SplitReceiptQueue {
         await this.serial(async () => {
           const current = this.rows.get(id);
           if (current)
-            await this.put({ ...this.accept(current, remote.preview), remote, approved: false });
+            await this.put({
+              ...this.accept(current, remote.preview),
+              remote,
+              approved: false,
+            });
         });
       }
       await this.applyDeferred(id);
@@ -391,8 +500,13 @@ export class SplitReceiptQueue {
         return current;
       });
       if (!commit || this.closed || !this.rows.has(id)) return;
-      const bill = await this.service.save(commit, saveBody(commit), !!commit.posting);
-      if (!bill?.id) throw Error("Waiting for confirmation that the bill saved.");
+      const bill = await this.service.save(
+        commit,
+        saveBody(commit),
+        !!commit.posting,
+      );
+      if (!bill?.id)
+        throw Error("Waiting for confirmation that the bill saved.");
       await this.serial(async () => {
         if (this.closed || !this.rows.has(id)) return;
         const { fields, edited } = commit;
@@ -405,8 +519,10 @@ export class SplitReceiptQueue {
             (fields.items.length !== (bill.items?.length ?? 0) ||
               fields.items.some(
                 (item, index) =>
-                  item.description.trim() !== bill.items?.[index]?.description ||
-                  cents(item.amount) !== cents(bill.items?.[index]?.amount ?? ""),
+                  item.description.trim() !==
+                    bill.items?.[index]?.description ||
+                  cents(item.amount) !==
+                    cents(bill.items?.[index]?.amount ?? ""),
               )));
         if (mismatch) {
           await this.put({
@@ -414,7 +530,7 @@ export class SplitReceiptQueue {
             posting: false,
             conflict: true,
             error:
-              "A saved bill has different details. Copy your edits to that bill before discarding this draft.",
+              "A saved bill has different details. Copy your edits to that bill before deleting this local copy.",
           });
           this.service.saved(commit.file.workspaceId, bill);
           return;
@@ -435,14 +551,22 @@ export class SplitReceiptQueue {
           await this.put({
             ...current,
             posting: rejected ? false : current.posting,
-            error: error instanceof Error ? error.message : "Sync paused. Try again.",
+            error:
+              error instanceof Error
+                ? error.message
+                : "Sync paused. Try again.",
           });
       }).catch(() => {});
     } finally {
       this.running.delete(id);
       const current = this.rows.get(id);
       if (this.reconnect.delete(id) && this.online) void this.run(id, true);
-      else if (current?.deferred && !current.error && !this.editing.has(id) && !this.closed)
+      else if (
+        current?.deferred &&
+        !current.error &&
+        !this.editing.has(id) &&
+        !this.closed
+      )
         void this.run(id);
     }
   }

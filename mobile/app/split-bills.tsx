@@ -1,4 +1,4 @@
-import { PendingSplitBills } from "../src/pending-split-bills";
+import { BillRows } from "../src/pending-split-bills";
 import { SplitBillQuickActions } from "../src/split-bill-quick-actions";
 import { AddSplitPerson, type DirectoryPerson } from "../src/add-split-person";
 import {PaymentDetailsEditor} from "../src/payment-details-editor";
@@ -453,18 +453,17 @@ export default function SplitBills() {
                   </View>}
                   <SplitBillQuickActions onSelect={method => { setInitialMethod(method); setAdding(true); }} />
 
-                  {page===1 && (statusFilter==="All" || statusFilter==="Open") && <PendingSplitBills search={search}/>}
-                  {pending.filter(({preview}) => (statusFilter === "All" || statusFilter === "Open") && preview.merchantName.toLowerCase().includes(search.toLowerCase())).map(({id,preview}) => <View key={id} style={{backgroundColor:colors.white,padding:12}}>
-                    <Pressable accessibilityRole="button" accessibilityState={{expanded:expandedLocal===id}} onPress={()=>setExpandedLocal(expandedLocal===id?"":id)}>
-                      <View style={{flexDirection:"row",justifyContent:"space-between"}}>
-                        <Body>{preview.merchantName}</Body><Body>{money(preview.total,preview.currency)}</Body>
-                      </View>
-                      <Body>{preview.billDate} · Saving…</Body>
-                    </Pressable>
-                    {expandedLocal===id && [...preview.items,{description:"Service Charge",amount:preview.serviceCharge}].map((item,i)=><View key={i} style={{flexDirection:"row",justifyContent:"space-between",gap:8}}><Text style={{flex:1,color:colors.ink}}>{item.description}</Text><Body>{money(item.amount,preview.currency)}</Body></View>)}
-                  </View>)}
-                  {visibleBills.length ? (
-                    <View>{visibleBills
+
+                  <BillRows people={options.data?.people ?? []} search={search} includeLocal={page===1 && (statusFilter==="All" || statusFilter==="Open")} saved={[
+                    ...pending.filter(({preview}) => page===1 && (statusFilter==="All" || statusFilter==="Open") && preview.merchantName.toLowerCase().includes(search.toLowerCase())).map(({id,preview})=>({
+                      date:preview.billDate || "",
+                      node:<SplitBillRow key={id} demo={session.demo} people={options.data?.people ?? []}
+                        bill={{id,title:preview.merchantName,total:preview.total,currency:preview.currency,billDate:preview.billDate || "",settlementStatus:"open",participants:[{id:"self",name:"You"}]}}
+                        onOpen={()=>setExpandedLocal(expandedLocal===id?"":id)}>
+                        {expandedLocal===id && [...preview.items,{description:"Service Charge",amount:preview.serviceCharge}].map((item,i)=><View key={i} style={{flexDirection:"row",justifyContent:"space-between",gap:8}}><Text style={{flex:1,color:colors.ink}}>{item.description}</Text><Body>{money(item.amount,preview.currency)}</Body></View>)}
+                      </SplitBillRow>
+                    })),
+                    ...visibleBills
                       .filter(
                         (b) =>
                           b.title
@@ -478,12 +477,11 @@ export default function SplitBills() {
                                 : statusFilter === "Open" &&
                                   billListStatus(b) !== "settled"))),
                       )
-                      .map((bill) => (
+                      .map((bill) => ({date:bill.billDate,node:(
                         <SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => setSelected(bill)} onDelete={() => deleteBill(bill.id)}>
                         <SplitBillRow bill={bill} people={options.data?.people ?? []} demo={session.demo} onOpen={() => setSelected(bill)} />
                         </SwipeDeleteRow>
-                      ))}</View>
-                  ) : null}
+                      )}))]}/>
                   {page > 1 ? (
                     <PlanAction
                       title="Previous bills"

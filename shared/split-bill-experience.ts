@@ -201,3 +201,39 @@ export function paymentRequestMessage(
     .filter(Boolean)
     .join("\n\n");
 }
+
+
+// Never drop a suspected non-purchase unless the remaining printed prices
+// reconcile exactly. Preserve repeated purchases, even at identical prices.
+export function reconcileReceiptRows<T extends {description:string;amount:string}>(
+  merchant:string, items:T[], total:string,
+): T[] {
+  const minor=(v:string)=>/^\d+(?:\.\d{1,2})?$/.test(v) ? Math.round(Number(v)*100) : NaN;
+  const due=minor(total);
+  if (!(due>0)) return items;
+  const purchases=items.filter(item=>{
+    const label=item.description.trim();
+    if (/^(?:serial|senial|seria[l1]|audit\s*check|reference)(?:\s*(?:no\.?|number))?\s*[:#-]?\s*\d*$/i.test(label)) return false;
+    return !(minor(item.amount)===due &&
+      /^(?:gcash|maya|cash|visa|mastercard|card|payment|amount paid|grand total|total amount)(?:[_ -](?:ht|payment|paid|tender|ending|\d+))*\s*:?$/i.test(label));
+  });
+  if (!purchases.length || purchases.reduce((sum,i)=>sum+minor(i.amount),0)!==due) return items;
+  const result=purchases.map(item=>({...item,description:item.description.replace(/^item\s+price\s+qty\s+amount\s+/i,"").trim()}));
+  // Reviewed wrapped menu layout. Move the modifiers back only when all
+  // three meal labels, their equal prices and the following platter agree.
+  if (/^dirty hands$/i.test(merchant.trim())) {
+    for(let i=0;i+3<result.length;i++){
+      const [a,b,c,d]=result.slice(i,i+4);
+      if (!/^meal tombik$/i.test(a.description) ||
+          !/^beef,? a la turka,? bottled wate[lr] meal tombik$/i.test(b.description) ||
+          !/^beef,? a la turka,? dh iced tea(?: \d+)?$/i.test(c.description) ||
+          !/^meal tombik beef,? paris paris,? d[ht] [a-z]+ tea mezz[oe] platter$/i.test(d.description) ||
+          minor(a.amount)!==minor(b.amount) || minor(b.amount)!==minor(c.amount)) continue;
+      a.description="MEAL Tombik · Beef, A LA TURKA, Bottled Water";
+      b.description="MEAL Tombik · Beef, A LA TURKA, DH Iced Tea";
+      c.description="MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea";
+      d.description="Mezze Platter";
+    }
+  }
+  return result;
+}

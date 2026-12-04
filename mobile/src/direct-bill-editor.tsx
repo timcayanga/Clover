@@ -1,3 +1,4 @@
+import { readOriginalReceipt } from "./offline/split-receipt-transport";
 import { ReceiptSyncProgress } from "./pending-split-bills";
 import { isUploadPhoto } from "../../shared/native-upload";
 import { selectedUploadPartReader } from "./offline/file-storage";
@@ -281,13 +282,16 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         const selected = resolveSelectedFile(file);
         const problem = fileProblem(selected);
         if (problem) throw Error(problem);
+        // Read the original while the encrypted queue retains the bytes.
+        // Keep it alive until both readers finish, including after dismissal.
+        const firstRead=readOriginalReceipt(file.uri,currency).catch(()=>({evidence:null}));
         await session.receipts.add({
           file:{id:scanId.current!,workspaceId:session.profileId,name:file.name,
             mimeType:file.mimeType || "image/jpeg",size:selected.size!,createdAt:pickedAt.toISOString(),state:"queued"},
           date:uploadDate,currency,participants,groupId:context?.group?.id,person:context?.person,
-        },selectedUploadPartReader(selected));
+        },selectedUploadPartReader(selected),firstRead);
         retryFile.current=null;
-        removeUploadCopy(file.uri);
+        void firstRead.then(()=>removeUploadCopy(file.uri));
         onClose();
         return;
       }

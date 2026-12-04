@@ -1,4 +1,4 @@
-import { PendingSplitBills } from "./pending-split-bills";
+import { BillRows } from "./pending-split-bills";
 import { useBillDeletion } from "./use-bill-deletion";
 import { SplitBillQuickActions, type BillEntryMethod } from "./split-bill-quick-actions";
 import { PersonContactFields, type DirectoryPerson } from "./add-split-person";
@@ -235,24 +235,22 @@ export function SplitGroupDetails({
             />
         ) : null}
         <SplitBillQuickActions onSelect={setAdding} />
-        {!circleId && <PendingSplitBills groupId={group?.id} person={detail}/>}
+
         <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} person={detail}/>
         {loadError ? <Notice>{loadError}</Notice> : null}
-        {data ? (
-          <>
-            <View>
-              {ledger.rows.map(entry => {
+        <BillRows people={savedPeople} includeLocal={!circleId} groupId={group?.id} person={detail} saved={ledger.rows.flatMap(entry => {
                 const bill = billsById.get(entry.id);
-                if (!bill) return null;
-                return <SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => onBill(bill.id)} onDelete={() => deleteBill(bill.id)}>
+                if (!bill) return [];
+                return [{date:bill.billDate,node:<SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => onBill(bill.id)} onDelete={() => deleteBill(bill.id)}>
                   <SplitBillRow bill={bill} people={savedPeople} demo={session.demo} onOpen={() => onBill(bill.id)}>
                   <View style={{paddingLeft:36,paddingTop:4}}>
                     {entry.items.map((item,index) => <Text key={index} style={{color:colors.muted,fontSize:12}}>{item.name} · {money(String(item.amount),bill.currency)}</Text>)}
                     <Text style={{color:colors.muted,fontSize:12}}>Owed {amount(entry.owed,bill.currency)} · Owes {amount(entry.owes,bill.currency)}</Text>
                   </View>
                   </SplitBillRow>
-                </SwipeDeleteRow>;
-              })}
+                </SwipeDeleteRow>}];
+              })}/>
+        {data ? (<> <View>
               {ledger.totals.map(total=><View key={total.currency} style={row}><Text style={{flex:1.7,color:colors.ink}}>Total{ledger.totals.length>1 ? " · "+total.currency : ""}</Text><Text style={number}>Owed {amount(total.owed,total.currency)}</Text><Text style={number}>Owes {amount(total.owes,total.currency)}</Text></View>)}
             </View>
             {ledger.totals.filter(t=>t.net).map(t=><Body key={t.currency}>{netDebtLabel(label,t.net,amount(Math.abs(t.net),t.currency))}</Body>)}
@@ -308,11 +306,9 @@ export function SplitGroupDetails({
       {tab === "Bills" || person ? (
         <>
           <SplitBillQuickActions onSelect={setAdding} />
-          {!circleId && <PendingSplitBills groupId={group?.id} search={search}/>}
-          <View>
-          {bills
+          <BillRows people={savedPeople} includeLocal={!circleId} groupId={group?.id} search={search} empty={data && !bills.length ? <Notice>No bills here yet.</Notice> : null} saved={bills
             .filter((b) => b.title.toLowerCase().includes(search.toLowerCase()))
-            .map((bill) => (
+            .map((bill) => ({date:bill.billDate,node:(
               <SwipeDeleteRow flush
                 key={bill.id}
                 label={bill.title}
@@ -323,10 +319,7 @@ export function SplitGroupDetails({
               >
                 <SplitBillRow bill={bill} people={savedPeople} demo={session.demo} onOpen={() => onBill(bill.id)}/>
               </SwipeDeleteRow>
-            ))}</View>
-          {data && !bills.length ? (
-            <Notice>No bills here yet.</Notice>
-          ) : null}
+            )}))}/>
           {data ? <SimplifyAction bills={bills} /> : null}
         </>
       ) : (

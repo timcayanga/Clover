@@ -432,6 +432,48 @@ const { SplitReceiptQueue } = load('../src/offline/split-receipts.ts', {
   records.clear();
   console.log('PASS interrupted device read recovers online without reopening OCR');
 
+  const noisy=[
+    ["Senial","101.33"],["Item Price Qty Amount MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, Bottled Watel MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, DH Iced Tea 59500","595.00"],
+    ["MEAL Tombik Beef, PARIS PARIS, Dt Iccci Tea Mezzo Platter","399.00"],
+    ["Falafel","260.00"],["GCASH_HT","2618.57"],["Service Charge","174.57"]
+  ].map(([description,amount])=>({description,amount}));
+  const printed={...preview,merchantName:"DIRTY HANDS",total:"2618.57",items:noisy,serviceCharge:"174.57"};
+  const expected=["MEAL Tombik · Beef, A LA TURKA, Bottled Water","MEAL Tombik · Beef, A LA TURKA, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea","Mezze Platter","Falafel","Service Charge"];
+  const {reconcileReceiptRows}=load('../../shared/split-bill-experience.ts',{});
+  assert.deepEqual(reconcileReceiptRows("Dirty Hands",noisy,"2618.58"),noisy);
+  let reopened=0,committed;
+  const scanServices={...services,read:async()=>{reopened++;throw Error("unexpected second read")},
+    upload:async()=>({attemptId:"clean",receiptStorageKey:"source",preview:{...printed,items:noisy.slice(0,3),itemAmountsNeedReview:true}}),
+    save:async(_,body)=>{committed=body;return {...body,id:"one",items:body.reviewedItems}}};
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.add(seed,async()=>"photo",Promise.resolve({preview:printed,evidence:null}));
+  await settle();
+  assert.equal(reopened,0);
+  assert.deepEqual(rows[0].fields.items.map(i=>i.description),expected);
+  assert.equal(rows[0].fields.items.reduce((s,i)=>s+Math.round(Number(i.amount)*100),0),261857);
+  await queue.close();
+  // An existing unedited build 85 row is repaired on restart. Edited items stay intact.
+  const legacy={...rows[0],fields:{...rows[0].fields,items:noisy}};
+  await store.set("split-draft:scan",{...legacy,edited:{items:true}});
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.restore();
+  assert.deepEqual(rows[0].fields.items,noisy);
+  await queue.close();
+  await store.set("split-draft:scan",legacy);
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.restore();
+  assert.deepEqual(rows[0].fields.items.map(i=>i.description),expected);
+  queue.connect(true);
+  await settle();
+  assert.equal(committed.total,"2618.57");
+  assert.deepEqual(committed.reviewedItems.map(i=>i.description),expected);
+  assert.equal(committed.receipt.needsReview,true);
+  assert.equal(records.size,0);
+  await queue.close();
+  console.log("PASS eight detected rows reconcile to six, retained edits, weaker sync and restart");
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),
