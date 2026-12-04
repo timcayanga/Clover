@@ -1,4 +1,4 @@
-import { BillRows } from "../src/pending-split-bills";
+import { BillRows, localBill } from "../src/pending-split-bills";
 import { SplitBillQuickActions } from "../src/split-bill-quick-actions";
 import { AddSplitPerson, type DirectoryPerson } from "../src/add-split-person";
 import {PaymentDetailsEditor} from "../src/payment-details-editor";
@@ -160,12 +160,6 @@ export default function SplitBills() {
       reload();
     });
   }
-  useEffect(() => onBillSaved((profileId,bill) => {
-    if (profileId !== session.profileId) return;
-    setRecent(current => ({profileId, bills:[bill, ...(current.profileId === profileId ? current.bills.filter(row => row.id !== bill.id) : [])]}));
-    setPage(1);
-    if (!session.demo) balance.reload();
-  }), [session.profileId, session.demo, balance.reload, setData]);
   const options = usePlanData("together-options", optionsSample);
   const groups = useMemo(() => directoryCovers(options.data?.groups ?? []), [options.data?.groups]);
   const [paymentDetail, setPaymentDetail] = useState<
@@ -177,7 +171,22 @@ export default function SplitBills() {
   const [creating,setCreating]=useState<"Group"|"Payment"|null>(null);
   const [addingPerson,setAddingPerson] = useState(false);
   const [tab, setTab] = useState("Bills");
+  const [localId,setLocalId]=useState("");
+  const local=session.pendingBills.find(b=>b.file.id===localId && b.file.workspaceId===session.profileId);
+  const queue=session.receipts;
+  useEffect(()=>{
+    if(!localId || !queue) return;
+    queue.hold(localId,true);
+    return ()=>queue.hold(localId,false);
+  },[localId,queue]);
   const [selected, setSelected] = useState<Bill | null>(null);
+  useEffect(() => onBillSaved((profileId,bill,sourceId) => {
+    if (profileId !== session.profileId) return;
+    if(sourceId && sourceId===localId){ setSelected(bill); setLocalId(""); }
+    setRecent(current => ({profileId, bills:[bill, ...(current.profileId === profileId ? current.bills.filter(row => row.id !== bill.id) : [])]}));
+    setPage(1);
+    if (!session.demo) balance.reload();
+  }), [session.profileId, session.demo, balance.reload, setData,localId]);
   const [adding, setAdding] = useState(false);
   const [initialMethod,setInitialMethod] = useState<"manual"|"upload">("manual");
   function openTabAdd() {
@@ -202,6 +211,7 @@ export default function SplitBills() {
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     setPage(1);
+    setLocalId("");
     setSelected(null);
     setAdding(false);
     setSearch("");
@@ -212,6 +222,7 @@ export default function SplitBills() {
     setPaymentError("");
   }, [session.profileId]);
   useEffect(() => {
+    if (params.billId) setLocalId("");
     if (params.billId)
       setSelected({
         id: params.billId,
@@ -247,11 +258,12 @@ export default function SplitBills() {
       active = false;
     };
   }, [selectedId, session.demo, session.profileId, session.request]);
-  if (entity && !selected)
+  if (entity && !selected && !local)
     return (
       <SplitGroupDetails
         key={session.profileId}
         {...entity}
+        onLocalOpen={setLocalId}
         parentDeletion={deletion}
         group={groups.find(g=>g.id===entity.group?.id)??entity.group}
         savedPeople={options.data?.people ?? []}
@@ -341,11 +353,17 @@ export default function SplitBills() {
       {entryOverlay}
       {creating?<EntryOverlay onClose={()=>setCreating(null)}><TogetherEntry savedPeople={options.data?.people ?? []} kind={creating} onClose={()=>setCreating(null)} onSaved={() => {options.reload(); reload();}}/></EntryOverlay>:null}
       <PlanHeader
-        title={selected ? "Bill Details" : "Split Bills"}
-        back={selected ? () => setSelected(null) : undefined}
+        title={selected || local ? "Bill Details" : "Split Bills"}
+        back={local ? ()=>setLocalId("") : selected ? () => setSelected(null) : undefined}
         add={openTabAdd}
       />
-      {selected ? (
+      {local && queue ? (
+        <BillDetails key={local.file.id} bill={localBill(local)}
+          local={{row:local,queue,close:()=>setLocalId("")}}
+          peopleProfiles={options.data?.people ?? []} paymentProfiles={options.data?.profiles ?? []}
+          onManagePaymentOptions={()=>{setLocalId("");setEntity(null);setTab("Payments");}}
+          onSaved={()=>reload()} onDelete={()=>setLocalId("")}/>
+      ) : selected ? (
         <>
           {loading && !selected.items?.length ? (
             <Body>Loading bill…</Body>
@@ -454,7 +472,7 @@ export default function SplitBills() {
                   <SplitBillQuickActions onSelect={method => { setInitialMethod(method); setAdding(true); }} />
 
 
-                  <BillRows people={options.data?.people ?? []} search={search} includeLocal={page===1 && (statusFilter==="All" || statusFilter==="Open")} saved={[
+                  <BillRows onLocalOpen={setLocalId} people={options.data?.people ?? []} search={search} includeLocal={page===1 && (statusFilter==="All" || statusFilter==="Open")} saved={[
                     ...pending.filter(({preview}) => page===1 && (statusFilter==="All" || statusFilter==="Open") && preview.merchantName.toLowerCase().includes(search.toLowerCase())).map(({id,preview})=>({
                       date:preview.billDate || "",
                       node:<SplitBillRow key={id} demo={session.demo} people={options.data?.people ?? []}

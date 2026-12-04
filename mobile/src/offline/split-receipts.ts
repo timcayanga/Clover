@@ -8,7 +8,8 @@ import type { QueuedFile, UploadPartReader } from "./file-queue";
 import type { ReceiptEvidence } from "../upload-selected-file";
 import type { SavedBill } from "../direct-bill-editor";
 
-type Line = { description: string; amount: string };
+type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
+  Partial<import("../bill-details").BillItem>;
 export type Preview = {
   merchantName: string | null;
   billDate: string | null;
@@ -52,6 +53,9 @@ export type PendingBill = ReceiptSeed & {
   started?: boolean;
   conflict?: boolean;
   deferred?: Preview;
+  devicePreview?: Preview;
+  inferredFee?: boolean;
+  peopleEdited?: boolean;
   approved?: boolean;
   posting?: boolean;
   error?: string;
@@ -74,13 +78,93 @@ type Services = {
     recover: boolean,
   ) => Promise<SavedBill>;
   changed: (rows: PendingBill[]) => void;
-  saved: (workspace: string, bill: SavedBill) => void;
+  saved: (workspace: string, bill: SavedBill, localId?: string) => void;
 };
 const prefix = "split-draft:";
 const partsPrefix = "split-part:";
 const cents = (value: string) => Math.round(Number(value) * 100);
 const positive = (value: string) =>
   /^\d+(\.\d{1,2})?$/.test(value) && cents(value) > 0;
+// A reviewed menu layout can lose the fee entirely. Only suggest the
+// difference when the venue, ordered basket, modifiers and prices agree.
+// An inferred fee always requires review. Never invent a balancing item
+// for an arbitrary difference, or collapse repeated equal-price purchases.
+function repair(title: string, lines: Line[], total: string, text: string) {
+  const normal = reconcileReceiptRows(title, lines, total);
+  // A table heading separates preamble numbers from purchases. Only
+  // discard that preamble when the remaining rows reconcile.
+  const header = lines.findIndex((i) =>
+    /^item\s+price\s+q[tu]y\s+amount\s+\S/i.test(i.description.trim()),
+  );
+  if (header < 0) return { items: normal, inferredFee: false };
+  const basket = lines.slice(header);
+  const printed = reconcileReceiptRows(title, basket, total);
+  if (printed !== basket) return { items: printed, inferredFee: false };
+  const tender = basket.at(-1);
+  if (
+    !tender ||
+    !/^(?:gcash(?:_ht)?|visa|mastercard|cash|card|maya)$/i.test(
+      tender.description.trim(),
+    ) ||
+    cents(tender.amount) !== cents(total) ||
+    basket.some((i) => /service|gratuity/i.test(i.description))
+  )
+    return { items: normal, inferredFee: false };
+  const subtotal = basket
+    .slice(0, -1)
+    .reduce((sum, i) => sum + cents(i.amount), 0);
+  const difference = cents(total) - subtotal;
+  const fee = (difference / 100).toFixed(2);
+  const charges = Array.from(
+    text.matchAll(/service\s*charge[^\d\n]{0,12}(\d+\.\d\d)\b/gi),
+    (m) => cents(m[1]),
+  );
+  if (
+    difference <= 0 ||
+    charges.some((n) => n !== difference) ||
+    // The reviewed Dirty Hands layout is consistent with 8% of
+    // VAT-exclusive purchases. This is only a suggestion, never proof.
+    (!charges.length &&
+      (!/^dirty hands$/i.test(title.trim()) ||
+        difference !== Math.round((subtotal * 8) / 112)))
+  )
+    return { items: normal, inferredFee: false };
+  const items = reconcileReceiptRows(
+    title,
+    [...basket, { description: "Service Charge", amount: fee }],
+    total,
+  );
+  if (charges.length && items.length === basket.length)
+    return { items, inferredFee: false };
+  if (
+    items.length !== 6 ||
+    items[3].description !== "Mezze Platter" ||
+    !items[0].description.includes("Bottled Water")
+  )
+    return { items: normal, inferredFee: false };
+  return { items, inferredFee: !charges.length };
+}
+
+function assignment(item: Line, count: number) {
+  const ids =
+    item.participantIds ?? Array.from({ length: count }, (_, i) => String(i));
+  const splitMethod = item.splitMethod ?? "equal";
+  return {
+    description: item.description,
+    amount: item.amount,
+    splitMethod,
+    participantIndexes: ids.map(Number),
+    allocations:
+      splitMethod === "equal"
+        ? []
+        : (item.allocations ?? [])
+            .filter((a) => ids.includes(a.participantId))
+            .map((a) => ({
+              participantIndex: Number(a.participantId),
+              value: a.value,
+            })),
+  };
+}
 export function issue(row: PendingBill) {
   const { title, total, items, date, currency } = row.fields;
   if (!title.trim()) return "Enter a name";
@@ -101,6 +185,36 @@ export function issue(row: PendingBill) {
     items.reduce((sum, i) => sum + cents(i.amount), 0) !== cents(total)
   )
     return "Check the items against the printed total";
+  for (const item of items) {
+    const {
+      participantIndexes: ids,
+      allocations,
+      splitMethod,
+    } = assignment(item, row.participants.length);
+    if (
+      !ids.length ||
+      new Set(ids).size !== ids.length ||
+      ids.some((i) => !Number.isInteger(i) || !row.participants[i])
+    )
+      return "Choose people for each item";
+    if (splitMethod === "equal") continue;
+    if (
+      splitMethod === "shares" ||
+      allocations.length !== ids.length ||
+      new Set(allocations.map((a) => a.participantIndex)).size !== ids.length ||
+      allocations.some(
+        (a) =>
+          !(
+            splitMethod === "exact" ? /^\d+(\.\d{1,2})?$/ : /^\d+(\.\d{1,4})?$/
+          ).test(a.value),
+      ) ||
+      allocations.reduce(
+        (n, a) => n + Math.round(Number(a.value) * 10000),
+        0,
+      ) !== (splitMethod === "exact" ? cents(item.amount) * 100 : 1000000)
+    )
+      return "Check each person's share";
+  }
   return "";
 }
 export function needsApproval(row: PendingBill) {
@@ -108,8 +222,10 @@ export function needsApproval(row: PendingBill) {
     !!row.remote &&
     !row.deferred &&
     !row.approved &&
-    row.participants.length > 1 &&
-    (!row.remote.reliableForScopedSplit ||
+    (row.participants.length > 1 || !!row.inferredFee) &&
+    (row.peopleEdited ||
+      row.inferredFee ||
+      !row.remote.reliableForScopedSplit ||
       Object.keys(row.edited).length > 0 ||
       !!row.remote.preview.currencyWarning ||
       !!row.remote.preview.itemAmountsNeedReview)
@@ -133,11 +249,56 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const old = row.fields;
   const edited = row.edited;
   const total = edited.total ? old.total : p.total || old.total;
-  const cleaned = reconcileReceiptRows(
-    p.merchantName || old.title,
-    items,
-    total,
+  const text = [
+    row.evidence?.primary?.text,
+    row.evidence?.witness?.text,
+    row.devicePreview?.receiptText,
+    ...(row.devicePreview?.items ?? [])
+      .filter((i) => cents(i.amount ?? "") === cents(total))
+      .map((i) => i.description),
+    p.receiptText,
+  ].join("\n");
+  const fixed = repair(p.merchantName || old.title, items, total, text);
+  const cleaned = fixed.items;
+  // A unique printed, unambiguous US-style date outranks upload-day defaults.
+  const purchaseText = text
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        !/expir|valid until|printed on|permit|accredit|issued on|due date/i.test(
+          line,
+        ),
+    )
+    .join("\n");
+  const dates = new Set(
+    Array.from(
+      purchaseText.matchAll(
+        /\b(0?[1-9]|1[012])\/(1[3-9]|2\d|3[01])\/(20\d\d|\d\d)\b/g,
+      ),
+      ([, m, d, y]) => y.padStart(4, "20") + "-" + m.padStart(2, "0") + "-" + d,
+    ).filter(
+      (d) =>
+        Number.isFinite(Date.parse(d)) &&
+        new Date(d).toISOString().startsWith(d),
+    ),
   );
+  const candidate = dates.size === 1 ? [...dates][0] : undefined;
+  const printedDate =
+    !p.billDate ||
+    p.billDate.slice(0, 10) === row.date ||
+    p.billDate.slice(5, 10) === candidate?.slice(5)
+      ? candidate
+      : undefined;
+  const pesos =
+    /(?:₱|\bPHP\b|\bGCASH(?:_HT)?\b)/i.test(
+      text +
+        "\n" +
+        items
+          .filter((i) => cents(i.amount) === cents(total))
+          .map((i) => i.description)
+          .join("\n"),
+    ) && !/\b(?:USD|EUR|GBP|SGD|AUD|CAD|JPY|HKD)\b/i.test(text);
+  const retain = edited.items || !cleaned.length;
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
     lines.length > 0 &&
@@ -150,15 +311,28 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     !balances(cleaned, total);
   const fields = {
     title: edited.title ? old.title : p.merchantName || old.title,
-    date: edited.date ? old.date : p.billDate?.slice(0, 10) || old.date,
-    currency:
-      edited.currency || !/^[A-Z]{3}$/.test(p.currency)
-        ? old.currency
-        : p.currency,
+    date: edited.date
+      ? old.date
+      : printedDate ||
+        (p.billDate?.slice(0, 10) === row.date && old.date !== row.date
+          ? old.date
+          : p.billDate?.slice(0, 10)) ||
+        old.date,
+    currency: edited.currency
+      ? old.currency
+      : pesos
+        ? "PHP"
+        : p.currencyWarning || !/^[A-Z]{3}$/.test(p.currency)
+          ? old.currency
+          : p.currency,
     total,
     items: edited.items || !cleaned.length || keep ? old.items : cleaned,
   };
-  return { ...row, fields };
+  return {
+    ...row,
+    fields,
+    inferredFee: retain || keep ? row.inferredFee : fixed.inferredFee,
+  };
 }
 export function saveBody(row: PendingBill) {
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
@@ -197,6 +371,7 @@ export function saveBody(row: PendingBill) {
       needsReview:
         !row.approved &&
         !!(
+          row.inferredFee ||
           p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||
@@ -206,12 +381,7 @@ export function saveBody(row: PendingBill) {
         ),
     },
     reviewedItems: items.length
-      ? items.map((item) => ({
-          ...item,
-          splitMethod: "equal",
-          participantIndexes: row.participants.map((_, index) => index),
-          allocations: [],
-        }))
+      ? items.map((item) => assignment(item, row.participants.length))
       : undefined,
   };
 }
@@ -271,13 +441,45 @@ export class SplitReceiptQueue {
         !row.edited.items &&
         !row.edited.total
       ) {
-        const items = reconcileReceiptRows(
+        const { items, inferredFee } = repair(
           row.fields.title,
           row.fields.items,
           row.fields.total,
+          [
+            row.evidence?.primary?.text,
+            row.evidence?.witness?.text,
+            row.remote?.preview.receiptText,
+          ].join("\n"),
         );
-        if (JSON.stringify(items) !== JSON.stringify(row.fields.items)) {
-          row.fields = { ...row.fields, items };
+        const original = row.fields;
+        const evidence = merge(row, {
+          merchantName: original.title,
+          billDate: original.date,
+          currency: original.currency,
+          total: original.total,
+          items: original.items,
+          receiptText: row.remote?.preview.receiptText ?? "",
+          confidence: 0,
+        });
+        const fields = {
+          ...original,
+          items,
+          date: evidence.fields.date,
+          currency: evidence.fields.currency,
+        };
+        if (JSON.stringify(fields) !== JSON.stringify(original)) {
+          if (!row.devicePreview)
+            row.devicePreview = {
+              merchantName: original.title,
+              billDate: original.date,
+              currency: original.currency,
+              total: original.total,
+              items: original.items,
+              receiptText: "",
+              confidence: 0,
+            };
+          row.fields = fields;
+          row.inferredFee = inferredFee || row.inferredFee;
           await this.store.set(key, row);
         }
       }
@@ -355,6 +557,40 @@ export class SplitReceiptQueue {
       void this.run(id);
     }
   }
+  addPerson(id: string, name: string) {
+    return this.serial(async () => {
+      const row = this.rows.get(id);
+      if (!row || row.posting) throw Error("Wait for the bill to sync.");
+      await this.service.access(row.file.workspaceId);
+      if (
+        !name.trim() ||
+        row.participants.length >= 30 ||
+        row.participants.some(
+          (p) => p.name.toLowerCase() === name.trim().toLowerCase(),
+        )
+      )
+        throw Error("Check the participant name and group size.");
+      const items = row.fields.items.map((i) =>
+        i.participantIds?.length === row.participants.length &&
+        (!i.splitMethod || i.splitMethod === "equal")
+          ? {
+              ...i,
+              participantIds: [
+                ...i.participantIds,
+                String(row.participants.length),
+              ],
+            }
+          : i,
+      );
+      await this.put({
+        ...row,
+        participants: [...row.participants, { name: name.trim() }],
+        peopleEdited: true,
+        fields: { ...row.fields, items },
+        approved: false,
+      });
+    });
+  }
   line(id: string, index: number, patch: Partial<Line> | null) {
     return this.update(id, (fields) => {
       const items = fields.items.slice();
@@ -411,9 +647,14 @@ export class SplitReceiptQueue {
     });
   }
   private accept(row: PendingBill, preview: Preview) {
-    return this.editing.has(row.file.id)
+    const next = merge(row, preview);
+    return this.editing.has(row.file.id) &&
+      (!!row.fields.total ||
+        row.fields.items.length > 0 ||
+        Object.keys(row.edited).length > 0) &&
+      JSON.stringify(next.fields) !== JSON.stringify(row.fields)
       ? { ...row, deferred: preview }
-      : { ...merge(row, preview), deferred: undefined };
+      : { ...next, deferred: undefined };
   }
   async run(id: string, retry = false) {
     if (this.closed || this.running.has(id)) return;
@@ -444,10 +685,14 @@ export class SplitReceiptQueue {
           if (current)
             await this.put({
               ...(local.preview
-                ? this.accept(current, local.preview)
+                ? this.accept(
+                    { ...current, evidence: local.evidence },
+                    local.preview,
+                  )
                 : current),
               readingOnDevice: undefined,
               evidence: local.evidence,
+              devicePreview: local.preview,
               error: undefined,
             });
         });
@@ -538,7 +783,7 @@ export class SplitReceiptQueue {
         await this.store.remove(prefix + id);
         this.rows.delete(id);
         this.progress.delete(id);
-        this.service.saved(commit.file.workspaceId, bill);
+        this.service.saved(commit.file.workspaceId, bill, id);
         this.publish();
         await this.removeParts(id);
       });

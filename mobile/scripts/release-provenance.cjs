@@ -50,6 +50,7 @@ if (require.main === module) {
   execFileSync(process.execPath, [path.join(__dirname, "split-receipt-rows-check.mjs")], {
     cwd: mobileRoot, stdio: ["ignore", 2, 2],
   });
+  execFileSync(process.execPath,[path.join(mobileRoot,"../tools/design/check.mjs"),"mobile"],{cwd:mobileRoot,stdio:["ignore",2,2]});
   const stamp = prepare({version, build:Number(build), apiUrl});
   console.log(JSON.stringify({sourceCommit:stamp.sourceCommit,sourceFingerprint:stamp.sourceFingerprint,version:stamp.version,build:stamp.build,apiUrl:stamp.apiUrl}));
 }

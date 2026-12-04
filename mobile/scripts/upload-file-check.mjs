@@ -340,7 +340,7 @@ for (const platform of ['ios', 'android']) {
 }
 console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');
 
-const { SplitReceiptQueue } = load('../src/offline/split-receipts.ts', {
+const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/split-receipts.ts', {
   '../../../shared/native-upload': limits,
   '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
 });
@@ -444,6 +444,39 @@ const { SplitReceiptQueue } = load('../src/offline/split-receipts.ts', {
     "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea","Mezze Platter","Falafel","Service Charge"];
   const {reconcileReceiptRows}=load('../../shared/split-bill-experience.ts',{});
   assert.deepEqual(reconcileReceiptRows("Dirty Hands",noisy,"2618.58"),noisy);
+  const screenshot=[
+    ["u Sect PobaeMLo Mame","1210.00"],["Senal","101.33"],["Item Price QUy Amount MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, Bottled Water MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, DH Iced Tea MEAL Tombik 595 00","595.00"],
+    ["Beef, PARIS PARIS, Dt Icea Tea Mezze Platter","399.00"],["Falafel","260.00"],["GCASH_HT","2618.57"]
+  ].map(([description,amount])=>({description,amount}));
+  const capture={...printed,items:screenshot,serviceCharge:null,billDate:seed.date,currency:"USD",receiptText:"11/19/26"};
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:capture,evidence:null})});
+  await queue.add(seed,async()=>"photo");await settle();
+  const repaired=rows[0];
+  assert.deepEqual(Array.from(repaired.fields.items,i=>i.description),expected);
+  assert.deepEqual(Array.from(repaired.fields.items,i=>i.amount),["595.00","595.00","595.00","399.00","260.00","174.57"]);
+  assert.equal(repaired.fields.date,"2026-11-19");
+  assert.equal(repaired.fields.currency,"PHP");
+  assert.equal(repaired.inferredFee,true);
+  await queue.addPerson("scan","Lee");
+  await queue.line("scan",0,{participantIds:["1"],splitMethod:"exact",allocations:[{participantId:"1",value:"595"}]});
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);await queue.restore();
+  const assigned={...rows[0],remote:{preview:capture,reliableForScopedSplit:true}};
+  assert.equal(issue(assigned),"");
+  assert.equal(needsApproval(assigned),true);
+  assert.deepEqual(structuredClone(saveBody(assigned).reviewedItems[0]),{description:expected[0],amount:"595.00",participantIndexes:[1],splitMethod:"exact",allocations:[{participantIndex:1,value:"595"}]});
+  assert.equal(saveBody(assigned).receipt.items.length,8);
+  assert.ok(issue({...assigned,participants:seed.participants}));
+  await queue.close();records.clear();
+  for(const [patch,count,inferred] of [[{receiptText:"Service Charge 174.57"},6,false],[{merchantName:"Another Cafe"},8,false],[{total:"2619.57"},8,false],[{receiptText:"Service Charge 125.00"},8,false]]){
+    queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,...patch},evidence:null})});
+    await queue.add(seed,async()=>"photo");await settle();
+    assert.equal(rows[0].fields.items.length,count);assert.equal(!!rows[0].inferredFee,inferred);
+    await queue.close();records.clear();
+  }
+  console.log("PASS December screenshot, fee evidence and uncertainty, scoped allocations after restart");
   let reopened=0,committed;
   const scanServices={...services,read:async()=>{reopened++;throw Error("unexpected second read")},
     upload:async()=>({attemptId:"clean",receiptStorageKey:"source",preview:{...printed,items:noisy.slice(0,3),itemAmountsNeedReview:true}}),

@@ -325,10 +325,10 @@ export function SessionProvider({
           ...receiptTransport(transport),
           access:id=>owner.assertLocalAccess(id),
           changed:rows=>{if(active) setPendingBills(rows);},
-          saved:(id,bill)=>{
+          saved:(id,bill,localId)=>{
             if(!active) return;
             pageCache.current.clearWorkspace(id);
-            publishSavedBill(id,bill);
+            publishSavedBill(id,bill,localId);
           },
         });
         await copiesCleared;

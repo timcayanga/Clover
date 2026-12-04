@@ -18,11 +18,11 @@ export function onContextBillEntry(
 
 
 type SavedBill = import("./direct-bill-editor").SavedBill;
-const savedListeners = new Set<(profileId:string,bill:SavedBill)=>void>();
-export function publishSavedBill(profileId:string,bill:SavedBill) {
-  for (const listener of savedListeners) listener(profileId,bill);
+const savedListeners = new Set<(profileId:string,bill:SavedBill,localId?:string)=>void>();
+export function publishSavedBill(profileId:string,bill:SavedBill,localId?:string) {
+  for (const listener of savedListeners) listener(profileId,bill,localId);
 }
-export function onBillSaved(listener:(profileId:string,bill:SavedBill)=>void) {
+export function onBillSaved(listener:(profileId:string,bill:SavedBill,localId?:string)=>void) {
   savedListeners.add(listener);
   return () => { savedListeners.delete(listener); };
 }

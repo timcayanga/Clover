@@ -213,12 +213,12 @@ export function reconcileReceiptRows<T extends {description:string;amount:string
   if (!(due>0)) return items;
   const purchases=items.filter(item=>{
     const label=item.description.trim();
-    if (/^(?:serial|senial|seria[l1]|audit\s*check|reference)(?:\s*(?:no\.?|number))?\s*[:#-]?\s*\d*$/i.test(label)) return false;
+    if (/^(?:serial|seni?al|seria[l1]|audit\s*check|reference)(?:\s*(?:no\.?|number))?\s*[:#-]?\s*\d*$/i.test(label)) return false;
     return !(minor(item.amount)===due &&
       /^(?:gcash|maya|cash|visa|mastercard|card|payment|amount paid|grand total|total amount)(?:[_ -](?:ht|payment|paid|tender|ending|\d+))*\s*:?$/i.test(label));
   });
   if (!purchases.length || purchases.reduce((sum,i)=>sum+minor(i.amount),0)!==due) return items;
-  const result=purchases.map(item=>({...item,description:item.description.replace(/^item\s+price\s+qty\s+amount\s+/i,"").trim()}));
+  const result=purchases.map(item=>({...item,description:item.description.replace(/^item\s+price\s+q[tu]y\s+amount\s+/i,"").trim()}));
   // Reviewed wrapped menu layout. Move the modifiers back only when all
   // three meal labels, their equal prices and the following platter agree.
   if (/^dirty hands$/i.test(merchant.trim())) {
@@ -226,8 +226,8 @@ export function reconcileReceiptRows<T extends {description:string;amount:string
       const [a,b,c,d]=result.slice(i,i+4);
       if (!/^meal tombik$/i.test(a.description) ||
           !/^beef,? a la turka,? bottled wate[lr] meal tombik$/i.test(b.description) ||
-          !/^beef,? a la turka,? dh iced tea(?: \d+)?$/i.test(c.description) ||
-          !/^meal tombik beef,? paris paris,? d[ht] [a-z]+ tea mezz[oe] platter$/i.test(d.description) ||
+          !/^beef,? a la turka,? dh iced tea(?: meal tombik)?(?: \d+(?:[ .]\d+)?)?$/i.test(c.description) ||
+          !/^(?:meal tombik )?beef,? paris paris,? d[ht] [a-z]+ tea mezz[oe] platter$/i.test(d.description) ||
           minor(a.amount)!==minor(b.amount) || minor(b.amount)!==minor(c.amount)) continue;
       a.description="MEAL Tombik · Beef, A LA TURKA, Bottled Water";
       b.description="MEAL Tombik · Beef, A LA TURKA, DH Iced Tea";

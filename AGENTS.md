@@ -135,3 +135,7 @@ If `docs/product-spec.md` is added later, it should become the primary product s
 - Use `docs/releases/mobile-115-116-coverage.json` and the release tools to record requested behavior, web deployment IDs/commits, exact IPA/AAB hashes, embedded provenance and platform QA. A source check or one empty test account does not establish device coverage.
 - Full combined releases must pass exact-package coverage. Web-only releases can proceed with appropriate web/backend checks and backwards compatibility; do not describe them as updating installed native code.
 - Freeze store source with `mobile/scripts/release-provenance.cjs`, explicit versions/builds and the target API URL. Verify generated package provenance and runtime behavior before submission. Preserve archives and the release evidence directory.
+
+## App-wide design authority
+
+Follow the approved Figma designs on every surface unless the owner explicitly requests a specific departure. Reuse the same transaction rows and detail components for offline, pending, syncing, retry and online states. Change data and available actions behind the shared UI. Check the matching frame and record evidence and exceptions as described in docs/design-parity.md. Never refresh the initial inventory to silence a design check.

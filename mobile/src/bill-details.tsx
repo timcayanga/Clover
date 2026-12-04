@@ -1,3 +1,6 @@
+import {Alert} from "react-native";
+import {issue,needsApproval,type PendingBill,type SplitReceiptQueue} from "./offline/split-receipts";
+import {status as syncStatus} from "./pending-split-bills";
 import { DetailRows, InlineDetailRow } from "./inline-detail-row";
 import { ChoiceField } from "./transaction-entry";
 import { PersonAvatar } from "./person-avatar";
@@ -72,6 +75,7 @@ export type EditableBill = {
   };
 };
 export function BillDetails({
+  local,
   bill,
   onSaved,
   onDelete,
@@ -80,6 +84,7 @@ export function BillDetails({
   relatedBills = [],
   onManagePaymentOptions,
 }: {
+  local?: {row:PendingBill;queue:SplitReceiptQueue;close:()=>void};
   bill: EditableBill;
   peopleProfiles?: { name: string; avatarUrl?: string | null }[];
   relatedBills?: EditableBill[];
@@ -124,7 +129,7 @@ export function BillDetails({
   const originalItems: BillItem[] = reviewingLines ? detected.map((row,index) => ({
     id:`receipt-${index}`,description:row.description,amount:row.amount ?? "",participantIds:[],
   })) : bill.items ?? [];
-  const [items, setItems] = useState(() =>
+  const [savedItems, setItems] = useState(() =>
     originalItems.map((i) => ({
       ...i,
       participantIds: i.participantIds?.length
@@ -134,16 +139,17 @@ export function BillDetails({
       allocations: i.allocations ?? [],
     })),
   );
+  const items = local ? originalItems : savedItems;
   const [preview, setPreview] = useState(bill.settlement);
   const adjustment = !Number(bill.total) ? 0 : Number(bill.total) -
     originalItems.reduce((sum, item) => sum + Number(item.amount), 0);
-  const amountsPending = reviewingLines && (!Number(bill.total) ||
+  const amountsPending = local ? !!issue(local.row) : reviewingLines && (!Number(bill.total) ||
     items.some(item => !/^\d+(?:\.\d{1,2})?$/.test(item.amount) || Number(item.amount) <= 0) ||
     items.reduce((sum,item) => sum + Math.round(Number(item.amount)*100),0) !== Math.round(Number(bill.total)*100));
   const instantTotals = splitItemTotals(
     [...(bill.participants ?? []), ...addedParticipants],
     items,
-    adjustment,
+    local ? 0 : adjustment,
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -265,6 +271,7 @@ export function BillDetails({
         })),
       );
   useEffect(() => {
+    if (local) return;
     if (amountsPending) { setPreview(undefined); return; }
     if (!changed || session.demo) {
       setPreview(bill.settlement);
@@ -360,7 +367,10 @@ export function BillDetails({
       setBusy(false);
     }
   }
-  const saveField = (patch: Record<string,string>) => action(
+  const report=(e:unknown)=>setError(e instanceof Error?e.message:"Couldn’t save the change.");
+  const saveField = (patch: Record<string,string>) => local
+    ? local.queue.update(bill.id,patch.billDate!==undefined ? {date:patch.billDate} : patch)
+    : action(
     `split-bills/${bill.id}`, "PATCH", {...(reviewingLines ? {title,items:bill.items ?? []} : JSON.parse(payload)), ...patch}, true,
   );
   const update = (id: string, patch: Partial<BillItem>) =>
@@ -403,7 +413,8 @@ export function BillDetails({
                 setError("Choose a distinct person name.");
                 return;
               }
-              setAddedParticipants((old) => [
+              if(local) void local.queue.addPerson(bill.id,name).catch(report);
+              else setAddedParticipants((old) => [
                 ...old,
                 {
                   id: `person-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -430,10 +441,10 @@ export function BillDetails({
         }))}
         onAddPerson={() => setAddingPerson(true)}
         items={items}
-        adjustment={reviewingLines ? 0 : adjustment}
+        adjustment={reviewingLines || local ? 0 : adjustment}
         amountsPending={amountsPending}
         currency={currency}
-        onChange={(next) =>
+        onChange={(next) => local ? void local.queue.update(bill.id,{items:next}).catch(report) :
           setItems(
             next.map((item, index) => ({
               ...item,
@@ -444,7 +455,8 @@ export function BillDetails({
           )
         }
       />
-      {amountsPending ? <Notice>Check the amount and line items before splitting this receipt.</Notice> : null}
+      {amountsPending ? <Notice>{local ? issue(local.row) : "Check the amount and line items before splitting this receipt."}</Notice> : null}
+      {local?.row.inferredFee && !local.row.approved && <Notice>Check the service charge. Clover estimated it from the difference.</Notice>}
       {error ? <Notice>{error}</Notice> : null}
       {message ? <Body>{message}</Body> : null}
       {shareUrl ? (
@@ -458,7 +470,7 @@ export function BillDetails({
         />
       ) : null}
       <Body muted={false}>
-        {changed ? "Preview · not saved" : "People and balances"}
+        {!local && changed ? "Preview · not saved" : "People and balances"}
       </Body>
       <ScrollView horizontal>
         <View style={{ minWidth: 510 }}>
@@ -472,7 +484,7 @@ export function BillDetails({
               </Text>
             ))}
           </View>
-          {(preview?.participants ?? bill.settlement?.participants ?? []).map(
+          {(local ? people.map((p,i)=>({...p,paid:i===0?Number(bill.total)||0:0,owed:instantTotals[p.id]??0,balance:0})) : preview?.participants ?? bill.settlement?.participants ?? []).map(
             (p) => {
               const paid = p.paid;
               const share = changed ? (instantTotals[p.id] ?? 0) : p.owed;
@@ -521,7 +533,7 @@ export function BillDetails({
                   {[
                     money(String(paid), currency),
                     amountsPending ? "—" : money(String(share), currency),
-                    amountsPending ? "—" : Math.abs(balance) < 0.005
+                    amountsPending || (local && people.length<2) ? "—" : Math.abs(balance) < 0.005
                       ? "Settled"
                       : `${balance > 0 ? "Is owed" : "Owes"} ${money(String(Math.abs(balance)), currency)}`,
                   ].map((v, i) => (
@@ -535,6 +547,14 @@ export function BillDetails({
           )}
         </View>
       </ScrollView>
+      {local ? <>
+        {local.row.error && !local.row.conflict && session.offlineStatus.online &&
+          <PlanAction title="Retry sync" onPress={()=>void local.queue.run(bill.id,true)}/>}
+        {(!local.row.remote || local.row.error || local.row.deferred) && <Body>{syncStatus(local.row,session.offlineStatus.online)}</Body>}
+        {needsApproval(local.row) && <PlanAction title={people.length>1 ? "Confirm split" : "Confirm items"} tone="primary"
+          disabled={!!local.row.posting || !!issue(local.row)}
+          onPress={()=>void local.queue.update(bill.id,{},true).then(local.close).catch(report)}/>}
+      </> : <>
       <PlanAction
         title={busy ? "Saving…" : "Save changes"}
         tone="primary"
@@ -744,11 +764,14 @@ export function BillDetails({
           />
         </Card>
       ) : null}
+      </>}
       <PlanAction
         title="Delete bill"
         tone="delete"
-        disabled={busy || session.demo}
-        onPress={onDelete}
+        disabled={busy || session.demo || !!local?.row.posting}
+        onPress={local ? ()=>Alert.alert("Delete this bill?","This removes the unsynced bill and its photo.",[
+          {text:"Cancel",style:"cancel"},{text:"Delete",style:"destructive",onPress:()=>void local.queue.discard(bill.id).then(local.close).catch(report)}
+        ]) : onDelete}
       />
       {confirm ? (
         <Card>

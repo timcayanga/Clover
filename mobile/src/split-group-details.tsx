@@ -50,6 +50,7 @@ export function SplitGroupDetails({
   circleCurrency,
   person,
   onClose,
+  onLocalOpen,
   onBill,
   onChanged,
 }: {
@@ -62,6 +63,7 @@ export function SplitGroupDetails({
   entryScope?: "split" | "circles";
   person?: string;
   onClose: () => void;
+  onLocalOpen?: (id:string)=>void;
   onBill: (id: string) => void;
   onChanged: () => void;
 }) {
@@ -238,7 +240,7 @@ export function SplitGroupDetails({
 
         <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} person={detail}/>
         {loadError ? <Notice>{loadError}</Notice> : null}
-        <BillRows people={savedPeople} includeLocal={!circleId} groupId={group?.id} person={detail} saved={ledger.rows.flatMap(entry => {
+        <BillRows onLocalOpen={onLocalOpen} people={savedPeople} includeLocal={!circleId} groupId={group?.id} person={detail} saved={ledger.rows.flatMap(entry => {
                 const bill = billsById.get(entry.id);
                 if (!bill) return [];
                 return [{date:bill.billDate,node:<SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => onBill(bill.id)} onDelete={() => deleteBill(bill.id)}>
@@ -306,7 +308,7 @@ export function SplitGroupDetails({
       {tab === "Bills" || person ? (
         <>
           <SplitBillQuickActions onSelect={setAdding} />
-          <BillRows people={savedPeople} includeLocal={!circleId} groupId={group?.id} search={search} empty={data && !bills.length ? <Notice>No bills here yet.</Notice> : null} saved={bills
+          <BillRows onLocalOpen={onLocalOpen} people={savedPeople} includeLocal={!circleId} groupId={group?.id} search={search} empty={data && !bills.length ? <Notice>No bills here yet.</Notice> : null} saved={bills
             .filter((b) => b.title.toLowerCase().includes(search.toLowerCase()))
             .map((bill) => ({date:bill.billDate,node:(
               <SwipeDeleteRow flush

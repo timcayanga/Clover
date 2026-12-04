@@ -242,3 +242,21 @@ for (const [file, minimumLists, minimumRows] of [
 console.log(
   "PASS build 77 row styling, four scopes, five receipt states, ordering, isolation, warnings and progress",
 );
+
+// Pending and saved bills must share the actual detail route and controls.
+const pendingSource=source("src/pending-split-bills.tsx");
+assert.doesNotMatch(pendingSource, /<(Modal|DetailRows|InlineDetailRow|SplitItemGrid)\b|Discard draft/);
+assert.match(pendingSource, /<SplitBillRow\b[\s\S]*?bill=\{localBill\(row\)\}/);
+const route=source("app/split-bills.tsx");
+assert.match(route, /<PlanHeader\s+title=\{selected \|\| local \? "Bill Details"/);
+assert.match(route, /<BillDetails\b[^>]*bill=\{localBill\(local\)\}/);
+assert.ok((route.match(/<BillDetails\b/g)??[]).length>=2);
+for(const file of ["app/split-bills.tsx","src/split-group-details.tsx"]){
+  for(const tag of source(file).match(/<BillRows\b[^>]+/g)??[]) assert.match(tag,/onLocalOpen=/);
+}
+const details=source("src/bill-details.tsx");
+assert.equal(details.match(/<SplitItemGrid\b/g)?.length,1);
+assert.equal(details.match(/<DetailRows>/g)?.length,1);
+assert.match(details, /<InlineDetailRow editInPlace calendar label="Date"/);
+assert.match(details, /<InlineDetailRow editInPlace label="Currency"/);
+console.log("PASS shared Bill Details route, inline fields and allocation grid");
