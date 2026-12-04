@@ -13,10 +13,10 @@ import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
 import { readMerchantPaymentConfirmation } from "./merchant-payment-confirmation";
 import { normalizeLocalReceiptOcrText } from "./local-receipt-ocr-normalization";
-import { hasHangul } from "@/lib/korean-financial-text";
-import { parseKoreanReceiptText } from "@/lib/korean-receipt";
-import { parseIndonesianReceiptText } from "@/lib/indonesian-receipt";
-import { parseUnlocalizedReceiptText } from "@/lib/unlocalized-receipt";
+import { hasHangul } from "./korean-financial-text";
+import { parseKoreanReceiptText } from "./korean-receipt";
+import { parseIndonesianReceiptText } from "./indonesian-receipt";
+import { parseUnlocalizedReceiptText } from "./unlocalized-receipt";
 import { isSplitBillResolved } from "./split-bill-resolution";
 import type { Prisma } from "@prisma/client";
 

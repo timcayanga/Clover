@@ -1,6 +1,6 @@
-import type { ReceiptPreviewResult, ReceiptPreviewItem } from "@/lib/split-bill";
-import { detectCurrencyEvidence } from "@/lib/financial-identity-detection";
-import { hasHangul, normalizeKoreanFinancialText, parseKoreanAmount, parseKoreanDate } from "@/lib/korean-financial-text";
+import type { ReceiptPreviewResult, ReceiptPreviewItem } from "./split-bill";
+import { detectCurrencyEvidence } from "./financial-identity-detection";
+import { hasHangul, normalizeKoreanFinancialText, parseKoreanAmount, parseKoreanDate } from "./korean-financial-text";
 
 const compact = (value: string) => value.replace(/\s+/g, "");
 const totals = /^(?:총결제금액|실결제금액|결제금액|결제액|총합계(?!액)|합계금액|합계|총액|받을금액|청구금액)[:：]?/;

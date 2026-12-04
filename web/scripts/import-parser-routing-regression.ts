@@ -19,6 +19,8 @@ const main = () => {
     ["data", "application/x-ofx", "structured"], ["other.bin", "", "unsupported"],
   ]) assert.equal(firstFinancialReader(file, type), reader);
   for (const receiptEvidence of ["reconciled", "needs_review"] as const) {
+    assert.equal(decideImportParserRoute({importMode:"receipt", imageImport:true, allowPhotoBackup:true, receiptEvidence}).route,
+      receiptEvidence === "reconciled" ? "deterministic" : "backup_openai");
     assert.equal(decideImportParserRoute({importMode:"receipt", imageImport:true, receiptEvidence}).route, "deterministic");
     assert.equal(decideImportParserRoute({importMode:"receipt", fileType:"application/pdf", receiptEvidence}).route,
       receiptEvidence === "reconciled" ? "deterministic" : "backup_openai");

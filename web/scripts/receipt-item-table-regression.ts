@@ -1,3 +1,4 @@
+import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
 import {createHash} from "node:crypto";
 import {completeChargedReceipt, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
 import {editableReceiptItems} from "../../shared/split-bill-experience";
@@ -876,3 +877,20 @@ import {normalizeOpticalTextLines as normalizeQuantityEvidence} from "../../shar
 assert.equal(readDamagedMenuRegister(quantityVariant, normalizeQuantityEvidence([qtyEvidence,adjacentPrice]))?.total,"905.00");
 assert.equal(readDamagedMenuRegister(quantityVariant,[{...qtyEvidence,alternatives:[]},adjacentPrice]),null);
 assert.equal(readDamagedMenuRegister(quantityVariant,[qtyEvidence,{...adjacentPrice,box:[.7,.5,.8,.52]}]),null);
+
+{
+  const text = "CLOVER QA CAFE\n2026-11-19\nCoffee 80.00\nTOTAL PHP 80.00\nCash 80.00";
+  const primary = {text,source:"google_mlkit",complete:true,pagesRead:1,totalPages:1,version:1,durationMs:42};
+  const android = parseDeviceReceipt({primary},"PHP");
+  assert(android?.reliable);
+  assert.equal(needsReceiptPhotoBackup(android.preview),false);
+  const apple = {...primary,source:"apple_vision"};
+  assert(parseDeviceReceipt({primary:apple,witness:apple},"PHP")?.reliable);
+  assert.equal(parseDeviceReceipt({primary:apple,witness:{...apple,text:text.replace("80.00","85.00")}},"PHP")?.reliable,false);
+  assert.equal(parseDeviceReceipt({primary:{...primary,complete:false}},"PHP")?.reliable,false);
+  assert.equal(needsReceiptPhotoBackup({...android.preview,total:null}),true);
+  assert.equal(needsReceiptPhotoBackup({...android.preview,items:[]}),true);
+  assert.equal(needsReceiptPhotoBackup({...android.preview,total:"95.00"}),true);
+  assert.equal(needsReceiptPhotoBackup({...android.preview,receiptText:"VOID REFUND",total:null}),false);
+  console.log("PASS device agreement, uncertainty escalation and photo backup gate");
+}

@@ -5,7 +5,8 @@ import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
 import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
-import { validateImportImageDecode } from "@/lib/import-image-validation.server";
+import { needsReceiptPhotoBackup } from "@/lib/device-receipt";
+import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
 import { after, NextResponse } from "next/server";
@@ -40,7 +41,15 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-const tryPdfReceiptBackup = async (params: {
+async function receiptPhotoPage(bytes: Uint8Array) {
+  const {data,width,height} = await getBoundedImportImagePreview(bytes);
+  const {default:sharp} = await import("sharp");
+  const jpeg = await sharp(data,{raw:{width,height,channels:3}})
+    .resize({width:1800,height:1800,fit:"inside",withoutEnlargement:true}).jpeg({quality:90}).toBuffer();
+  return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
+}
+
+const tryReceiptBackup = async (params: {
   consentUserId: string;
   file: Pick<File, "name" | "type">;
   bytes: Uint8Array;
@@ -48,12 +57,16 @@ const tryPdfReceiptBackup = async (params: {
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
 }) => {
-  if (!isReceiptPdf(params.file) || !process.env.OPENAI_API_KEY?.trim()) return params.preview;
-  const reconciled = !assessReceiptPreviewQuality(params.preview).issues.length ||
-    ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
-      canUseLocalReceiptPreview(params.receiptText, params.preview));
+  const pdf = isReceiptPdf(params.file);
+  if ((!pdf && !isUploadPhoto(params.file.name,params.file.type)) || !process.env.OPENAI_API_KEY?.trim()) return params.preview;
+  const reconciled = pdf
+    ? !assessReceiptPreviewQuality(params.preview).issues.length ||
+      ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
+        canUseLocalReceiptPreview(params.receiptText, params.preview))
+    : !needsReceiptPhotoBackup(params.preview);
   const route = decideImportParserRoute({
-    importMode: "receipt", fileType: "application/pdf",
+    importMode: "receipt", fileType: pdf ? "application/pdf" : params.file.type,
+    imageImport: !pdf, allowPhotoBackup: !pdf,
     receiptEvidence: reconciled ? "reconciled" : "needs_review",
   });
   if (!route.shouldRenderPageImages) return params.preview;
@@ -61,8 +74,9 @@ const tryPdfReceiptBackup = async (params: {
   try {
     if (!(await mayUseImportCloudAi(params.consentUserId))) return params.preview;
     const { bytes } = params;
-    const { renderReceiptPdfPagesForVision } = await import("@/lib/import-file-text.server");
-    const pageImages = await renderReceiptPdfPagesForVision(bytes);
+    const pageImages = pdf
+      ? await (await import("@/lib/import-file-text.server")).renderReceiptPdfPagesForVision(bytes)
+      : await receiptPhotoPage(bytes);
     if (pageImages.length === 0) {
       return params.preview;
     }
@@ -71,7 +85,8 @@ const tryPdfReceiptBackup = async (params: {
       consentUserId: params.consentUserId,
       text: params.receiptText,
       fileName: params.file.name,
-      fileType: "application/pdf",
+      fileType: pdf ? "application/pdf" : params.file.type,
+      forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf,
       detectedMetadata: null,
       parsedRows: [],
       pageImages,
@@ -149,10 +164,11 @@ export async function POST(request: Request) {
       }));
     const uploadId = params.get("uploadId");
     const action = params.get("action");
+    const prepare = mobileContext && params.get("deviceFirst")==="1" ? undefined : prepareReceiptPhoto;
     if (action) {
       if (!workspace || !uploadId || !["start", "part", "cancel"].includes(action))
         return NextResponse.json({ error: "Invalid receipt upload." }, { status: 400 });
-      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action, undefined, prepareReceiptPhoto);
+      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action, undefined, prepare);
     }
     const recordUsage = workspace
       ? (usage: OpenAIImportModelUsage) => {
@@ -196,7 +212,7 @@ export async function POST(request: Request) {
     }
     const readStarted = performance.now();
     const file = uploadId && workspace
-      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepareReceiptPhoto,params.get("directETag"))
+      ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepare,params.get("directETag"))
       : (await request.formData()).get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
@@ -232,7 +248,7 @@ export async function POST(request: Request) {
     ].join("/");
     const draftMeta = {fileName:selectedFile.name, mimeType:selectedFile.type, receiptStorageKey};
     const reader = firstFinancialReader(selectedFile.name, selectedFile.type);
-    if (reader === "photo") prepareLocalReceiptOcr();
+    if (reader === "photo" && prepare) prepareLocalReceiptOcr();
     const decodeError = await validateImportImageDecode(validationInput);
     if (decodeError) return NextResponse.json({error:decodeError, code:"I-101", retryable:false}, {status:400});
     let receiptText = "";
@@ -241,15 +257,39 @@ export async function POST(request: Request) {
       if (reader === "photo") {
         const key = prefix ? JSON.stringify([prefix, scope, selectedFile.name, selectedFile.type]) : null;
         return await sharePhotoPreview(key, async () => {
+          const offlineSync = Boolean(mobileContext && progressive && scan && params.get("deviceFirst") === "1");
+          // Recover only the same interrupted scan, never a previous selection.
+          if (offlineSync && prefix && params.has("resume")) {
+            const previous = await cachedReceiptDraft(prefix);
+            if (previous) return NextResponse.json(previous);
+          }
           const ocrStarted = performance.now();
           const optical: LocalReceiptOcrTimings = {};
           let devicePreview = null;
-          if (mobileContext && uploadId && params.get("scope") === JSON.stringify(["","",""]) &&
+          if (mobileContext && uploadId && (offlineSync || params.get("scope") === JSON.stringify(["","",""])) &&
               request.headers.get("content-type")?.startsWith("application/json")) {
             const input = await request.json().catch(() => null);
             devicePreview = reconciledDeviceBill(input?.opticalEvidence, currency, validationInput.bytes);
           }
-          const preview = devicePreview ?? (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical)).preview;
+          if (!devicePreview && !prepare) prepareLocalReceiptOcr();
+          let preview: ReceiptPreviewResult | null = devicePreview;
+          if (!preview) {
+            try {
+              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical)).preview;
+            } catch (error) {
+              if (!offlineSync || error instanceof NonFinancialUploadError) throw error;
+              console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
+            }
+          }
+          if (offlineSync && !devicePreview) {
+            const initial = preview ?? parseReceiptPhotoText("", currency);
+            const text = readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText;
+            const recovered = await tryReceiptBackup({
+              consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
+              receiptText: text, preview: initial, onUsage: recordUsage,
+            });
+            preview = recovered === initial ? initial : {...recovered,requiresReview:true};
+          }
           const storageStarted = performance.now();
           if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
@@ -262,6 +302,7 @@ export async function POST(request: Request) {
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
             "receipt_device;desc=" + (devicePreview ? "accepted" : "server"),
+            "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
             `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
@@ -307,7 +348,7 @@ export async function POST(request: Request) {
     }
     const readingText = readLocalReceiptOcrText(receiptText) ?? receiptText;
     const [preview] = await Promise.all([
-      classifyUnsettledPurchaseDocument(readingText) ? localPreview : tryPdfReceiptBackup({
+      classifyUnsettledPurchaseDocument(readingText) ? localPreview : tryReceiptBackup({
         consentUserId: user.id,
         file: selectedFile,
         bytes: validationInput.bytes,

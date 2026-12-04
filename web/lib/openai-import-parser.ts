@@ -2744,6 +2744,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
   receiptOpticalSource?: string;
   receiptVisualRequests?: Set<string>;
   forceReceiptHighDetail?: boolean;
+  singleVisualRequest?: boolean;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
   onDiagnostic?: (diagnostic: OpenAIImportDiagnostic) => void;
 }): Promise<
@@ -3162,6 +3163,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
   };
 
   type VisionPages = Array<{ page: number; dataUrl: string }>;
+  let visualRequested = false;
   const receiptVisualRequests = params.receiptVisualRequests ?? new Set<string>();
   const receiptVisualRequestKey = (pages: VisionPages, instructions: string) =>
     isReceiptMode && pages.length ? createHash("sha256")
@@ -3199,6 +3201,8 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
         receiptVisualRequests.add(requestKey);
       }
       if (pageImages.length) visualAttempts.push({ model: selectedModel, pages: pageImages, detail: imageDetail, focus });
+      if (params.singleVisualRequest && visualRequested) return null;
+      visualRequested = true;
       params.onRequest?.();
       const response = await fetch("https://api.openai.com/v1/responses", {
         method: "POST",

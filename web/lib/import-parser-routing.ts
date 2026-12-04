@@ -64,6 +64,7 @@ export type ImportSurfaceFingerprint = {
 };
 
 type DecideImportParserRouteParams = {
+  allowPhotoBackup?: boolean;
   receiptEvidence?: "reconciled" | "needs_review";
   importMode?: string | null;
   fileType?: string | null;
@@ -314,11 +315,11 @@ export const decideImportParserRoute = (params: DecideImportParserRouteParams): 
   const imageImport = Boolean(params.imageImport);
   const isPdf = fileType === "application/pdf";
   if (importMode === "receipt" && params.receiptEvidence) {
-    const needsBackup = isPdf && params.receiptEvidence === "needs_review";
+    const needsBackup = (isPdf || (imageImport && params.allowPhotoBackup === true)) && params.receiptEvidence === "needs_review";
     return {
       route: needsBackup ? "backup_openai" : "deterministic",
       confidence: needsBackup ? 90 : 95,
-      reason: needsBackup ? "Receipt PDF needs visual recovery" :
+      reason: needsBackup ? (isPdf ? "Receipt PDF needs visual recovery" : "Receipt photo still needs visual recovery") :
         params.receiptEvidence === "reconciled" ? "Printed receipt fields reconcile" :
         "Keep uncertain photo fields editable after one optical read",
       targetDecisionWindowMs: 0,

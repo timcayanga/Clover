@@ -1,5 +1,5 @@
-import { normalizeGlobalCurrencyCode } from "@/lib/financial-identity-detection";
-import { hasRupiahMarker, normalizeIndonesianText, parseIndonesianAmount } from "@/lib/indonesian-financial-text";
+import { normalizeGlobalCurrencyCode } from "./financial-identity-detection";
+import { hasRupiahMarker, normalizeIndonesianText, parseIndonesianAmount } from "./indonesian-financial-text";
 
 /** Indonesian numeric notation with an explicit foreign ISO code. Never infer an exchange rate. */
 export function readIndonesianMoney(value: string): { amount: number | null; currency: string | null } {
