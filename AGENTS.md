@@ -139,3 +139,7 @@ If `docs/product-spec.md` is added later, it should become the primary product s
 ## Receipt training workload
 
 Run reviewed receipt corpora with the parser checkout's `npm --prefix web run qa:receipt-training -- <batch-directory> <new-results-directory>`. Use disposable local PostgreSQL for training, replay and full financial-record preservation checks. Keep the reviewed labels, byte hashes, corrected results and learned rules outside the disposable database. Historical staging batch scripts are evidence only. Live staging gets one small release smoke test with upload, processing, an interrupted save, an identical retry and a one-record check.
+
+## App-wide design authority
+
+Follow the approved Figma designs on every surface unless the owner explicitly requests a specific departure. Reuse the same transaction rows and detail components for offline, pending, syncing, retry and online states. Change data and available actions behind the shared UI. Check the matching frame and record evidence and exceptions as described in docs/design-parity.md. Never refresh the initial inventory to silence a design check.
