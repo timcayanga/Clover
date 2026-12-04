@@ -1,7 +1,7 @@
-import type { ParsedImportRow } from "@/lib/import-parser";
-import { detectCurrencyEvidence, normalizeGlobalCurrencyCode } from "@/lib/financial-identity-detection";
-import { normalizeIndonesianText, parseIndonesianDate } from "@/lib/indonesian-financial-text";
-import { readIndonesianMoney } from "@/lib/indonesian-money";
+import type { ParsedImportRow } from "./import-parser";
+import { detectCurrencyEvidence, normalizeGlobalCurrencyCode } from "./financial-identity-detection";
+import { normalizeIndonesianText, parseIndonesianDate } from "./indonesian-financial-text";
+import { readIndonesianMoney } from "./indonesian-money";
 
 const labels: Record<string, string> = {
   status: "status", "status transaksi": "status", "status pembayaran": "status",

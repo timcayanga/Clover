@@ -1,3 +1,4 @@
+import { PendingSplitBills } from "./pending-split-bills";
 import { useBillDeletion } from "./use-bill-deletion";
 import { SplitBillQuickActions, type BillEntryMethod } from "./split-bill-quick-actions";
 import { PersonContactFields, type DirectoryPerson } from "./add-split-person";
@@ -13,7 +14,7 @@ import * as ImagePicker from "expo-image-picker";
 import { TogetherToolbar } from "./together-toolbar";
 import { BillEditor } from "./direct-bill-editor";
 import { EntryOverlay } from "./entry-overlay";
-import { onContextBillEntry } from "./bill-entry-events";
+import { onBillSaved, onContextBillEntry } from "./bill-entry-events";
 import { SwipeDeleteRow } from "./swipe-delete-row";
 import { Text } from "./app-text";
 import { PersonAvatar } from "./person-avatar";
@@ -94,6 +95,7 @@ export function SplitGroupDetails({
     `split-bills?view=ledger${group ? `&groupId=${encodeURIComponent(group.id)}` : ""}`,
     ledgerSample,
   );
+  useEffect(()=>onBillSaved(id=>{if(id===session.profileId) reload();}),[session.profileId,reload]);
   const localDeletion = useBillDeletion();
   const deletion = parentDeletion ?? localDeletion;
   const bills = (data?.bills ?? []).filter(row => !deletion.hidden.has(row.id)).map((b) =>
@@ -233,6 +235,7 @@ export function SplitGroupDetails({
             />
         ) : null}
         <SplitBillQuickActions onSelect={setAdding} />
+        {!circleId && <PendingSplitBills groupId={group?.id} person={detail}/>}
         <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} person={detail}/>
         {loadError ? <Notice>{loadError}</Notice> : null}
         {data ? (
@@ -305,6 +308,7 @@ export function SplitGroupDetails({
       {tab === "Bills" || person ? (
         <>
           <SplitBillQuickActions onSelect={setAdding} />
+          {!circleId && <PendingSplitBills groupId={group?.id} search={search}/>}
           <View>
           {bills
             .filter((b) => b.title.toLowerCase().includes(search.toLowerCase()))

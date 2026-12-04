@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -251,6 +251,7 @@ for (const platform of ['ios', 'android']) {
   let releaseRead;
   let starts = 0;
   const native = load('../src/upload-selected-file.ts', {
+    '../../shared/register-preview': {deviceRegisterPreview:()=>null},
     '../modules/clover-local-ai': {CloverLocalAI:{readSplitReceipt:()=>{ starts++; return new Promise(resolve => {releaseRead=resolve;}); }}},
     './offline/local-ocr-slot': load('../src/offline/local-ocr-slot.ts', {}),
     '../../shared/device-text-evidence': load('../../shared/device-text-evidence.ts', {}),
@@ -338,3 +339,91 @@ for (const platform of ['ios', 'android']) {
 
 }
 console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');
+
+const { SplitReceiptQueue } = load('../src/offline/split-receipts.ts', {
+  '../../../shared/native-upload': limits,
+  '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
+});
+{
+  const records = new Map();
+  const store = {
+    get: async key => structuredClone(records.get(key)),
+    set: async (key,value) => records.set(key,structuredClone(value)),
+    remove: async key => records.delete(key),
+    keys: async prefix => [...records.keys()].filter(key=>key.startsWith(prefix)),
+  };
+  const preview = {merchantName:'Cafe',currency:'PHP',billDate:'2026-11-19',total:'88.00',
+    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',receiptText:'source',confidence:80};
+  const seed = {file:{id:'scan',workspaceId:'qa',name:'receipt.jpg',size:4,mimeType:'image/jpeg'},
+    participants:[{name:'Alex'}],currency:'PHP',date:'2026-12-04'};
+  let rows=[], reads=0, uploads=0, attempts=0, saved=0, persisted;
+  const settle = async()=>{await new Promise(resolve=>setImmediate(resolve));};
+  const services = {
+    access:async id=>assert.equal(id,'qa'),
+    changed:value=>{rows=value;},
+    read:async (_,part)=>{reads++;assert.equal(await part(0),'photo');return {preview,evidence:null};},
+    upload:async (_,part)=>{uploads++;assert.equal(await part(0),'photo');return {
+      attemptId:'same-attempt',receiptStorageKey:'source',preview:{...preview,merchantName:'Online Cafe'}};},
+    save:async (_,body,recover)=>{
+      attempts++;
+      assert.equal(body.title,'Edited offline');
+      assert.equal(body.billDate,'2026-11-19');
+      assert.equal(body.reviewedItems.length,2);
+      assert.equal(body.reviewedItems[0].description,'Iced coffee');
+      assert.equal(body.reviewedItems[1].amount,'8.00');
+      if(!recover){
+        persisted={...body,id:'one',items:body.reviewedItems};
+        throw Error('lost response');
+      }
+      return persisted;
+    },
+    saved:(_,bill)=>{assert.equal(bill.id,'one');saved++;},
+  };
+  let queue=new SplitReceiptQueue(store,services);
+  await queue.add(seed,async()=>'photo');
+  await settle();
+  assert.equal(rows[0].fields.total,'88.00');
+  assert.equal(uploads,0);
+  await queue.update('scan',{title:'Edited offline'});
+  await queue.line('scan',0,{description:'Iced coffee'});
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);
+  await queue.restore();
+  assert.equal(rows[0].fields.title,'Edited offline');
+  queue.hold('scan',true);
+  queue.connect(true);
+  await settle();
+  assert.equal(attempts,0);
+  queue.hold('scan',false);
+  await settle();
+  assert.equal(rows[0].error,'lost response');
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);
+  await queue.restore();
+  queue.connect(true);
+  queue.flush();
+  await settle();
+  assert.deepEqual([reads,uploads,attempts,saved,rows.length,records.size],[1,1,2,1,0,0]);
+  await queue.close();
+
+  let posts=0;
+  queue=new SplitReceiptQueue(store,{...services,
+    upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),
+    save:async(_,body)=>{posts++;return {...body,id:'one',items:body.reviewedItems};}
+  });
+  queue.connect(true);
+  await queue.add({...seed,participants:[{name:'Alex'},{name:'Sam'}]},async()=>'photo');
+  await settle();
+  assert.equal(posts,0);
+  assert.equal(rows[0].fields.total,'99.00');
+  await queue.update('scan',{total:'88.00'});
+  queue.flush();
+  await settle();
+  assert.equal(posts,0);
+  await queue.update('scan',{},true);
+  queue.flush();
+  await settle();
+  assert.equal(posts,1);
+  assert.equal(records.size,0);
+  console.log('PASS offline draft, edits, restart, reconnect, lost response, one save, mismatch and group review');
+}

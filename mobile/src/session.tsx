@@ -1,3 +1,6 @@
+import { SplitReceiptQueue, type PendingBill } from "./offline/split-receipts";
+import { receiptTransport } from "./offline/split-receipt-transport";
+import { publishSavedBill } from "./bill-entry-events";
 import { importPollTimings } from "../../shared/import-commit-timing";
 import { clearWidgetSnapshot } from "./widget-snapshot";
 import { BootstrapRequests, RequestCancelledError, RequestTimeoutError, boundedRequest } from "./request-lifecycle";
@@ -45,6 +48,8 @@ type Session = {
   presentedHome: string | null;
   setPresentedHome: (path: string | null) => void;
   cached: <T>(path: string) => T | null;
+  receipts: SplitReceiptQueue | null;
+  pendingBills: PendingBill[];
   fileQueue: FileQueue | null;
   queuedFiles: QueuedFile[];
   offline: OfflineEngine | null;
@@ -121,6 +126,8 @@ export function SessionProvider({
   );
   const tokenRef = useRef(getToken);
   tokenRef.current = getToken;
+  const [receipts,setReceipts] = useState<SplitReceiptQueue|null>(null);
+  const [pendingBills,setPendingBills] = useState<PendingBill[]>([]);
   const [fileQueue, setFileQueue] = useState<FileQueue | null>(null);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const fileQueueRef = useRef<FileQueue | null>(null);
@@ -170,6 +177,7 @@ export function SessionProvider({
   useEffect(() => {
     if (demo || !userId || Platform.OS === "web") return;
     NetInfo.configure({ reachabilityUrl: `${apiBase()}/api/health`, reachabilityMethod: "HEAD", useNativeReachability: false });
+    let receiptQueue: SplitReceiptQueue | undefined;
     let active = true,
       engine: OfflineEngine | null = null,
       unsubscribe: undefined | (() => void),
@@ -239,7 +247,7 @@ export function SessionProvider({
         const offlineState = await offlineStateReady;
         if (!offlineState.ok) throw offlineState.error;
         if (!active) { await engine.dispose(); return null; }
-        void clearTemporaryOfflineCopies().catch(() => {});
+        const copiesCleared = clearTemporaryOfflineCopies().catch(() => {});
         const owner = engine;
         const resumedImports = new Map<string, number>();
         const queue = new FileQueue(
@@ -313,6 +321,21 @@ export function SessionProvider({
           return null;
         }
         void queue.pruneUnreferencedSources().catch(() => {});
+        receiptQueue = new SplitReceiptQueue(store,{
+          ...receiptTransport(transport),
+          access:id=>owner.assertLocalAccess(id),
+          changed:rows=>{if(active) setPendingBills(rows);},
+          saved:(id,bill)=>{
+            if(!active) return;
+            pageCache.current.clearWorkspace(id);
+            publishSavedBill(id,bill);
+          },
+        });
+        await copiesCleared;
+        if (!active) return null;
+        await receiptQueue.restore();
+        if(!active) return null;
+        setReceipts(receiptQueue);
         setFileQueue(queue);
         refreshQueuedFiles();
         void queue.reportUnseenReceipts().catch(() => {});
@@ -321,7 +344,7 @@ export function SessionProvider({
         unsubscribe = engine.subscribe((event, workspaceId) => {
           if (active) {
             setOfflineStatus({ ...engine!.status });
-            if (event === "files-cleared") { pageCache.current.clear(); refreshQueuedFiles(); }
+            if (event === "files-cleared") { receiptQueue?.reset(); pageCache.current.clear(); refreshQueuedFiles(); }
             if (event === "mutation-synced" && workspaceId) pageCache.current.clearWorkspace(workspaceId);
           }
         });
@@ -330,6 +353,7 @@ export function SessionProvider({
             const online =
               state.isConnected !== false &&
               state.isInternetReachable !== false;
+            receiptQueue?.connect(online);
             const changed = engine!.status.online !== online;
             void engine!
               .setOnline(online)
@@ -354,7 +378,10 @@ export function SessionProvider({
       overviewEngine.current = Promise.resolve(null);
       unsubscribe?.();
       network?.();
+      setReceipts(null);
+      setPendingBills([]);
       void (async () => {
+        await receiptQueue?.close();
         await fileQueueRef.current?.close();
         await engine?.dispose();
       })().catch(() => {});
@@ -481,11 +508,19 @@ export function SessionProvider({
     });
     return () => { subscription.remove(); bootstrapRequests.cancel("session_closed"); };
   }, [bootstrapRequests]);
+  useEffect(()=>{
+    if(!receipts) return;
+    const subscription=AppState.addEventListener("change",state=>{
+      if(state==="active") receipts.flush(true);
+    });
+    return ()=>subscription.remove();
+  },[receipts]);
+  useEffect(()=>{if(data) receipts?.flush(true);},[receipts,data]);
   return (
     <Context.Provider
       value={{
         cached, presentedHome, setPresentedHome,
-        fileQueue,
+        receipts,pendingBills,fileQueue,
         queuedFiles,
         offline,
         offlineStatus,
@@ -590,7 +625,7 @@ export function SessionProvider({
           ),
         signOut: async (options) => {
           if (
-            !options?.accountDeleted && (offlineStatus.pending > 0 ||
+            !options?.accountDeleted && (offlineStatus.pending > 0 || pendingBills.length > 0 ||
             queuedFiles.some((f) => f.state !== "done"))
           ) {
             const confirmed = await new Promise<boolean>((resolve) =>
@@ -617,6 +652,7 @@ export function SessionProvider({
           await clearWidgetSnapshot();
           bootstrapRequests.cancel("session_closed");
           pageCache.current.clear();
+          await receipts?.close();
           await fileQueue?.close();
           await offline?.clear();
           await signOut();

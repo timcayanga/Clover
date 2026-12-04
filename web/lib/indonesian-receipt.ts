@@ -1,8 +1,8 @@
-import type { ReceiptPreviewItem, ReceiptPreviewResult } from "@/lib/split-bill";
-import { detectCurrencyEvidence } from "@/lib/financial-identity-detection";
-import { hasIndonesianFinancialText, normalizeIndonesianText, parseIndonesianAmount, parseIndonesianDate } from "@/lib/indonesian-financial-text";
-import { looksLikeIndonesianPaymentProof } from "@/lib/indonesian-payment-proof";
-import { parseUnlocalizedReceiptText } from "@/lib/unlocalized-receipt";
+import type { ReceiptPreviewItem, ReceiptPreviewResult } from "./split-bill";
+import { detectCurrencyEvidence } from "./financial-identity-detection";
+import { hasIndonesianFinancialText, normalizeIndonesianText, parseIndonesianAmount, parseIndonesianDate } from "./indonesian-financial-text";
+import { looksLikeIndonesianPaymentProof } from "./indonesian-payment-proof";
+import { parseUnlocalizedReceiptText } from "./unlocalized-receipt";
 
 const money = "[+-]?(?:(?:Rp\\.?|IDR)\\s*)?(?:\\d[\\d.,]*)(?:,-)?";
 const summary = /^(?:sub\s*total|grand total|total(?: bayar| pembayaran| belanja)?|jumlah bayar|ppn|pajak|diskon|potongan|biaya layanan|service charge|tunai|kembali(?:an)?|pembulatan|metode pembayaran|no\.? struk|tanggal|terima kasih)\b/i;

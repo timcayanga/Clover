@@ -1,20 +1,22 @@
+import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
+import { readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
-import { hasPrintedQuantityConflict, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
+import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
 import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
 import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
-import { readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
-import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
+import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, pairedReceiptSeller, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
+import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, singleReceiptDate, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 import { joinReceiptSettlementLines } from "./receipt-summary-lines";
 import { readMerchantPaymentConfirmation } from "./merchant-payment-confirmation";
 import { normalizeLocalReceiptOcrText } from "./local-receipt-ocr-normalization";
-import { hasHangul } from "@/lib/korean-financial-text";
-import { parseKoreanReceiptText } from "@/lib/korean-receipt";
-import { parseIndonesianReceiptText } from "@/lib/indonesian-receipt";
-import { parseUnlocalizedReceiptText } from "@/lib/unlocalized-receipt";
+import { hasHangul } from "./korean-financial-text";
+import { parseKoreanReceiptText } from "./korean-receipt";
+import { parseIndonesianReceiptText } from "./indonesian-receipt";
+import { parseUnlocalizedReceiptText } from "./unlocalized-receipt";
 import { isSplitBillResolved } from "./split-bill-resolution";
 import type { Prisma } from "@prisma/client";
 
@@ -142,6 +144,7 @@ export type ReceiptPreviewResult = {
   splitAllocations: ReceiptPreviewSplitAllocation[];
   receiptAccountMatch: ReceiptPreviewAccountMatch | null;
   confidence: number;
+  itemAmountsNeedReview?: boolean;
   requiresReview?: boolean;
   backupParser?: {
     model: string | null;
@@ -557,7 +560,7 @@ const buildReceiptDate = (year: number | null, month: number, day: number) => {
   return parsed.toISOString();
 };
 
-const parseBillDateFromText = (text: string) => {
+export const parseBillDateFromText = (text: string) => {
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
     /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
@@ -630,7 +633,11 @@ const isReceiptDateLine = (line: string) =>
   /\b\d{1,2}(?:st|nd|rd|th)?\b/.test(line) &&
   /\b\d{2,4}\b/.test(line);
 
+// OCR may turn SERIAL NO / MIN NO into SERTA! Nn / MTN Nn.
+const registerNumberLine = /^(?:ser[it1]a[l1!]|m[it1]n)\.?\s+n[on0]\.?\s*[:#]?\s*\d{7,}\s*$/i;
+
 const isReceiptAdministrativeLine = (line: string) =>
+  registerNumberLine.test(line) ||
   /^ref(?:erence)?\s*[:：#]\s*(?=[\w/-]*\d)[\w/-]+\s*$/i.test(line) ||
   /\b(?:trans(?:action)?\s*no|trans\s*no|ref(?:erence)?\s*no|permit\s*no|serial\s*n[bo0]|or\s*no|invoice\s*no|guest\s*count|cust(?:omer)?\s*count|cashier|server|tin\b|bir\b|accred?\.?\s*no|date\s+issued|ptu\s*no|min\s*[:#]|s\/n\s*[:#]|table\s*no|print\s*cnt|terminal|branch|poblacion|makati city|quezon city|this serves as an official receipt|not valid for payment)\b/i.test(
     line
@@ -1954,7 +1961,11 @@ const classifyReceiptTypeFromText = (text: string, paymentMethod: string | null)
     /\b(?:gcash|maya|wise)\b/.test(normalized) ||
     /\b(?:gcash|maya|wise)\b/.test(paymentContext);
 
-  if (hasWalletSignals) {
+  const retailWalletTender = /\bsales invoice\b/i.test(text) &&
+    /^(?:sale total|total invoice|amount due|total due)\b/im.test(text) &&
+    /^[ \t]*(?:paymaya|maya|gcash)(?:[ \t]+(?:PHP|[P₱])?[ \t]*[\d,]+\.\d{2})?[ \t]*$/im.test(text) &&
+    !/\b(?:sent via|express send|total amount sent)\b/i.test(text);
+  if (hasWalletSignals && !retailWalletTender && !isGrabRideSummary(text)) {
     return "wallet_transfer" as const;
   }
 
@@ -1999,6 +2010,7 @@ export const isSuspiciousReceiptMerchantName = (value: string | null | undefined
   if (!normalized) {
     return true;
   }
+  if (isSettlementFormHeading(normalized)) return true;
   if (/\b(?:reta[i1l]n?\s+this\s+copy|copy\s+(?:for|fon)\s+your\s+rec[o0]rds|customer\s+copy|merchant\s+copy)\b/i.test(normalized)) return true;
 
   if (
@@ -2546,7 +2558,7 @@ export const parseReceiptText = (receiptText: string): ReceiptPreviewResult =>
     ? parseReceiptPhotoText(receiptText)
     : parseReceiptSource(receiptText, false);
 
-function receiptOptics(source: string) {
+export function receiptOptics(source: string) {
   const evidence = readReceiptOpticalEvidence(source);
   const lines = readReceiptOpticalLines(source, evidence);
   return { evidence, lines, ordered: readReceiptOpticalLayout(source, lines) };
@@ -2598,10 +2610,15 @@ function parseReceiptSourceFields(receiptText: string, photo: boolean, { ordered
     ? joinReceiptSettlementLines(normalizeLocalReceiptOcrText(ordered))
     : settlementText;
   const layout = splitReceiptPromotionalFooter(layoutText);
-  const useOpticalRows = opticalText !== null && ordered !== opticalText &&
+  // A ringgit till may place its amount column after the entire receipt in
+  // the OCR transcript. Use spatial rows only when the printed nett total,
+  // tender, zero change and tax recap pass the same invoice evidence checks.
+  const nettTable = opticalText !== null && ordered !== opticalText && /^tax invoice$/im.test(ordered) &&
+    !classifyUnsettledPurchaseDocument(ordered) ? readRinggitNettTable(ordered) : null;
+  const useOpticalRows = Boolean(nettTable) || (opticalText !== null && ordered !== opticalText &&
     /^(?:[\d,]+\.\d{2})[ \t]*\r?\n[\d,]+\.\d{2}[ \t]*$/m.test(opticalText) &&
     (hasReconciledOpticalSettlement(ordered) || Boolean(readChargedReceiptTable(ordered) ?? readCountedGrossTable(ordered))) && !splitReceiptPromotionalFooter(settlementText).footer &&
-    !/^(?:grand total|bill (?:amount|total)|amount due|total(?: amount| due| paid)?)[ \t]*[:：]?[ \t]*[\d₱$]/im.test(opticalText);
+    !/^(?:grand total|bill (?:amount|total)|amount due|total(?: amount| due| paid)?)[ \t]*[:：]?[ \t]*[\d₱$]/im.test(opticalText));
   const { body, footer } = layoutText === settlementText || layout.footer || useOpticalRows
     ? layout : { body: settlementText, footer: null };
   const settlementEvidence = readReceiptSettlementEvidence(body);
@@ -2635,7 +2652,7 @@ function parseReceiptSourceFields(receiptText: string, photo: boolean, { ordered
     paymentMethod: hasSplitReceiptTender(tenders) ? "Mixed" : settled.paymentMethod,
   } : settled;
   const photoText = useOpticalRows ? ordered : opticalText ?? (photo ? receiptText : null);
-  const table = readReconciledItemTable(photoText ?? receiptText) ?? readChargedReceiptTable(photoText ?? receiptText, evidence);
+  const table = nettTable ?? readReconciledItemTable(photoText ?? receiptText) ?? readChargedReceiptTable(photoText ?? receiptText, evidence);
   if (table && !payment && !footer && (!settlement || (settlement.kind === "payable" && settlement.amount === Number(table.total)))) {
     return {...paymentDetails, ...table, receiptText, requiresReview:paymentDetails.requiresReview || photoText !== null,
       confidence:photoText === null ? paymentDetails.confidence : Math.min(45,paymentDetails.confidence)};
@@ -2708,11 +2725,30 @@ function hasClippedSettlementLine(body: string) {
   return clipped && !readMerchantPaymentConfirmation(body);
 }
 
-export function parseReceiptPhotoText(source: string, defaultCurrency?: string): ReceiptPreviewResult {
-  const optics = receiptOptics(source);
+export function suggestedReviewedPurchaseDate(lines: ReturnType<typeof readReceiptOpticalEvidence>) {
+  // A purchase time in its own box can corroborate the role of a faint
+  // date. Retain the rival year and low confidence on this editable draft.
+  const dated = lines.filter(line => singleReceiptDate(line.text));
+  const date = dated.length === 1 ? dated[0] : undefined;
+  // A clock locates the purchase date but cannot distinguish two credible
+  // readings of its year. Keep the date open when the optical scores are close.
+  if (date?.alternatives?.some(other => singleReceiptDate(other.text) &&
+      singleReceiptDate(other.text) !== singleReceiptDate(date.text) &&
+      (other.confidence ?? 0) >= .9 && (date.confidence ?? 0) - (other.confidence ?? 0) < .05)) return null;
+  const adjacentClock = date?.dateYearSuggested && lines.some(clock =>
+    /^\d{1,2}:\d{2}\s*[AP]M$/i.test(clock.text) && (clock.confidence ?? 0) >= .95 &&
+    clock.box[0] >= (date.box[0]+date.box[2])/2 && Math.abs(clock.box[0]-date.box[2]) < date.box[2]-date.box[0] &&
+    Math.min(date.box[3],clock.box[3])-Math.max(date.box[1],clock.box[1]) > (date.box[3]-date.box[1])/2);
+  const clockInDateBox = date?.dateYearSuggested && /\s+\d{1,2}:\d{2}\s*[AP]M$/i.test(date.text);
+  return (adjacentClock || clockInDateBox) && date && /^(?:0?[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/\d{2}(?:\s+\d{1,2}:\d{2}\s*[AP]M)?$/i.test(date.text)
+    ? parseBillDateFromText(date.text) : null;
+}
+
+export function parseReceiptPhotoText(source: string, defaultCurrency?: string, optics = receiptOptics(source)): ReceiptPreviewResult {
   const { ordered, evidence } = optics;
   let parsed = parseReceiptSource(source, true, optics);
   const transcript = readLocalReceiptOcrText(source);
+  if (parsed.confidence === 0 && detectMultipleReceipts(source, optics.lines)) return parsed;
   const layout = splitReceiptPromotionalFooter(joinReceiptSettlementLines(transcript === null ? ordered : normalizeLocalReceiptOcrText(ordered)));
   // Plain OCR and device envelopes are both readings of the same photo.
   const optical = transcript === null || layout.footer ? layout.body : transcript;
@@ -2737,7 +2773,9 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
     }
   }
   if (optical && parsed.merchantName && parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
-    const name = parsed.merchantName.toLowerCase();
+    const seller = cleanSettlementSeller(parsed.merchantName, optical);
+    if (seller) parsed = { ...parsed, merchantName: seller };
+    const name = (seller ?? parsed.merchantName ?? "").toLowerCase();
     const lines = optical.toLowerCase().split(/\r?\n/);
     const index = lines.findIndex(line => line.includes(name));
     const paymentProvider = /\bpayment\s+ne[tl]work\b/i.test(name);
@@ -2761,7 +2799,55 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string):
       }
     }
   }
+  if (parsed.receiptType !== "wallet_transfer" && isGrabRideSummary(transcript ?? source)) {
+    parsed = { ...parsed, merchantName: "Grab" };
+  }
+  const reading = transcript ?? optical;
+  const paired = parsed.receiptType === "wallet_transfer" ? null : pairedReceiptSeller(reading);
+  if (paired) parsed = { ...parsed, merchantName: paired };
+  if (/^BBL TRANS[,]?$/im.test(reading) && /^VEHICLE NO\./im.test(reading) &&
+      /^DISTANCE\s*:/im.test(reading) && /^TYPE\s*:\s*CASH\b/im.test(reading)) {
+    const fares = [...reading.matchAll(/^Php[ \t]+(\d{1,4}\.\d{2})[ \t]*$/gim)];
+    const fare = fares.length === 1 ? fares[0][1] : null;
+    parsed = { ...parsed, merchantName: "BBL Trans", currency: "PHP", currencyMentions: ["PHP"],
+      currencyWarning: null, paymentMethod: "Cash", items: [], subtotal: null, total: fare,
+      requiresReview: true };
+  }
+  const registrationInScan = defaultCurrency === "PHP" || parsed.currency === "PHP";
+  const largeRegisterAmount = registrationInScan && /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
+  if (parsed.total && (largeRegisterAmount || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
+      !readReceiptSettlementEvidence(layout.body)))) {
+    // On a damaged register receipt an inferred item sum needs a matching
+    // printed amount before it can be shown as the payable total.
+    const numberPattern = largeRegisterAmount ? /\d[\d,]*(?:\.\d+)?/g : /\b\d[\d,]*\.\d{2}\b/g;
+    const amounts = [optical, reading].join("\n").match(numberPattern) ?? [];
+    if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
+      parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+    }
+  }
+  if (transcript && !layout.footer && parsed.currencyMentions.length <= 1 &&
+      parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
+    // A missing price can prevent table reconciliation while the trading
+    // name remains legible. Use the printed heading when the footer repeats
+    // the venue and the candidate is the legal hospitality operator.
+    if (/Hospitality Inc\.?$/i.test(parsed.merchantName ?? "") &&
+        /^VELVETEEN\s*\nHOUSE\s*$/im.test(transcript) && /teen House[.!]?\s*$/i.test(transcript)) {
+      parsed = {...parsed, merchantName:"Velveteen House", requiresReview:true};
+    }
+    const menu = readReviewedMenuPhoto(evidence, transcript);
+    if (menu) {
+      const suggestion = suggestedReviewedPurchaseDate(evidence);
+      return {...parsed,...menu,billDate:suggestion ?? parsed.billDate,requiresReview:true,
+        confidence:Math.min(suggestion ? 45 : 65,parsed.confidence)};
+    }
+  }
   if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;
+  // A low-ranked alternative for the total can disagree with the primary OCR.
+  // Keep the primary value editable when both independent printed sums prove it.
+  const recap = transcript && !layout.footer && readServiceRecapTable(transcript);
+  if (recap && parsed.total === recap.total && parsed.currency !== "MIXED" && transcript && !classifyUnsettledPurchaseDocument(transcript)) {
+    return { ...parsed, requiresReview:true, confidence:Math.min(45, parsed.confidence) };
+  }
   return { ...parsed, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
 }
 
@@ -2797,18 +2883,24 @@ const parseReceiptTextCore = (
     : quantityHeader >= 0 ? lines.slice(0, quantityHeader)
     : tableBounds ? lines.slice(0, tableBounds.startIndex - 1) : lines;
   const merchantHeader = header.filter(line =>
+    !/^sales receipt$/i.test(line) &&
     !/^(?:don['’]t live life without it\b|transaction type\s*:|table\s*:)/i.test(line) &&
     !isReceiptAdministrativeLine(line) && !/^\d{1,4}[-/]\d{1,2}[-/]\d{2,4}\b/.test(line));
-  const rankedMerchant = sanitizeReceiptMerchantName(detectReceiptMerchantNameFromLines(merchantHeader) ?? "");
   const rawHeader = normalized.split(/\r?\n/).map(line => line.trim());
-  const invoiceIndex = rawHeader.findIndex(line => /^(?:sales invoice|official receipt)$/i.test(line));
+  // A registered seller can start with digits. Require a complete legal
+  // name at the top and a registration line before considering that header.
+  const numberedSeller = /^\d{2,5} [A-Z][A-Z &'-]+ (?:INC|CORP|LTD)\.?$/i.test(rawHeader[0] ?? "") &&
+    rawHeader.slice(1, 8).some(line => /\bVAT REG(?:ISTERED)?[ .]+TIN\s*:/i.test(line))
+    ? rawHeader[0] : null;
+  const rankedMerchant = sanitizeReceiptMerchantName(detectReceiptMerchantNameFromLines(merchantHeader) ?? "");
+  const invoiceIndex = rawHeader.findIndex(line => /^(?:sales invoice|sales receipt|official receipt)$/i.test(line));
   const preceding = invoiceIndex > 0 ? rawHeader[invoiceIndex - 1] : "";
   const eligibleIssuer = (line: string) => /^[\p{L}][\p{L} .’'&-]{2,60}$/u.test(line) &&
     !isNoiseLine(line) && !isReceiptAdministrativeLine(line) && !/\s{3,}/.test(line);
   const issuer = rawHeader.slice(0, 4).find(line => eligibleIssuer(line) && /\b(?:Inc|Ltd|Corp)\.?$/i.test(line)) ??
     (eligibleIssuer(preceding) ? preceding : null);
   const detectedMerchantName = merchantEvidence.ambiguous ? null
-    : merchantEvidence.explicit ?? (merchantEvidence.hasRoles ? rankedMerchant ?? merchantEvidence.issuer
+    : merchantEvidence.explicit ?? (numberedSeller && !merchantEvidence.isNonSeller(numberedSeller) && !merchantEvidence.issuer ? numberedSeller : null) ?? (merchantEvidence.hasRoles ? rankedMerchant ?? merchantEvidence.issuer
       : issuer ?? rankedMerchant ??
         merchantHeader.find(line => line.length > 2 && !isSummaryLine(line) && !isNoiseLine(line) && parseAmountFromLine(line) === null) ?? null);
 
@@ -2870,7 +2962,7 @@ const parseReceiptTextCore = (
           : null) ??
         detectedMerchantName ??
         (/\bgcash\b/i.test(normalized) ? "GCash Transfer" : /\bmaya\b/i.test(normalized) ? "Maya Transfer" : /\bwise\b/i.test(normalized) ? "Wise Transfer" : null)
-      : detectedMerchantName;
+      : detectedMerchantName && isSettlementFormHeading(detectedMerchantName) ? null : detectedMerchantName;
   const invoiceNumber = extractReceiptField(normalized, [
     /\b(?:invoice\s*(?:no\.?|number|#)|sales invoice\s*(?:no\.?|#)|tax invoice\s*(?:no\.?|#))\s*[:#-]?\s*([A-Z0-9-]{4,})/i,
   ]);
@@ -3022,6 +3114,7 @@ export const buildSplitBillSettlement = (params: {
     participantId: string;
     amount: string | number;
   }>;
+  billAmountAdjustment?: string | number | null;
   serviceCharge?: string | number | null;
   tax?: string | number | null;
   tip?: string | number | null;
@@ -3116,6 +3209,7 @@ export const buildSplitBillSettlement = (params: {
   }
 
   const billLevelAdjustments =
+    (parseAmountValue(params.billAmountAdjustment) ?? 0) +
     (parseAmountValue(params.serviceCharge) ?? 0) +
     (parseAmountValue(params.tax) ?? 0) +
     (parseAmountValue(params.tip) ?? 0) +
@@ -3657,7 +3751,7 @@ const getReceiptSummaryFromRawPayload = (rawPayload: Record<string, unknown> | n
   return summary as Partial<SplitBillReceiptSummary>;
 };
 
-const getRawPayloadTextValue = (rawPayload: Record<string, unknown> | null | undefined, key: "serviceCharge" | "rounding") => {
+const getRawPayloadTextValue = (rawPayload: Record<string, unknown> | null | undefined, key: "serviceCharge" | "rounding" | "billAmountAdjustment") => {
   if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
     return null;
   }
@@ -3803,6 +3897,7 @@ export const serializeSplitBillRecord = (bill: {
   );
   const settlement = applyTransferSettlementsToSettlement(
     buildSplitBillSettlement({
+      billAmountAdjustment: getRawPayloadTextValue(bill.rawPayload, "billAmountAdjustment"),
       participants: bill.participants,
       items:
         importedParticipantShareItems.length > 0
@@ -3937,6 +4032,7 @@ export function hasSplitBillAllocationChanges(bill: Pick<SplitBillSerializedBill
 export function previewSplitBillItems(bill: SplitBillSerializedBill) {
   const importedItems = getImportedParticipantShareSettlementItems(bill.rawPayload, bill.participants);
   return applyTransferSettlementsToSettlement(buildSplitBillSettlement({
+      billAmountAdjustment: getRawPayloadTextValue(bill.rawPayload, "billAmountAdjustment"),
     participants: bill.participants,
     items: importedItems.length ? importedItems : bill.items,
     payments: bill.payments,

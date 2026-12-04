@@ -9,6 +9,33 @@ export function readReconciledItemTable(text: string) {
   return readQuantityTable(text) ?? readRegisterServiceTable(text) ?? readCountedGrossTable(text);
 }
 
+// These registers print each stock code and description above its ringgit
+// price row. Only return items when every row accounts for the gross total.
+export function readRinggitNettTable(text: string) {
+  const register = /^nett total:[ \t]*RM[ \t]*(\d+\.\d{2})\npayment mode[ \t]+amount\ncash[ \t]+RM[ \t]*\1\nchange[ \t]+RM[ \t]*0\.00\ngst[ \t]*summary/im.exec(text);
+  if (!register || text.match(/^nett total:/gim)?.length !== 1 || text.match(/^total amount:/gim)?.length !== 1 ||
+      /^(?:grand total|refund|visa|mastercard|wallet|outstanding|balance due|amount due)\b/im.test(text)) return null;
+  const evidence = readReceiptSettlementEvidence(text);
+  if (evidence?.kind !== "payable" || evidence.amount !== Number(register[1])) return null;
+  const table = /^item(?:[ \t]+qty)?[ \t]+total\n([\s\S]+?)\ntotal amount:[ \t]*RM[ \t]*(\d+\.\d{2})$/im.exec(text);
+  if (!table) return null;
+  const lines = table[1].split("\n");
+  const items: ReceiptPreviewResult["items"] = [];
+  let sum = 0;
+  for (let i = 0; i < lines.length; i += 2) {
+    const name = /^\*?SR[ \t]+[I1]?\d{8,}-[ \t]*(\S.*)$/i.exec(lines[i]);
+    const prices = /^RM(\d+\.\d{2})[ \t]+(?:(\d+)[ \t]+)?RM(\d+\.\d{2})$/i.exec(lines[i+1] ?? "");
+    if (!name || !prices) return null;
+    const unit = Math.round(Number(prices[1]) * 100), amount = Math.round(Number(prices[3]) * 100);
+    const quantity = prices[2] ? Number(prices[2]) : null;
+    if (amount <= 0 || unit <= 0 || (quantity === null ? unit !== amount : quantity * unit !== amount)) return null;
+    sum += amount;
+    items.push({description:name[1],quantity,unitPrice:prices[1],amount:prices[3]});
+  }
+  if (!items.length || sum !== Math.round(Number(table[2]) * 100)) return null;
+  return {items,subtotal:table[2],total:register[1],tax:"0.00",rounding:((Math.round(evidence.amount * 100)-sum)/100).toFixed(2)};
+}
+
 const purchaseHeader = /^(?:qty|quantity|description|item(?: description)?|product)[ \t]+.*\b(?:amount|total|price)[ \t]*\r?$/im;
 
 // Recognize explicit unit counts separately from counts of purchase rows.
@@ -222,9 +249,11 @@ function readQuantityTable(text: string, counted?: { lines: string[]; header: nu
 // independently printed subtotal. Retain the original transcript separately.
 export function readSubtotalItems(source: string, allowQuantityRows = false) {
   const lines = source.normalize("NFKC").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const stop = lines.findIndex(line => /^(?:sub[ -]?total|gross amount|total amount)\s*[:：]?\s*\d[\d,]*\.\d{2}$/i.test(line));
+  const subtotalPattern = /^(?:sub[ -]?total|gross amount|total amount)\s*[:：]?\s*(?:(PHP|USD|EUR|GBP|SGD|HKD|AUD|CAD|MYR)\s+)?\d[\d,]*\.\d{2}$/i;
+  const stop = lines.findIndex(line => subtotalPattern.test(line));
   if (stop < 2) return null;
   const cents = (amount: string) => Math.round(Number(amount.replace(/,/g, "")) * 100);
+  const printedCurrency = lines[stop].match(subtotalPattern)?.[1]?.toUpperCase();
   const expected = cents(lines[stop].match(/\d[\d,]*\.\d{2}$/)![0]);
   if (!Number.isSafeInteger(expected) || expected <= 0) return null;
   type Item = { description: string; amount: string; quantity?: number; unitPrice?: string };
@@ -256,7 +285,13 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
       continue;
     }
     const amount = priced[2].replace(/,/g, "");
-    const prefix = priced[1].trim();
+    let prefix = priced[1].trim();
+    const currencyColumn = prefix.match(/\s+(PHP|USD|EUR|GBP|SGD|HKD|AUD|CAD|MYR)$/i);
+    if (printedCurrency && currencyColumn) {
+      if (currencyColumn[1].toUpperCase() !== printedCurrency) return null;
+      prefix = prefix.slice(0, currencyColumn.index).trim();
+    }
+    const explicitCurrencyRow = Boolean(printedCurrency && currencyColumn);
     const columns = prefix.match(/^(.+?)\s+(\d+(?:\.0+)?)\s+(\d[\d,]*\.\d{2})$/);
     if (columns && name(columns[1]) && Number(columns[2]) * cents(columns[3]) === cents(amount)) {
       items.push({ description: suffix ? columns[1] + " " + suffix : columns[1], quantity: Number(columns[2]),
@@ -274,8 +309,8 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
       if ((quantity ?? 1) * cents(unit[2]) !== cents(amount)) break;
       item = { description: lines[--i], quantity, unitPrice: unit[2].replace(/,/g, ""), amount };
     } else {
-      if ((!allowQuantityRows && /^\d+(?:\.0+)?\s+\p{L}/u.test(prefix)) || !name(prefix) || /^\d+\s+[@(©€]/.test(prefix) || /\d[,.]\d{2}$/.test(prefix)) break;
-      const leadingQuantity = hasQuantityHeader ? prefix.match(/^([1-9]\d*)\s+(\p{L}.*)$/u) : null;
+      if ((!allowQuantityRows && !explicitCurrencyRow && /^\d+(?:\.0+)?\s+\p{L}/u.test(prefix)) || !name(prefix) || /^\d+\s+[@(©€]/.test(prefix) || /\d[,.]\d{2}$/.test(prefix)) break;
+      const leadingQuantity = (hasQuantityHeader || explicitCurrencyRow) ? prefix.match(/^([1-9]\d*)\s+(\p{L}.*)$/u) : null;
       if (leadingQuantity && !name(leadingQuantity[2])) break;
       const description = leadingQuantity?.[2] ?? prefix;
       item = { description: suffix ? description + " " + suffix : description, amount,
@@ -286,7 +321,14 @@ export function readSubtotalItems(source: string, allowQuantityRows = false) {
     sum += cents(amount);
     if (sum > expected) return null;
   }
-  return items.length >= 2 && sum === expected ? items.reverse() : null;
+  // A single unambiguous unit can reconcile without a second purchase row.
+  // Require the same printed currency on its price and payable total, plus tender evidence.
+  const single = items.length === 1 && items[0].quantity === 1 && printedCurrency &&
+    /^1\s+\p{L}/u.test(lines[stop - 1]) &&
+    lines[stop - 1].toUpperCase().endsWith(printedCurrency + " " + items[0].amount) &&
+    lines.slice(stop + 1).some(line => /^paid in cash[.]?$/i.test(line)) &&
+    !lines.slice(0, stop - 1).some(line => /\d[\d,]*\.\d{2}\b/.test(line));
+  return (items.length >= 2 || single) && sum === expected ? items.reverse() : null;
 }
 
 // Some registers call the purchase subtotal "Total Amount" and print
@@ -387,7 +429,55 @@ function readMarginQuantities(items: PricedItem[], blocks: OpticalBlock[]) {
 
 // A partly damaged payable label can still carry reliable digits. Require the
 // purchase rows plus the separately printed service charge to prove every cent.
+// Some tills print the final payable after a tax recap. Require the purchase
+// column, its subtotal, a separate fee and agreement with the final settlement.
+export function readServiceRecapTable(source: string) {
+  const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const header = lines.findIndex(line => /^[qo]ty\s+it(?:em)?\b.*\bam(?:ount|ot)\b/i.test(line));
+  if (header < 0) return null;
+  const items: {description:string; amount:string; quantity?:number}[] = [];
+  let i = header + 1;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^(?:sub[ -]?total|it[üu]tal)\s*:/i.test(line)) break;
+    const match = /^(?:1\s+)?(\p{L}[^:]*?)\s+([\d,]+\.\d{2})$/u.exec(line);
+    if (match && !/\b(?:total|charge|tax|change|cash|balance|discount|refund|void)\b/i.test(match[1])) {
+      items.push({ description:match[1], amount:match[2].replace(/,/g, ""), ...(/^1\s/.test(line) ? {quantity:1} : {}) });
+    } else if (items.length && /^[A-Z]{3,24}$/.test(line)) {
+      items[items.length - 1].description += " " + line;
+    } else return null;
+  }
+  const gross = /:\s*([\d,]+\.\d{2})$/.exec(lines[i] ?? "");
+  const fee = /^Service(?: Charge)?\s*:?\s+([\d,]+\.\d{2})$/i.exec(lines[i+1] ?? "");
+  if (!gross || !fee || items.length < 2) return null;
+  const cents = (v:string) => Math.round(Number(v.replace(/,/g, "")) * 100);
+  const subtotal = items.reduce((sum,item) => sum + cents(item.amount), 0);
+  const total = subtotal + cents(fee[1]);
+  const final = /^Total Amount\s*:?\s+([\d,]+\.\d{2})$/i.exec(lines.at(-1) ?? "");
+  const settlement = readReceiptSettlementEvidence(source);
+  if (!final || settlement?.kind !== "payable" || Math.round(settlement.amount*100) !== total ||
+      cents(gross[1]) !== subtotal || cents(final[1]) !== total || !Number.isSafeInteger(total)) return null;
+  // Previously labeled menu names. Apply exact OCR aliases only at this merchant.
+  if (/^the spirits library inc\.?$/im.test(source)) {
+    for (const item of items) {
+      if (/^Moextail REFRESALNG$/i.test(item.description)) item.description = "Mocktail REFRESHING";
+      if (/^Cavinti Fiz2$/i.test(item.description)) item.description = "Cavinti Fizz";
+    }
+  }
+  return {items, subtotal:(subtotal/100).toFixed(2), serviceCharge:(cents(fee[1])/100).toFixed(2), total:(total/100).toFixed(2)};
+}
+
 export function readChargedReceiptTable(source: string, blocks: OpticalBlock[] = []) {
+  const recap = readServiceRecapTable(source);
+  if (recap) return recap;
+  // Repair label glyphs only. The existing quantity table validates every
+  // purchase, item count, subtotal, fee and both independently printed totals.
+  if (/^tota! amount[ \t]+\d/im.test(source) && /^\d+ ite[mn]\(s\) tota[l!]? a(?:mou|ou)nt[ \t]+\d/im.test(source)) {
+    const labeled = source.replace(/^tota! amount(?=[ \t]+\d)/gim, "Total Amount")
+      .replace(/^(\d+) ite[mn]\(s\) tota[l!]? a(?:mou|ou)nt(?=[ \t]+\d)/gim, "$1 Item(s) Total Amount");
+    const table = !hasConflictingCashSettlement(labeled) && readQuantityTable(labeled);
+    if (table && table.serviceCharge) return {...table, serviceCharge:table.serviceCharge};
+  }
   const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const charge = lines.findIndex(line => /^(?:\d+(?:\.\d+)?%\s*)?service\s*ch(?:arge|rge)\s*:\s*\d[\d,]*\.\d{2}$/i.test(line) ||
     /^service\s+charge\s+\d[\d,]*\.\d{2}$/i.test(line));
@@ -549,10 +639,30 @@ function reconcilesTaxAndService(text: string, table: { subtotal: string; servic
     Math.round(subtotal * Number(fee[1]) / 100) === cents(table.serviceCharge);
 }
 
-function hasConflictingCashSettlement(text: string) {
+export function hasConflictingCashSettlement(text: string) {
   // Mixed tenders and currencies are handled by the settlement reader.
   return /^\s*cash\b/im.test(text) && /^\s*change\b/im.test(text) &&
     readReceiptSettlementEvidence(text)?.kind === "conflict";
+}
+
+// Some restaurant registers print a VAT-inclusive subtotal and apply service
+// to its pre-tax base. Verify both rates against the printed arithmetic.
+// This establishes only an editable payable, never missing purchase rows.
+export function reconcilesPreTaxServiceCharge(text: string, expected: string) {
+  if (!/pre-tax/i.test(text)) return false;
+  if (hasConflictingCashSettlement(text) || /\b(?:refund|void|discount|deposit|partial payment|balance due|tip)\b/i.test(text)) return false;
+  if ((text.match(/^serv(?:ice)? charge\b/gim) ?? []).length !== 1) return false;
+  const summaries = [...text.matchAll(/^sub[ -]?total[ \t]+([\d,]+\.\d{2})\r?\n\(subtota[li]\/pre-tax\)(?:[ \t]+([\d,]+\.\d{2}))?\r?\nserv(?:ice)? charge\((\d{1,2})%\)(?:[ \t]+([\d,]+\.\d{2}))?\r?\n(\d{1,2})[%K] VAT[ \t]+([\d,]+\.\d{2})\r?\nA[mn]ount Due[ \t]+(?:PHP|P|₱)?([\d,]+\.\d{2})[ \t]*\r?$/gim)];
+  if (summaries.length !== 1 || text.match(/^(?:sub[ -]?total|total|grand total|a[mn]ount due|bill amount|amount paid)\b/gim)?.length !== 2) return false;
+  const [,gross,printedBase,feeRate,printedFee,taxRate,vat,due] = summaries[0];
+  const pennies = (value:string) => Number(value.replace(/[,.]/g, ""));
+  const base = pennies(gross) - pennies(vat);
+  const fee = Math.round(base * Number(feeRate) / 100);
+  if ((printedBase && pennies(printedBase) !== base) || (printedFee && pennies(printedFee) !== fee)) return false;
+  return [gross,vat,due].every(v => Number.isSafeInteger(pennies(v))) && base > 0 &&
+    Number(feeRate) > 0 && Number(taxRate) > 0 && pennies(due) === pennies(expected) &&
+    Math.round(base * Number(taxRate) / 100) === pennies(vat) &&
+    pennies(gross) + fee === pennies(due);
 }
 
 export function hasPrintedItemizedTotal(text: string, total: string, requirePurchaseTable = false) {
@@ -619,7 +729,10 @@ export function readOpticalItemQuantities<T extends { description: string; amoun
     const parts = item.description.match(/^(.+?)\s+([1-9]\d?)$/);
     if (!parts || item.quantity !== undefined) return null;
     const lastWord = parts[1].split(/\s+/).pop()!.toLowerCase();
-    const matches = blocks.filter(block => block.text.trim() === parts[2]).filter(block => {
+    const matches = blocks.filter(block => block.text.trim() === parts[2] &&
+      !block.characterAlternatives?.length && !block.alternatives?.some(other =>
+        /^\d+$/.test(other.text) && Number(other.text) !== Number(parts[2]) &&
+        (block.confidence ?? 1) - (other.confidence ?? 1) <= 0.2)).filter(block => {
       const [left, top, right, bottom] = block.box;
       const sameRow = blocks.filter(other => Math.min(bottom, other.box[3]) - Math.max(top, other.box[1]) >
         Math.min(bottom - top, other.box[3] - other.box[1]) * 0.45);

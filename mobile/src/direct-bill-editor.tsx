@@ -1,3 +1,7 @@
+import { ReceiptSyncProgress } from "./pending-split-bills";
+import { isUploadPhoto } from "../../shared/native-upload";
+import { selectedUploadPartReader } from "./offline/file-storage";
+import { resolveSelectedFile, fileProblem } from "./upload";
 import { setLocalBillPreview } from "./local-bill-previews";
 import { ApiError } from "./api";
 import {finishReceiptRead} from "../../shared/receipt-refinement";
@@ -95,7 +99,7 @@ export function BillEntryProvider({ children }: {children: ReactNode}) {
     setEntries(previous => previous.filter(entry => entry.id !== id));
     setActive(previous => previous === id ? null : previous);
   }
-  return <OpenBillEditor.Provider value={open}>{children}
+  return <OpenBillEditor.Provider value={open}>{children}<ReceiptSyncProgress/>
     {entries.map(({id, props}, index) => <HostedBillEditor key={id} {...props} visible={active === id}
       offset={index * 66} setVisible={value => setActive(previous => value ? id : previous === id ? null : previous)}
       onClose={() => close(id)} onSaved={(bill, showCompletion) => {
@@ -272,6 +276,21 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       receiptRequest.current?.abort();
       const pickedAt = new Date();
       const uploadDate = [pickedAt.getFullYear(), String(pickedAt.getMonth()+1).padStart(2,"0"), String(pickedAt.getDate()).padStart(2,"0")].join("-");
+      if (standalone && Platform.OS !== "web" && isUploadPhoto(file.name,file.mimeType)) {
+        if (!session.receipts) throw Error("Device storage is still opening. Try again in a moment.");
+        const selected = resolveSelectedFile(file);
+        const problem = fileProblem(selected);
+        if (problem) throw Error(problem);
+        await session.receipts.add({
+          file:{id:scanId.current!,workspaceId:session.profileId,name:file.name,
+            mimeType:file.mimeType || "image/jpeg",size:selected.size!,createdAt:pickedAt.toISOString(),state:"queued"},
+          date:uploadDate,currency,participants,groupId:context?.group?.id,person:context?.person,
+        },selectedUploadPartReader(selected));
+        retryFile.current=null;
+        removeUploadCopy(file.uri);
+        onClose();
+        return;
+      }
       setSaved(false);
       setUploaded(0);
       setReading(true);

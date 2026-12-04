@@ -1,5 +1,5 @@
-import type { ReceiptPreviewResult } from "@/lib/split-bill";
-import { detectCurrencyEvidence } from "@/lib/financial-identity-detection";
+import type { ReceiptPreviewResult } from "./split-bill";
+import { detectCurrencyEvidence } from "./financial-identity-detection";
 
 const finalLabel = /^(?:grand\s*total|bill\s+amount|amount\s+due|due|du|tl)(?=\s|[:.]|$)\s*[:.]?\s*/i;
 const totalLabel = /^total(?:\s+amount)?(?=\s|[:.]|$)\s*[.:]?\s*/i;
