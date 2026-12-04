@@ -21,6 +21,7 @@ finish("failed", { status: 422 }); finish("completed");
 assert.deepEqual(events.map(e => e.event), ["flow_started", "flow_failed"]);
 assert.equal(events[0].properties.operation_id, events[1].properties.operation_id);
 assert.equal(safeRoute("/api/imports/a/status?password=secret&name=private.pdf"), "/api/imports/:id/status");
+assert.equal(safeRoute("/split-bill/request/bills#private-a,private-b"), "/split-bill/request/bills");
 assert.equal(safeRoute("/split-bill/request/short-token"), "/split-bill/request/:id");
 assert.equal(safeRoute("/(tabs)/accounts/123"), "/accounts/:id");
 assert.equal(safeRoute("/admin/banks/private-connection?token=secret"), "/admin/banks/:id");
