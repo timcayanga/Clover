@@ -37,6 +37,7 @@ export type ReceiptSeed = {
 export type PendingBill = ReceiptSeed & {
   fields: Fields;
   edited: Partial<Record<keyof Fields, true>>;
+  readingOnDevice?: boolean;
   evidence?: ReceiptEvidence | null;
   remote?: RemoteReceipt;
   started?: boolean;
@@ -199,7 +200,16 @@ export class SplitReceiptQueue {
   async restore() {
     for (const key of await this.store.keys(prefix)) {
       const row = await this.store.get<PendingBill>(key);
-      if (row) this.rows.set(row.file.id, row);
+      if (!row) continue;
+      // A process exit during native OCR or parser initialization cannot be
+      // caught in JS. Keep the original and edits, then use online recovery
+      // once connected. Explicit null prevents a second device read.
+      if (row.readingOnDevice && row.evidence === undefined) {
+        row.evidence = null;
+        delete row.readingOnDevice;
+        await this.store.set(key, row);
+      }
+      this.rows.set(row.file.id, row);
     }
     for (const key of await this.store.keys(partsPrefix)) {
       if (!this.rows.has(key.split(":")[1])) await this.store.remove(key);
@@ -319,12 +329,20 @@ export class SplitReceiptQueue {
       await this.service.access(row.file.workspaceId);
       if (this.closed || !this.rows.has(id)) return;
       if (row.evidence === undefined) {
+        const marked = await this.serial(async () => {
+          const current = this.rows.get(id);
+          if (!current || this.closed) return false;
+          await this.put({ ...current, readingOnDevice: true });
+          return true;
+        });
+        if (!marked) return;
         const local = await this.service.read(row.file, parts, row.currency);
         await this.serial(async () => {
           const current = this.rows.get(id);
           if (current)
             await this.put({
               ...(local.preview ? this.accept(current, local.preview) : current),
+              readingOnDevice: undefined,
               evidence: local.evidence,
               error: undefined,
             });

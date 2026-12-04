@@ -406,6 +406,32 @@ const { SplitReceiptQueue } = load('../src/offline/split-receipts.ts', {
   assert.deepEqual([reads,uploads,attempts,saved,rows.length,records.size],[1,1,2,1,0,0]);
   await queue.close();
 
+  // Simulate process death after persisting the photo but before OCR returns.
+  await queue.close();
+  queue=new SplitReceiptQueue(store,{...services,read:()=>new Promise(()=>{})});
+  await queue.add(seed,async()=>'photo');
+  await settle();
+  assert.equal(rows[0].readingOnDevice,true);
+  await queue.close();
+  let recovered=0;
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>{throw Error('must not repeat interrupted OCR')},
+    upload:async(row,part)=>{
+      assert.equal(row.evidence,null);
+      assert.equal(await part(0),'photo');
+      recovered++;
+      return {attemptId:'recovered',receiptStorageKey:'source',preview};
+    }});
+  await queue.restore();
+  await settle();
+  assert.equal(recovered,0);
+  assert.equal(rows[0].evidence,null);
+  queue.connect(true);
+  await settle();
+  assert.equal(recovered,1);
+  await queue.close();
+  records.clear();
+  console.log('PASS interrupted device read recovers online without reopening OCR');
+
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),
