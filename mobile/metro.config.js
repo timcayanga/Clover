@@ -4,5 +4,6 @@ const config = getDefaultConfig(__dirname);
 config.watchFolders = [
   ...(config.watchFolders ?? []),
   path.resolve(__dirname, "../shared"),
+  path.resolve(__dirname, "../web/lib"),
 ];
 module.exports = config;

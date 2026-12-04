@@ -233,12 +233,19 @@ export function PlanAction({
     </Pressable>
   );
 }
-export function Progress({ value }: { value: number }) {
+export function ProgressLabel({ label, value }: { label: string; value: number }) {
+  const {colors} = useTheme();
+  return <>
+        <Text style={{ flex: 1, color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 13 }}>{label}</Text>
+        <Text accessibilityLabel={`${Math.round(value)} percent complete`} style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 13, fontVariant: ["tabular-nums"] }}>{Math.round(value)}%</Text>
+  </>;
+}
+export function Progress({ value }: { value?: number }) {
   const { colors } = useTheme();
   return (
     <View
       accessibilityRole="progressbar"
-      accessibilityValue={{
+      accessibilityValue={value === undefined ? {text:"Processing"} : {
         min: 0,
         max: 100,
         now: Math.max(0, Math.min(100, value)),
@@ -257,7 +264,7 @@ export function Progress({ value }: { value: number }) {
         end={{ x: 1, y: 0 }}
         style={{
           height: 10,
-          width: `${Math.max(0, Math.min(100, value))}%`,
+          width: value === undefined ? "100%" : `${Math.max(0, Math.min(100, value))}%`,
         }}
       />
     </View>

@@ -41,7 +41,7 @@ type HomeData = HomeSections & {
   currencyReports?: { currency: string; weekly: HomeReport; monthly: HomeReport }[];
   heroTotals?: { current: {income: string | null; expense: string | null}; previous: {income: string | null; expense: string | null} };
   currencies?: string[];
-  reviewCount?: number;
+  reviewCount?: number | null;
   categories?: { name: string; amount: number }[];
   budgets?: {
     id: string;
@@ -106,7 +106,16 @@ export default function Home() {
   };
   const [snapshot, setSnapshot] = useState(() => ({ path: basePath, value: readSnapshot() }));
   // Never paint another currency/Profile's balances while the focus effect catches up.
-  const data = snapshot.path === basePath ? snapshot.value : readSnapshot();
+  const data = (snapshot.path === basePath ? snapshot.value : null) ?? readSnapshot();
+  // Publish after the actual balance card (including zero or masked values)
+  // or its terminal error state has committed underneath the launch greeting.
+  const homeError = error || (!data && session.error) ||
+    (!data && session.ready && !session.profileId && !session.setupPending && !session.demo ? "Clover couldn’t open your Home profile." : "");
+  const homeSettled = Boolean(data || homeError);
+  useLayoutEffect(() => {
+    session.setPresentedHome(homeSettled ? basePath : null);
+    return () => session.setPresentedHome(null);
+  }, [homeSettled, basePath, session.setPresentedHome]);
   useEffect(() => {
     const landing = session.data?.preferences?.defaults.defaultLandingPage;
     if (landing && landing !== "dashboard") nativeStartup.cancel("non_home_destination");
@@ -242,7 +251,7 @@ export default function Home() {
           </View>
         </View>
       </Modal>
-      {error ? <Notice>{error}</Notice> : null}
+      {homeError ? <><Notice>{homeError}</Notice><Button title="Try again" onPress={() => { session.refresh(); void refreshScreen("/"); }} /></> : null}
       {!data ? (
         <>
           <LinearGradient colors={["#03A8C0", "#34D3D0"]} style={{ borderRadius: 20, padding: 24, gap: 16 }}>
@@ -504,7 +513,7 @@ export default function Home() {
             <Text style={styles.sectionTitle}>Things to review</Text>
             <Body muted={false}>Transactions</Body>
             <Body>
-              {data.reviewCount
+              {data.reviewCount === null ? (detailsError ? "Review count unavailable" : "Checking transactions…") : data.reviewCount
                 ? `${data.reviewCount} transactions need review`
                 : "No transactions need review"}
             </Body>

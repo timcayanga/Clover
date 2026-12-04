@@ -45,6 +45,12 @@ function read(expectedApiUrl) {
 module.exports={prepare, validate, read, fingerprint, digestFiles};
 if (require.main === module) {
   const [version, build, apiUrl] = process.argv.slice(2);
+  // Local TestFlight archives can be prepared without running CI. Enforce
+  // row parity here as well, keeping stdout reserved for the JSON stamp.
+  execFileSync(process.execPath, [path.join(__dirname, "split-receipt-rows-check.mjs")], {
+    cwd: mobileRoot, stdio: ["ignore", 2, 2],
+  });
+  execFileSync(process.execPath,[path.join(mobileRoot,"../tools/design/check.mjs"),"mobile"],{cwd:mobileRoot,stdio:["ignore",2,2]});
   const stamp = prepare({version, build:Number(build), apiUrl});
   console.log(JSON.stringify({sourceCommit:stamp.sourceCommit,sourceFingerprint:stamp.sourceFingerprint,version:stamp.version,build:stamp.build,apiUrl:stamp.apiUrl}));
 }

@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -225,7 +225,18 @@ for (const platform of ['ios', 'android']) {
   const bytes = Buffer.alloc(4 * 1024 * 1024 + 107, 31);
   bytes[limits.NATIVE_UPLOAD_PART_SIZE] = 47;
   let openHandles = 0;
+  let failDirect = false;
+  const etag = '"'+'a'.repeat(32)+'"';
   class NativeFile {
+    async upload(url,options) {
+      assert.equal(new URL(url).host,'qa.r2.cloudflarestorage.com');
+      assert.equal(options.httpMethod,'PUT');
+      assert.equal(options.headers['Content-Length'],String(bytes.length));
+      assert.equal(options.headers.Authorization,undefined);
+      if (failDirect) throw Error('storage unavailable');
+      options.onProgress({bytesSent:bytes.length,totalBytes:bytes.length});
+      return {status:200,headers:{ETag:etag}};
+    }
     get size() { return bytes.length; }
     open(mode) {
       assert.equal(mode, 'read');
@@ -237,8 +248,16 @@ for (const platform of ['ios', 'android']) {
       };
     }
   }
+  let releaseRead;
+  let starts = 0;
   const native = load('../src/upload-selected-file.ts', {
+    '../../shared/register-preview': {deviceRegisterPreview:()=>null},
+    '../modules/clover-local-ai': {CloverLocalAI:{readSplitReceipt:()=>{ starts++; return new Promise(resolve => {releaseRead=resolve;}); }}},
+    './offline/local-ocr-slot': load('../src/offline/local-ocr-slot.ts', {}),
+    '../../shared/device-text-evidence': load('../../shared/device-text-evidence.ts', {}),
+    '../../shared/native-upload': limits,
     'expo-crypto': { randomUUID: () => 'receipt-transfer' },
+    'expo-file-system': {File: NativeFile},
     './offline/file-storage': { selectedUploadPartReader: () => () => assert.fail('Unexpected base64 read') },
     '../../shared/receipt-upload': load('../../shared/receipt-upload.ts', { './native-upload': limits }),
     'react-native': { Platform: { OS: platform } },
@@ -267,5 +286,265 @@ for (const platform of ['ios', 'android']) {
     }, { uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length });
     assert.equal(result, 'editable preview');
   }
+  const receipt = {uri:'file:///cache/test.jpg', name:'test.jpg', mimeType:'image/jpeg', size:bytes.length};
+  const main = 'split-bill-receipts/preview?scope='+encodeURIComponent(JSON.stringify(['','','']));
+  const optical = {text:'Coffee', complete:true, pagesRead:1,totalPages:1};
+  for (const ready of [true,false]) {
+    const previous = starts;
+    let supplied = false;
+    await native.uploadSelectedFile(main, async (url, options) => {
+      const action = new URL(url,'https://example.test').searchParams.get('action');
+      if (action === 'start') {
+        assert.equal(starts,previous + Number(platform==='ios'));
+        return {binaryParts:true,binaryPartsPerRequest:2};
+      }
+      if (action === 'part') {
+        if (ready && releaseRead) releaseRead({sha256:'a'.repeat(64),primary:optical,witness:optical});
+        return {};
+      }
+      supplied = Boolean(options.body);
+      if (supplied) assert.equal(JSON.parse(options.body).opticalEvidence.sha256,'a'.repeat(64));
+      return {};
+    },receipt);
+    assert.equal(supplied, platform==='ios' && ready);
+    if (releaseRead) releaseRead({sha256:'a'.repeat(64),primary:optical,witness:optical});
+  }
+
+  if (platform==='ios') {
+    // Let the intentionally delayed reader from the preceding case release its slot.
+    await new Promise(resolve=>setImmediate(resolve));
+    for (failDirect of [false,true]) {
+      let cancelled=0,partCount=0,starts=0;
+      await native.uploadSelectedFile(main,async (path, options) => {
+        const params=new URL(path,'https://example.test').searchParams;
+        switch(params.get('action')){
+          case 'start':
+            starts++;
+            releaseRead?.({sha256:'a'.repeat(64),primary:optical,witness:optical});
+            if (params.has('originalTransfer')) return {originalTransfer:{url:'https://qa.r2.cloudflarestorage.com/receipt'}};
+            return {binaryParts:true,binaryPartsPerRequest:2};
+          case 'cancel': cancelled++; return {};
+          case 'part': partCount++; return {};
+          default:
+            assert.equal(params.get('directETag'),failDirect?null:etag);
+            assert(options.body);
+            return {};
+        }
+      },receipt);
+      assert.equal(starts,failDirect?2:1);
+      assert.equal(cancelled,Number(failDirect));
+      assert.equal(partCount,failDirect?2:0);
+    }
+  }
+
 }
 console.log('PASS iOS and Android binary receipt transfer using bounded file ranges and negotiated support');
+
+const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/split-receipts.ts', {
+  '../../../shared/native-upload': limits,
+  '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
+});
+{
+  const records = new Map();
+  const store = {
+    get: async key => structuredClone(records.get(key)),
+    set: async (key,value) => records.set(key,structuredClone(value)),
+    remove: async key => records.delete(key),
+    keys: async prefix => [...records.keys()].filter(key=>key.startsWith(prefix)),
+  };
+  const preview = {merchantName:'Cafe',currency:'PHP',billDate:'2026-11-19',total:'88.00',
+    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',receiptText:'source',confidence:80};
+  const seed = {file:{id:'scan',workspaceId:'qa',name:'receipt.jpg',size:4,mimeType:'image/jpeg'},
+    participants:[{name:'Alex'}],currency:'PHP',date:'2026-12-04'};
+  let rows=[], reads=0, uploads=0, attempts=0, saved=0, persisted;
+  const settle = async()=>{await new Promise(resolve=>setImmediate(resolve));};
+  const services = {
+    access:async id=>assert.equal(id,'qa'),
+    changed:value=>{rows=value;},
+    read:async (_,part)=>{reads++;assert.equal(await part(0),'photo');return {preview,evidence:null};},
+    upload:async (_,part)=>{uploads++;assert.equal(await part(0),'photo');return {
+      attemptId:'same-attempt',receiptStorageKey:'source',preview:{...preview,merchantName:'Online Cafe'}};},
+    save:async (_,body,recover)=>{
+      attempts++;
+      assert.equal(body.title,'Edited offline');
+      assert.equal(body.billDate,'2026-11-19');
+      assert.equal(body.reviewedItems.length,2);
+      assert.equal(body.reviewedItems[0].description,'Iced coffee');
+      assert.equal(body.reviewedItems[1].amount,'8.00');
+      if(!recover){
+        persisted={...body,id:'one',items:body.reviewedItems};
+        throw Error('lost response');
+      }
+      return persisted;
+    },
+    saved:(_,bill)=>{assert.equal(bill.id,'one');saved++;},
+  };
+  let queue=new SplitReceiptQueue(store,services);
+  await queue.add(seed,async()=>'photo');
+  await settle();
+  assert.equal(rows[0].fields.total,'88.00');
+  assert.equal(uploads,0);
+  await queue.update('scan',{title:'Edited offline'});
+  await queue.line('scan',0,{description:'Iced coffee'});
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);
+  await queue.restore();
+  assert.equal(rows[0].fields.title,'Edited offline');
+  queue.hold('scan',true);
+  queue.connect(true);
+  await settle();
+  assert.equal(attempts,0);
+  queue.hold('scan',false);
+  await settle();
+  assert.equal(rows[0].error,'lost response');
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);
+  await queue.restore();
+  queue.connect(true);
+  queue.flush();
+  await settle();
+  assert.deepEqual([reads,uploads,attempts,saved,rows.length,records.size],[1,1,2,1,0,0]);
+  await queue.close();
+
+  // Simulate process death after persisting the photo but before OCR returns.
+  await queue.close();
+  queue=new SplitReceiptQueue(store,{...services,read:()=>new Promise(()=>{})});
+  await queue.add(seed,async()=>'photo');
+  await settle();
+  assert.equal(rows[0].readingOnDevice,true);
+  await queue.close();
+  let recovered=0;
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>{throw Error('must not repeat interrupted OCR')},
+    upload:async(row,part)=>{
+      assert.equal(row.evidence,null);
+      assert.equal(await part(0),'photo');
+      recovered++;
+      return {attemptId:'recovered',receiptStorageKey:'source',preview};
+    }});
+  await queue.restore();
+  await settle();
+  assert.equal(recovered,0);
+  assert.equal(rows[0].evidence,null);
+  queue.connect(true);
+  await settle();
+  assert.equal(recovered,1);
+  await queue.close();
+  records.clear();
+  console.log('PASS interrupted device read recovers online without reopening OCR');
+
+  const noisy=[
+    ["Senial","101.33"],["Item Price Qty Amount MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, Bottled Watel MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, DH Iced Tea 59500","595.00"],
+    ["MEAL Tombik Beef, PARIS PARIS, Dt Iccci Tea Mezzo Platter","399.00"],
+    ["Falafel","260.00"],["GCASH_HT","2618.57"],["Service Charge","174.57"]
+  ].map(([description,amount])=>({description,amount}));
+  const printed={...preview,merchantName:"DIRTY HANDS",total:"2618.57",items:noisy,serviceCharge:"174.57"};
+  const expected=["MEAL Tombik · Beef, A LA TURKA, Bottled Water","MEAL Tombik · Beef, A LA TURKA, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea","Mezze Platter","Falafel","Service Charge"];
+  const {reconcileReceiptRows}=load('../../shared/split-bill-experience.ts',{});
+  assert.deepEqual(reconcileReceiptRows("Dirty Hands",noisy,"2618.58"),noisy);
+  const screenshot=[
+    ["u Sect PobaeMLo Mame","1210.00"],["Senal","101.33"],["Item Price QUy Amount MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, Bottled Water MEAL Tombik","595.00"],
+    ["Beef, A LA TURKA, DH Iced Tea MEAL Tombik 595 00","595.00"],
+    ["Beef, PARIS PARIS, Dt Icea Tea Mezze Platter","399.00"],["Falafel","260.00"],["GCASH_HT","2618.57"]
+  ].map(([description,amount])=>({description,amount}));
+  const capture={...printed,items:screenshot,serviceCharge:null,billDate:seed.date,currency:"USD",receiptText:"11/19/26"};
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:capture,evidence:null})});
+  await queue.add(seed,async()=>"photo");await settle();
+  const repaired=rows[0];
+  assert.deepEqual(Array.from(repaired.fields.items,i=>i.description),expected);
+  assert.deepEqual(Array.from(repaired.fields.items,i=>i.amount),["595.00","595.00","595.00","399.00","260.00","174.57"]);
+  assert.equal(repaired.fields.date,"2026-11-19");
+  assert.equal(repaired.fields.currency,"PHP");
+  assert.equal(repaired.inferredFee,true);
+  await queue.addPerson("scan","Lee");
+  await queue.line("scan",0,{participantIds:["1"],splitMethod:"exact",allocations:[{participantId:"1",value:"595"}]});
+  await queue.close();
+  queue=new SplitReceiptQueue(store,services);await queue.restore();
+  const assigned={...rows[0],remote:{preview:capture,reliableForScopedSplit:true}};
+  assert.equal(issue(assigned),"");
+  assert.equal(needsApproval(assigned),true);
+  assert.deepEqual(structuredClone(saveBody(assigned).reviewedItems[0]),{description:expected[0],amount:"595.00",participantIndexes:[1],splitMethod:"exact",allocations:[{participantIndex:1,value:"595"}]});
+  assert.equal(saveBody(assigned).receipt.items.length,8);
+  assert.ok(issue({...assigned,participants:seed.participants}));
+  await queue.close();records.clear();
+  for(const [patch,count,inferred] of [[{receiptText:"Service Charge 174.57"},6,false],[{merchantName:"Another Cafe"},8,false],[{total:"2619.57"},8,false],[{receiptText:"Service Charge 125.00"},8,false]]){
+    queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,...patch},evidence:null})});
+    await queue.add(seed,async()=>"photo");await settle();
+    assert.equal(rows[0].fields.items.length,count);assert.equal(!!rows[0].inferredFee,inferred);
+    await queue.close();records.clear();
+  }
+  console.log("PASS December screenshot, fee evidence and uncertainty, scoped allocations after restart");
+  // Simulate the pre-upgrade screenshot row, then a weaker network read.
+  await store.set("split-draft:scan",{...seed,edited:{},evidence:{primary:{text:"11/19/26"}},
+    fields:{title:capture.merchantName,total:capture.total,items:screenshot,date:seed.date,currency:"USD"}});
+  let recoveredBody;
+  queue=new SplitReceiptQueue(store,{...services,
+    upload:async()=>({attemptId:"sync",receiptStorageKey:"source",preview:{...capture,items:[],receiptText:"",billDate:"2025-11-19"}}),
+    save:async(_,body)=>{recoveredBody=body;return {...body,id:"one",items:body.reviewedItems}}});
+  await queue.restore();
+  assert.equal(rows[0].fields.currency,"PHP");
+  assert.equal(rows[0].fields.date,"2026-11-19");
+  queue.connect(true);await settle();
+  assert.equal(recoveredBody,undefined);
+  assert.equal(needsApproval(rows[0]),true);
+  await queue.update("scan",{},true);queue.flush();await settle();
+  assert.equal(recoveredBody.currency,"PHP");
+  assert.equal(recoveredBody.billDate,"2026-11-19");
+  assert.deepEqual(Array.from(recoveredBody.reviewedItems,i=>i.description),expected);
+  assert.equal(records.size,0);
+  await queue.close();
+  console.log("PASS legacy repair, weaker sync, explicit fee approval and single save");
+  let reopened=0,committed;
+  const scanServices={...services,read:async()=>{reopened++;throw Error("unexpected second read")},
+    upload:async()=>({attemptId:"clean",receiptStorageKey:"source",preview:{...printed,items:noisy.slice(0,3),itemAmountsNeedReview:true}}),
+    save:async(_,body)=>{committed=body;return {...body,id:"one",items:body.reviewedItems}}};
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.add(seed,async()=>"photo",Promise.resolve({preview:printed,evidence:null}));
+  await settle();
+  assert.equal(reopened,0);
+  assert.deepEqual(rows[0].fields.items.map(i=>i.description),expected);
+  assert.equal(rows[0].fields.items.reduce((s,i)=>s+Math.round(Number(i.amount)*100),0),261857);
+  await queue.close();
+  // An existing unedited build 85 row is repaired on restart. Edited items stay intact.
+  const legacy={...rows[0],fields:{...rows[0].fields,items:noisy}};
+  await store.set("split-draft:scan",{...legacy,edited:{items:true}});
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.restore();
+  assert.deepEqual(rows[0].fields.items,noisy);
+  await queue.close();
+  await store.set("split-draft:scan",legacy);
+  queue=new SplitReceiptQueue(store,scanServices);
+  await queue.restore();
+  assert.deepEqual(rows[0].fields.items.map(i=>i.description),expected);
+  queue.connect(true);
+  await settle();
+  assert.equal(committed.total,"2618.57");
+  assert.deepEqual(committed.reviewedItems.map(i=>i.description),expected);
+  assert.equal(committed.receipt.needsReview,true);
+  assert.equal(records.size,0);
+  await queue.close();
+  console.log("PASS eight detected rows reconcile to six, retained edits, weaker sync and restart");
+  let posts=0;
+  queue=new SplitReceiptQueue(store,{...services,
+    upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),
+    save:async(_,body)=>{posts++;return {...body,id:'one',items:body.reviewedItems};}
+  });
+  queue.connect(true);
+  await queue.add({...seed,participants:[{name:'Alex'},{name:'Sam'}]},async()=>'photo');
+  await settle();
+  assert.equal(posts,0);
+  assert.equal(rows[0].fields.total,'99.00');
+  await queue.update('scan',{total:'88.00'});
+  queue.flush();
+  await settle();
+  assert.equal(posts,0);
+  await queue.update('scan',{},true);
+  queue.flush();
+  await settle();
+  assert.equal(posts,1);
+  assert.equal(records.size,0);
+  console.log('PASS offline draft, edits, restart, reconnect, lost response, one save, mismatch and group review');
+}

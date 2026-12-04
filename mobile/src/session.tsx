@@ -1,3 +1,6 @@
+import { SplitReceiptQueue, type PendingBill } from "./offline/split-receipts";
+import { receiptTransport } from "./offline/split-receipt-transport";
+import { publishSavedBill } from "./bill-entry-events";
 import { importPollTimings } from "../../shared/import-commit-timing";
 import { clearWidgetSnapshot } from "./widget-snapshot";
 import { BootstrapRequests, RequestCancelledError, RequestTimeoutError, boundedRequest } from "./request-lifecycle";
@@ -5,7 +8,7 @@ import type { ReceiptCaptureLocation } from "../../shared/receipt-capture-locati
 import { OnboardingPersistence } from "./onboarding-persistence";
 import { nativeImportIsComplete, needsNativeImportResume } from "../../shared/native-import-status";
 import { notifyImportQueued } from "./import-handoff";
-import { PageCache, isPageRead } from "./page-cache";
+import { PageCache, isPageRead, isReceiptPreview } from "./page-cache";
 import { selectRecentProfile } from "./profile-selection";
 
 import { updateNativePlanAnalytics } from "./analytics";
@@ -42,7 +45,11 @@ import { removeUploadCopy, type SelectedFile } from "./upload";
 
 type Session = {
   completeOnboarding: (choices: { experience: string; currency: string; locale: string; timeZone: string }) => Promise<void>;
+  presentedHome: string | null;
+  setPresentedHome: (path: string | null) => void;
   cached: <T>(path: string) => T | null;
+  receipts: SplitReceiptQueue | null;
+  pendingBills: PendingBill[];
   fileQueue: FileQueue | null;
   queuedFiles: QueuedFile[];
   offline: OfflineEngine | null;
@@ -96,6 +103,7 @@ export function SessionProvider({
   const [profileId, setProfile] = useState(
     demo ? sampleBootstrap.profiles[0].id : "",
   );
+  const [presentedHome, setPresentedHome] = useState<string | null>(null);
   const pageCache = useRef(new PageCache());
   const refreshImportProfile = useCallback((workspaceId: string) => {
     pageCache.current.clearWorkspace(workspaceId);
@@ -118,6 +126,8 @@ export function SessionProvider({
   );
   const tokenRef = useRef(getToken);
   tokenRef.current = getToken;
+  const [receipts,setReceipts] = useState<SplitReceiptQueue|null>(null);
+  const [pendingBills,setPendingBills] = useState<PendingBill[]>([]);
   const [fileQueue, setFileQueue] = useState<FileQueue | null>(null);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const fileQueueRef = useRef<FileQueue | null>(null);
@@ -133,6 +143,8 @@ export function SessionProvider({
   const offlineReady = useRef<Promise<OfflineEngine | null>>(
     Promise.resolve(null),
   );
+  const [, showRestoredBalance] = useState(0);
+  const overviewEngine = useRef<Promise<OfflineEngine | null>>(Promise.resolve(null));
   const [bootstrapRequests] = useState(() => new BootstrapRequests());
   const setupQueue = useRef<OnboardingPersistence | null>(null);
   const setupProfileRevision = useRef(0);
@@ -140,6 +152,8 @@ export function SessionProvider({
   const transport = useCallback(
     async <T,>(path: string, options?: RequestInit) => {
       if (demo) throw new Error("Sample mode never connects to your account.");
+      const homeSection = path.startsWith("home?") && ["overview","details"].includes(new URLSearchParams(path.split("?")[1]).get("section") ?? "");
+      const networkPath = homeSection ? path + "&deferReviews=1" : path;
       const load = async (signal?: AbortSignal) => {
         const token = async (fresh = false) => {
           try { return await boundedRequest(() => tokenRef.current(fresh ? { skipCache: true } : undefined), { signal, timeoutMs: 8000 }); }
@@ -147,13 +161,13 @@ export function SessionProvider({
         };
         let value = await token();
         if (!value) throw new ApiError("Your session expired. Please sign in again.", 401);
-        try { return await apiRequest<T>(value, path, { ...options, ...(signal ? { signal } : {}) }); }
+        try { return await apiRequest<T>(value, networkPath, { ...options, ...(signal ? { signal } : {}) }); }
         catch (error) {
           // Refresh only a rejected read, once. Never replay a financial mutation.
           if (!(error instanceof ApiError) || error.status !== 401 || (options?.method ?? "GET").toUpperCase() !== "GET") throw error;
           value = await token(true);
           if (!value) throw error;
-          return apiRequest<T>(value, path, { ...options, ...(signal ? { signal } : {}) });
+          return apiRequest<T>(value, networkPath, { ...options, ...(signal ? { signal } : {}) });
         }
       };
       return path === "bootstrap" && !options?.signal ? bootstrapRequests.read(load) : load(options?.signal ?? undefined);
@@ -163,10 +177,13 @@ export function SessionProvider({
   useEffect(() => {
     if (demo || !userId || Platform.OS === "web") return;
     NetInfo.configure({ reachabilityUrl: `${apiBase()}/api/health`, reachabilityMethod: "HEAD", useNativeReachability: false });
+    let receiptQueue: SplitReceiptQueue | undefined;
     let active = true,
       engine: OfflineEngine | null = null,
       unsubscribe: undefined | (() => void),
       network: undefined | (() => void);
+    let resolveOverview!: (engine: OfflineEngine | null) => void;
+    overviewEngine.current = new Promise(resolve => { resolveOverview = resolve; });
     offlineReady.current = (async () => {
       try {
         const store = await openOfflineStore(`${apiBase()}:${userId}`);
@@ -184,29 +201,40 @@ export function SessionProvider({
           }
           return result;
         });
+        const offlineStateReady = engine.init().then(() => ({ok: true as const}), error => ({ok: false as const, error}));
         const [savedProfile, cached] = await Promise.all([
           store.get<string>("selected-profile"),
           store.get<CacheEntry<Bootstrap>>("cache:bootstrap"),
-          engine.init(),
           setupQueue.current.init(),
         ]);
+        resolveOverview(active ? engine : null);
         preferredProfile.current = savedProfile ?? "";
         if (active && verifiedBootstrap.current && !manuallySelectedProfile.current) {
           setProfile(selectRecentProfile(verifiedBootstrap.current.profiles, preferredProfile.current, ""));
         }
-        if (active && cached && !verifiedBootstrap.current && !bootstrapDenied.current) {
+        if (active && cached && !bootstrapDenied.current) {
           try {
-            await engine.assertLocalAccess();
             if (active) {
               const selected = selectRecentProfile(cached.value.profiles, "", preferredProfile.current);
-              const entries = await engine.presentationCache(selected);
-              if (active && !bootstrapDenied.current && !verifiedBootstrap.current) for (const entry of entries) {
-                if (isPageRead(entry.path)) pageCache.current.seed(entry.path, entry.value, entry.savedAt);
+              if (!selected) throw Error("No cached Profile.");
+              const generation = pageCache.current.version;
+              const home = await engine.homeOverviewSnapshot(selected, cached.value.defaultCurrency ?? "PHP");
+              const verified = verifiedBootstrap.current;
+              const accessMatches = !verified || (verified.offlineEpoch === cached.value.offlineEpoch &&
+                verified.profiles.some(profile => profile.id === selected));
+              if (home && active && !bootstrapDenied.current && accessMatches && pageCache.current.version === generation &&
+                  !pageCache.current.home(home.path)) {
+                pageCache.current.seed(home.path, home.value, home.savedAt);
+                if (verified) showRestoredBalance(n=>n+1);
               }
               if (!active) { await engine.dispose(); return null; }
-              if (!bootstrapDenied.current) {
+              if (!bootstrapDenied.current && !verifiedBootstrap.current) {
                 setProfile(previous => previous || selected);
                 setData(previous => previous ?? (setupQueue.current?.pending ? { ...cached.value, needsOnboarding: false, defaultCurrency: setupQueue.current?.pending.currency } : cached.value));
+              }
+              const entries = verifiedBootstrap.current ? [] : await engine.presentationCache(selected);
+              if (active && !bootstrapDenied.current && !verifiedBootstrap.current) for (const entry of entries) {
+                if (isPageRead(entry.path)) pageCache.current.seed(entry.path, entry.value, entry.savedAt);
               }
             }
           } catch { /* Expired access waits for fresh authenticated bootstrap. */ }
@@ -215,7 +243,11 @@ export function SessionProvider({
           await engine.dispose();
           return null;
         }
-        void clearTemporaryOfflineCopies().catch(() => {});
+        // Restore the balance before enumerating queued offline mutations.
+        const offlineState = await offlineStateReady;
+        if (!offlineState.ok) throw offlineState.error;
+        if (!active) { await engine.dispose(); return null; }
+        const copiesCleared = clearTemporaryOfflineCopies().catch(() => {});
         const owner = engine;
         const resumedImports = new Map<string, number>();
         const queue = new FileQueue(
@@ -289,15 +321,31 @@ export function SessionProvider({
           return null;
         }
         void queue.pruneUnreferencedSources().catch(() => {});
+        receiptQueue = new SplitReceiptQueue(store,{
+          ...receiptTransport(transport),
+          access:id=>owner.assertLocalAccess(id),
+          changed:rows=>{if(active) setPendingBills(rows);},
+          saved:(id,bill,localId)=>{
+            if(!active) return;
+            pageCache.current.clearWorkspace(id);
+            publishSavedBill(id,bill,localId);
+          },
+        });
+        await copiesCleared;
+        if (!active) return null;
+        await receiptQueue.restore();
+        if(!active) return null;
+        setReceipts(receiptQueue);
         setFileQueue(queue);
         refreshQueuedFiles();
         void queue.reportUnseenReceipts().catch(() => {});
         setOffline(engine);
         setOfflineStatus({ ...engine.status });
-        unsubscribe = engine.subscribe(event => {
+        unsubscribe = engine.subscribe((event, workspaceId) => {
           if (active) {
             setOfflineStatus({ ...engine!.status });
-            if (event === "files-cleared") refreshQueuedFiles();
+            if (event === "files-cleared") { receiptQueue?.reset(); pageCache.current.clear(); refreshQueuedFiles(); }
+            if (event === "mutation-synced" && workspaceId) pageCache.current.clearWorkspace(workspaceId);
           }
         });
         network = NetInfo.addEventListener((state) => {
@@ -305,6 +353,7 @@ export function SessionProvider({
             const online =
               state.isConnected !== false &&
               state.isInternetReachable !== false;
+            receiptQueue?.connect(online);
             const changed = engine!.status.online !== online;
             void engine!
               .setOnline(online)
@@ -317,6 +366,7 @@ export function SessionProvider({
         });
         return engine;
       } catch (e) {
+        resolveOverview(null);
         if (active)
           setOfflineStatus((s) => ({ ...s, error: (e as Error).message }));
         return null;
@@ -324,9 +374,14 @@ export function SessionProvider({
     })();
     return () => {
       active = false;
+      resolveOverview(null);
+      overviewEngine.current = Promise.resolve(null);
       unsubscribe?.();
       network?.();
+      setReceipts(null);
+      setPendingBills([]);
       void (async () => {
+        await receiptQueue?.close();
         await fileQueueRef.current?.close();
         await engine?.dispose();
       })().catch(() => {});
@@ -347,14 +402,17 @@ export function SessionProvider({
     async <T,>(path: string, options?: RequestInit, requireNetwork = false) => {
       if (path.startsWith("adviser/chat") && options?.method === "POST" && !demo && !(await transport<{allowed:boolean}>("settings/ai-consent")).allowed) throw new Error("AI permission was not granted. You can enable it in Privacy and Data Use.");
       if (path.startsWith("settings/ai-consent")) return transport<T>(path, options);
-      const engine = await offlineReady.current;
+      const overview = (!options?.method || options.method === "GET") && path.startsWith("home?") &&
+        new URLSearchParams(path.split("?")[1]).get("section") === "overview";
+      const engine = await (overview ? overviewEngine.current : offlineReady.current);
       const read = () => engine ? engine.request<T>(path, options, requireNetwork) : transport<T>(path, options);
       if ((options?.method ?? "GET").toUpperCase() !== "GET") {
+        if (isReceiptPreview(path)) return read();
         pageCache.current.clear();
         try { return await read(); } finally { pageCache.current.clear(); }
       }
       try {
-        return !requireNetwork && isPageRead(path) ? await pageCache.current.read(path, read) : await read();
+        return !requireNetwork && isPageRead(path) ? await pageCache.current.read(path, read, true) : await read();
       } catch (error) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) pageCache.current.clear();
         throw error;
@@ -418,7 +476,7 @@ export function SessionProvider({
           return setupQueue.current?.pending || setupQueue.current?.completed ? { ...result, needsOnboarding: false, ...(setupQueue.current?.pending ? { defaultCurrency: setupQueue.current?.pending.currency } : {}) } : result;
         });
         const selected = selectRecentProfile(result.profiles, preferredProfile.current, preferredProfile.current);
-        if (selected && !result.needsOnboarding) void request(`home?workspaceId=${encodeURIComponent(selected)}&currency=${result.defaultCurrency}&section=overview`).catch(() => {});
+        if (selected && !result.needsOnboarding && (result.preferences?.defaults.defaultLandingPage ?? "dashboard") === "dashboard") void request(`home?workspaceId=${encodeURIComponent(selected)}&currency=${result.defaultCurrency}&section=overview`).catch(() => {});
         if (result.entitlement.analytics) updateNativePlanAnalytics(result.entitlement.analytics);
         setProfile((previous) =>
           selectRecentProfile(result.profiles, previous, preferredProfile.current),
@@ -450,11 +508,19 @@ export function SessionProvider({
     });
     return () => { subscription.remove(); bootstrapRequests.cancel("session_closed"); };
   }, [bootstrapRequests]);
+  useEffect(()=>{
+    if(!receipts) return;
+    const subscription=AppState.addEventListener("change",state=>{
+      if(state==="active") receipts.flush(true);
+    });
+    return ()=>subscription.remove();
+  },[receipts]);
+  useEffect(()=>{if(data) receipts?.flush(true);},[receipts,data]);
   return (
     <Context.Provider
       value={{
-        cached,
-        fileQueue,
+        cached, presentedHome, setPresentedHome,
+        receipts,pendingBills,fileQueue,
         queuedFiles,
         offline,
         offlineStatus,
@@ -559,7 +625,7 @@ export function SessionProvider({
           ),
         signOut: async (options) => {
           if (
-            !options?.accountDeleted && (offlineStatus.pending > 0 ||
+            !options?.accountDeleted && (offlineStatus.pending > 0 || pendingBills.length > 0 ||
             queuedFiles.some((f) => f.state !== "done"))
           ) {
             const confirmed = await new Promise<boolean>((resolve) =>
@@ -586,6 +652,7 @@ export function SessionProvider({
           await clearWidgetSnapshot();
           bootstrapRequests.cancel("session_closed");
           pageCache.current.clear();
+          await receipts?.close();
           await fileQueue?.close();
           await offline?.clear();
           await signOut();

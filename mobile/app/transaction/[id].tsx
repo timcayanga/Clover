@@ -4,7 +4,7 @@ import type { TransactionSourceMatchAction } from "../../../shared/transaction-s
 import { TransactionConversion, QuickAddLineItem } from "../../src/transaction-detail-extras";
 import { MerchantLogo } from "../../src/merchant-logo";
 import { transactionReviewReasons } from "../../src/transaction-review";
-import { InlineDetailRow } from "../../src/inline-detail-row";
+import { DetailRows, InlineDetailRow } from "../../src/inline-detail-row";
 import { TransactionRelatedActions } from "../../src/transaction-related-actions";
 import { Text } from "../../src/app-text";
 import { ChoiceField } from "../../src/transaction-entry";
@@ -279,9 +279,7 @@ export default function TransactionDetail() {
                   </View>
                 </View>
                 <TransactionConversion amount={row.amount} currency={row.currency} />
-                <Card
-                  style={{ padding: 0, gap: 0, overflow: "hidden", borderRadius: 16 }}
-                >
+                <DetailRows>
                   {[
                     {label:"Type",key:"type",value:row.type,display:row.type[0].toUpperCase()+row.type.slice(1),options:["expense","income","transfer"].map(value=>({value,label:value[0].toUpperCase()+value.slice(1)}))},
                     {label:"Name",key:"merchantClean",value:row.merchantClean||row.merchantRaw},
@@ -296,7 +294,7 @@ export default function TransactionDetail() {
                     if(session.demo){session.updateSample({...row,...patch,...(field.key === "tags" ? { tags: value.split(",").map(t=>t.trim()).filter(Boolean).map(name=>({id:name,name})) } : {})} as Transaction);}else await session.request(`transactions/${id}?workspaceId=${encodeURIComponent(session.profileId)}`,{method:"PATCH",body:JSON.stringify({ ...patch, ...(field.key === "categoryId" && value !== field.value ? { categoryCorrectionScope: scope } : {}) })});
                     setReload(v=>v+1);
                   }}/>) }
-                </Card>
+                </DetailRows>
                 {reviewReasons.length > 0 ? <Card>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Icon line name="warning-outline" size={18} color="#D6A226"/><Heading>Review transaction</Heading></View>
                   {reviewReasons.map(reason => <Body key={reason}>{reason}</Body>)}

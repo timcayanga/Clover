@@ -1,23 +1,27 @@
+import { BillRows } from "./pending-split-bills";
+import { useBillDeletion } from "./use-bill-deletion";
 import { SplitBillQuickActions, type BillEntryMethod } from "./split-bill-quick-actions";
 import { PersonContactFields, type DirectoryPerson } from "./add-split-person";
 import { personLedger, netDebtLabel } from "../../shared/split-person-ledger";
 import { type SavedPerson } from "./split-people-field";
 import { GroupCover } from "./group-cover";
-import { coverNames, geometricCover, resolvedGroupCover } from "../../shared/split-group-cover";
+import { Ionicons } from "@expo/vector-icons";
+import { ScopedPaymentRequest } from "./scoped-payment-request";
+import { SplitBillRow } from "./split-bill-row";
 import { displayPhoto } from "./prepare-display-photo";
 import { removeUploadCopy } from "./upload";
 import * as ImagePicker from "expo-image-picker";
 import { TogetherToolbar } from "./together-toolbar";
 import { BillEditor } from "./direct-bill-editor";
 import { EntryOverlay } from "./entry-overlay";
-import { onContextBillEntry } from "./bill-entry-events";
+import { onBillSaved, onContextBillEntry } from "./bill-entry-events";
 import { SwipeDeleteRow } from "./swipe-delete-row";
 import { Text } from "./app-text";
 import { PersonAvatar } from "./person-avatar";
 import { useEffect, useState } from "react";
 import { View, Pressable, TextInput } from "react-native";
 import { useSession } from "./session";
-import { Body, Card, CategoryMark, Field, Notice, Screen, money, useTheme } from "./ui";
+import { Body, Card, Field, Notice, Screen, money, useTheme } from "./ui";
 import { PlanAction, PlanHeader, PlanTabs, usePlanData } from "./plan-ui";
 
 import { SimplifyAction, ledgerSample } from "./simplified-debts";
@@ -38,6 +42,7 @@ export type SplitGroup = {
 
 export function SplitGroupDetails({
   group,
+  parentDeletion,
   savedPeople = [],
   onPersonSaved,
   entryScope = "split",
@@ -45,9 +50,11 @@ export function SplitGroupDetails({
   circleCurrency,
   person,
   onClose,
+  onLocalOpen,
   onBill,
   onChanged,
 }: {
+  parentDeletion?: ReturnType<typeof useBillDeletion>;
   group?: SplitGroup;
   circleId?: string;
   circleCurrency?: string;
@@ -56,6 +63,7 @@ export function SplitGroupDetails({
   entryScope?: "split" | "circles";
   person?: string;
   onClose: () => void;
+  onLocalOpen?: (id:string)=>void;
   onBill: (id: string) => void;
   onChanged: () => void;
 }) {
@@ -89,9 +97,19 @@ export function SplitGroupDetails({
     `split-bills?view=ledger${group ? `&groupId=${encodeURIComponent(group.id)}` : ""}`,
     ledgerSample,
   );
-  const bills = (data?.bills ?? []).map((b) =>
+  useEffect(()=>onBillSaved(id=>{if(id===session.profileId) reload();}),[session.profileId,reload]);
+  const localDeletion = useBillDeletion();
+  const deletion = parentDeletion ?? localDeletion;
+  const bills = (data?.bills ?? []).filter(row => !deletion.hidden.has(row.id)).map((b) =>
     group ? { ...b, group: { ...group, name, members: roster } } : b,
   );
+  function deleteBill(id: string) {
+    return deletion.remove(id, () => {
+      setData(current => current && {...current, bills: current.bills.filter(row => row.id !== id)});
+      reload();
+      onChanged();
+    });
+  }
   const debts = remainingDebts(bills);
   const viewer = personKey(
     participantName({ group: { members: roster } }, data?.viewerName ?? ""),
@@ -99,18 +117,18 @@ export function SplitGroupDetails({
   const editable = !!group && group.canEdit !== false && !session.demo;
   const [coverOverride, setCoverOverride] = useState<string | null | undefined>();
   const cover = coverOverride === undefined ? group?.avatarUrl : coverOverride;
-  async function changeCover(source: number | "photo" | null) {
+  async function changeCover() {
     if (!editable || !group || busy) return;
     setBusy(true);
     setError("");
     try {
-      let avatarUrl: string | null = null;
-      if (source === "photo") {
-        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9 });
+      let avatarUrl: string;
+      {
+        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [3, 1], quality: 0.9 });
         if (picked.canceled) return;
         const asset = picked.assets[0];
         try { avatarUrl = await displayPhoto(asset, 960, 200_000); } finally { removeUploadCopy(asset.uri); }
-      } else if (source !== null) avatarUrl = geometricCover(source);
+      }
       await session.request(`split-bill-groups/${group.id}?workspaceId=${encodeURIComponent(session.profileId)}`, {
         method: "PATCH", body: JSON.stringify({ avatarUrl }),
       });
@@ -187,6 +205,7 @@ export function SplitGroupDetails({
     const key = personKey(detail);
     const contact = savedPeople.find(p => personKey(p.name) === key);
     const label = contact?.displayName || detail;
+    const billsById = new Map(bills.map(bill => [bill.id,bill]));
     const ledger = personLedger(bills, detail, data?.viewerName ?? "");
     const amount = (cents:number, currency:string) => money(String(cents / 100), currency);
     const row = {flexDirection:"row" as const, alignItems:"center" as const, gap:6, paddingVertical:10,
@@ -199,6 +218,7 @@ export function SplitGroupDetails({
           back={selectedPerson ? () => setSelectedPerson(null) : onClose}
           add={() => setAdding("upload")}
         />
+        {deletion.error && <Notice>{deletion.error}</Notice>}
         {contact?.id && <PersonContactFields key={contact.id} person={{...contact,id:contact.id}} onSaved={updated=>{onPersonSaved?.(updated);onChanged();}}/>}
         {adding ? (
           <BillEditor initialMethod={adding}
@@ -217,20 +237,23 @@ export function SplitGroupDetails({
             />
         ) : null}
         <SplitBillQuickActions onSelect={setAdding} />
+
+        <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} person={detail}/>
         {loadError ? <Notice>{loadError}</Notice> : null}
-        {data ? (
-          <>
-            <View>
-              <View style={row}><Text style={{flex:1.7,color:colors.muted}}>Bill</Text><Text style={number}>Owed</Text><Text style={number}>Owes</Text><View style={{width:36}}/></View>
-              {ledger.rows.map(bill => <View key={bill.id} style={row}>
-                <View style={{flex:1.7,flexDirection:"row",gap:5}}><CategoryMark name={bill.categoryName} size={18}/><View style={{flex:1,gap:3}}><Text style={{color:colors.ink,fontFamily:"Poppins-SemiBold"}}>{bill.title}</Text>
-                  {bill.items.map((item,index)=><Text key={index} style={{color:colors.muted,fontSize:12}}>{item.name} · {money(String(item.amount),bill.currency)}</Text>)}
-                </View></View>
-                <Text style={number}>{bill.owed ? amount(bill.owed,bill.currency) : "—"}</Text>
-                <Text style={number}>{bill.owes ? amount(bill.owes,bill.currency) : "—"}</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Open ${bill.title} details`} onPress={()=>onBill(bill.id)} style={{width:36,minHeight:44,justifyContent:"center"}}><Text style={{textAlign:"center",color:colors.teal}}>•••</Text></Pressable>
-              </View>)}
-              {ledger.totals.map(total=><View key={total.currency} style={row}><Text style={{flex:1.7,color:colors.ink}}>Total{ledger.totals.length>1 ? " · "+total.currency : ""}</Text><Text style={number}>{amount(total.owed,total.currency)}</Text><Text style={number}>{amount(total.owes,total.currency)}</Text><View style={{width:36}}/></View>)}
+        <BillRows onLocalOpen={onLocalOpen} people={savedPeople} includeLocal={!circleId} groupId={group?.id} person={detail} saved={ledger.rows.flatMap(entry => {
+                const bill = billsById.get(entry.id);
+                if (!bill) return [];
+                return [{date:bill.billDate,node:<SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => onBill(bill.id)} onDelete={() => deleteBill(bill.id)}>
+                  <SplitBillRow bill={bill} people={savedPeople} demo={session.demo} onOpen={() => onBill(bill.id)}>
+                  <View style={{paddingLeft:36,paddingTop:4}}>
+                    {entry.items.map((item,index) => <Text key={index} style={{color:colors.muted,fontSize:12}}>{item.name} · {money(String(item.amount),bill.currency)}</Text>)}
+                    <Text style={{color:colors.muted,fontSize:12}}>Owed {amount(entry.owed,bill.currency)} · Owes {amount(entry.owes,bill.currency)}</Text>
+                  </View>
+                  </SplitBillRow>
+                </SwipeDeleteRow>}];
+              })}/>
+        {data ? (<> <View>
+              {ledger.totals.map(total=><View key={total.currency} style={row}><Text style={{flex:1.7,color:colors.ink}}>Total{ledger.totals.length>1 ? " · "+total.currency : ""}</Text><Text style={number}>Owed {amount(total.owed,total.currency)}</Text><Text style={number}>Owes {amount(total.owes,total.currency)}</Text></View>)}
             </View>
             {ledger.totals.filter(t=>t.net).map(t=><Body key={t.currency}>{netDebtLabel(label,t.net,amount(Math.abs(t.net),t.currency))}</Body>)}
             {ledger.rows.length ? !ledger.totals.some(t=>t.net) && <Body>All settled.</Body> : <Body>No shared bills yet.</Body>}
@@ -279,89 +302,37 @@ export function SplitGroupDetails({
         />
       ) : null}
       {loadError ? <Notice>{loadError}</Notice> : null}
+      {deletion.error && <Notice>{deletion.error}</Notice>}
       {error ? <Notice>{error}</Notice> : null}
+      <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""}/>
       {tab === "Bills" || person ? (
         <>
           <SplitBillQuickActions onSelect={setAdding} />
-          <View
-            style={{ flexDirection: "row", justifyContent: "space-between" }}
-          >
-            <Body>Bill</Body>
-            <Body>Total</Body>
-          </View>
-          {data?.bills
+          <BillRows onLocalOpen={onLocalOpen} people={savedPeople} includeLocal={!circleId} groupId={group?.id} search={search} empty={data && !bills.length ? <Notice>No bills here yet.</Notice> : null} saved={bills
             .filter((b) => b.title.toLowerCase().includes(search.toLowerCase()))
-            .map((bill) => (
-              <SwipeDeleteRow
+            .map((bill) => ({date:bill.billDate,node:(
+              <SwipeDeleteRow flush
                 key={bill.id}
                 label={bill.title}
                 disabled={session.demo}
                 immediate
                 onOpen={() => onBill(bill.id)}
-                onDelete={async () => {
-                  await session.request(
-                    `split-bills/${bill.id}?workspaceId=${encodeURIComponent(session.profileId)}`,
-                    { method: "DELETE" },
-                  );
-                  setData((current) =>
-                    current
-                      ? {
-                          ...current,
-                          bills: current.bills.filter(
-                            (row) => row.id !== bill.id,
-                          ),
-                        }
-                      : current,
-                  );
-                  reload();
-                  onChanged();
-                }}
+                onDelete={() => deleteBill(bill.id)}
               >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`View ${bill.title}`}
-                  onPress={() => onBill(bill.id)}
-                  style={{
-                    flexDirection: "row",
-                    gap: 12,
-                    borderBottomWidth: 1,
-                    borderColor: colors.line,
-                    paddingVertical: 14,
-                  }}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Body muted={false}>{bill.title}</Body>
-                    <Body>{bill.billDate.slice(0, 10)}</Body>
-                  </View>
-                  <Body>{money(bill.total, bill.currency)}</Body>
-                </Pressable>
+                <SplitBillRow bill={bill} people={savedPeople} demo={session.demo} onOpen={() => onBill(bill.id)}/>
               </SwipeDeleteRow>
-            ))}
-          {data && !data.bills.length ? (
-            <Notice>No bills here yet.</Notice>
-          ) : null}
+            )}))}/>
           {data ? <SimplifyAction bills={bills} /> : null}
         </>
       ) : (
         <Card>
           {group && <>
-            <Body>Group Cover</Body>
-            <GroupCover id={group.id} url={cover} style={{ width: "100%", aspectRatio: 2.2, borderRadius: 8 }} />
-            {editable && <>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {coverNames.map((label, i) => {
-                  const url = geometricCover(i);
-                  const selected = resolvedGroupCover(group.id, cover).endsWith(url);
-                  return <Pressable key={label} disabled={busy} accessibilityRole="button" accessibilityLabel={label}
-                    accessibilityState={{ selected }} onPress={() => void changeCover(i)}
-                    style={{ borderWidth: 2, borderColor: selected ? colors.teal : "transparent", padding: 2 }}>
-                    <GroupCover id={group.id} url={url} style={{ width: 58, height: 30 }} />
-                  </Pressable>;
-                })}
-              </View>
-              <PlanAction title="Choose Photo" disabled={busy} onPress={() => void changeCover("photo")} />
-              <PlanAction title="Use Default Cover" disabled={busy} onPress={() => void changeCover(null)} />
-            </>}
+            <View style={{alignSelf:"stretch",height:100,overflow:"hidden",borderRadius:12}}>
+              <GroupCover id={group.id} url={cover} style={{width:"100%",height:"100%"}} />
+              {editable && <Pressable accessibilityRole="button" accessibilityLabel="Upload and crop group cover" disabled={busy} onPress={() => void changeCover()} style={{position:"absolute",right:6,bottom:6,width:44,height:44,borderRadius:22,alignItems:"center",justifyContent:"center",backgroundColor:colors.white}}>
+                <Ionicons name="image-outline" size={22} color={colors.ink}/>
+              </Pressable>}
+            </View>
           </>}
           <Body>Group Name</Body>
           <TextInput
@@ -393,7 +364,7 @@ export function SplitGroupDetails({
             <View style={{ width: 32 }} />
           </View>
           {members.map((member, index) => (
-            <SwipeDeleteRow
+            <SwipeDeleteRow flush
               key={member}
               label={member}
               disabled={!editable || busy}

@@ -119,6 +119,19 @@ export function CategoryMark({
     />
   );
 }
+export function ButtonGradient() {
+  const { highContrast } = useAccessibilityPreferences();
+  return (
+    <LinearGradient
+      pointerEvents="none"
+      colors={highContrast ? ["#006675", "#006675"] : ["#03A8C0", "#34D3D0"]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 0 }}
+      style={[StyleSheet.absoluteFill, { borderRadius: 26 }]}
+    />
+  );
+}
+
 export function Button({
   title,
   onPress,
@@ -166,13 +179,7 @@ export function Button({
       ]}
     >
       {!secondary && !textOnly && !danger ? (
-        <LinearGradient
-          pointerEvents="none"
-          colors={highContrast ? ["#006675", "#006675"] : ["#03A8C0", "#34D3D0"]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={[StyleSheet.absoluteFill, { borderRadius: 26 }]}
-        />
+        <ButtonGradient />
       ) : null}
       {leading}
       {icon ? (

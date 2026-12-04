@@ -1,0 +1,32 @@
+{
+  "mobile/app/split-bills.tsx": {
+    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
+    "digest": "531f5f7909324adadc30b55ea5f9b5d4d22b96c30f8e44eb95260c5a4e820732",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "matchesDesign": true
+  },
+  "mobile/src/bill-details.tsx": {
+    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
+    "digest": "20f21ac8f778759f14d2172d57390ab1c2d9d19e2d25578ae126ccc8ac484cda",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "matchesDesign": true
+  },
+  "mobile/src/pending-split-bills.tsx": {
+    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
+    "digest": "76df47e0f129445bceccddfced2b6a50480f3bdbb4f73df093791ab1409306e0",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "matchesDesign": true
+  },
+  "mobile/src/session.tsx": {
+    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
+    "digest": "aaf58a047711bcceae572425d4bde74245db115a3484365072af4823cd3117cd",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "matchesDesign": true
+  },
+  "mobile/src/split-group-details.tsx": {
+    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
+    "digest": "bea8d42d6da002cd356a3919b826fedac03c3d2a396fa7661ac7568b1ecf9393",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "matchesDesign": true
+  }
+}

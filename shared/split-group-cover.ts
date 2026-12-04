@@ -16,3 +16,22 @@ export function resolvedGroupCover(id: string, stored?: string | null) {
     return geometricCover(groupCoverIndex(id));
   return url;
 }
+
+// Distribute bundled artwork across the directory before repeating a design.
+// Filtering the list must not change a group's cover.
+export function directoryCovers<T extends {id:string;avatarUrl?:string|null}>(groups:T[]):T[] {
+  const counts = coverNames.map(() => 0);
+  const assigned = new Map<string,string>();
+  for (const group of [...groups].sort((a,b)=>a.id.localeCompare(b.id))) {
+    const cover = resolvedGroupCover(group.id, group.avatarUrl);
+    const stock = cover.match(/\/split-group-covers\/shape-([0-7])\.jpg$/);
+    if (!stock) continue;
+    const preferred = Number(stock[1]);
+    const minimum = Math.min(...counts);
+    let index = preferred;
+    while (counts[index] > minimum) index = (index + 1) % counts.length;
+    counts[index]++;
+    assigned.set(group.id, geometricCover(index));
+  }
+  return groups.map(group => assigned.has(group.id) ? {...group, avatarUrl:assigned.get(group.id)} : group);
+}

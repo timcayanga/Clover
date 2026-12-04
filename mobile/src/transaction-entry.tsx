@@ -1,3 +1,4 @@
+import { currencyMark } from "../../shared/currency-mark";
 import { uploadSelectedFile } from "./upload-selected-file";
 import { removeUploadCopy } from "./upload";
 import { manualTransactionCategoryId, manualTransactionName, manualTransactionPlaceholder, validManualTransactionDate } from "../../shared/manual-transaction-defaults";
@@ -118,17 +119,21 @@ export function ChoiceField({ label, options, value, onChange, disabled = false,
   const [open, setOpen] = useState(initiallyOpen);
   const { colors, styles } = useTheme();
   const selected = options.find(option => option.value === value);
+  const optionLabel = (option: typeof options[number]) => {
+    const mark = /currency/i.test(label) && /^[A-Z]{3}$/.test(option.value) ? currencyMark(option.value) : "";
+    return mark && !option.icon && !option.label.includes(mark) ? mark + " " + option.label : option.label;
+  };
   const row = { minHeight: 48, paddingVertical: 10, paddingHorizontal: 12, flexDirection: "row" as const, alignItems: "center" as const, gap: 10 };
   return <View style={{ gap: 6 }}>
     <Text style={styles.label}>{label}</Text>
     <Pressable disabled={disabled} accessibilityRole="button" accessibilityLabel={`${label}: ${selected?.label ?? "Choose"}`} accessibilityState={{ expanded: open, disabled }} onPress={() => setOpen(!open)} style={{ ...row, borderWidth: 1, borderColor: colors.line, borderRadius: 14, backgroundColor: colors.white }}>
-      {selected?.icon}<Text style={{ flex: 1, color: colors.ink, fontSize: 15 }}>{selected?.label ?? `Choose ${label.toLowerCase()}`}</Text><Icon line name={open ? "chevron-up" : "chevron-down"} size={16}/>
+      {selected?.icon}<Text style={{ flex: 1, color: colors.ink, fontSize: 15 }}>{selected ? optionLabel(selected) : `Choose ${label.toLowerCase()}`}</Text><Icon line name={open ? "chevron-up" : "chevron-down"} size={16}/>
     </Pressable>
     {open ? <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 14, overflow: "hidden", backgroundColor: colors.white }}>
       {options.map((option, index) => <View key={option.value}>
         {option.group && option.group !== options[index - 1]?.group ? <Text style={{ padding: 12, color: colors.muted, fontSize: 12, fontFamily: "Poppins-SemiBold" }}>{option.group}</Text> : null}
         <Pressable disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: option.value === value, disabled }} onPress={() => { onChange(option.value); setOpen(false); }} style={{ ...row, backgroundColor: option.value === value ? colors.pale : colors.white }}>
-          {option.icon}<Text style={{ flex: 1, color: colors.ink, fontSize: 15 }}>{option.label}</Text>{option.value === value ? <Icon line name="checkmark" size={16}/> : null}
+          {option.icon}<Text style={{ flex: 1, color: colors.ink, fontSize: 15 }}>{optionLabel(option)}</Text>{option.value === value ? <Icon line name="checkmark" size={16}/> : null}
         </Pressable>
       </View>)}
     </View> : null}

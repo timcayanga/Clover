@@ -1,20 +1,22 @@
+import { BillRows, localBill } from "../src/pending-split-bills";
 import { SplitBillQuickActions } from "../src/split-bill-quick-actions";
 import { AddSplitPerson, type DirectoryPerson } from "../src/add-split-person";
 import {PaymentDetailsEditor} from "../src/payment-details-editor";
 import {SimplifyAction} from "../src/simplified-debts";
 import { TogetherToolbar } from "../src/together-toolbar";
 import { TogetherEntry } from "../src/together-entry";
-import { onContextBillEntry } from "../src/bill-entry-events";
+import { onContextBillEntry, onBillSaved } from "../src/bill-entry-events";
 import { BillEditor } from "../src/direct-bill-editor";
 import { usePageAskScope } from "../src/page-ask-context";
-import { useUser } from "@clerk/expo";
+import { SplitBillRow, billListStatus } from "../src/split-bill-row";
 import { type AccountCardPalette, accountCardPalette } from "../../shared/visual-identity";
 import { SplitItemGrid } from "../src/split-item-grid";
 import { paymentLines } from "../../shared/payment-display";
-import { suggestBillCategory, type SplitItem } from "../../shared/split-bill-experience";
+import { type SplitItem } from "../../shared/split-bill-experience";
+import { useBillDeletion } from "../src/use-bill-deletion";
 import { SwipeDeleteRow } from "../src/swipe-delete-row";
 import { AdaptiveGrid } from "../src/adaptive";
-import { CloverEmptyState } from "../src/clover-mascot";
+import { CloverEmptyState, CloverMascot } from "../src/clover-mascot";
 import { EntryOverlay } from "../src/entry-overlay";
 import type { Transaction } from "../src/types";
 import { Text } from "../src/app-text";
@@ -27,14 +29,14 @@ import * as DocumentPicker from "expo-document-picker";
 import { BillDetails, type BillItem } from "../src/bill-details";
 import { Platform, View, Pressable, Image } from "react-native";
 import { fileProblem, removeUploadCopy } from "../src/upload";
-import { useEffect, useRef, useState } from "react";
+import { getLocalBillPreviews, subscribeLocalBillPreviews } from "../src/local-bill-previews";
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSession } from "../src/session";
 import {
   Body,
   Button,
   Card,
-  CategoryMark,
   Icon,
   Field,
   Notice,
@@ -50,6 +52,7 @@ import {
   usePlanData,
 } from "../src/plan-ui";
 import { AccountSummaryGrid } from "../src/account-summary-grid";
+import { directoryCovers } from "../../shared/split-group-cover";
 import { GroupCover } from "../src/group-cover";
 type Bill = {
   id: string;
@@ -61,7 +64,8 @@ type Bill = {
   settlementStatus: string;
   resolved?: boolean;
   group?: { id: string; name: string } | null;
-  rawPayload?: {receiptNeedsReview?:boolean; directEntryWorkspaceId?: string} | null;
+  detectedReceiptItems?: {description:string;amount:string|null}[];
+  rawPayload?: {receiptNeedsReview?:boolean; receiptDateMissing?:boolean; directEntryWorkspaceId?: string} | null;
   categoryName?: string | null;
   participants?: { id: string; name: string }[];
   items?: BillItem[];
@@ -107,27 +111,6 @@ const optionsSample = {
     brandPalette?:AccountCardPalette;
   }[],
 };
-function BillPeople({ demo, ...props }: {demo: boolean; participants: {id: string; name: string}[]; people: {id: string; name: string; avatarUrl?: string | null}[]}) {
-  return demo ? <BillAvatars {...props}/> : <SignedInBillAvatars {...props}/>;
-}
-function SignedInBillAvatars(props: {participants: {id: string; name: string}[]; people: {id: string; name: string; avatarUrl?: string | null}[]}) {
-  const { user } = useUser();
-  return <BillAvatars {...props} ownName={user?.firstName ?? user?.fullName ?? undefined} ownPhoto={user?.imageUrl}/>;
-}
-function BillAvatars({participants, people, ownName, ownPhoto}: {participants: {id:string; name:string}[]; people: {id:string; name:string; avatarUrl?:string|null}[]; ownName?:string; ownPhoto?:string}) {
-  return <View accessibilityLabel={participants.map(p => /^(you|me)$/i.test(p.name) ? ownName ?? p.name : p.name).join(", ")} style={{flexDirection:"row"}}>
-    {participants.slice(0,5).map((person,index) => <View key={person.id} style={{marginLeft:index ? -7 : 0, borderWidth:2, borderColor:"white",borderRadius:14}}>
-      <PersonAvatar name={/^(you|me)$/i.test(person.name) ? ownName ?? person.name : person.name}
-        imageUrl={/^(you|me)$/i.test(person.name) ? ownPhoto : people.find(p=>p.id===person.id || p.name===person.name)?.avatarUrl} size={22}/>
-    </View>)}
-  </View>;
-}
-function billListStatus(bill: Bill) {
-  if (bill.resolved) return "resolved";
-  if (!Number(bill.total) || (bill.participants?.length ?? 0) < 2 || bill.rawPayload?.receiptNeedsReview) return "open";
-  return bill.settlementStatus || "open";
-}
-
 export default function SplitBills() {
   const params = useLocalSearchParams<{ billId?: string; transactionId?: string }>();
   const session = useSession();
@@ -140,17 +123,45 @@ export default function SplitBills() {
   } | null>(null);
   const [page, setPage] = useState(1);
   const {
-    data,
+    data: fetched,
     setData,
     error,
     reload: reloadBills,
   } = usePlanData(`split-bills?page=${page}`, sample);
+  const pending = useSyncExternalStore(subscribeLocalBillPreviews,getLocalBillPreviews,getLocalBillPreviews)
+    .filter(p => p.profile === session.profileId && page === 1);
+  const [expandedLocal,setExpandedLocal] = useState("");
   const balance = usePlanData("split-bills?summaryOnly=true", balanceSample);
   const reload = () => {
     reloadBills();
     balance.reload();
   };
+  const deletion = useBillDeletion();
+  // A read started before the receipt was saved may finish after the save event.
+  const [recent, setRecent] = useState<{profileId: string; bills: Bill[]}>({profileId: "", bills: []});
+  const fresh = recent.profileId === session.profileId && page === 1 ? recent.bills : [];
+  const hasDrafts=session.pendingBills.some(row=>row.file.workspaceId===session.profileId);
+  const localList=hasDrafts || (!!session.receipts && !session.offlineStatus.online);
+  const data = fetched ?? (fresh.length || pending.length || localList ? { ...sample, bills: [] } : null);
+  const listed = data?.bills ?? [];
+  const missing = fresh.filter(bill => !listed.some(row => row.id === bill.id));
+  const visibleBills = (missing.length ? [...missing, ...listed].sort((a,b) => b.billDate.localeCompare(a.billDate)) : listed)
+    .filter(bill => !deletion.hidden.has(bill.id));
+  useEffect(() => {
+    if (!fetched || page !== 1) return;
+    setRecent(current => {
+      const bills = current.bills.filter(bill => !fetched.bills.some(row => row.id === bill.id));
+      return current.profileId === session.profileId && bills.length < current.bills.length ? {...current, bills} : current;
+    });
+  }, [fetched, page, session.profileId]);
+  function deleteBill(id: string) {
+    return deletion.remove(id, () => {
+      setData(current => current && ({...current, bills: current.bills.filter(bill => bill.id !== id)}));
+      reload();
+    });
+  }
   const options = usePlanData("together-options", optionsSample);
+  const groups = useMemo(() => directoryCovers(options.data?.groups ?? []), [options.data?.groups]);
   const [paymentDetail, setPaymentDetail] = useState<
     (typeof optionsSample.profiles)[number] | null
   >(null);
@@ -160,11 +171,26 @@ export default function SplitBills() {
   const [creating,setCreating]=useState<"Group"|"Payment"|null>(null);
   const [addingPerson,setAddingPerson] = useState(false);
   const [tab, setTab] = useState("Bills");
+  const [localId,setLocalId]=useState("");
+  const local=session.pendingBills.find(b=>b.file.id===localId && b.file.workspaceId===session.profileId);
+  const queue=session.receipts;
+  useEffect(()=>{
+    if(!localId || !queue) return;
+    queue.hold(localId,true);
+    return ()=>queue.hold(localId,false);
+  },[localId,queue]);
   const [selected, setSelected] = useState<Bill | null>(null);
+  useEffect(() => onBillSaved((profileId,bill,sourceId) => {
+    if (profileId !== session.profileId) return;
+    if(sourceId && sourceId===localId){ setSelected(bill); setLocalId(""); }
+    setRecent(current => ({profileId, bills:[bill, ...(current.profileId === profileId ? current.bills.filter(row => row.id !== bill.id) : [])]}));
+    setPage(1);
+    if (!session.demo) balance.reload();
+  }), [session.profileId, session.demo, balance.reload, setData,localId]);
   const [adding, setAdding] = useState(false);
   const [initialMethod,setInitialMethod] = useState<"manual"|"upload">("manual");
   function openTabAdd() {
-    if (tab === "Bills") { setInitialMethod("manual"); setAdding(true); }
+    if (tab === "Bills") { setInitialMethod("upload"); setAdding(true); }
     else if (tab === "People") setAddingPerson(true);
     else setCreating(tab === "Groups" ? "Group" : "Payment");
   }
@@ -175,7 +201,7 @@ export default function SplitBills() {
     setSourceTransaction(null);
     if (!params.transactionId || !session.profileId) return;
     void session.request<{ transaction: Transaction }>(`transactions/${encodeURIComponent(params.transactionId)}?workspaceId=${encodeURIComponent(session.profileId)}`).then(({ transaction }) => {
-      if (active) { setSourceTransaction(transaction); setAdding(true); }
+      if (active) { setInitialMethod("manual"); setSourceTransaction(transaction); setAdding(true); }
     }).catch((e: Error) => { if (active) setDetailError(e.message); });
     return () => { active = false; };
   }, [params.transactionId, session.profileId, session.request]);
@@ -185,6 +211,7 @@ export default function SplitBills() {
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     setPage(1);
+    setLocalId("");
     setSelected(null);
     setAdding(false);
     setSearch("");
@@ -195,6 +222,7 @@ export default function SplitBills() {
     setPaymentError("");
   }, [session.profileId]);
   useEffect(() => {
+    if (params.billId) setLocalId("");
     if (params.billId)
       setSelected({
         id: params.billId,
@@ -230,12 +258,14 @@ export default function SplitBills() {
       active = false;
     };
   }, [selectedId, session.demo, session.profileId, session.request]);
-  if (entity && !selected)
+  if (entity && !selected && !local)
     return (
       <SplitGroupDetails
         key={session.profileId}
         {...entity}
-        group={options.data?.groups.find(g=>g.id===entity.group?.id)??entity.group}
+        onLocalOpen={setLocalId}
+        parentDeletion={deletion}
+        group={groups.find(g=>g.id===entity.group?.id)??entity.group}
         savedPeople={options.data?.people ?? []}
         onPersonSaved={updated=>options.setData(current=>current && ({...current,people:current.people.map(p=>p.id===updated.id ? updated : p)}))}
         onClose={() => setEntity(null)}
@@ -259,15 +289,9 @@ export default function SplitBills() {
         initialMethod={initialMethod}
         sourceTransaction={sourceTransaction}
         onClose={() => { setAdding(false); setSourceTransaction(null); }}
-        onSaved={(bill) => {
+        onSaved={() => {
           setAdding(false);
           setSourceTransaction(null);
-          if (session.demo)
-            setData((current) => ({
-              ...sample,
-              bills: [bill, ...(current?.bills ?? [])],
-            }));
-          else { reload(); options.reload(); }
         }}
       />
   ) : null;
@@ -329,11 +353,17 @@ export default function SplitBills() {
       {entryOverlay}
       {creating?<EntryOverlay onClose={()=>setCreating(null)}><TogetherEntry savedPeople={options.data?.people ?? []} kind={creating} onClose={()=>setCreating(null)} onSaved={() => {options.reload(); reload();}}/></EntryOverlay>:null}
       <PlanHeader
-        title={selected ? "Bill Details" : "Split Bills"}
-        back={selected ? () => setSelected(null) : undefined}
+        title={selected || local ? "Bill Details" : "Split Bills"}
+        back={local ? ()=>setLocalId("") : selected ? () => setSelected(null) : undefined}
         add={openTabAdd}
       />
-      {selected ? (
+      {local && queue ? (
+        <BillDetails key={local.file.id} bill={localBill(local)}
+          local={{row:local,queue,close:()=>setLocalId("")}}
+          peopleProfiles={options.data?.people ?? []} paymentProfiles={options.data?.profiles ?? []}
+          onManagePaymentOptions={()=>{setLocalId("");setEntity(null);setTab("Payments");}}
+          onSaved={()=>reload()} onDelete={()=>setLocalId("")}/>
+      ) : selected ? (
         <>
           {loading && !selected.items?.length ? (
             <Body>Loading bill…</Body>
@@ -341,8 +371,10 @@ export default function SplitBills() {
             <Notice>{detailError}</Notice>
           ) : (
             <BillDetails
-              key={`${selected.id}-${JSON.stringify(selected.items)}`}
-              bill={selected}
+              key={`${selected.id}-${JSON.stringify(selected.items)}-${JSON.stringify(selected.detectedReceiptItems)}`}
+              bill={selected.rawPayload?.receiptNeedsReview && !selected.detectedReceiptItems
+                ? {...selected,detectedReceiptItems:data?.bills.find(row => row.id === selected.id)?.detectedReceiptItems}
+                : selected}
               peopleProfiles={options.data?.people ?? []}
               relatedBills={data?.bills ?? []}
               paymentProfiles={options.data?.profiles ?? []}
@@ -352,15 +384,16 @@ export default function SplitBills() {
                 options.reload();
                 reload();
               }}
-              onDeleted={() => {
+              onDelete={() => {
+                void deleteBill(selected.id);
                 setSelected(null);
-                reload();
               }}
             />
           )}
         </>
       ) : (
         <>
+          {deletion.error && <Notice>{deletion.error}</Notice>}
           <PlanTabs
             items={["Bills", "Groups", "People", "Payments"]}
             value={tab}
@@ -391,13 +424,13 @@ export default function SplitBills() {
                   />
                 </>
               ) : null}
-              {error ? (
+              {error && !pending.length && !fresh.length && !localList ? (
                 <>
                   <Notice>{error}</Notice>
                   <PlanAction title="Try again" onPress={reloadBills} />
                 </>
               ) : !data ? (
-                <Body>Loading bills…</Body>
+                <><Body>Loading bills…</Body></>
               ) : (
                 <>
                   <View
@@ -431,9 +464,24 @@ export default function SplitBills() {
                       onChange={setStatusFilter}
                     />
                   ) : null}
+                  {!visibleBills.length && !pending.length && !hasDrafts && <View style={{alignItems:"center",gap:6}}>
+                    <CloverMascot pose="circles" size={88} />
+                    <Text style={{color:colors.ink,fontFamily:"Poppins-SemiBold"}}>No bills yet</Text>
+                    <Body>Upload a receipt or add a split bill.</Body>
+                  </View>}
                   <SplitBillQuickActions onSelect={method => { setInitialMethod(method); setAdding(true); }} />
-                  {data.bills.length ? (
-                    data.bills
+
+
+                  <BillRows onLocalOpen={setLocalId} people={options.data?.people ?? []} search={search} includeLocal={page===1 && (statusFilter==="All" || statusFilter==="Open")} saved={[
+                    ...pending.filter(({preview}) => page===1 && (statusFilter==="All" || statusFilter==="Open") && preview.merchantName.toLowerCase().includes(search.toLowerCase())).map(({id,preview})=>({
+                      date:preview.billDate || "",
+                      node:<SplitBillRow key={id} demo={session.demo} people={options.data?.people ?? []}
+                        bill={{id,title:preview.merchantName,total:preview.total,currency:preview.currency,billDate:preview.billDate || "",settlementStatus:"open",participants:[{id:"self",name:"You"}]}}
+                        onOpen={()=>setExpandedLocal(expandedLocal===id?"":id)}>
+                        {expandedLocal===id && [...preview.items,{description:"Service Charge",amount:preview.serviceCharge}].map((item,i)=><View key={i} style={{flexDirection:"row",justifyContent:"space-between",gap:8}}><Text style={{flex:1,color:colors.ink}}>{item.description}</Text><Body>{money(item.amount,preview.currency)}</Body></View>)}
+                      </SplitBillRow>
+                    })),
+                    ...visibleBills
                       .filter(
                         (b) =>
                           b.title
@@ -447,73 +495,11 @@ export default function SplitBills() {
                                 : statusFilter === "Open" &&
                                   billListStatus(b) !== "settled"))),
                       )
-                      .map((bill) => (
-                        <SwipeDeleteRow key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => setSelected(bill)} onDelete={async () => {
-                          await session.request(`split-bills/${bill.id}?workspaceId=${encodeURIComponent(session.profileId)}`, { method: "DELETE" });
-                          setData(current => current ? { ...current, bills: current.bills.filter(row => row.id !== bill.id) } : current);
-                          reload();
-                        }}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`View ${bill.title}`}
-                          onPress={() => setSelected(bill)}
-                          style={{
-                            flexDirection: "row",
-                            gap: 12,
-                            alignItems: "center",
-                            backgroundColor: colors.white, borderRadius: 12, paddingHorizontal: 12, marginBottom: 8,
-                            paddingVertical: 14,
-                            borderBottomWidth: 1,
-                            borderColor: colors.line,
-                          }}
-                        >
-                          {(bill.rawPayload?.receiptNeedsReview || !Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text accessibilityLabel="Bill needs attention">⚠️</Text>}
-                          <CategoryMark name={bill.categoryName || suggestBillCategory(bill.title)?.name} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 14 }}>{bill.title}</Text>
-                            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                              <Text style={{ color: colors.muted, fontSize: 12 }}>{bill.billDate.slice(0,10)}</Text>
-                              {bill.rawPayload?.receiptNeedsReview && <Text style={{color:colors.muted}}>Check receipt details</Text>}
-                              {(!Number(bill.total) || (bill.participants?.length ?? 0) < 2) && <Text style={{color:colors.muted}}>{Number(bill.total) ? "Add people" : (bill.participants?.length ?? 0) < 2 ? "Add amount and people" : "Add amount"}</Text>}
-                              <BillPeople participants={bill.participants ?? []} people={options.data?.people ?? []} demo={session.demo}/>
-                            </View>
-                          </View>
-                          <View style={{ alignItems: "flex-end" }}>
-                            <Body muted={false}>
-                              {money(bill.total, bill.currency)}
-                            </Body>
-                            <Body>{billListStatus(bill) === "awaiting_payer" ? "Assign Payer" : billListStatus(bill).replaceAll("_"," ").replace(/^./, c=>c.toUpperCase())}</Body>
-                          </View>
-                          <Text
-                            style={{ fontSize: 26, color: colors.ink }}
-                            accessibilityElementsHidden
-                          >
-                            ›
-                          </Text>
-                        </Pressable>
+                      .map((bill) => ({date:bill.billDate,node:(
+                        <SwipeDeleteRow flush key={bill.id} label={bill.title} disabled={session.demo} immediate onOpen={() => setSelected(bill)} onDelete={() => deleteBill(bill.id)}>
+                        <SplitBillRow bill={bill} people={options.data?.people ?? []} demo={session.demo} onOpen={() => setSelected(bill)} />
                         </SwipeDeleteRow>
-                      ))
-                  ) : (
-                    <View
-                      style={{
-                        alignItems: "center",
-                        gap: 14,
-                        paddingVertical: 8,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.ink,
-                          fontFamily: "Poppins-SemiBold",
-                          fontSize: 18,
-                        }}
-                      >
-                        No bills yet
-                      </Text>
-                      <CloverEmptyState pose="circles">Upload a receipt or add a split bill.</CloverEmptyState>
-
-                    </View>
-                  )}
+                      )}))]}/>
                   {page > 1 ? (
                     <PlanAction
                       title="Previous bills"
@@ -527,7 +513,7 @@ export default function SplitBills() {
                     />
                   ) : null}
                   {page > 1 || data.hasMore ? <Body>Page {page}</Body> : null}
-                  <SimplifyAction/>
+                  {visibleBills.length > 0 && <SimplifyAction/>}
                 </>
               )}
             </>
@@ -540,8 +526,8 @@ export default function SplitBills() {
             <Body>Loading {tab.toLowerCase()}…</Body>
           ) : tab === "Groups" ? (
             <>
-              {options.data.groups.length ? (
-                <AdaptiveGrid>{options.data.groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map((group) => (
+              {groups.length ? (
+                <AdaptiveGrid>{groups.filter(g=>g.name.toLowerCase().includes(search.toLowerCase())).map((group) => (
                   <Pressable key={group.id} onPress={() => setEntity({ group })}>
                   <LinearGradient
                     colors={

@@ -1,3 +1,12 @@
+import { readOriginalReceipt } from "./offline/split-receipt-transport";
+import { ReceiptSyncProgress } from "./pending-split-bills";
+import { isUploadPhoto } from "../../shared/native-upload";
+import { selectedUploadPartReader } from "./offline/file-storage";
+import { resolveSelectedFile, fileProblem } from "./upload";
+import { setLocalBillPreview } from "./local-bill-previews";
+import { ApiError } from "./api";
+import {finishReceiptRead} from "../../shared/receipt-refinement";
+import {publishSavedBill} from "./bill-entry-events";
 import { mergePeople, PeopleSuggestions, type SavedPerson } from "./split-people-field";
 import * as ImagePicker from "expo-image-picker";
 import * as Crypto from "expo-crypto";
@@ -17,19 +26,20 @@ import type { BillItem } from "./bill-details";
 import { AddEntryMethods } from "./add-entry-methods";
 
 import { removeUploadCopy } from "./upload";
-import { uploadSelectedFile } from "./upload-selected-file";
+import { selectedReceiptDraftId, uploadSelectedFile } from "./upload-selected-file";
+
 import { EntryOverlay } from "./entry-overlay";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSession } from "./session";
 import { Body, Field, Notice, Screen, Icon, CategoryMark, useTheme } from "./ui";
-import { PlanAction, PlanHeader, usePlanData } from "./plan-ui";
+import { PlanAction, PlanHeader, Progress, ProgressLabel, usePlanData } from "./plan-ui";
 import { Text } from "./app-text";
 import { AccountTypeMark } from "./account-type-mark";
 import { ChoiceField } from "./transaction-entry";
 
 import { currencyMark } from "../../shared/currency-mark";
 
-type Bill = {
+export type SavedBill = {
   id: string;
   title: string;
   note: string;
@@ -67,7 +77,7 @@ const emptyGroupOptions = {circlePeople: [] as SavedPerson[], groups: [] as Spli
 
 type BillEntryProps = {
   onClose: () => void;
-  onSaved: (bill: Bill) => void;
+  onSaved: (bill: SavedBill, showCompletion?: boolean) => void;
   sourceTransaction?: Transaction | null;
   initialMethod?: "manual" | "upload";
   context?: { circleId?: string; group?: SplitGroup; person?: string; currency?: string };
@@ -76,6 +86,7 @@ type BillEntryProps = {
 const OpenBillEditor = createContext<((props: BillEntryProps) => void) | null>(null);
 
 export function BillEntryProvider({ children }: {children: ReactNode}) {
+  const {profileId} = useSession();
   const [entries, setEntries] = useState<{id: number; props: BillEntryProps}[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const sequence = useRef(0);
@@ -89,10 +100,15 @@ export function BillEntryProvider({ children }: {children: ReactNode}) {
     setEntries(previous => previous.filter(entry => entry.id !== id));
     setActive(previous => previous === id ? null : previous);
   }
-  return <OpenBillEditor.Provider value={open}>{children}
+  return <OpenBillEditor.Provider value={open}>{children}<ReceiptSyncProgress/>
     {entries.map(({id, props}, index) => <HostedBillEditor key={id} {...props} visible={active === id}
-      offset={index * 54} setVisible={value => setActive(previous => value ? id : previous === id ? null : previous)}
-      onClose={() => close(id)} onSaved={bill => { close(id); props.onSaved(bill); }} />)}
+      offset={index * 66} setVisible={value => setActive(previous => value ? id : previous === id ? null : previous)}
+      onClose={() => close(id)} onSaved={(bill, showCompletion) => {
+        publishSavedBill(profileId,bill);
+        props.onSaved(bill);
+        if (showCompletion) setTimeout(() => close(id), 650);
+        else close(id);
+      }} />)}
   </OpenBillEditor.Provider>;
 }
 
@@ -121,6 +137,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     } else scroll?.scrollTo({y:0,animated:true});
   };
   const scopedSave = useRef(false);
+  const [saved, setSaved] = useState(false);
   const [uploaded, setUploaded] = useState(0);
   const session = useSession();
   const [linkExpense, setLinkExpense] = useState(false);
@@ -136,6 +153,8 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     [categoryId, setCategoryId] = useState("");
   const [manualAttempt] = useState(() => Crypto.randomUUID());
   const attemptId = useRef<string>(manualAttempt);
+  const clearLocal = () => setLocalBillPreview(manualAttempt,session.profileId,null);
+  useEffect(() => () => setLocalBillPreview(manualAttempt,session.profileId,null),[manualAttempt,session.profileId]);
   const originalRows = useRef<ReturnType<typeof editableReceiptItems>>([]);
   const originalDate = useRef("");
   const activeDraft = useRef("");
@@ -192,18 +211,26 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     mimeType: string;
     storageKey: string;
     needsReview?: boolean;
+    dateSource?: "upload";
     text: string;
     confidence: number;
     items: { description: string; amount: string }[];
   } | null>(null);
+  type SelectedReceipt = {uri:string;name:string;mimeType?:string;size?:number};
+  const receiptRequest = useRef<AbortController | null>(null);
+  const [slowRead,setSlowRead] = useState(false);
+  const scanId = useRef("");
+  const retryFile = useRef<SelectedReceipt | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      receiptRequest.current?.abort();
+      if (retryFile.current) removeUploadCopy(retryFile.current.uri);
     };
   }, []);
-  const uploadReceipt = async (source: "file" | "camera" | "library" = "file") => {
+  const uploadReceipt = async (source: "file" | "camera" | "library" = "file", retry?:SelectedReceipt) => {
     if (inFlight.current) return;
     if (session.demo) {
       setError(
@@ -214,17 +241,18 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     inFlight.current = true;
     setBusy(true);
     setError("");
-    let copiedUri = "";
+
     try {
       let file: { uri: string; name: string; mimeType?: string; size?: number };
-      if (source === "camera" || source === "library") {
+      if (retry) file = retry;
+      else if (source === "camera" || source === "library") {
         if (source === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted)
           throw Error(
             "Allow camera access to take a photo, or add the bill manually.",
           );
         const photo = source === "camera"
-          ? await ImagePicker.launchCameraAsync({ quality: 0.85 })
-          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.85 });
+          ? await ImagePicker.launchCameraAsync({ quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
         if (photo.canceled || !alive.current) return;
         const image = photo.assets[0];
         file = {
@@ -241,17 +269,43 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         if (picked.canceled || !alive.current) return;
         file = picked.assets[0];
       }
-      copiedUri = file.uri;
+      if (retryFile.current && retryFile.current.uri !== file.uri) removeUploadCopy(retryFile.current.uri);
+      if (!retry || !scanId.current) scanId.current = Crypto.randomUUID();
+      retryFile.current = file;
 
       if (!alive.current) return;
+      receiptRequest.current?.abort();
+      const pickedAt = new Date();
+      const uploadDate = [pickedAt.getFullYear(), String(pickedAt.getMonth()+1).padStart(2,"0"), String(pickedAt.getDate()).padStart(2,"0")].join("-");
+      if (standalone && Platform.OS !== "web" && isUploadPhoto(file.name,file.mimeType)) {
+        if (!session.receipts) throw Error("Device storage is still opening. Try again in a moment.");
+        const selected = resolveSelectedFile(file);
+        const problem = fileProblem(selected);
+        if (problem) throw Error(problem);
+        // Read the original while the encrypted queue retains the bytes.
+        // Keep it alive until both readers finish, including after dismissal.
+        const firstRead=readOriginalReceipt(file.uri,currency).catch(()=>({evidence:null}));
+        await session.receipts.add({
+          file:{id:scanId.current!,workspaceId:session.profileId,name:file.name,
+            mimeType:file.mimeType || "image/jpeg",size:selected.size!,createdAt:pickedAt.toISOString(),state:"queued"},
+          date:uploadDate,currency,participants,groupId:context?.group?.id,person:context?.person,
+        },selectedUploadPartReader(selected),firstRead);
+        retryFile.current=null;
+        void firstRead.then(()=>removeUploadCopy(file.uri));
+        onClose();
+        return;
+      }
+      setSaved(false);
       setUploaded(0);
       setReading(true);
       setVisible(false);
       if (!alive.current) return;
       setDetailStatus("idle");
       const version = ++refinementVersion.current;
-      const path = `split-bill-receipts/preview?workspaceId=${encodeURIComponent(session.profileId)}&progressive=1&scope=${receiptScope(circleId,context?.group?.id,context?.person)}`;
-      const result = await uploadSelectedFile<{
+      const path = `split-bill-receipts/preview?workspaceId=${encodeURIComponent(session.profileId)}&progressive=1&scan=${scanId.current}&scope=${receiptScope(circleId,context?.group?.id,context?.person)}`;
+      const controller = new AbortController();
+      receiptRequest.current = controller;
+      type ReceiptResult = {
         draftId?:string; attemptId?:string; refining?:boolean;
         reliableForScopedSplit?: boolean; readyForReviewableBill?: boolean;
         receiptStorageKey: string;
@@ -267,62 +321,105 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           currencyWarning?: string | null;
           items: { description: string; amount: string }[];
         };
-      }>(
-        path,
-        session.request, file, setUploaded,
-      );
+      };
+      let hash: Promise<string> | undefined;
+      const readSavedDraft = async (signal: AbortSignal) => {
+        hash ??= selectedReceiptDraftId(file, session.data?.defaultCurrency || "PHP");
+        const id = await hash;
+        return session.request<ReceiptResult>(path + "&status=" + id + "&sameScope=1", {method:"POST", signal});
+      };
+      let awaitingPreview = true;
+      const upload = (signal: AbortSignal) => uploadSelectedFile<ReceiptResult>(path,
+        (url, options) => session.request(url, {...options, signal}), file, fraction => {
+          setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
+        }, {currency:session.data?.defaultCurrency || "PHP", show:preview => {
+          if (awaitingPreview && alive.current && !signal.aborted && version === refinementVersion.current)
+            setLocalBillPreview(manualAttempt, session.profileId, preview);
+        }}).finally(() => {awaitingPreview = false;});
+      const result = retry ? await (async () => {
+        try {
+          const existing = await readSavedDraft(controller.signal);
+          if (!existing.refining) return existing;
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+        return upload(controller.signal);
+      })() : await upload(controller.signal);
       if (!alive.current) return;
+      retryFile.current = null;
+      removeUploadCopy(file.uri);
       const p = result.preview;
       const same = Boolean(result.draftId && activeDraft.current === result.draftId);
       const initialItems = editableReceiptItems(p);
+      const readyToSave = Boolean(!p.currencyWarning && p.merchantName && p.billDate && Number(p.total) > 0 && (initialItems.length || (!p.requiresReview && !p.items.length)));
       if (result.attemptId) attemptId.current = result.attemptId;
+      if (!readyToSave) clearLocal();
+      const mainReceipt = standalone && !context?.group && !context?.person;
+      const amount = /mixed currencies|multiple currencies/i.test(p.currencyWarning ?? "") ? "" : p.total ?? "";
+      const scopedReady = readyToSave && Boolean(context?.group || context?.person || circleId) &&
+        Boolean(result.reliableForScopedSplit || (standalone && result.readyForReviewableBill));
+      setReceipt({
+        fileName: file.name,
+        mimeType: file.mimeType ?? "application/octet-stream",
+        storageKey: result.receiptStorageKey,
+        text: p.receiptText,
+        confidence: p.confidence,
+        dateSource:p.billDate ? undefined : "upload",
+        needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
+        items: p.items.map((i) => ({
+          description: i.description,
+          amount: i.amount,
+        })),
+      });
       if (!same) {
         activeDraft.current = result.draftId || "";
         originalRows.current = initialItems;
-        originalDate.current = p.billDate?.slice(0,10) || "";
+        originalDate.current = p.billDate?.slice(0,10) || uploadDate;
         interacted.current = false;
         setEntryMode("manual");
         setReviewVersion(v => v + 1);
         setMoreDetails(true);
-        setReceipt({
-          fileName: file.name,
-          mimeType: file.mimeType ?? "application/octet-stream",
-          storageKey: result.receiptStorageKey,
-          text: p.receiptText,
-          confidence: p.confidence,
-          needsReview:Boolean(p.requiresReview || !p.billDate || p.currencyWarning),
-          items: p.items.map((i) => ({
-            description: i.description,
-            amount: i.amount,
-          })),
-        });
-        const conflictingCurrencies = /mixed currencies|multiple currencies/i.test(p.currencyWarning ?? "");
         setReviewedItems(initialItems);
         setTitle(p.merchantName || "Receipt");
-        setTotal(conflictingCurrencies ? "" : p.total ?? "");
+        setTotal(amount);
         if (/^[A-Z]{3}$/.test(p.currency)) setCurrency(p.currency);
-        setDate(p.billDate?.slice(0,10) ?? "");
-        scopedSave.current = !result.refining && Boolean(p.billDate) && ((!result.draftId && !context?.group && !context?.person && !circleId) ||
-          Boolean((context?.group || context?.person || circleId) && (result.reliableForScopedSplit || (standalone && result.readyForReviewableBill)) && !p.currencyWarning));
+        setDate(originalDate.current);
+        scopedSave.current = !result.refining && (mainReceipt || scopedReady);
         if (p.currencyWarning) setError(p.currencyWarning);
       } else if (!result.refining) {
+        scopedSave.current = (mainReceipt || scopedReady) && !interacted.current;
+        if (!interacted.current) {
+          setTotal(amount);
+          setTitle(p.merchantName || "Receipt");
+        }
         const previous = originalRows.current;
         if (initialItems.length) setReviewedItems(current => current === previous ? initialItems : current);
-        setDate(current => current === originalDate.current ? p.billDate?.slice(0,10) || "" : current);
+        setDate(current => current === originalDate.current ? p.billDate?.slice(0,10) || uploadDate : current);
       }
-      if (result.draftId) setVisible(true);
+
       if (result.refining && result.draftId) {
         const refine = () => {
+          const controller = new AbortController();
+          receiptRequest.current = controller;
           setDetailStatus("reading");
-          return session.request<typeof result>(path + "&refine=" + result.draftId, {method:"POST"}).then(final => {
-            if (!alive.current || refinementVersion.current !== version || final.draftId !== result.draftId ||
-                final.preview.total !== p.total || final.preview.currency !== p.currency || final.preview.merchantName !== p.merchantName) return;
+          return finishReceiptRead(
+            signal => session.request<typeof result>(path + "&refine=" + result.draftId, {method:"POST",signal}),
+            signal => session.request<typeof result>(path + "&status=" + result.draftId, {method:"POST",signal}),
+            controller.signal,
+          ).then(final => {
+            if (!alive.current || refinementVersion.current !== version) return;
+            if (final.draftId !== result.draftId ||
+                final.preview.total !== p.total || final.preview.currency !== p.currency || final.preview.merchantName !== p.merchantName) throw Error("Receipt details changed. Retry the check.");
             const rows = editableReceiptItems(final.preview);
             if (rows.length) setReviewedItems(current => current === originalRows.current ? rows : current);
-            setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || "" : current);
-            scopedSave.current = !interacted.current && Boolean((circleId || context?.person || context?.group) &&
-              (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)) && !final.preview.currencyWarning);
+            setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || uploadDate : current);
+            const scopedReady = Boolean((circleId || context?.person || context?.group) &&
+              final.preview.billDate && final.preview.merchantName && Number(final.preview.total) > 0 &&
+              rows.length && !final.preview.currencyWarning &&
+              (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)));
+            scopedSave.current = !interacted.current && (mainReceipt || scopedReady);
             setReceipt(current => current && ({...current, text:final.preview.receiptText, confidence:final.preview.confidence,
+              dateSource:final.preview.billDate ? undefined : "upload",
               needsReview:Boolean(final.preview.requiresReview || !final.preview.billDate || final.preview.currencyWarning),
               items:final.preview.items}));
             setDetailStatus("idle");
@@ -334,10 +431,11 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         void refine();
       }
     } catch (e) {
+      clearLocal();
       if (alive.current)
         setError(e instanceof Error ? e.message : "Receipt upload failed.");
     } finally {
-      if (copiedUri) removeUploadCopy(copiedUri);
+
       inFlight.current = false;
       if (alive.current) { setReading(false); setBusy(false); }
     }
@@ -408,7 +506,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       : (!(standalone && !total) && (!/^\d+(\.\d{1,2})?$/.test(total) || Number(total) <= 0)) ? ["amount",standalone ? "Enter a positive amount or leave it blank." : "Enter a positive amount."] as const
       : !/^[A-Z]{3}$/.test(currency) ? ["currency","Enter a three-letter currency code."] as const
       : participants.length < (circleId || standalone ? 1 : 2) || new Set(participants.map(p => p.name.toLowerCase())).size !== participants.length ? ["people","Choose distinct people for the split."] as const
-      : !Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0,10) !== date ? ["date","Enter a valid date in YYYY-MM-DD format."] as const
+      : !(standalone && receipt?.needsReview && !date) && (!Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0,10) !== date) ? ["date","Enter a valid date in YYYY-MM-DD format."] as const
       : null;
     if (issue) {
       setErrorSection(issue[0]);
@@ -472,7 +570,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         participants,
         paidByIndex: multiplePayers || !total ? null : payer,
         ...(multiplePayers ? {contributions} : {}),
-        ...(receipt ? { receipt } : {}),
+        ...(receipt ? { receipt:{...receipt,dateSource:date === originalDate.current ? receipt.dateSource : undefined} } : {}),
         ...(reviewedItems.length
           ? {
               reviewedItems: reviewedItems.map((item) => ({
@@ -494,6 +592,10 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
             }
           : {}),
       };
+      const billsPath = `split-bills?workspaceId=${encodeURIComponent(session.profileId)}`;
+      const createBill = (signal?: AbortSignal) => session.request<{ bill: SavedBill }>(billsPath, {
+        method: "POST", body: JSON.stringify(payload), signal,
+      });
       const result = session.demo
         ? {
             bill: {
@@ -506,12 +608,24 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
               settlementStatus: "open",
             },
           }
-        : await session.request<{ bill: Bill }>(
-            `split-bills?workspaceId=${encodeURIComponent(session.profileId)}`,
-            { method: "POST", body: JSON.stringify(payload) },
-          );
-      if (alive.current) onSaved(result.bill);
+        : receipt && !sourceTransaction
+          ? await finishReceiptRead(
+              async signal => ({...await createBill(signal), refining: false}),
+              async signal => {
+                const result = await session.request<{bill: SavedBill | null}>(
+                  billsPath + "&receiptAttempt=" + encodeURIComponent(attemptId.current), {signal}, true);
+                return {bill: result.bill, refining: !result.bill};
+              },
+              receiptRequest.current?.signal ?? new AbortController().signal, 5000)
+          : await createBill();
+      if (!result.bill) throw new Error("Could not find the saved receipt.");
+      if (alive.current) {
+        clearLocal();
+        setSaved(true);
+        onSaved(result.bill, Boolean(receipt && !visible));
+      }
     } catch (e) {
+      clearLocal();
       setError(e instanceof Error ? e.message : "Unable to create bill.");
     } finally {
       inFlight.current = false;
@@ -524,12 +638,36 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       void save();
     }
   }, [receipt, reading, busy]);
-  if (!visible) return <View style={{ position: "absolute", left: 12, right: 12, bottom: insets.bottom + 74 + offset, zIndex: 100 }}>
-    <Pressable accessibilityRole="button" onPress={() => setVisible(true)} style={{ backgroundColor: colors.white, borderColor: colors.line, borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 }}>
-      <Text style={{ color: error ? "#a31d35" : colors.ink }}>{reading ? (uploaded > 0 && uploaded < 1 ? "Uploading receipt…" : "Extracting receipt details…") : busy ? "Saving bill…" : error ? "Receipt needs attention ›" : "Review receipt draft ›"}</Text>
-      {reading && <View accessibilityRole="progressbar" accessibilityValue={{min:0,max:100,now:Math.round(uploaded*100)}} style={{ height:4,backgroundColor:colors.line }}>
-        <View style={{height:4,width:`${Math.round(uploaded*100)}%`,backgroundColor:colors.teal}}/>
-      </View>}
+  const processing = reading || detailStatus === "reading";
+  useEffect(() => {
+    setSlowRead(false);
+    if (visible || !processing) return;
+    const timer = setTimeout(()=>setSlowRead(true),30000);
+    return () => clearTimeout(timer);
+  },[visible,processing,detailStatus]);
+  const canStop = processing && slowRead;
+  const needsAction = canStop || detailStatus === "retry" || Boolean(error && !reading && !busy);
+  const retryAction = useRef<()=>void>(()=>{});
+  retryAction.current = () => {
+    if (canStop) receiptRequest.current?.abort();
+    else if (detailStatus === "retry") retryDetails.current();
+    else if (retryFile.current) void uploadReceipt("file",retryFile.current);
+    else setVisible(true);
+  };
+  const progressPercent = saved ? 100 : reading ? 5 + Math.round(uploaded * 70) : detailStatus === "reading" ? 85 : 95;
+  const showProgress = processing || busy || saved || scopedSave.current;
+  const status = saved ? "Bill saved" : canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
+    : detailStatus === "reading" ? "Checking receipt items…" : detailStatus === "retry" ? "Retry receipt check ›"
+    : needsAction ? error + (retryFile.current ? " · Retry ›" : " · Review ›") : "Saving bill…";
+  if (!visible) return <View style={{ position:"absolute", left:16, right:16, bottom:insets.bottom + 74 + offset, zIndex:100, alignItems:"center" }}>
+    <Pressable accessibilityRole="button" disabled={!needsAction && showProgress}
+      onPress={retryAction.current} style={{backgroundColor:colors.white,borderColor:colors.line,borderWidth:1,borderRadius:20,padding:16,gap:8,width:"100%",maxWidth:520,elevation:6,shadowColor:"#07343d",shadowOffset:{width:0,height:4},shadowOpacity:0.15,shadowRadius:12}}>
+      {showProgress ? <View accessibilityLiveRegion="polite" style={{flexDirection:"row",alignItems:"center",gap:8}}>
+        <ProgressLabel label={status} value={progressPercent}/>
+      </View> : <Text accessibilityLiveRegion="polite" style={{color:error ? "#a31d35" : colors.ink}}>
+        {needsAction ? status : !date ? "Check receipt date ›" : !total ? "Check receipt amount ›" : "Review receipt draft ›"}
+      </Text>}
+      {showProgress && <Progress value={progressPercent}/>}
     </Pressable>
   </View>;
   return (

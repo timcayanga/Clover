@@ -47,6 +47,9 @@ function Routes() {
   const entry = nativeEntryAccess(active, session.data?.needsOnboarding, authEntry, accountDeleted);
   useWidgetSnapshot(session, entry.app && !!session.data);
   const hasLauncherAction = useLauncherAction(entry.app && !!session.data, session.profileId);
+  const homeDestination = ["/", "/welcome", "/auth"].includes(path) && !hasLauncherAction &&
+    (session.data?.preferences?.defaults.defaultLandingPage ?? "dashboard") === "dashboard";
+  const homePath = `home?workspaceId=${encodeURIComponent(session.profileId)}&currency=${session.data?.defaultCurrency ?? "PHP"}`;
   const landed = useRef(false);
   const [startupSlow, setStartupSlow] = useState(false);
   useEffect(() => { if (session.error) nativeStartup.failed("bootstrap"); }, [session.error]);
@@ -124,10 +127,10 @@ function Routes() {
               <Stack.Screen name="accounts" options={{ title: "Accounts", header: () => <AppHeader title="Accounts" /> }} />
               <Stack.Screen name="recurring" options={{ title: "Recurring", header: () => <AppHeader title="Recurring" /> }} />
               <Stack.Screen name="reports" options={{ headerShown: false }} />
-              <Stack.Screen name="circles" options={{ headerShown: false }} />
+              <Stack.Screen name="circles" options={{ headerShown: false, fullScreenGestureEnabled: false }} />
               <Stack.Screen
                 name="split-bills"
-                options={{ headerShown: false }}
+                options={{ headerShown: false, fullScreenGestureEnabled: false }}
               />
               <Stack.Screen
                 name="investments"
@@ -163,7 +166,7 @@ function Routes() {
             <Stack.Screen name="payment-request" options={{headerShown:false}} />
           </Stack></BillEntryProvider>
           {entry.app ? <ImportActivity /> : null}
-          {entry.app && session.data ? <ReturnGreeting firstName={session.data.firstName} /> : null}
+          {entry.app && session.data ? <ReturnGreeting firstName={session.data.firstName} canContinue={!homeDestination || session.presentedHome === homePath} /> : null}
           </View>
           {!publicPaymentRequest && !active && recovering ? <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg, justifyContent: "center", alignItems: "center", zIndex: 200 }]}>
             <ActivityIndicator color={colors.teal} accessibilityLabel="Finishing sign-in" />
