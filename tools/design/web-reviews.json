@@ -1,1 +1,26 @@
-{}
+{
+  "web/app/landing-showcase/showcase.module.css": {
+    "digest": "86cdde7c5471b7dff8e6dcaa715ef8d1611f77ec05f8c6d92d0c7c0cbe9ac3bd",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-747577",
+    "matchesDesign": true,
+    "check": "Restores the previously requested reduced-motion correction. The static chart sizes to its contents so the four spending rows stay clear of the copy. Compare mobile, tablet and desktop with the responsive chapter."
+  },
+  "web/components/clerk-auth-screen.tsx": {
+    "digest": "8d78ff7baa07aa9280ea2f998ebe96eeff928a4b3282ed71f9a839b86efdb72b",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-737894",
+    "matchesDesign": true,
+    "check": "Existing sign-in UI retained. Restores attempt correlation in event handlers only."
+  },
+  "web/components/posthog-analytics.tsx": {
+    "digest": "e12fd52ce3301085e0aea47320dac5f38828662b667a684b3629c856163fba15",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-737894",
+    "matchesDesign": true,
+    "check": "Telemetry only. The new ready marker renders no visible UI."
+  },
+  "web/components/dashboard-page-content.tsx": {
+    "digest": "8637ce8f79a188886f114c156819e0c59dcf37330502ad28704dfa59348d66d1",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=1241-59000",
+    "matchesDesign": true,
+    "check": "Home markup retains the existing balance layout. The added nonvisual marker waits for usable balance data."
+  }
+}
