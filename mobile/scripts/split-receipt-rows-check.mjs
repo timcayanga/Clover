@@ -260,3 +260,33 @@ assert.equal(details.match(/<DetailRows>/g)?.length,1);
 assert.match(details, /<InlineDetailRow editInPlace calendar label="Date"/);
 assert.match(details, /<InlineDetailRow editInPlace label="Currency"/);
 console.log("PASS shared Bill Details route, inline fields and allocation grid");
+
+// Render both paths through the real details and allocation components.
+// Compare presentation up to balances, where available actions depend on sync.
+Object.assign(deps["react-native"],{ScrollView:host("scroll-box"),TextInput:host("input-box")});
+Object.assign(deps["./ui"],{dateLabel:v=>v,Card:host("card-box"),SectionTitle:host("section-title"),ButtonGradient:host("gradient-box"),Notice:host("notice-box")});
+deps["./plan-ui"].PlanAction=host("plan-action");
+deps["./inline-detail-row"]={DetailRows:host("detail-rows"),InlineDetailRow:host("inline-row")};
+deps["./transaction-entry"]={};
+deps["./payment-option-mark"]={};
+deps["./api"]={};
+deps["./pending-split-bills"]=load("pending-split-bills");
+Object.assign(deps["../../shared/split-bill-experience"],{
+  splitItemTotals:()=>({"0":88}),splitMethods:[{value:"equal",label:"Equally"}],
+});
+deps["./split-item-grid"]=load("split-item-grid");
+const {BillDetails}=load("bill-details");
+const sample={...row,error:undefined,fields:{...row.fields,items:[{description:"Coffee",amount:"88.00"}]}};
+const model=deps["./pending-split-bills"].localBill(sample);
+function detailBody(local){
+  const html=render(h(BillDetails,{bill:model,peopleProfiles:[],paymentProfiles:[],local}));
+  for(const part of ["inline-row","Currency","Date","Coffee","person-avatar","Add Line Item","To Pay","People and balances"])
+    assert.ok(html.includes(part),part);
+  return html.split("People and balances")[0];
+}
+const regular=detailBody(undefined);
+for(const online of [false,true]){
+  session.offlineStatus.online=online;
+  assert.equal(detailBody({row:sample,queue:{}}),regular);
+}
+console.log("PASS matching detail fields, item controls, avatars and totals through reconnect");
