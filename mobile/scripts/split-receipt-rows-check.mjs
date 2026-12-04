@@ -1,44 +1,244 @@
-// Exercise the actual row components with host elements in place of native views.
+// The reference comes from the unified build 77 row (f51bfa949).
+// Keep it independent of the current implementation. Review intentional changes
+// against the design before updating the fixture. This checks structure and
+// style props; it cannot measure native text wrapping or touch targets.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import ts from "typescript";
 import * as React from "react";
 import * as jsx from "react/jsx-runtime";
-import {renderToStaticMarkup as render} from "react-dom/server";
-const h=React.createElement;
-const session={profileId:"a",offlineStatus:{online:true},receipts:{percent:()=>100},pendingBills:[]};
-const box=({children})=>h("div",null,children);
-const deps={
- react:React,"react/jsx-runtime":jsx,
- "react-native":{View:box,Pressable:box,ActivityIndicator:box},
- "react-native-safe-area-context":{useSafeAreaInsets:()=>({bottom:0})},
- "@clerk/expo":{useUser:()=>({})},
- "./app-text":{Text:box},"./person-avatar":{PersonAvatar:({name})=>name},
- "./session":{useSession:()=>session},"./adaptive-modal":{},"./inline-detail-row":{},
- "./plan-ui":{},"./offline/split-receipts":{issue:()=>"",needsApproval:()=>false},
- "./ui":{Body:box,CategoryMark:({name})=>name,money:v=>v,useTheme:()=>({colors:{}})},
- "../../shared/split-bill-experience":{suggestBillCategory:()=>({name:"Dining"})},
+import { renderToStaticMarkup as render } from "react-dom/server";
+
+const h = React.createElement;
+const session = {
+  profileId: "a",
+  offlineStatus: { online: true },
+  receipts: { percent: () => 100 },
+  pendingBills: [],
 };
-function load(file){
- const exports={};
- const code=ts.transpileModule(fs.readFileSync(new URL("../src/"+file+".tsx",import.meta.url),"utf8"),
-   {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- Function("exports","require",code)(exports,k=>{assert(k in deps,k);return deps[k]});
- return exports;
+const colors = {
+  white: "surface",
+  ink: "ink",
+  muted: "muted",
+  line: "divider",
+};
+// Keep the style, semantic role and visible content of every native element.
+// Callbacks are omitted by JSON.stringify.
+const host =
+  (tag) =>
+  ({ children, ...props }) =>
+    h(tag, { "data-props": JSON.stringify(props) }, children);
+const deps = {
+  react: React,
+  "react/jsx-runtime": jsx,
+  "react-native": {
+    View: host("view-box"),
+    Pressable: host("press-target"),
+    ActivityIndicator: host("spinner-box"),
+  },
+  "react-native-safe-area-context": {
+    useSafeAreaInsets: () => ({ bottom: 0 }),
+  },
+  "@clerk/expo": { useUser: () => ({}) },
+  "./app-text": { Text: host("app-text") },
+  "./person-avatar": { PersonAvatar: host("person-avatar") },
+  "./session": { useSession: () => session },
+  "./adaptive-modal": {},
+  "./inline-detail-row": {},
+  "./plan-ui": {
+    Progress: host("progress-bar"),
+    ProgressLabel: host("progress-label"),
+  },
+  "./offline/split-receipts": { issue: () => "", needsApproval: () => false },
+  "./ui": {
+    Body: host("body-text"),
+    CategoryMark: host("category-mark"),
+    money: (v, c) => c + " " + v,
+    useTheme: () => ({ colors }),
+  },
+  "../../shared/split-bill-experience": {
+    suggestBillCategory: () => ({ name: "Dining" }),
+  },
+};
+function source(file) {
+  return fs.readFileSync(new URL("../" + file, import.meta.url), "utf8");
 }
-deps["./split-bill-row"]=load("split-bill-row");
-const {BillRows,ReceiptSyncProgress}=load("pending-split-bills");
-const row={file:{workspaceId:"a",id:"1"},groupId:"g",participants:[{name:"Sam"}],evidence:null,
- fields:{title:"Cafe",date:"2026-11-19",currency:"PHP",total:"88.00",items:[]}};
-session.pendingBills=[row,{...row,file:{workspaceId:"other",id:"2"},fields:{...row.fields,title:"Private"}}];
-const expected=render(h(deps["./split-bill-row"].SplitBillRow,{demo:false,people:[],bill:{
- title:"Cafe",billDate:row.fields.date,currency:"PHP",total:"88.00",participants:[{id:"1",name:"Sam"}]}}));
-for(const scope of [{},{groupId:"g"},{groupId:"g",person:"Sam"}]){
- const html=render(h(BillRows,{...scope,people:[],saved:[{date:"2026-11-20",node:"Yesterday"},{date:"2026-11-18",node:"Earlier"}]}));
- assert.equal(html,"<div>Yesterday"+expected+"Earlier</div>");
+function load(file) {
+  const exports = {};
+  const code = ts.transpileModule(source("src/" + file + ".tsx"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+  Function(
+    "exports",
+    "require",
+    code,
+  )(exports, (k) => {
+    assert(k in deps, k);
+    return deps[k];
+  });
+  return exports;
 }
-assert.equal(render(h(BillRows,{people:[],saved:[],groupId:"other"})),"");
-assert.equal(render(h(ReceiptSyncProgress)),"");
-row.posting=true;
-assert.equal(render(h(ReceiptSyncProgress)),"");
-console.log("PASS same bill row across scopes, date ordering, workspace isolation and no foreground bar during sync/save");
+deps["./split-bill-row"] = load("split-bill-row");
+const { BillRows, ReceiptSyncProgress } = load("pending-split-bills");
+const row = {
+  file: { workspaceId: "a", id: "1" },
+  groupId: "g",
+  participants: [{ name: "Sam" }],
+  evidence: null,
+  fields: {
+    title: "Cafe",
+    date: "2026-11-19",
+    currency: "PHP",
+    total: "88.00",
+    items: [],
+  },
+};
+const saved = () =>
+  h(deps["./split-bill-row"].SplitBillRow, {
+    demo: false,
+    people: [],
+    onOpen: () => {},
+    bill: {
+      title: "Cafe",
+      billDate: row.fields.date,
+      currency: "PHP",
+      total: "88.00",
+      participants: [{ id: "1", name: "Sam" }],
+    },
+  });
+function outline(html) {
+  return (
+    html
+      .replaceAll("&quot;", '"')
+      .replace(/<([a-z-]+) data-props="(\{[^<>]*?\})">/g, "<$1 $2>")
+      .replaceAll("><", ">\n<") + "\n"
+  );
+}
+const reference = fs.readFileSync(
+  new URL("./fixtures/split-bill-row-build77.txt", import.meta.url),
+  "utf8",
+);
+assert.equal(
+  outline(render(saved())),
+  reference,
+  "Saved bill layout changed from build 77. Review the design before changing the reference.",
+);
+const scoped = (scope = {}) =>
+  render(
+    h(BillRows, {
+      ...scope,
+      people: [],
+      saved: [
+        { date: "2026-11-20", node: "Newer" },
+        { date: "2026-11-18", node: "Older" },
+      ],
+    }),
+  );
+const expected = render(
+  h(deps["react-native"].View, null, "Newer", saved(), "Older"),
+);
+for (const [state, patch] of Object.entries({
+  reading: { evidence: undefined },
+  offline: {},
+  syncing: { started: true },
+  saving: { posting: true },
+  failed: { error: "Retry sync" },
+})) {
+  session.offlineStatus.online = state !== "offline";
+  session.pendingBills = [
+    { ...row, ...patch },
+    {
+      ...row,
+      file: { workspaceId: "other", id: "2" },
+      fields: { ...row.fields, title: "Private" },
+    },
+  ];
+  for (const scope of [
+    {},
+    { groupId: "g" },
+    { person: "Sam" },
+    { groupId: "g", person: "Sam" },
+  ]) {
+    // Compare the whole list, including its wrapper. Extra cards and gaps fail.
+    // A failed scan needs attention, already indicated for the one-person fixture.
+    assert.equal(
+      scoped(scope),
+      expected,
+      state + " row differs in " + JSON.stringify(scope),
+    );
+  }
+  const progress = render(h(ReceiptSyncProgress));
+  if (state === "reading") assert.match(progress, /Reading receipt/);
+  else
+    assert.equal(
+      progress,
+      "",
+      state + " pinned a foreground progress indicator",
+    );
+}
+assert.doesNotMatch(scoped({ groupId: "other" }), /Cafe/);
+assert.doesNotMatch(scoped({ person: "other" }), /Cafe/);
+assert.doesNotMatch(scoped({ search: "other" }), /Cafe/);
+assert.doesNotMatch(scoped({ includeLocal: false }), /Cafe/);
+session.pendingBills = [{ ...row, fields: { ...row.fields, total: "" } }];
+assert.match(scoped(), /Add amount and people/);
+session.pendingBills = [
+  { ...row, participants: [{ name: "Sam" }, { name: "Lee" }] },
+];
+assert.doesNotMatch(scoped(), /Bill needs attention/);
+session.pendingBills[0].error = "Retry sync";
+assert.match(scoped(), /Bill needs attention/);
+
+// The component tests above would still pass if a screen stopped using the
+// unified list. Check the actual JSX entry points, including early previews.
+for (const [file, minimumLists, minimumRows] of [
+  ["app/split-bills.tsx", 1, 2],
+  ["src/split-group-details.tsx", 2, 2],
+]) {
+  let lists = 0,
+    rows = 0;
+  function visit(node, inList = false) {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxElement(node)) {
+      const opening = ts.isJsxElement(node) ? node.openingElement : node;
+      const tag = opening.tagName.getText(tree);
+      if (inList && tag === "SwipeDeleteRow") {
+        assert(
+          opening.attributes.properties.some(
+            (prop) =>
+              ts.isJsxAttribute(prop) &&
+              prop.name.getText(tree) === "flush" &&
+              (!prop.initializer ||
+                prop.initializer.getText(tree) === "{true}"),
+          ),
+          file + " must keep swipe wrappers flush",
+        );
+      }
+      if (tag === "BillRows") {
+        lists++;
+        inList = true;
+      }
+      if (tag === "SplitBillRow" && inList) rows++;
+    }
+    ts.forEachChild(node, (child) => visit(child, inList));
+  }
+  const tree = ts.createSourceFile(
+    file,
+    source(file),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  visit(tree);
+  assert(
+    lists >= minimumLists && rows >= minimumRows,
+    file +
+      " must route saved and incoming receipts through the shared list and row",
+  );
+}
+console.log(
+  "PASS build 77 row styling, four scopes, five receipt states, ordering, isolation, warnings and progress",
+);

@@ -1,0 +1,27 @@
+<press-target {"accessibilityRole":"button","accessibilityLabel":"View Cafe","style":{"backgroundColor":"surface","paddingHorizontal":12,"paddingVertical":14,"borderBottomWidth":1,"borderColor":"divider"}}>
+<view-box {"style":{"flexDirection":"row","alignItems":"center","gap":12}}>
+<category-mark {"name":"Dining"}>
+</category-mark>
+<view-box {"style":{"flex":1}}>
+<app-text {"style":{"color":"ink","fontFamily":"Poppins-SemiBold","fontSize":14}}>Cafe</app-text>
+<view-box {"style":{"flexDirection":"row","alignItems":"center","flexWrap":"wrap","gap":8,"marginTop":4}}>
+<app-text {"style":{"color":"muted","fontSize":12}}>2026-11-19</app-text>
+<view-box {"accessibilityLabel":"Sam","style":{"flexDirection":"row"}}>
+<view-box {"style":{"marginLeft":0,"borderWidth":2,"borderColor":"white","borderRadius":14}}>
+<person-avatar {"name":"Sam","size":22}>
+</person-avatar>
+</view-box>
+</view-box>
+<view-box {"style":{"flexDirection":"row","alignItems":"center","gap":4}}>
+<app-text {"accessibilityLabel":"Bill needs attention"}>⚠️</app-text>
+<app-text {"style":{"color":"muted","fontSize":12}}>Add people</app-text>
+</view-box>
+</view-box>
+</view-box>
+<view-box {"style":{"alignItems":"flex-end"}}>
+<body-text {"muted":false}>PHP 88.00</body-text>
+<app-text {"style":{"color":"muted","fontSize":12}}>Open</app-text>
+</view-box>
+<app-text {"style":{"fontSize":26,"color":"ink"},"accessibilityElementsHidden":true}>›</app-text>
+</view-box>
+</press-target>
