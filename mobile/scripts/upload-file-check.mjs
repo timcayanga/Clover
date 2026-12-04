@@ -477,6 +477,26 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     await queue.close();records.clear();
   }
   console.log("PASS December screenshot, fee evidence and uncertainty, scoped allocations after restart");
+  // Simulate the pre-upgrade screenshot row, then a weaker network read.
+  await store.set("split-draft:scan",{...seed,edited:{},evidence:{primary:{text:"11/19/26"}},
+    fields:{title:capture.merchantName,total:capture.total,items:screenshot,date:seed.date,currency:"USD"}});
+  let recoveredBody;
+  queue=new SplitReceiptQueue(store,{...services,
+    upload:async()=>({attemptId:"sync",receiptStorageKey:"source",preview:{...capture,items:[],receiptText:"",billDate:"2025-11-19"}}),
+    save:async(_,body)=>{recoveredBody=body;return {...body,id:"one",items:body.reviewedItems}}});
+  await queue.restore();
+  assert.equal(rows[0].fields.currency,"PHP");
+  assert.equal(rows[0].fields.date,"2026-11-19");
+  queue.connect(true);await settle();
+  assert.equal(recoveredBody,undefined);
+  assert.equal(needsApproval(rows[0]),true);
+  await queue.update("scan",{},true);queue.flush();await settle();
+  assert.equal(recoveredBody.currency,"PHP");
+  assert.equal(recoveredBody.billDate,"2026-11-19");
+  assert.deepEqual(Array.from(recoveredBody.reviewedItems,i=>i.description),expected);
+  assert.equal(records.size,0);
+  await queue.close();
+  console.log("PASS legacy repair, weaker sync, explicit fee approval and single save");
   let reopened=0,committed;
   const scanServices={...services,read:async()=>{reopened++;throw Error("unexpected second read")},
     upload:async()=>({attemptId:"clean",receiptStorageKey:"source",preview:{...printed,items:noisy.slice(0,3),itemAmountsNeedReview:true}}),
