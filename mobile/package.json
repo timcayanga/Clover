@@ -88,7 +88,10 @@
   "overrides": {
     "zod": "4.6.6",
     "node-forge": "1.4.2",
-    "decode-uri-component": "0.5.1"
+    "decode-uri-component": "0.5.1",
+    "viem": {
+      "ws": "8.23.1"
+    }
   },
   "engines": {
     "node": "^22.13.0 || ^24.3.0 || ^26.0.0"
