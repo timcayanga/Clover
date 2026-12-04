@@ -18,7 +18,7 @@ function load(file, deps = {}, extra = {}) {
     {
       exports,
       console,
-      URL,
+      URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval,
       AbortController,
       Date,
       ...extra,
@@ -160,7 +160,12 @@ async function main() {
     assert.equal(++browserReads, 1, "A multipart upload should read its selection once");
     return new Response(photoBytes, { headers: { "content-type": "image/jpeg" } });
   };
-  const browserUpload = load("../mobile/src/upload-selected-file.ts", {
+  const readerDeps = {
+    "../../shared/register-preview": load("../shared/register-preview.ts", {"./receipt-optical-rows":load("../shared/receipt-optical-rows.ts")}),
+    "expo-file-system": {}, "../modules/clover-local-ai": {CloverLocalAI:null},
+    "./offline/local-ocr-slot": {}, "../../shared/device-text-evidence": {}, "../../shared/native-upload": load("../shared/native-upload.ts"),
+  };
+  const browserUpload = load("../mobile/src/upload-selected-file.ts", {...readerDeps,
     "expo-crypto": {}, "./offline/file-storage": {}, "../../shared/receipt-upload": {receiptMultipartLimit:1572864},
     "react-native": { Platform: { OS: "web" } },
     "./upload": load("../mobile/src/upload.ts", {
@@ -333,21 +338,27 @@ async function main() {
     let printedBillDate = "2026-11-20";
     let visible = true;
     const {HostedBillEditor} = load("../mobile/src/direct-bill-editor.tsx", {
+      "./offline/split-receipt-transport": {}, "./pending-split-bills": {},
+      "../../shared/native-upload":readerDeps["../../shared/native-upload"], "./offline/file-storage":{},
+      "./local-bill-previews":{setLocalBillPreview:()=>{}}, "./api":{ApiError:Error},
+      "../../shared/receipt-refinement":load("../shared/receipt-refinement.ts"),
+      "./bill-entry-events":{publishSavedBill:()=>{}},
       "../../shared/currency-mark": load("../shared/currency-mark.ts"),
       react: {...ui.h,createContext:()=>({})}, "./entry-overlay":{EntryOverlay:"Overlay"}, "react-native-safe-area-context":{useSafeAreaInsets:()=>({bottom:0})}, "react/jsx-runtime": jsx, "react-native": {Platform:{OS:platform},View:"View",TextInput:"Input",Pressable:"Button"},
       "@clerk/expo": {useUser:()=>({user:{fullName:"Personal profile name"}})},
-      "expo-crypto": {randomUUID:require("node:crypto").randomUUID}, "expo-image-picker": {requestCameraPermissionsAsync:async()=>({granted:true}),launchCameraAsync:async()=>({canceled:false,assets:[captured]}),launchImageLibraryAsync:async()=>({canceled:false,assets:[captured]})}, "expo-document-picker": {getDocumentAsync:async()=>({canceled:false,assets:[{...captured,name:"receipt.jpg"}]})},
+      "expo-crypto": {randomUUID:require("node:crypto").randomUUID}, "expo-image-picker": {requestCameraPermissionsAsync:async()=>({granted:true}),launchCameraAsync:async()=>({canceled:false,assets:[captured]}),launchImageLibraryAsync:async()=>({canceled:false,assets:[captured]})}, "expo-document-picker": {getDocumentAsync:async()=>({canceled:false,assets:[{...captured,name:captured.fileName}]})},
       "./split-people-field": {...load("../mobile/src/split-people-field.tsx", {"react/jsx-runtime":jsx,"react-native":{},"./app-text":{},"./ui":{}}), PeopleSuggestions:"Suggestions"}, "./split-item-grid": {SplitItemGrid:"Items"}, "../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
       "./add-entry-methods": {AddEntryMethods:"Methods"}, "./upload": loadPhotoUpload(platform),
       "./ai-consent": {useCloudAiConsent:()=>({ensure:async()=>true,prompt:null})},
-      "./upload-selected-file": load("../mobile/src/upload-selected-file.ts", {"expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}),
+      "./upload-selected-file": load("../mobile/src/upload-selected-file.ts", {...readerDeps,"expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:class { append(key,part){this[key]=part;} }}),
       "./session": {useSession:()=>({profileId:"profile",request:async (_path, opts)=>{if (_path.startsWith("split-bill-receipts/preview")) {
+          if (_path.includes("&status=")) throw Error("offline");
           if (_path.includes("&refine=")) return new Promise((resolve,reject) => { finishRefinement = resolve; interruptRefinement = reject; });
-          const {body,boundary} = await convertFormDataAsync(opts.body);
-          const req = new Request("https://example.invalid", {method:"POST",body,headers:{"content-type":"multipart/form-data; boundary="+boundary}});
-          const file = (await req.formData()).get("file");
-          assert.equal(file.name,"receipt.jpg");
-          assert.deepEqual(new Uint8Array(await file.arrayBuffer()), photoBytes);
+          // Native XHR resolves the selected URI. The Expo byte encoder is tested separately above.
+          assert.equal(opts.body.file.uri,captured.uri);
+          assert.equal(opts.body.file.name,captured.fileName);
+          assert.equal(opts.body.file.type,captured.mimeType);
+          assert.equal(typeof opts.onUploadProgress,"function");
           receiptPreviewed=true;
           return {...(progressive ? {draftId,refining:true,attemptId:"test-attempt"} : {}),reliableForScopedSplit,receiptStorageKey:"receipt",preview:{merchantName:"Bakery",total:"12.00",billDate:printedBillDate,currency:"PHP",serviceCharge:"1.25",items:[{description:"Bread",amount:"10.75"}]}};
         }
@@ -415,31 +426,42 @@ async function main() {
     await flush(); render(); await flush(); render();
     assert.equal(saved.length,3,"A missing date must not inherit the preceding receipt date");
     render().find(n=>n.props.accessibilityRole==="button").props.onPress();
-    assert.equal(control("label","Date (YYYY-MM-DD)").props.value,"");
+    const today = new Date();
+    assert.equal(control("label","Date (YYYY-MM-DD)").props.value,[today.getFullYear(),String(today.getMonth()+1).padStart(2,"0"),String(today.getDate()).padStart(2,"0")].join("-"));
     progressive = true;
     control("kind","split").props.onUploadSource("camera");
     await flush();
-    assert.equal(visible,true,"A reconciled preview opens while refinement is pending");
+    assert.equal(visible,false,"Progress stays on the list during refinement");
+    interruptRefinement(Error("network disconnected"));
+    await flush();
+    const retry = control("accessibilityRole","button");
+    assert.match(text(retry),/Retry receipt check/);
+    retry.props.onPress();
+    finishRefinement({draftId,refining:false,preview:{merchantName:"Bakery",currency:"PHP",total:"12.00",billDate:"2026-11-20",items:[{description:"Bread",amount:"12.00"}]}});
+    await flush();render();await flush();
+    control("accessibilityRole","button").props.onPress();
+    render().find(n=>n.props.onTouchStart).props.onTouchStart();
     control("label","Name").props.onChangeText("Edited bakery");
     const editedItems = [{description:"Edited bread",amount:"12.00",participantIds:["Alex"]}];
     render().find(n=>n.type==="Items").props.onChange(editedItems);
     control("kind","split").props.onUploadSource("file");
     await flush();
-    assert.equal(control("label","Name").props.value,"Edited bakery","Retry reuses the edited draft");
-    interruptRefinement(Error("network disconnected"));
-    await flush();
-    render().find(n => n.props.accessibilityRole === "button" && text(n) === "Retry line item check").props.onPress();
     finishRefinement({draftId:"test-draft",refining:false, preview:{merchantName:"Bakery",currency:"PHP",total:"12.00",
       billDate:"2026-11-20", items:[{description:"Fresh bread",amount:"12.00"}]}});
     await flush();
+    control("accessibilityRole","button").props.onPress();
+    assert.equal(control("label","Name").props.value,"Edited bakery");
     assert.equal(control("label","Date (YYYY-MM-DD)").props.value,"2026-11-20");
     assert.equal(render().find(n=>n.type==="Items").props.items[0].description,"Edited bread","Late refinement preserves item edits");
     assert.equal(saved.length,3);
 
     delete context.circleId;
+    // Standalone group photos use the durable offline queue. PDFs still use this editor.
+    captured.fileName="receipt.pdf";
+    captured.mimeType="application/pdf";
     draftId = "group-receipt";
     printedBillDate = "2026-11-20";
-    control("kind","split").props.onUploadSource("library");
+    control("kind","split").props.onUploadSource("file");
     await flush();
     finishRefinement({draftId,refining:false,readyForReviewableBill:true,reliableForScopedSplit:false,
       preview:{merchantName:"Bakery",currency:"PHP",total:"12.00",billDate:printedBillDate,requiresReview:true,
