@@ -4,5 +4,11 @@ set -eu
 repository_root=$(git rev-parse --show-toplevel)
 cd "$repository_root"
 
+# Design tests initialize a disposable Git repository. Do not let the hook's
+# GIT_DIR or GIT_COMMON_DIR redirect those writes into this checkout.
+for key in $(git rev-parse --local-env-vars); do
+  unset "$key"
+done
+
 echo "Running Clover pre-push quality gate..."
 npm run qa:prepush
