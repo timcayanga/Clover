@@ -1,18 +1,20 @@
 #!/bin/bash
-# Run against the minified Metro JS immediately before compiling the release IPA.
+# Exercise the actual Metro input to Hermes, including Xcode's unminified output.
 # Arguments are the bundle and the matching Hermes CocoaPods destroot.
 set -euo pipefail
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 frameworks="$2/Library/Frameworks/macosx"
-clang++ -std=c++20 -I"$2/include" -F"$frameworks" -framework hermesvm \
+unset IPHONEOS_DEPLOYMENT_TARGET
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+xcrun --sdk macosx clang++ -std=c++20 -I"$2/include" -F"$frameworks" -framework hermesvm \
   -Wl,-rpath,"$frameworks" -x c++ -o "$dir/check" - <<'CPP'
 #include <hermes/hermes.h>
 #include <iostream>
 #include <sstream>
 int main() {
+  auto runtime = facebook::hermes::makeHermesRuntime();
   try {
-    auto runtime = facebook::hermes::makeHermesRuntime();
     std::ostringstream source;
     source << std::cin.rdbuf();
     auto buffer = std::make_shared<facebook::jsi::StringBuffer>(source.str());
@@ -24,15 +26,17 @@ int main() {
   }
 }
 CPP
-node - "$1" <<'JS' | "$dir/check"
+"${NODE_BINARY:-node}" - "$1" <<'JS' | "$dir/check"
 const bundle = require('fs').readFileSync(process.argv[2], 'utf8');
 const modules = bundle.split('\n__r(')[0];
-const parser = modules.split('\n').find(line => line.includes('.parseDeviceReceipt='));
-const id = parser?.match(/},(\d+),\[[\d,]*\]\);$/)?.[1];
-if (!id || modules === bundle) throw Error('Expected a minified Metro release bundle');
+const parser = modules.split('\n__d(').find(module => /\.parseDeviceReceipt\s*=/.test(module));
+const id = parser?.match(/},\s*(\d+),\s*\[[\d,\s]*\]\);\s*$/)?.[1];
+if (!id || modules === bundle) throw Error('Receipt parser missing from Metro release bundle');
 console.log('var global=this;'+modules);
 console.log(`
 global.ErrorUtils = {reportFatalError: function(error) { throw error; }};
+// Exercise phones without this optional Intl API even if host Hermes gains it.
+Intl.supportedValuesOf = undefined;
 const parse = __r(${id}).parseDeviceReceipt;
 const primary = {version:1, source:'apple_vision', complete:true, pagesRead:1,
   totalPages:1, durationMs:20,

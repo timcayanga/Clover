@@ -37,13 +37,21 @@ function patchXcodeProject(project) {
     // characters. JSON requires those characters escaped before decoding.
     const encoded = phase.shellScript.replace(/[\u0000-\u001f]/g, character => JSON.stringify(character).slice(1, -1));
     const script = encoded.startsWith('"') ? JSON.parse(encoded) : phase.shellScript;
-    const fixed = script.split("\n").flatMap(line => {
+    let fixed = script.split("\n").flatMap(line => {
       if (!line.startsWith("`") || !line.includes("react-native-xcode.sh")) return [line];
       return [
         `REACT_NATIVE_XCODE_SCRIPT="$("$NODE_BINARY" --print "require('path').dirname(require.resolve('react-native/package.json')) + '/scripts/react-native-xcode.sh'")"`,
         '"$REACT_NATIVE_XCODE_SCRIPT"',
       ];
     }).join("\n");
+    // Run after Metro so a parser initialization regression blocks the archive.
+    if (fixed.includes("react-native-xcode.sh") && !fixed.includes("check-ios-receipt-hermes.sh")) {
+      fixed += `
+if [ "$CONFIGURATION" = Release ] && [ "$PLATFORM_NAME" = iphoneos ]; then
+  bash "$SRCROOT/../scripts/check-ios-receipt-hermes.sh" "$CONFIGURATION_BUILD_DIR/main.jsbundle" "$PODS_ROOT/hermes-engine/destroot" || exit 1
+fi
+`;
+    }
     if (fixed !== script) phase.shellScript = JSON.stringify(fixed);
   }
   return project;
