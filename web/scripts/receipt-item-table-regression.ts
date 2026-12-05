@@ -1,5 +1,5 @@
 import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
-import { groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
+import { countedCashTable, discountedRegisterTable, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
 import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
 import {createHash} from "node:crypto";
 import {completeChargedReceipt, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
@@ -1071,3 +1071,109 @@ assert.equal(isPricedItemTitle("1200-Green Tea",[{...tea[0],description:"1200-Gr
   assert.equal(groupedItemsForReview(slip,payable!)?.items[0]?.amount,"72000.00");
   assert.equal(groupedPayableForReview(slip.replace("CHANGED 0","CHANGED 500")),null);
 }
+
+assert.deepEqual(groupedChargeSummary("SUBTTL 80, 000\nSVC 5% 4,000\nPB1 10% 8,400\nTOTAL 92.400"),
+  {subtotal:"80000.00",serviceCharge:"4000.00",tax:"8400.00",total:"92400.00"});
+assert.deepEqual(groupedChargeSummary("Subtotal 30,000\nVAT 3,000\nTotal 33,000"),
+  {subtotal:"30000.00",tax:"3000.00",total:"33000.00"});
+assert.equal(groupedChargeSummary("Subtotal 30,000\nVAT 3,000\nTotal 33,000\nTotal 30,000"),null);
+
+{
+  const slip = "Cafe\nTea\n12345 2x 12,000 24,000\nTea\n1 x 12,000 12.000\nNo of Line(s):2 Qty(s):3\nTOTAL 36,000\nCASHIDR 40,000\nCHANGE DUE 4,000";
+  assert.deepEqual(extendedRegisterTable(slip)?.items.map(i=>[i.description,i.quantity,i.amount]),[["Tea",2,"24000.00"],["Tea",1,"12000.00"]]);
+  for (const bad of [slip.replace("2x","3x"),slip.replace("40,000","41,000"),slip.replace("Qty(s):3","Qty(s):2"),"Refund\n"+slip]) {
+    assert.equal(extendedRegisterTable(bad),null);
+  }
+  assert.equal(extendedRegisterTable("Rice\n12.000 X2 24.000\nTotal Item: 2\nTotal. 24.000\nDebit Card 24.000")?.items[0]?.quantity,2);
+}
+
+{
+  const slip = "1X 5,000\nRice 5,000\nStore Discount 250-\n0.5X 10.000\nBeans 5.000\nSUBTOTAL: 9,750\nTOTAL: 9.750\nCARD EFT: 9,750";
+  assert.deepEqual(discountedRegisterTable(slip)?.items.map(i=>i.amount),["4750.00","5000.00"]);
+  for (const bad of [slip.replace("250-", "500-"), slip.replace("0.5X","1X"), slip.replace("EFT: 9,750","EFT: 9,700")]) {
+    assert.equal(discountedRegisterTable(bad),null);
+  }
+}
+
+{
+  const counted = "1 Soup 12,000\n1 Rice 8,000\nITEM:2 SUBTOTAL. 20,000\nPCS 2 DUE 20,000\nCASH\n20,000";
+  assert.equal(countedCashTable(counted)?.items.length,2);
+  assert.equal(countedCashTable(counted.replace("PCS 2","PCS 3")),null);
+  const grouped = "Cafe\nSoup 12,000\nRice 8,000\n20,000\nTOTAL\nCASH 20,000\n0\nCHANGED";
+  const payable = groupedPayableForReview(grouped);
+  assert.equal(payable?.total,"20000.00");
+  assert.deepEqual(groupedItemsForReview(grouped,payable!)?.items.map(i=>i.description),["Soup","Rice"]);
+  const free = "Soup\n12.000 X2 24.000\nBag\n0 %1\nTotal Item: 3\nTotal. 24.000\nDebit Card 24.000";
+  assert.equal(extendedRegisterTable(free)?.items[1].amount,"0.00");
+  assert.equal(extendedRegisterTable(free.replace("0 %1","%1")),null);
+}
+{
+  const text="Soup 12,000\nRice 8,000\nSubtotal 20,000\nTax 4% 800\nTotal 20,800";
+  const base={...local,receiptText:text,currency:"IDR",currencyMentions:["IDR"],currencyWarning:null,
+    subtotal:null,total:null,serviceCharge:null,tax:null,discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",confidence_score:90,total:20800,subtotal:20000,tax:800,
+    line_items:[{description:"Soup",amount:12000},{description:"Rice",amount:8000,quantity:2,unit_price:8000},
+      {description:"Tax 4%",amount:800}]};
+  const read=mergeReceiptBackup(base,backup,null,{schemaValidated:true});
+  assert.deepEqual(read.items.map(i=>i.description),["Soup","Rice"]);
+  assert.equal(read.items[1].quantity,null);
+  const conflict={...backup,service_charge:123};
+  const partial=mergeReceiptBackup(base,conflict,null,{schemaValidated:true});
+  assert.equal(partial.total,"20800.00");
+  assert.equal(partial.requiresReview,true);
+  assert.equal(partial.itemAmountsNeedReview,true);
+  assert.deepEqual(partial.items,[]);
+  for(const receiptText of [text+"\nTOTAL 21,000","VOID\n"+text,text.replace("20,800","28,000")]){
+    assert.equal(mergeReceiptBackup({...base,receiptText},conflict,null,{schemaValidated:true}).total,null);
+  }
+  assert.equal(mergeReceiptBackup(base,conflict,null,{schemaValidated:false}).total,null);
+  assert.equal(mergeReceiptBackup({...base,subtotal:"20.00"},backup,null,{schemaValidated:true}).subtotal,"20000.00");
+  assert.equal(mergeReceiptBackup({...base,subtotal:"19.00"},backup,null,{schemaValidated:true}).subtotal,"19.00");
+}
+{
+  const text="Garden Cafe\n2026-11-12\nRice Bowl\n2 x 12,000 24,000\nTOTAL 24,000\nCASH 24,000";
+  const table=extendedRegisterTable(text);
+  assert.ok(table);
+  const verified={...local,...table,receiptText:text,currency:"IDR",currencyMentions:["IDR"],currencyWarning:null,
+    merchantName:"Garden Cafe",billDate:"2026-11-12",tax:null,discount:null,tip:null,rounding:null,serviceCharge:null,
+    requiresReview:true,itemAmountsNeedReview:true};
+  assert.equal(needsReceiptPhotoBackup(verified),false);
+  assert.equal(needsReceiptPhotoBackup({...verified,merchantName:null}),true);
+  assert.equal(needsReceiptPhotoBackup({...verified,receiptText:text.replace("CASH 24","CASH 22")}),true);
+  const weaker={currency:"IDR",total:24000,subtotal:24000,confidence_score:99,line_items:[{description:"Rice",amount:24000}]};
+  assert.deepEqual(mergeReceiptBackup(verified,weaker,null,{schemaValidated:true}).items,table.items);
+}
+{
+  const text="Rice 20.100\nSubtotal 20.100\nPB1 2.010\nPembulatan 1\nTotal 22.111";
+  const base={...local,merchantName:"1 Rice 20.100",receiptText:text,currency:"IDR",currencyMentions:["IDR"],
+    currencyWarning:null,subtotal:"20.10",total:null,serviceCharge:null,tax:null,discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",confidence_score:90,total:22111,subtotal:20100,tax:2010,line_items:[{description:"Rice",amount:20100}]};
+  const result=mergeReceiptBackup(base,backup,null,{schemaValidated:true});
+  assert.equal(result.merchantName,null);
+  assert.equal(result.rounding,"1.00");
+  assert.deepEqual(receiptAdjustmentItems([{description:"Rice",amount:"20100.00"}],result).map(i=>i.amount),["1.00","2010.00"]);
+  const missing=mergeReceiptBackup({...base,receiptText:text.replace("Pembulatan 1","Pembulatan")},backup,null,{schemaValidated:true});
+  assert.equal(missing.rounding,null);
+}
+{
+  const paid={...local,items:[{description:"Tea",amount:"20.00"},{description:"Bank Debit",amount:"0.00"}]};
+  assert.deepEqual(mergeReceiptBackup(paid,model,null,{schemaValidated:true}).items.map(i=>i.description),["Tea"]);
+  assert.deepEqual(mergeReceiptBackup(local,{...model,line_items:[{description:"GCASH_HT",amount:20}]},null,{schemaValidated:true}).items,[]);
+}
+{
+  const wrapped="Tea\n12.000 x1 12.000\nBag\n0 x1\nTotal Item:\nTotal.\n12.000\nDebit Card 12.000";
+  assert.equal(extendedRegisterTable(wrapped)?.items.length,2);
+  assert.equal(extendedRegisterTable(wrapped.replace("Card 12","Card 13")),null);
+}
+{
+  const text="Soup 18,000\nDISC ITEM -10%\nAMOUNT -1,800\nBag 0\nTOTAL 16.200\nCash 20,000\nChange 3,800";
+  const net=readGroupedCashTable(text,true);
+  assert.equal(net?.items[0].amount,"16200.00");
+  assert.equal(net?.discount,null);
+  assert.equal(net?.subtotal,net?.total);
+  assert.equal(readGroupedCashTable(text.replace("DISC ITEM","Unknown\nDISC ITEM"),true),null);
+  const till="Cheese Bread\n9.500,00 x1 9.500,00\nTotal Item\nTotal. 9.500,00\nCash\nTendered: 20.000,00\nChange: 10.500,00";
+  assert.equal(extendedRegisterTable(till)?.total,"9500.00");
+}
+assert.equal(isPricedItemTitle("9.500,00 %1 9.500,00",[{description:"Bread",amount:"9500.00"}]),true);
+assert.equal(mergeReceiptBackup({...local,merchantName:null},{...model,merchant_clean:"null",merchant_raw:"N/A"},null,{schemaValidated:true}).merchantName,null);

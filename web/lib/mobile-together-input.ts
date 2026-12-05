@@ -1,7 +1,7 @@
 import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { editableReceiptItems } from "../../shared/split-bill-experience";
+import { editableReceiptItems, freeItemsMatchSource } from "../../shared/split-bill-experience";
 import { hasPrintedItemizedTotal } from "./receipt-item-table";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
 import { parseReceiptPhotoText } from "./split-bill";
@@ -78,7 +78,7 @@ export const mobileSplitBillInput = z
               .string()
               .regex(/^\d+(\.\d{1,2})?$/)
               .refine(
-                (value) => Number(value) > 0 && Number(value) <= 1_000_000_000,
+                (value) => Number(value) >= 0 && Number(value) <= 1_000_000_000,
               ),
           })
           .strict(),
@@ -148,6 +148,10 @@ export const mobileSplitBillInput = z
           "Reviewed items must add up to the confirmed bill total. Include any extra charges before saving.",
         path: ["reviewedItems"],
       });
+    }
+    if (value.reviewedItems?.some(item=>Number(item.amount)===0) &&
+        (!value.total || !freeItemsMatchSource(value.reviewedItems,value.receipt?.items ?? []))) {
+      ctx.addIssue({code:"custom",path:["reviewedItems"],message:"Only items printed as free can have a zero price."});
     }
     for (const item of value.reviewedItems ?? []) {
       const selected =

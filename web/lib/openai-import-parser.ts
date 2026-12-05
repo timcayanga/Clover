@@ -1465,6 +1465,8 @@ Return null details for unrelated documents. Use null for unreadable or ambiguou
 Use the trading name, ISO purchase date YYYY-MM-DD, printed ISO currency with verbatim evidence.
 Copy short header, date and totals quotes in source_text. Give integer confidence percentages.
 Keep every purchased row including repeats, join wrapped descriptions, quote each printed row.
+Use null for absent quantity or unit price. Never assign a footer count to the last purchase.
+Check each extension against its own row and the subtotal. Keep tax recaps out of line_items.
 Amount is extended price. Never list headers, identifiers, totals, taxes, discounts, tips, service fees,
 payment or change as purchases. Put adjustments in separate fields once. Use the printed final payable.
 Resolve decimal and thousands separators consistently using printed arithmetic. On Indonesian slips,
@@ -4053,7 +4055,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v2" : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v3" : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

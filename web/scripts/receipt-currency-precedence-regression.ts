@@ -80,3 +80,6 @@ assert.equal(reviewedUnit.currency, null);
 assert.equal(reviewedUnit.currency_resolution?.requiresReview, true);
 assert.deepEqual(applyReceiptDefaultCurrency(reviewedUnit, "PHP", detachedUnit), reviewedUnit);
 assert.equal(applyReceiptDefaultCurrency(ringgitDraft, "PHP", detachedUnit + "\nTotal USD 40.00").currency, "USD");
+
+assert.equal(readPrintedReceiptCurrency("SVC 5% 21,880\nTotal 505,428")?.currency ?? null,null);
+assert.equal(readPrintedReceiptCurrency("Currency: SVC\nTotal 50.00")?.currency,"SVC");

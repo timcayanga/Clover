@@ -1,6 +1,6 @@
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
-import { matchesPrintedCashTable } from "./receipt-printed-table";
+import { matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
 import { needsReceiptPhotoBackup } from "./device-receipt";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
@@ -126,7 +126,7 @@ export function reconciledDeviceBill(evidence: unknown, currency: string, bytes:
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if (classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text) ||
       getClearLocalPhotoRejection({text, fileName:"receipt.jpg", fileType:"image/jpeg"})) return null;
-  if (matchesPrintedCashTable(text, preview) && !needsReceiptPhotoBackup(preview)) {
+  if ((matchesPrintedCashTable(text, preview) || (preview.billDate && matchesExtendedRegister(text, preview))) && !needsReceiptPhotoBackup(preview)) {
     return {...preview, requiresReview:true};
   }
   return null;

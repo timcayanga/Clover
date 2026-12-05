@@ -1,6 +1,6 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  isPricedItemTitle,
+  isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
   receiptAdjustmentItems,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
@@ -19,6 +19,7 @@ export type Preview = {
   items: { description: string; amount: string | null }[];
   serviceCharge?: string | null;
   tax?: string | null;
+  rounding?: string | null;
   tip?: string | null;
   currencyWarning?: string | null;
   localizedTotalNeedsReview?: boolean;
@@ -183,7 +184,9 @@ export function issue(row: PendingBill) {
   if (!total && row.participants.length > 1)
     return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";
-  if (items.some((i) => !i.description.trim() || !positive(i.amount)))
+  if (items.some((i) => !i.description.trim() || (!positive(i.amount) && !printedFreeItem(i))) ||
+      !freeItemsMatchSource(items,row.remote?.preview.items ?? row.devicePreview?.items ?? []) ||
+      (items.length > 0 && !positive(total)))
     return "Check the item names and amounts";
   if (
     items.length &&
@@ -238,7 +241,7 @@ export function needsApproval(row: PendingBill) {
 }
 function merge(row: PendingBill, p: Preview): PendingBill {
   const items = p.items
-    .filter((i) => i.description && positive(i.amount ?? ""))
+    .filter((i) => i.description && (positive(i.amount ?? "") || printedFreeItem(i)))
     .map(({ description, amount }) => ({ description, amount: amount! }));
   const adjustments = receiptAdjustmentItems(items, p);
   if (adjustments.length) items.push(...adjustments);
@@ -307,7 +310,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
     lines.length > 0 &&
-    lines.every((i) => positive(i.amount)) &&
+    lines.every((i) => positive(i.amount) || printedFreeItem(i)) &&
     lines.reduce((n, i) => n + cents(i.amount), 0) === cents(amount);
   // A later partial read must not erase a balanced first read.
   const keep =

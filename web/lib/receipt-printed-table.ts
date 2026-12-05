@@ -38,7 +38,7 @@ export function matchesPrintedCashTable(text: string, p: ReceiptPreviewResult) {
 
 // Whole-rupiah tills may use both separators on the same slip. Require an
 // exact cash-minus-change witness and all item prices, including free rows.
-export function readGroupedCashTable(text: string) {
+export function readGroupedCashTable(text: string, netPrices = false) {
   const rows = text
     .split(/\r?\n/)
     .map((x) => x.trim().replace(/([.,])\s+(?=\d{3}\b)/g, "$1"))
@@ -66,6 +66,7 @@ export function readGroupedCashTable(text: string) {
   )
     return null;
   const items: { description: string; amount: string }[] = [];
+  let lastPurchase = -1;
   let gross = 0,
     discount = 0;
   for (let i = 0; i < rows.length; i++) {
@@ -75,10 +76,16 @@ export function readGroupedCashTable(text: string) {
     if (rate) {
       const amount = money(/^amount\s+-([\d.,]+)$/i.exec(rows[++i] ?? "")?.[1] ?? "");
       if (
+        lastPurchase !== i - 2 ||
         !items.length ||
+        amount >= Number(items[items.length - 1].amount) ||
         amount !== Math.round((Number(items[items.length - 1].amount) * Number(rate[1])) / 100)
       )
         return null;
+      if (netPrices) {
+        const item = items[items.length - 1];
+        item.amount = (Number(item.amount) - amount).toFixed(2);
+      }
       discount += amount;
       continue;
     }
@@ -97,6 +104,7 @@ export function readGroupedCashTable(text: string) {
       )
     )
       return null;
+    lastPurchase = i;
     gross += amount;
     items.push({ description: description.replace(/^1\s+(?=\p{L})/u, ""), amount: amount.toFixed(2) });
   }
@@ -104,8 +112,8 @@ export function readGroupedCashTable(text: string) {
     ? {
         items,
         total: total.toFixed(2),
-        subtotal: gross.toFixed(2),
-        discount: discount ? discount.toFixed(2) : null,
+        subtotal: (netPrices ? total : gross).toFixed(2),
+        discount: discount && !netPrices ? discount.toFixed(2) : null,
       }
     : null;
 }
@@ -141,7 +149,8 @@ export function groupedPayableForReview(text: string) {
     const token =
       label === "cash" && !match[2]
         ? /^tendered:\s*(.+)$/i.exec(rows[i + 1] ?? "")?.[1]
-        : match[2] || (label === "total" ? rows[i - 1] : label === "change" ? rows[i + 1] : "");
+        : match[2] ||
+          (label === "total" ? rows[i - 1] : /^changed?$/.test(label) ? (rows[i + 1] ?? rows[i - 1]) : "");
     const value = money(token ?? "");
     const target =
       label === "total"
@@ -170,26 +179,31 @@ export function groupedPayableForReview(text: string) {
 // summary agrees to the rupiah. Never turn category subtotals into purchases.
 export function groupedChargeSummary(text: string) {
   if (/\b(?:refund|void|cancelled|discount|deposit|unpaid|balance due)\b/i.test(text)) return null;
+  const normalized = text.replace(/([.,])[ \t]+(?=\d{3}\b)/g, "$1");
   const fields = [
-    ...text.matchAll(
-      /^[ \t]*(subtotal|service charge|svc chrg|tax|pb1|du[e]?|grand total|total)[ \t]*:?[ \t]+(?:\d+(?:[.,]\d+)?%[ \t]+)?(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,
+    ...normalized.matchAll(
+      /^[ \t]*(sub[ -]?total|subttl|service charge|svc(?: chrg)?|tax|pb1|ppn|vat|due?|grand total|total)[ \t]*:?[ \t]+(?:\d+(?:[.,]\d+)?[ \t]*%[ \t]+)?(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,
     ),
   ];
+  const labels = fields.map((m) => m[1].toLowerCase()).join("|");
   if (
-    fields.length !== 4 ||
-    !/^subtotal (service charge|svc chrg) (tax|pb1) (due?|grand total|total)$/i.test(
-      fields.map((m) => m[1]).join(" "),
-    )
+    !/^(?:sub[ -]?total|subttl)\|(?:(?:service charge|svc(?: chrg)?)\|)?(?:(?:tax|pb1|ppn|vat)\|)?(?:due?|grand total|total)$/.test(
+      labels,
+    ) ||
+    fields.length < 3
   )
     return null;
-  const [base, fee, tax, total] = fields.map((m) => Number(m[2].replace(/[.,]/g, "")));
-  if (![base, fee, tax, total].every((v) => Number.isSafeInteger(v) && v > 0) || base + fee + tax !== total)
-    return null;
+  const values = fields.map((m) => Number(m[2].replace(/[.,]/g, "")));
+  const base = values[0],
+    total = values[values.length - 1];
+  const fee = /^(service|svc)/i.test(fields[1][1]) ? values[1] : 0;
+  const tax = /^(tax|pb1|ppn|vat)$/i.test(fields[fields.length - 2][1]) ? values[values.length - 2] : 0;
+  if (!values.every((v) => Number.isSafeInteger(v) && v > 0) || base + fee + tax !== total) return null;
   return {
     subtotal: base.toFixed(2),
-    serviceCharge: fee.toFixed(2),
-    tax: tax.toFixed(2),
     total: total.toFixed(2),
+    ...(fee ? { serviceCharge: fee.toFixed(2) } : {}),
+    ...(tax ? { tax: tax.toFixed(2) } : {}),
   };
 }
 
@@ -200,6 +214,7 @@ export function groupedItemsForReview(
   payable: { total: string; subtotal?: string; tax?: string },
 ) {
   const rows = text
+    .replace(/([.,])[ \t]+(?=\d{3}\b)/g, "$1")
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -216,14 +231,15 @@ export function groupedItemsForReview(
   let expectedCount: number | undefined;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    // A single priced purchase followed by the same standalone payable
+    // Priced purchases followed by the same standalone payable
     // immediately above TOTAL is common on small cash registers.
     if (
-      items.length === 1 &&
+      items.length > 0 &&
+      expectedCount === undefined &&
       /^total$/i.test(rows[i + 1] ?? "") &&
       /^\d{1,3}(?:[.,]\d{3})+$/.test(row) &&
       money(row) === target &&
-      Number(items[0].amount) === target &&
+      items.reduce((sum, item) => sum + Number(item.amount), 0) === target &&
       !recaps.length
     ) {
       return { items, subtotal: target.toFixed(2) };
@@ -233,7 +249,7 @@ export function groupedItemsForReview(
       expectedCount = Number(count[1]);
       break;
     }
-    if (/^(?:sub\s*(?:total|fatal)|total|grand total|tl)\b/i.test(row)) break;
+    if (/^(?:sub\s*(?:total|fatal|ttl)|total|grand total|tl)\b/i.test(row)) break;
     const recap = /^(?:food|beverages|others)\s+([\d.,]+)$/i.exec(row);
     if (recap) {
       recaps.push(money(recap[1]));
@@ -266,6 +282,7 @@ export function groupedItemsForReview(
           .replace(/^\d+\s+/, "");
       }
     } else {
+      if (!items.length && /^[\p{L}]+\d[\p{L}]+$/u.test(row)) continue;
       if (/\d|discount|refund|void|coupon|deposit/i.test(row)) return null;
       continue;
     }
@@ -276,7 +293,7 @@ export function groupedItemsForReview(
       )
     )
       return null;
-    items.push({ description: description.replace(/^1\s+(?=\p{L})/u, ""), amount: amount.toFixed(2) });
+    items.push({ description, amount: amount.toFixed(2) });
   }
   if (
     items.length < 2 ||
@@ -285,5 +302,243 @@ export function groupedItemsForReview(
     items.reduce((sum, item) => sum + Number(item.amount), 0) !== target
   )
     return null;
-  return { items, subtotal: target.toFixed(2), ...(tax ? { tax } : {}) };
+  // Only interpret a whole column as counts when all extended prices divide
+  // exactly and at least one row carries a single-unit count.
+  const counts = items.map((item) => /^([1-9]\d?)\s+(?=\p{L})/u.exec(item.description));
+  const column =
+    counts.some((m) => m?.[1] === "1") &&
+    counts.every((m, i) => m && Number(items[i].amount) % Number(m[1]) === 0);
+  const purchases = items.map((item, i) => {
+    const count = counts[i];
+    return count && (column || count[1] === "1")
+      ? { ...item, description: item.description.slice(count[0].length), quantity: Number(count[1]) }
+      : item;
+  });
+  return { items: purchases, subtotal: target.toFixed(2), ...(tax ? { tax } : {}) };
+}
+
+// Registers often print a product on its own line followed by a SKU,
+// quantity, unit price and extension. Keep repeated products. Require a
+// second printed witness to the total and exact arithmetic on every row.
+export function extendedRegisterTable(text: string) {
+  if (
+    /\b(?:void|refund|cancelled|deposit|unpaid|discount|coupon|balance due|tax|service charge)\b/i.test(text)
+  )
+    return null;
+  const rows = text
+    .replace(/^(?:cash)[ \t]*\r?\n[ \t]*tendered:/gim, "Cash:")
+    .replace(/\b(\d{1,3}(?:\.\d{3})+),00\b/g, "$1")
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/([.,])\s+(?=\d{3}\b)/g, "$1"))
+    .filter(Boolean);
+  const value = (s: string) =>
+    /^(?:0|\d{1,3}(?:[.,]\d{3})+)$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const index = rows.findIndex((s) =>
+    /^(?:sub\s*total|grand\s*total|total|no of lines?\b|no of line\(s\))/i.test(s),
+  );
+  if (index < 1) return null;
+  const footer = rows.slice(index);
+  // Some tills wrap the payable below its heading. Accept only a
+  // standalone grouped price and retain the independent tender check.
+  for (let i = 0; i < footer.length - 1; i++) {
+    if (/^total[.:]?$/i.test(footer[i]) && /^\d{1,3}(?:[.,]\d{3})+$/.test(footer[i + 1])) {
+      footer.splice(i, 2, "Total " + footer[i + 1]);
+    }
+  }
+  const totals: number[] = [],
+    subs: number[] = [],
+    payments: number[] = [],
+    changes: number[] = [];
+  let units: number | undefined, count: number | undefined;
+  for (const row of footer) {
+    if (/^total ite[mn]s?:?$/i.test(row)) continue;
+    const counts = /^no of line\(s\):\s*(\d+)\s+qty\(s\):\s*(\d+)$/i.exec(row);
+    if (counts) {
+      count = Number(counts[1]);
+      units = Number(counts[2]);
+      continue;
+    }
+    const qty = /^total items?\s*:?\s*(\d+)$/i.exec(row);
+    if (qty) {
+      units = Number(qty[1]);
+      continue;
+    }
+    const m =
+      /^(sub\s*total|grand\s*total|total|cash(?:idr)?|(?:debit|debet) card|card|e-money|flazz \d+|change(?: due)?)\s*[.:]?\s*([\d.,]+)$/i.exec(
+        row,
+      );
+    if (!m) {
+      if (/\d|total|payment|cash|card/i.test(row)) return null;
+      continue;
+    }
+    (/^sub/i.test(m[1])
+      ? subs
+      : /total/i.test(m[1])
+        ? totals
+        : /change/i.test(m[1])
+          ? changes
+          : payments
+    ).push(value(m[2]));
+  }
+  const total = totals[0];
+  if (
+    totals.length !== 1 ||
+    !Number.isSafeInteger(total) ||
+    total <= 0 ||
+    subs.length > 1 ||
+    subs.some((v) => v !== total) ||
+    payments.length !== 1 ||
+    changes.length > 1 ||
+    payments[0] - (changes[0] ?? 0) !== total
+  )
+    return null;
+  const items: { description: string; amount: string; quantity: number; unitPrice: string }[] = [];
+  for (let i = 0; i < index; i++) {
+    const label = rows[i],
+      next = rows[i + 1];
+    const first = /^(?:\d{4,}\s+)?(\d{1,3})\s*(?:[x×]\s*|\s+)([\d.,]+)\s+([\d.,]+)$/i.exec(next);
+    const extension = /^0\s*[x×%]\s*1$/i.test(next) ? next + " 0" : next;
+    const last = /^([\d.,]+)\s*[x×%]\s*(\d{1,3})\s+([\d.,]+)$/i.exec(extension);
+    const single = /^1\s+(.+?)\s+([\d.,]+)$/.exec(label);
+    if (!first && !last && !single) {
+      if (!items.length && /^(?:date\s*:?\s*)?20\d\d-\d\d-\d\d$/i.test(label)) continue;
+      if (items.length || /\d/.test(label)) return null;
+      continue;
+    }
+    const description = single?.[1] ?? label;
+    if (
+      !/\p{L}/u.test(description) ||
+      /\b(?:cash|payment|total|serial|reference|change|card|invoice)\b/i.test(description)
+    )
+      return null;
+    const quantity = single ? 1 : Number(first?.[1] ?? last?.[2]);
+    const unit = value(single?.[2] ?? first?.[2] ?? last![1]);
+    const amount = value(single?.[2] ?? first?.[3] ?? last![3]);
+    if (!quantity || !Number.isSafeInteger(amount) || quantity * unit !== amount) return null;
+    if (!single) i++;
+    // A starred zero-price modifier belongs to its preceding purchase.
+    if (!amount && /^\*.+\*$/.test(description) && items.length) continue;
+    items.push({ description, quantity, unitPrice: unit.toFixed(2), amount: amount.toFixed(2) });
+  }
+  if (
+    !items.length ||
+    (count !== undefined && count !== items.length) ||
+    (units !== undefined && units !== items.reduce((s, r) => s + r.quantity, 0)) ||
+    items.reduce((s, r) => s + Number(r.amount), 0) !== total
+  )
+    return null;
+  return { items, total: total.toFixed(2), subtotal: total.toFixed(2) };
+}
+
+// Some registers show gross extensions, then a trailing-minus discount
+// directly under each affected product. The printed subtotal is already net.
+// Preserve the source text and expose net allocations for review only.
+export function discountedRegisterTable(text: string) {
+  const rows = text
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const money = (s: string) => (/^\d{1,3}(?:[.,]\d{3})*$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN);
+  const footer = rows
+    .slice(-3)
+    .map(
+      (s, i) =>
+        [
+          /^subtotal:\s*([\d.,]+)$/i,
+          /^total:\s*([\d.,]+)$/i,
+          /^(?:[a-z ]+ )?(?:eft|cash|debit):\s*([\d.,]+)$/i,
+        ][i].exec(s)?.[1],
+    );
+  const total = money(footer[0] ?? "");
+  if (
+    footer.length !== 3 ||
+    !Number.isSafeInteger(total) ||
+    total <= 0 ||
+    footer.some((s) => money(s ?? "") !== total)
+  )
+    return null;
+  const items: { description: string; amount: string; quantity: null; unitPrice: null }[] = [];
+  let discounted = false;
+  for (let i = 0; i < rows.length - 3; ) {
+    const unit = /^(\d+(?:\.\d{1,3})?)\s*[x×]\s*([\d.,]+)$/i.exec(rows[i++]);
+    const row = /^(.+?)\s+([\d.,]+)$/.exec(rows[i++]);
+    if (
+      !unit ||
+      !row ||
+      !/[a-z]/i.test(row[1]) ||
+      /\b(total|void|refund|tax|discount|change|payment)\b/i.test(row[1])
+    )
+      return null;
+    let amount = money(row[2]);
+    if (!Number.isSafeInteger(amount) || amount !== Math.round(Number(unit[1]) * money(unit[2]))) return null;
+    const discount = /^(?:[a-z ]+ )?discount\s+([\d.,]+)-$/i.exec(rows[i]);
+    if (discount) {
+      amount -= money(discount[1]);
+      discounted = true;
+      i++;
+    }
+    if (!(amount > 0)) return null;
+    items.push({ description: row[1], amount: amount.toFixed(2), quantity: null, unitPrice: null });
+  }
+  if (!discounted || items.reduce((s, r) => s + Number(r.amount), 0) !== total) return null;
+  return { items, subtotal: total.toFixed(2), total: total.toFixed(2) };
+}
+
+export function matchesExtendedRegister(text: string, p: ReceiptPreviewResult) {
+  if (p.currency !== "IDR" || !p.total || p.discount || p.tax || p.tip || p.rounding || p.serviceCharge)
+    return false;
+  const table = extendedRegisterTable(text);
+  return (
+    !!table &&
+    table.total === p.total &&
+    (!p.subtotal || p.subtotal === table.subtotal) &&
+    table.items.length === p.items.length &&
+    table.items.every(
+      (r, i) =>
+        r.description === p.items[i].description &&
+        r.amount === p.items[i].amount &&
+        r.quantity === (p.items[i].quantity ?? 1) &&
+        r.unitPrice === (p.items[i].unitPrice ?? (r.quantity === 1 ? r.amount : null)),
+    )
+  );
+}
+
+// Short till format with independent item count, units, payable and cash.
+export function countedCashTable(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const count = /^items?\s*:\s*(\d+)\s+subtotal\.?\s+([\d.,]+)$/i.exec(rows.at(-4) ?? "");
+  const due = /^pcs\s+(\d+)\s+due\s+([\d.,]+)$/i.exec(rows.at(-3) ?? "");
+  if (!count || !due || !/^cash$/i.test(rows.at(-2) ?? "") || Number(count[1]) !== rows.length - 4)
+    return null;
+  const money = (s: string) => (/^\d{1,3}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN);
+  const total = money(count[2]);
+  if (!Number.isSafeInteger(total) || total <= 0 || money(due[2]) !== total || money(rows.at(-1)!) !== total)
+    return null;
+  const items: { description: string; amount: string; quantity: number; unitPrice: null }[] = [];
+  for (const row of rows.slice(0, -4)) {
+    const m = /^([1-9]\d?)\s+(.+?)\s+([\d.,]+)$/.exec(row);
+    if (
+      !m ||
+      !/[a-z]/i.test(m[2]) ||
+      /\b(?:refund|void|discount|change|tax|total|payment|cash)\b/i.test(m[2]) ||
+      !money(m[3])
+    )
+      return null;
+    items.push({
+      description: m[2],
+      amount: money(m[3]).toFixed(2),
+      quantity: Number(m[1]),
+      unitPrice: null,
+    });
+  }
+  if (
+    items.reduce((s, i) => s + Number(i.amount), 0) !== total ||
+    items.reduce((s, i) => s + i.quantity, 0) !== Number(due[1])
+  )
+    return null;
+  return { items, subtotal: total.toFixed(2), total: total.toFixed(2) };
 }

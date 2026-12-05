@@ -30,6 +30,8 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
+    // SVC is also a currency code. A service percentage is not a currency declaration.
+    if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an
     // item name as a currency (e.g. "try 10"). Labelled totals accept OCR case.
     const acceptableCode = allowBareMark || raw === cleaned;

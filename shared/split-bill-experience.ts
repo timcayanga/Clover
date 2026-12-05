@@ -25,24 +25,52 @@ export function receiptServiceChargeItem(
   return Number.isSafeInteger(payable) && sum + feeCents === payable
     ? { description: "Service Charge", amount: (feeCents / 100).toFixed(2) } : null;
 }
+type ReceiptPrice = {description:string; amount:string|null};
+export function isReceiptTenderLabel(description:string) {
+  return /^(?:g.?cash(?:[_ -].*)?|cash(?: tendered)?|change(?: due)?|amount paid|(?:[a-z]{2,12} )?(?:debit|credit)(?: card)?|payment(?: method)?|customer paid(?: .*)?)$/i.test(description.trim());
+}
+export function printedFreeItem(item:ReceiptPrice) {
+  return /^0(?:\.0{1,2})?$/.test(item.amount ?? "") && !!item.description.trim() && !isReceiptTenderLabel(item.description) &&
+    !/^(?:sub ?total|total|change|cash|tax|discount|balance|payment|amount paid|rounding|service charge)\b/i.test(item.description.trim());
+}
+
+// A blank or newly typed zero must never masquerade as a printed free item.
+// Consume each source occurrence at most once, including repeated products.
+export function freeItemsMatchSource(items:readonly ReceiptPrice[], source:readonly ReceiptPrice[]) {
+  const available = source.filter(printedFreeItem).map(item=>item.description.trim());
+  for (const item of items) {
+    if (Number(item.amount)!==0) continue;
+    const index=available.indexOf(item.description.trim());
+    if (!printedFreeItem(item) || index<0) return false;
+    available.splice(index,1);
+  }
+  return true;
+}
+
 // A cropped receipt can start with an SKU or a priced purchase. Suppress
 // that OCR title only when a matching product independently identifies it.
 export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
   if (!title) return false;
   const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
   const name = normalize(title);
+  const extension = /^(\d{1,3}(?:[.,]\d{3})+)(?:[.,]00)?\s*[x×%]\s*(\d+)\s+(\d{1,3}(?:[.,]\d{3})+)(?:[.,]00)?$/.exec(name);
+  if (extension) {
+    const unit=Number(extension[1].replace(/[.,]/g,""));
+    const amount=Number(extension[3].replace(/[.,]/g,""));
+    return unit*Number(extension[2])===amount && items.some(item=>Number(item.amount)===amount);
+  }
   const price = /\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(name);
   return items.some(item => {
     const label = normalize(item.description);
     return (/^\d{3,}[- ]/.test(name) && name === label) ||
-      (!!price && name.slice(0,price.index) === label && Number(price[1].replace(/[.,]/g,"")) === Number(item.amount));
+      (!!price && [name.slice(0,price.index),name.slice(0,price.index).replace(/^[1-9]\d?\s+/,"")].includes(label) && Number(price[1].replace(/[.,]/g,"")) === Number(item.amount));
   });
 }
 
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
 export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
-  total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null;
+  total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null; rounding?:string|null;
 }) {
   const cents = (value?:string|null) => value && /^\d+(?:\.\d{1,2})?$/.test(value)
     ? Math.round(Number(value)*100) : NaN;
@@ -50,6 +78,7 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   if (!items.length || !Number.isSafeInteger(gap) || gap <= 0) return [];
   const charges = [
     ["Service Charge",p.serviceCharge,/service charge|gratuity/i],
+    ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
     ["Tax",p.tax,/^(?:tax|vat|gst|sales tax|ppn|pb1)$/i],
   ] as const;
@@ -64,7 +93,7 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
 /** Only offer rows whose amounts together account for the printed payable. */
 export function editableReceiptItems(preview: {
   items: readonly { description: string; amount: string | null }[];
-  serviceCharge?: string | null; tax?: string | null; tip?: string | null; total: string | null; currencyWarning?: string | null;
+  serviceCharge?: string | null; tax?: string | null; tip?: string | null; rounding?: string | null; total: string | null; currencyWarning?: string | null;
 }) {
   const rows = preview.items.filter(i => i.description && Number(i.amount) > 0)
     .map(i => ({description:i.description, amount:i.amount!}));
