@@ -29,6 +29,42 @@
     "matchesDesign": true,
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
+  "web/app/globals.css": {
+    "digest": "825a901c7c76ffcc5bfc665faca3e154476d6ccf6a3506c63b2ff9284be2b1ca",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+  },
+  "web/app/more/page.tsx": {
+    "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+  },
+  "web/components/clover-shell.tsx": {
+    "digest": "61be8ae1c7732799afd50d9a767f46f0d9fb89959d367f0c23c50d25b9152c48",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+  },
+  "web/components/home-feature-grid.tsx": {
+    "digest": "9faa649e9de425ee8a811d4f97bead6735d73744e0bde349670613852e6fc8cc",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+  },
+  "web/components/more-sign-out-button.tsx": {
+    "digest": "13feee3654fdb70ea5208d1403ef47f32fe41ca3a63917e0c72e73a98ff8b691",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+  },
+  "web/lib/navigation-icons.ts": {
+    "digest": "ebfd3e69f4606a214dfd9f9f661c81655c67cb46be5315ae71776ee6b9499b5b",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
   "web/lib/clover-token-usage.ts": {
     "digest": "c0adc6a0bddbd8680a949c7a3c0ad13e61719d2a03a6a3fb98fa1e42e32377bc",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",

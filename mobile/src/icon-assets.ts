@@ -1,14 +1,16 @@
 // Metro returns numeric handles for these bundled images.
 
+export const moreNavigationIcon = require("../assets/icons/navigation/more.png");
+
 export const mobileNavigationIcons: Record<string, number> = {
   "log-out-outline": require("../assets/icons/navigation/signOut.png"),
   "help-circle-outline": require("../assets/icons/navigation/help.png"),
-  "home-outline": require("../assets/icons/web/home.webp"),
-  "swap-horizontal-outline": require("../assets/icons/web/transactions.webp"),
+  "home-outline": require("../assets/icons/navigation/home.png"),
+  "swap-horizontal-outline": require("../assets/icons/navigation/transactions.png"),
   "chatbubble-ellipses-outline": require("../assets/mascots/velvet-compact.png"),
   "person-outline": require("../assets/icons/navigation/profile.png"),
   "settings-outline": require("../assets/icons/navigation/settings.png"),
-  "search-outline": require("../assets/icons/web/search.png"),
+  "search-outline": require("../assets/icons/navigation/search.png"),
   "shield-checkmark-outline": require("../assets/icons/navigation/security.png"),
   "globe-outline": require("../assets/icons/navigation/region.png"),
   "desktop-outline": require("../assets/icons/navigation/display.png"),
@@ -17,14 +19,14 @@ export const mobileNavigationIcons: Record<string, number> = {
   "card-outline": require("../assets/icons/navigation/plan.png"),
   "grid-outline": require("../assets/icons/navigation/categories.png"),
   "document-text-outline": require("../assets/icons/navigation/review.png"),
-  "business-outline": require("../assets/icons/web/accounts.webp"),
-  "pie-chart-outline": require("../assets/icons/web/reports.webp"),
-  "repeat-outline": require("../assets/icons/web/recurring.webp"),
-  "receipt-outline": require("../assets/icons/web/splitBills.webp"),
-  "people-circle-outline": require("../assets/icons/web/circles.webp"),
-  "wallet-outline": require("../assets/icons/web/budgeting.webp"),
-  "flag-outline": require("../assets/icons/web/goals.webp"),
-  "trending-up-outline": require("../assets/icons/web/investments.webp"),
+  "business-outline": require("../assets/icons/navigation/accounts.png"),
+  "pie-chart-outline": require("../assets/icons/navigation/reports.png"),
+  "repeat-outline": require("../assets/icons/navigation/recurring.png"),
+  "receipt-outline": require("../assets/icons/navigation/splitBills.png"),
+  "people-circle-outline": require("../assets/icons/navigation/circles.png"),
+  "wallet-outline": require("../assets/icons/navigation/budgeting.png"),
+  "flag-outline": require("../assets/icons/navigation/goals.png"),
+  "trending-up-outline": require("../assets/icons/navigation/investments.png"),
   "notifications-outline": require("../assets/icons/navigation/notifications.png"),
 };
 export const mobileInterfaceIcons: Record<string, number> = {

@@ -785,7 +785,7 @@ export function AppHeader({
                 {signOutError ? <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 12 }}>{signOutError}</Text> : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={session.demo ? "Leave sample preview" : "Sign out"}
+                  accessibilityLabel={session.demo ? "Leave sample preview" : "Log Out"}
                   accessibilityState={{ disabled: signingOut, busy: signingOut }}
                   disabled={signingOut}
                   onPress={() => {
@@ -797,10 +797,10 @@ export function AppHeader({
                       .catch(() => setSignOutError("Unable to sign out. Please try again."))
                       .finally(() => { signingOutRef.current = false; setSigningOut(false); });
                   }}
-                  style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12, opacity: signingOut ? 0.5 : 1 }}
+                  style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, borderRadius: 12, backgroundColor: "#B4233B", opacity: signingOut ? 0.5 : 1 }}
                 >
                   <Icon name="log-out-outline" size={24} />
-                  <Text style={{ fontSize: 13, color: colors.ink }}>{signingOut ? "Signing out…" : session.demo ? "Leave sample preview" : "Sign out"}</Text>
+                  <Text style={{ fontSize: 13, color: "#FFFFFF" }}>{signingOut ? "Logging out…" : session.demo ? "Leave sample preview" : "Log Out"}</Text>
                 </Pressable>
               </View>
             )}
@@ -1004,34 +1004,10 @@ function UserAvatar() {
   );
 }
 function AvatarFallback() {
-  const { colors } = useTheme();
-  const session = useSession();
-  const initial =
-    session.data?.firstName?.trim().slice(0, 1).toUpperCase() || "C";
-  return (
-    <View
-      style={{
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: colors.ink,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Text
-        style={{
-          color: colors.white,
-          fontFamily: "Poppins-SemiBold",
-          fontSize: 14,
-        }}
-      >
-        {initial}
-      </Text>
-    </View>
-  );
+  return <Icon name="person-outline" size={34} />;
 }
-export function AddNavigationMark({ size = 48 }: { size?: number } = {}) {
+export function AddNavigationMark({ size = 48, freestanding = false }: { size?: number; freestanding?: boolean } = {}) {
+  if (freestanding) return <Icon name="add" size={Math.round(size * .78)} line />;
   return (
     <LinearGradient
       colors={["#03A8C0", "#5ED3D0"]}

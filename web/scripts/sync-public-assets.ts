@@ -15,6 +15,8 @@ const destinationRoot = fileURLToPath(new URL("../public/assets/", import.meta.u
 const logoLibraryRoot = fileURLToPath(new URL("../../assets/logo-library/", import.meta.url));
 const navigationSourceRoot = fileURLToPath(new URL("../../assets/3d icons/", import.meta.url));
 const navigationDestinationRoot = fileURLToPath(new URL(`../public${decodeURIComponent(NAVIGATION_ICON_ASSET_ROOT)}/`, import.meta.url));
+// Installed clients and published showcase links still request this asset URL.
+const legacyNavigationDestinationRoot = path.join(destinationRoot, "3d icons/navigation/figma-v7");
 const errorSourcePath = fileURLToPath(new URL("../../assets/3d icons/error.png", import.meta.url));
 const errorDestinationPath = fileURLToPath(new URL("../public/assets/error-clover.webp", import.meta.url));
 
@@ -80,6 +82,7 @@ const main = async () => {
   for (const [name, sourceFile] of Object.entries(NAVIGATION_ICON_SOURCE_FILES)) {
     await buildNavigationIcon(name as NavigationIconName, sourceFile);
   }
+  await cp(navigationDestinationRoot, legacyNavigationDestinationRoot, { recursive: true });
 };
 
 // The reviewed runtime snapshot contains icon artwork only, without downloaded

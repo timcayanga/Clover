@@ -2215,7 +2215,7 @@ export function CloverShell({
                 </Link>
                 <div className="sidebar-popover__separator" aria-hidden="true" />
                 <button
-                  className="sidebar-popover__link sidebar-popover__button sidebar-popover__button--danger sidebar-popover__link--bare"
+                  className="sidebar-popover__link sidebar-popover__button sidebar-popover__button--danger sidebar-popover__link--bare clover-log-out"
                   type="button"
                   onClick={handleSignOut}
                   role="menuitem"
@@ -2266,7 +2266,7 @@ export function CloverShell({
             </Link>
           ))}
         </nav>
-        <button className="shell-profile-drawer__sign-out" type="button" onClick={handleSignOut}>
+        <button className="shell-profile-drawer__sign-out clover-log-out" type="button" onClick={handleSignOut}>
           <MenuIcon name="sign-out" />
           Log Out
         </button>

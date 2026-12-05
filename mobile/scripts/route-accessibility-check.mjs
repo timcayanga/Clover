@@ -78,11 +78,13 @@ for (const path of ['/reports','/accounts','/recurring','/transaction/t1','/circ
 const quickJumps=[];
 const quick=load('../src/home-quick-access.tsx',{
   'react/jsx-runtime':jsx,'react':{useRef:v=>({current:v}),useState:v=>[v,()=>{}]},'react-native':{View:'View',Pressable:'Pressable',ScrollView:'ScrollView'},
-  'expo-router':{useNavigation:()=>({dispatch:event=>quickJumps.push(event)})},
+  'expo-router':{router:{navigate:href=>quickJumps.push(href)}},
   './accessibility-preferences':{useAccessibilityPreferences:()=>({reduceMotion:false})},
   './ui':{Card:'Card',Icon:'Icon',useTheme:()=>({colors:{},dark:false})},'./app-text':{Text:'Text'},
-  '../../shared/circle-experience':{productPages:[[{key:'adviser',href:'/adviser',label:'Ask Clover',icon:'chatbubble-ellipses-outline'}]]},
+  '../../shared/product-navigation':{quickAccessRows:[[{key:'adviser',native:'/(tabs)/adviser',label:'Ask Clover',icon:'chatbubble-ellipses-outline'}],[{key:'more',native:'/(tabs)/more',label:'More',icon:'ellipsis-horizontal'}]]},
+  './icon-assets':{moreNavigationIcon:1},
 });
 allNodes(quick.HomeQuickAccess()).find(n=>n.type==='Pressable'&&allNodes(n.props.children).some(child=>child.props?.children==='Ask Clover')).props.onPress();
-assert.deepEqual(JSON.parse(JSON.stringify(quickJumps)),[{type:'JUMP_TO',payload:{name:'adviser'}}]);
+allNodes(quick.HomeQuickAccess()).find(n=>n.type==='Pressable'&&allNodes(n.props.children).some(child=>child.props?.children==='More')).props.onPress();
+assert.deepEqual(quickJumps,['/(tabs)/adviser','/(tabs)/more']);
 console.log('PASS Ask Clover destinations: actual main tabs, menu and detail navigation open the main page across five page contexts; header icons retain page context; Quick Access jumps to the main tab.');

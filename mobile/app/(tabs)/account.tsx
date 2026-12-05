@@ -41,7 +41,33 @@ function AccountMenu({ onClose, user }: AccountMenuProps & { user: ReturnType<ty
       </View>
       <Pressable accessibilityRole="link" onPress={viewAccount} style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}><Text style={{ color: "#fff", fontSize: 14 }}>View Account</Text></Pressable>
     </View>
-    <View style={{ paddingHorizontal: 24 }}>{rows.map(row => <Pressable key={row.label} accessibilityRole="button" accessibilityLabel={row.label} disabled={busy} onPress={() => { if (row.label !== "Log Out") onClose?.(); row.act(); }} style={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 16, borderBottomWidth: 1, borderBottomColor: colors.line }}><Icon name={row.icon} size={28}/><Text style={{ color: colors.ink, fontSize: 14, flex: 1 }}>{row.label}</Text><Icon name="chevron-forward" size={16} line /></Pressable>)}</View>
+    <View style={{ paddingHorizontal: 24 }}>
+      {rows.map((row) => {
+        const logOut = row.label === "Log Out";
+        return (
+          <Pressable
+            key={row.label}
+            accessibilityRole="button"
+            accessibilityLabel={row.label}
+            disabled={busy}
+            onPress={() => {
+              if (!logOut) onClose?.();
+              row.act();
+            }}
+            style={{
+              minHeight: 56, flexDirection: "row", alignItems: "center", gap: 16,
+              ...(logOut
+                ? { backgroundColor: "#B4233B", borderRadius: 12, paddingHorizontal: 8, marginTop: 12 }
+                : { borderBottomWidth: 1, borderBottomColor: colors.line }),
+            }}
+          >
+            <Icon name={row.icon} size={28} />
+            <Text style={{ color: logOut ? "#FFFFFF" : colors.ink, fontSize: 14, flex: 1 }}>{row.label}</Text>
+            <Icon name="chevron-forward" color={logOut ? "#FFFFFF" : undefined} size={16} line />
+          </Pressable>
+        );
+      })}
+    </View>
     {error ? <Notice>{error}</Notice> : null}
     <AppVersion />
   </ScrollView>;
