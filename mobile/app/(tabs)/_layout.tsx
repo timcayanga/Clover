@@ -106,7 +106,7 @@ export default function TabLayout() {
                 headerShown: false,
                 tabBarAccessibilityLabel: "Add",
                 tabBarLabel: () => null,
-                tabBarIcon: () => <AddNavigationMark freestanding />,
+                tabBarIcon: () => <AddNavigationMark />,
               }}
             />
             <Tabs.Screen

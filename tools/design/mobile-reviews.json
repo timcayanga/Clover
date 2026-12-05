@@ -42,10 +42,10 @@
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },
   "mobile/app/(tabs)/_layout.tsx": {
-    "digest": "f92ee2ff764a88496122e7436df5bd773e018157e75e75cbc5eae44ab27adfed",
+    "digest": "096feac79cbef9357bb9d8bc04c8a3835034482f78987d3bf84c756f52f5e5cc",
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
     "matchesDesign": true,
-    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+    "check": "Restored the circular teal Add Transaction control with a white plus in the approved light and dark dock. The other navigation art and existing Add behavior are retained. Native device visuals require a later binary."
   },
   "mobile/app/(tabs)/account.tsx": {
     "digest": "bd0d4b94ab96d42c33dddf8f1c99a3aa142859b42c2734d8d018c274fad36a34",
@@ -222,9 +222,9 @@
     "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
   },
   "mobile/src/ui.tsx": {
-    "digest": "2dba57a5635fcf7f4b5b4798c33b06b819a10bc299b62c06af7eb2d31514a80c",
+    "digest": "0297208b511f6eb0d1ec88a8794baaec14377f80ea2db1b19d40888f5e23725b",
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
     "matchesDesign": true,
-    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+    "check": "Restored the circular teal Add Transaction control with a white plus in the approved light and dark dock. The other navigation art and existing Add behavior are retained. Native device visuals require a later binary."
   }
 }

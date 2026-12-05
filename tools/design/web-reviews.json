@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "825a901c7c76ffcc5bfc665faca3e154476d6ccf6a3506c63b2ff9284be2b1ca",
+    "digest": "076d998484036d6ff3c853a8d73d2c85321cb7733d2bcc855af57e4ff1e48a9b",
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
     "matchesDesign": true,
-    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+    "check": "Restored the circular teal Add Transaction control with a white plus and shadow in the approved light and dark dock, including the compact variant."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",

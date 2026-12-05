@@ -1006,8 +1006,7 @@ function UserAvatar() {
 function AvatarFallback() {
   return <Icon name="person-outline" size={34} />;
 }
-export function AddNavigationMark({ size = 48, freestanding = false }: { size?: number; freestanding?: boolean } = {}) {
-  if (freestanding) return <Icon name="add" size={Math.round(size * .78)} line />;
+export function AddNavigationMark({ size = 48 }: { size?: number } = {}) {
   return (
     <LinearGradient
       colors={["#03A8C0", "#5ED3D0"]}

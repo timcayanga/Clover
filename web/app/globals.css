@@ -67633,11 +67633,4 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   .dashboard-home--figma .dashboard-home__hero-mini-trend { color: #4f6670; }
   .dashboard-home--figma .dashboard-home__hero-mini-pill--income .dashboard-home__hero-mini-value { color: #15714a; }
   .dashboard-home--figma .dashboard-home__hero-mini-pill--expense .dashboard-home__hero-mini-value { color: #b22e43; }
-  .shell-bottom-nav.glass .shell-bottom-nav__add {
-    border-color: transparent;
-    background: transparent;
-    box-shadow: none;
-    color: var(--accent);
-  }
-  .shell-bottom-nav.glass .shell-bottom-nav__add svg { color: var(--accent); }
 }
