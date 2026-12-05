@@ -4,7 +4,7 @@ import { measureImportTiming } from "./import-timing";
 import { NativeInputError } from "./native-input-error";
 import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
-import { GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand,
+import { CopyObjectCommand, GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand,
   UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { z } from "zod";
@@ -122,9 +122,27 @@ async function readDirectReceipt(row: Upload, etag: string) {
       if ((error as Error).name !== "NoSuchUpload") throw error;
     }
   }, {timeout:15000});
-  const bytes = await getPart(row.id,0);
+  const source = receiptObject(row.id);
+  const object = await getR2Client().send(new GetObjectCommand(source));
+  if (!object.Body) throw new NativeInputError("Upload part is unavailable. Resume the upload.");
+  const bytes = Buffer.from(await object.Body.transformToByteArray());
   if (bytes.length !== row.size || etag.toLowerCase() !== '"'+createHash("md5").update(bytes).digest("hex")+'"') throw new NativeInputError("Upload verification failed. Choose the original file again.");
-  return bytes;
+  // Bind the copy to the exact object we verified. If it expired or changed,
+  // persist the verified bytes instead. Never trust a client-supplied source key.
+  const persistOriginal = async (destination: string) => {
+    if (object.ETag) {
+      try {
+        const copy = await getR2Client().send(new CopyObjectCommand({
+          Bucket:source.Bucket, Key:destination, CopySource:source.Bucket+"/"+source.Key,
+          CopySourceIfMatch:object.ETag, MetadataDirective:"REPLACE",
+          ContentType:row.contentType || "application/octet-stream",
+        }));
+        if (copy.CopyObjectResult?.ETag) return;
+      } catch { /* The temporary part may already have been cleaned up. */ }
+    }
+    await uploadObject(destination,bytes,row.contentType || "application/octet-stream");
+  };
+  return {bytes,persistOriginal};
 }
 async function cleanup(row: Upload) {
   if (typeof row.response?.receiptMultipart === "string") await abortReceiptPart(row.id,row.response.receiptMultipart);
@@ -239,10 +257,11 @@ export async function readReceiptUpload(id: string, userId: string, workspaceId:
   if (row.state !== "uploading") throw new NativeInputError("Choose the receipt again.");
   beforeAssemble?.(row.fileName, row.contentType);
   // Fetch the parts of a typical full-resolution phone JPEG in one R2 round trip.
-  const bytes = directETag ? await readDirectReceipt(row,directETag) : await assembleUpload(row, 6);
+  const direct = directETag ? await readDirectReceipt(row,directETag) : undefined;
+  const bytes = direct?.bytes ?? await assembleUpload(row, 6);
   // A multipart receipt is already assembled and verified. Pass those exact
   // bytes to the reader without cloning the whole upload through a File.
-  return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes };
+  return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes, persistOriginal:direct?.persistOriginal };
 }
 
 type ImportProcessor = (request: Request, id: string) => Promise<Response>;
@@ -257,7 +276,7 @@ export async function nativeUploadRequest(
   workspaceId: string,
   action: string,
   processor: ImportProcessor = processImport,
-  onStart?: (name: string, type: string) => void,
+  receipt?: { prepare?: (name: string, type: string) => void },
 ) {
   z.string().uuid().parse(id);
   if (action === "start") {
@@ -325,10 +344,10 @@ export async function nativeUploadRequest(
       throw new NativeInputError(
         "This upload expired or was cancelled. Choose the file again.",
       );
-    if (row.state === "uploading") onStart?.(row.fileName, row.contentType);
-    if (onStart && process.env.NODE_ENV === "production" && new URL(request.url).searchParams.get("originalTransfer") === "1" &&
+    if (row.state === "uploading") receipt?.prepare?.(row.fileName, row.contentType);
+    if (receipt && process.env.NODE_ENV === "production" && new URL(request.url).searchParams.get("originalTransfer") === "1" &&
         isUploadPhoto(row.fileName,row.contentType) && row.size <= 10 * 1024 * 1024 && row.size >= 1024 * 1024) {
-      return Response.json({...publicState(row),originalTransfer:await directReceiptTransfer(row)});
+      return Response.json({...publicState(row),originalTransfer:await directReceiptTransfer(row).catch(() => undefined)});
     }
     return Response.json(publicState(row));
   }

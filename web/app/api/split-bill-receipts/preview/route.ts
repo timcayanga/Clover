@@ -168,7 +168,7 @@ export async function POST(request: Request) {
     if (action) {
       if (!workspace || !uploadId || !["start", "part", "cancel"].includes(action))
         return NextResponse.json({ error: "Invalid receipt upload." }, { status: 400 });
-      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action, undefined, prepare);
+      return await nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, action, undefined, {prepare});
     }
     const recordUsage = workspace
       ? (usage: OpenAIImportModelUsage) => {
@@ -295,7 +295,11 @@ export async function POST(request: Request) {
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
-          await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
+          if ("persistOriginal" in selectedFile && selectedFile.persistOriginal) {
+            await selectedFile.persistOriginal(receiptStorageKey);
+          } else {
+            await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
+          }
           const draft = prefix && draftId
             ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
             : null;

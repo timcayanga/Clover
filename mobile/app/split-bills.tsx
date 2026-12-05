@@ -371,7 +371,7 @@ export default function SplitBills() {
             <Notice>{detailError}</Notice>
           ) : (
             <BillDetails
-              key={`${selected.id}-${JSON.stringify(selected.items)}-${JSON.stringify(selected.detectedReceiptItems)}`}
+              key={selected.id}
               bill={selected.rawPayload?.receiptNeedsReview && !selected.detectedReceiptItems
                 ? {...selected,detectedReceiptItems:data?.bills.find(row => row.id === selected.id)?.detectedReceiptItems}
                 : selected}
@@ -380,7 +380,7 @@ export default function SplitBills() {
               paymentProfiles={options.data?.profiles ?? []}
               onManagePaymentOptions={() => { setEntity(null); setSelected(null); setTab("Payments"); }}
               onSaved={(bill) => {
-                setSelected(bill as Bill);
+                setSelected(current=>current?.id===bill.id ? bill as Bill : current);
                 options.reload();
                 reload();
               }}

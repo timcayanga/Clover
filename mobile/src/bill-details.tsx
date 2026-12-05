@@ -1,3 +1,4 @@
+import { billWriter } from "./bill-autosave";
 import {Alert} from "react-native";
 import {issue,needsApproval,type PendingBill,type SplitReceiptQueue} from "./offline/split-receipts";
 import {status as syncStatus} from "./pending-split-bills";
@@ -17,7 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiBase } from "./api";
 import { Pressable, View, Share } from "react-native";
 import { useSession } from "./session";
-import { Body, Button, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
+import { CategoryMark, Body, Button, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
 import { PlanAction } from "./plan-ui";
 export type BillItem = {
   id: string;
@@ -36,6 +37,7 @@ type Transfer = {
 };
 export type EditableBill = {
   transactionId?: string | null;
+  reviewItems?: BillItem[];
   detectedReceiptItems?: {description:string;amount:string|null}[];
   rawPayload?: {directEntryWorkspaceId?:string;receiptDateMissing?:boolean;receiptDateSource?:string;receiptNeedsReview?:boolean} | null;
   id: string;
@@ -125,11 +127,11 @@ export function BillDetails({
   );
   const { currency, title } = bill;
   const detected = bill.detectedReceiptItems ?? [];
-  const reviewingLines = detected.length > 0 && !(bill.items ?? []).some(i => i.description !== "Unitemized amount");
-  const originalItems: BillItem[] = reviewingLines ? detected.map((row,index) => ({
+  const reviewingLines = (!!bill.reviewItems || detected.length > 0) && !(bill.items ?? []).some(i => i.description !== "Unitemized amount");
+  const originalItems: BillItem[] = reviewingLines ? bill.reviewItems ?? detected.map((row,index) => ({
     id:`receipt-${index}`,description:row.description,amount:row.amount ?? "",participantIds:[],
   })) : bill.items ?? [];
-  const [savedItems, setItems] = useState(() =>
+  const [savedItems, setItems] = useState<BillItem[]>(() =>
     originalItems.map((i) => ({
       ...i,
       participantIds: i.participantIds?.length
@@ -140,7 +142,7 @@ export function BillDetails({
     })),
   );
   const items = local ? originalItems : savedItems;
-  const [preview, setPreview] = useState(bill.settlement);
+  const preview = bill.settlement;
   const adjustment = !Number(bill.total) ? 0 : Number(bill.total) -
     originalItems.reduce((sum, item) => sum + Number(item.amount), 0);
   const amountsPending = local ? !!issue(local.row) : reviewingLines && (!Number(bill.total) ||
@@ -251,64 +253,42 @@ export function BillDetails({
   };
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
-  const payload = JSON.stringify({
-    title,
-    items,
-    ...(reviewingLines && Number(bill.total) > 0 ? {total:bill.total} : {}),
-    ...(addedParticipants.length ? { addedParticipants } : {}),
-  });
-  const changed = reviewingLines ||
-    addedParticipants.length > 0 ||
-    JSON.stringify(items) !==
-      JSON.stringify(
-        (bill.items ?? []).map((i) => ({
-          ...i,
-          participantIds: i.participantIds?.length
-            ? i.participantIds
-            : (bill.participants ?? []).map((p) => p.id),
-          splitMethod: i.splitMethod ?? "equal",
-          allocations: i.allocations ?? [],
-        })),
-      );
-  useEffect(() => {
-    if (local) return;
-    if (amountsPending) { setPreview(undefined); return; }
-    if (!changed || session.demo) {
-      setPreview(bill.settlement);
-      return;
-    }
-    let active = true;
-    setPreview(undefined);
-    const timer = setTimeout(() => {
-      session
-        .request<{ settlement: EditableBill["settlement"] }>(
-          `split-bills/${bill.id}/preview?workspaceId=${encodeURIComponent(session.profileId)}`,
-          { method: "POST", body: payload },
-        )
-        .then((r) => {
-          if (active) {
-            setPreview(r.settlement);
-            setError("");
-          }
-        })
-        .catch((e) => {
-          if (active) setError(e.message);
-        });
-    }, 350);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [
-    payload,
-    changed,
-    amountsPending,
-    bill.id,
-    bill.settlement,
-    session.demo,
-    session.profileId,
-    session.request,
-  ]);
+  const [writing,setWriting]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const changed = reviewingLines || writing || failed;
+  const latest=useRef(bill);
+  const handlers=useRef({session,onSaved});
+  handlers.current={session,onSaved};
+  useEffect(()=>{if(!writing && !failed) latest.current=bill;},[bill,writing,failed]);
+  type Patch=Record<string,unknown> & {addedParticipants?:typeof addedParticipants};
+  const [writer]=useState(()=>billWriter<Patch,EditableBill>(async patch=>{
+    const {session}=handlers.current;
+    if(session.demo)throw Error("Use a signed-in account to save bill changes.");
+    const base=latest.current;
+    const added=patch.addedParticipants?.filter(p=>!base.participants?.some(q=>q.id===p.id));
+    const result=await session.request<{bill:EditableBill}>(
+      `split-bills/${base.id}?workspaceId=${encodeURIComponent(session.profileId)}`,
+      {method:"PATCH",body:JSON.stringify({title:base.title,items:(base.items??[]).map(i=>({...i,splitMethod:i.splitMethod??"equal",allocations:i.allocations??[],participantIds:i.participantIds?.length?i.participantIds:(base.participants??[]).map(p=>p.id)})),...patch,addedParticipants:added})});
+    if(!result.bill)throw Error("Clover could not verify this change.");
+    return result.bill;
+  },(result,newer)=>{
+    latest.current=result;
+    handlers.current.onSaved(result);
+    if(!alive.current)return;
+    setAddedParticipants(old=>old.filter(p=>!result.participants?.some(q=>q.id===p.id)));
+    if(newer)return;
+    setWriting(false);setFailed(false);setError("");
+    if(!result.reviewItems && !result.detectedReceiptItems?.length)setItems((result.items??[]).map(i=>({...i,splitMethod:i.splitMethod??"equal",allocations:i.allocations??[]})));
+  },e=>{
+    if(!alive.current)return;
+    setWriting(false);setFailed(true);
+    setError(e instanceof Error?e.message:"Couldn’t save the change.");
+  }));
+  useEffect(()=>()=>{void writer.flush();},[writer]);
+  function edit(patch:Patch,delay=0){
+    setWriting(true);setFailed(false);setError("");
+    return writer.enqueue(patch,delay);
+  }
   const actionPending = useRef(false);
   async function action(path: string, method: string, body?: unknown, reportInline = false) {
     if (busy || actionPending.current) {
@@ -370,13 +350,7 @@ export function BillDetails({
   const report=(e:unknown)=>setError(e instanceof Error?e.message:"Couldn’t save the change.");
   const saveField = (patch: Record<string,string>) => local
     ? local.queue.update(bill.id,patch.billDate!==undefined ? {date:patch.billDate} : patch)
-    : action(
-    `split-bills/${bill.id}`, "PATCH", {...(reviewingLines ? {title,items:bill.items ?? []} : JSON.parse(payload)), ...patch}, true,
-  );
-  const update = (id: string, patch: Partial<BillItem>) =>
-    setItems((current) =>
-      current.map((i) => (i.id === id ? { ...i, ...patch } : i)),
-    );
+    : edit(patch);
   const people = [...(bill.participants ?? []), ...addedParticipants];
   return (
     <>
@@ -390,7 +364,10 @@ export function BillDetails({
           displayValue={dateLabel(bill.billDate)} onSave={value => saveField({billDate:value})}/>
         {bill.categoryName && <View style={{flexDirection:"row",alignItems:"center",minHeight:48,paddingHorizontal:12,gap:8}}>
           <Text style={{width:70,fontSize:12,color:colors.muted}}>Category</Text>
-          <Text style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
+          <View style={{flex:1,flexDirection:"row",alignItems:"center",justifyContent:"flex-end",gap:6}}>
+            <CategoryMark name={bill.categoryName}/>
+            <Text style={{flexShrink:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
+          </View>
         </View>}
       </DetailRows>
       {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
@@ -414,13 +391,11 @@ export function BillDetails({
                 return;
               }
               if(local) void local.queue.addPerson(bill.id,name).catch(report);
-              else setAddedParticipants((old) => [
-                ...old,
-                {
-                  id: `person-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                  name,
-                },
-              ]);
+              else {
+                const next=[...addedParticipants,{id:`person-${Date.now()}-${Math.random().toString(36).slice(2)}`,name}];
+                setAddedParticipants(next);
+                void edit({addedParticipants:next}).catch(report);
+              }
               setPersonName("");
               setAddingPerson(false);
             }}
@@ -429,7 +404,7 @@ export function BillDetails({
       ) : null}
       {bill.settlementStatus === "awaiting_payer" && !bill.payments?.length && <ChoiceField
         label="Assign Payer" value="" options={(bill.participants ?? []).map(p => ({value:p.id,label:p.name}))}
-        onChange={payerId => void action(`split-bills/${bill.id}`, "PATCH", {...(reviewingLines ? {title,items:bill.items ?? []} : JSON.parse(payload)), payerId})} />}
+        onChange={payerId => void edit({payerId}).catch(report)} />}
       <SplitItemGrid
         people={people.map((p) => ({
           ...p,
@@ -445,15 +420,12 @@ export function BillDetails({
         amountsPending={amountsPending}
         currency={currency}
         onChange={(next) => local ? void local.queue.update(bill.id,{items:next}).catch(report) :
-          setItems(
-            next.map((item, index) => ({
-              ...item,
-              id: item.id ?? `new-${index}`,
-              splitMethod: item.splitMethod ?? "equal",
-              allocations: item.allocations ?? [],
-            })),
-          )
-        }
+          (() => {
+            const rows=next.map((item,index)=>({...item,id:item.id??`new-${index}`,
+              splitMethod:item.splitMethod??"equal",allocations:item.allocations??[]}));
+            setItems(rows);
+            void edit(reviewingLines ? {reviewItems:rows} : {items:rows},450).catch(report);
+          })()}
       />
       {amountsPending ? <Notice>{local ? issue(local.row) : "Check the amount and line items before splitting this receipt."}</Notice> : null}
       {local?.row.inferredFee && !local.row.approved && <Notice>Check the service charge. Clover estimated it from the difference.</Notice>}
@@ -470,7 +442,7 @@ export function BillDetails({
         />
       ) : null}
       <Body muted={false}>
-        {!local && changed ? "Preview · not saved" : "People and balances"}
+        {"People and balances"}
       </Body>
       <ScrollView horizontal>
         <View style={{ minWidth: 510 }}>
@@ -555,21 +527,18 @@ export function BillDetails({
           disabled={!!local.row.posting || !!issue(local.row)}
           onPress={()=>void local.queue.update(bill.id,{},true).then(local.close).catch(report)}/>}
       </> : <>
-      <PlanAction
-        title={busy ? "Saving…" : "Save changes"}
-        tone="primary"
-        disabled={busy || !changed || !preview || amountsPending}
-        onPress={() =>
-          action(`split-bills/${bill.id}`, "PATCH", {...JSON.parse(payload), ...(reviewingLines ? {reviewedReceipt:true,...(bill.rawPayload?.receiptDateMissing ? {billDate:bill.billDate.slice(0,10)} : {})} : {})})
-        }
-      />
+      {failed && <PlanAction title="Retry saving" onPress={()=>void edit({}).catch(report)}/>}
+      {reviewingLines && <PlanAction title="Confirm items" tone="primary"
+        disabled={busy || writing || failed || amountsPending}
+        onPress={()=>void edit({items,total:bill.total,reviewedReceipt:true,
+          ...(bill.rawPayload?.receiptDateMissing ? {billDate:bill.billDate.slice(0,10)} : {})}).catch(report)}/>}
       {bill.resolved ? (
         <Notice>
           Bill resolved. Payment reminders stopped; no payment recorded.
         </Notice>
       ) : changed ? (
         <Body>
-          Save your item changes before requesting or recording payments.
+          {failed ? "Changes haven’t synced." : writing ? "Saving…" : "Check the items before requesting payment."}
         </Body>
       ) : (
         <>
@@ -768,7 +737,7 @@ export function BillDetails({
       <PlanAction
         title="Delete bill"
         tone="delete"
-        disabled={busy || session.demo || !!local?.row.posting}
+        disabled={busy || writing || session.demo || !!local?.row.posting}
         onPress={local ? ()=>Alert.alert("Delete this bill?","This removes the unsynced bill and its photo.",[
           {text:"Cancel",style:"cancel"},{text:"Delete",style:"destructive",onPress:()=>void local.queue.discard(bill.id).then(local.close).catch(report)}
         ]) : onDelete}

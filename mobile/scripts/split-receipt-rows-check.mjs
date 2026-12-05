@@ -70,7 +70,7 @@ function source(file) {
 }
 function load(file) {
   const exports = {};
-  const code = ts.transpileModule(source("src/" + file + ".tsx"), {
+  const code = ts.transpileModule(source("src/" + file + (file==="bill-autosave"?".ts":".tsx")), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       jsx: ts.JsxEmit.ReactJSX,
@@ -296,6 +296,7 @@ Object.assign(deps["../../shared/split-bill-experience"],{
   splitItemTotals:()=>({"0":88}),splitMethods:[{value:"equal",label:"Equally"}],
 });
 deps["./split-item-grid"]=load("split-item-grid");
+deps["./bill-autosave"]=load("bill-autosave");
 const {BillDetails}=load("bill-details");
 const sample={...row,error:undefined,fields:{...row.fields,items:[{description:"Coffee",amount:"88.00"}]}};
 const model=deps["./pending-split-bills"].localBill(sample);
@@ -311,3 +312,32 @@ for(const online of [false,true]){
   assert.equal(detailBody({row:sample,queue:{}}),regular);
 }
 console.log("PASS matching detail fields, item controls, avatars and totals through reconnect");
+
+assert.doesNotMatch(details,/Save changes/i);
+assert.match(details,/<CategoryMark name=\{bill.categoryName\}/);
+const inline=source("src/inline-detail-row.tsx");
+assert.match(inline,/options && <Modal transparent/);
+assert.match(inline,/alignItems: "flex-start"/);
+const {billWriter}=deps["./bill-autosave"];
+const sent=[],ack=[];
+let release;
+const writer=billWriter(async patch=>{
+  sent.push(patch);
+  if(sent.length===1)await new Promise(resolve=>{release=resolve});
+  if(sent.length===3)throw Error("offline");
+  return patch;
+},(_,more)=>ack.push(more),()=>{});
+const first=writer.enqueue({title:"Lunch"});
+const second=writer.enqueue({items:[1]},450);
+const third=writer.enqueue({items:[2],currency:"PHP"},450);
+assert.equal(sent.length,1);
+release();
+await Promise.all([first,second,third]);
+assert.deepEqual(sent,[{title:"Lunch"},{items:[2],currency:"PHP"}]);
+assert.deepEqual(ack,[true,false]);
+await assert.rejects(writer.enqueue({total:"80"}),/offline/);
+const retry=writer.enqueue({billDate:"2026-11-19"},450);
+await writer.flush();
+await retry;
+assert.deepEqual(sent.at(-1),{total:"80",billDate:"2026-11-19"});
+console.log("PASS ordered autosave, coalescing, retry and close flush");

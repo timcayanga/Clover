@@ -1,3 +1,4 @@
+import {reviewItemsSchema} from "./mobile-split-bill-edit";
 import { splitBillReadErrorCode } from "../../shared/split-bill-read";
 import { suggestBillCategory } from "../../shared/split-bill-experience";
 import { transactionMerchantLogo } from "./transaction-merchant-logo";
@@ -81,7 +82,7 @@ const splitDetail = (value: unknown) => {
     ...(record(bill.rawPayload).receiptNeedsReview === true ? {rawPayload:{receiptNeedsReview:true, ...(record(bill.rawPayload).receiptDateSource === "upload" ? {receiptDateSource:"upload"} : {}), ...(record(bill.rawPayload).receiptDateMissing === true ? {receiptDateMissing:true} : {})}} : {}),
     ...(bill.canReviewReceipt === true && record(bill.rawPayload).receiptNeedsReview === true &&
       bill.sourceType === "receipt" && Array.isArray(bill.items) && (bill.items.length === 0 || rows(bill.items, ["description"]).some(item => item.description === "Unitemized amount"))
-      ? {detectedReceiptItems:rows(record(record(bill.rawPayload).receipt).items, ["description","amount"])} : {}),
+      ? {...(Array.isArray(record(bill.rawPayload).pendingReviewItems) ? {reviewItems:reviewItemsSchema.safeParse(record(bill.rawPayload).pendingReviewItems).data} : {}),detectedReceiptItems:rows(record(record(bill.rawPayload).receipt).items, ["description","amount"])} : {}),
     group: bill.group ? {...pick(bill.group, ["id","name"]),...("recorder" in bill ? {members:rows(record(bill.group).members,["name","previousNames"])}:{})} : null,
     categoryName: typeof record(record(bill.transaction).category).name === "string" ? record(record(bill.transaction).category).name : typeof bill.categoryName === "string" ? bill.categoryName : suggestBillCategory(String(bill.title??""), rows(bill.items, ["description"]).map(item=>String(item.description??"")))?.name ?? null,
     payments: rows(bill.payments, ["id", "participantId", "amount", "note"]),

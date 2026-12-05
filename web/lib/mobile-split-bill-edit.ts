@@ -8,9 +8,17 @@ const amount = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/)
   .refine((v) => Number(v) > 0 && Number(v) <= 1_000_000_000);
+// Edits awaiting reconciliation stay separate from both OCR and payable items.
+export const reviewItemsSchema=z.array(z.object({
+  id:z.string().min(1).max(200),description:z.string().max(500),amount:z.string().max(32),
+  participantIds:z.array(z.string().max(200)).max(30),
+  splitMethod:z.enum(["equal","exact","percentage","shares"]),
+  allocations:z.array(z.object({participantId:z.string().max(200),value:z.string().max(32)})).max(30),
+})).max(500);
 export const mobileBillEdit = z
   .object({
     billDate: z.string().date().optional(),
+    reviewItems:reviewItemsSchema.optional(),
     reviewedReceipt: z.literal(true).optional(),
     missingTotal: amount.optional(),
     total: amount.optional(),
@@ -58,6 +66,9 @@ export function mergeMobileBillEdit(
   input: unknown,
 ) {
   const body = mobileBillEdit.parse(input);
+  if (body.reviewItems && (!("canReviewReceipt" in bill && bill.canReviewReceipt===true) ||
+      bill.sourceType!=="receipt" || !bill.rawPayload?.receiptNeedsReview || body.reviewedReceipt ||
+      bill.items.some(i=>i.description!=="Unitemized amount"))) throw Error("This receipt is unavailable for review.");
   if (body.currency && body.currency !== bill.currency && (bill.transferSettlements?.length || bill.paymentRequests?.length)) {
     throw new Error("This bill already has a payment request or settlement. Choose a currency when requesting payment instead.");
   }
@@ -145,7 +156,8 @@ export function mergeMobileBillEdit(
     rawPayload: {
       ...mergeSplitBillItemSplitMetadata(bill.rawPayload, body.items),
       ...(body.total ? {billAmountAdjustment:adjustment.toFixed(2)} : {}),
-      ...(body.reviewedReceipt ? {receiptNeedsReview:false} : {}),
+      ...(body.reviewItems ? {pendingReviewItems:body.reviewItems} : {}),
+      ...(body.reviewedReceipt ? {receiptNeedsReview:false,pendingReviewItems:null} : {}),
       ...(body.billDate && bill.rawPayload?.receiptDateSource === "upload" ? {receiptDateSource:"user"} : {}),
       ...(body.billDate && bill.rawPayload?.receiptDateMissing ? {receiptDateMissing:false} : {}),
       userItemAllocations:

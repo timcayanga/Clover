@@ -1,7 +1,7 @@
 import type { CorrectionScope } from "../../shared/category-correction";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BillCalendar } from "./bill-calendar";
-import { Pressable, ScrollView, View } from "react-native";
+import { Modal, useWindowDimensions, Pressable, ScrollView, View } from "react-native";
 import { currencyMark } from "../../shared/currency-mark";
 import { Text, TextInput } from "./app-text";
 import { Button, Card, Field, Icon, Notice, useTheme } from "./ui";
@@ -43,6 +43,14 @@ export function InlineDetailRow({
   useEffect(() => {
     setDraft(value);
   }, [value]);
+  const anchor = useRef<React.ElementRef<typeof View>>(null);
+  const [bounds,setBounds] = useState({x:0,y:0,w:0,h:0});
+  const {width,height}=useWindowDimensions();
+  useEffect(()=>{
+    if(editing && editInPlace && options) anchor.current?.measureInWindow((x,y,w,h)=>setBounds({x,y,w,h}));
+  },[editing,editInPlace,width,height,!!options]);
+  const above = height-bounds.y-bounds.h < 200 && bounds.y > height/2;
+  const menuHeight=Math.min(196,Math.max(44,(above ? bounds.y : height-bounds.y-bounds.h)-24));
   const saving = useRef(false);
   async function finishEdit(next: string) {
     if (saving.current) return;
@@ -72,7 +80,7 @@ export function InlineDetailRow({
             keyboardType={numeric ? "decimal-pad" : "default"}
             style={{flex:1,textAlign:"right",fontSize:13,color:colors.ink}}/>
         </View>
-      ) : <Pressable
+      ) : <Pressable ref={anchor}
         accessibilityRole="button"
         accessibilityLabel={`Edit ${label}`}
         disabled={busy}
@@ -110,14 +118,21 @@ export function InlineDetailRow({
         <Icon line name={editInPlace && options ? (editing ? "chevron-up" : "chevron-down") : "create-outline"} size={14} />
       </Pressable>}
       {editing && calendar && <BillCalendar value={value} disabled={busy} onSelect={date => void finishEdit(date)}/>}
-      {editing && editInPlace && options && <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{maxHeight:176,width:150,alignSelf:"flex-end",borderWidth:1,borderColor:colors.line,borderRadius:10,margin:8}}>{options.map(option => (
+      {editing && editInPlace && options && <Modal transparent visible onRequestClose={()=>setEditing(false)}>
+        <Pressable accessibilityLabel="Close options" onPress={()=>setEditing(false)} style={{flex:1}}/>
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{
+          position:"absolute",left:Math.max(8,Math.min(width-158,bounds.x+bounds.w-150)),
+          ...(above ? {bottom:height-bounds.y+4} : {top:bounds.y+bounds.h+4}),
+          maxHeight:menuHeight,width:150,borderWidth:1,borderColor:colors.line,borderRadius:10,
+          backgroundColor:colors.bg,opacity:bounds.w?1:0,elevation:5,
+        }}>{options.map(option => (
         <Pressable key={option.value} accessibilityRole="button" disabled={busy}
           accessibilityState={{ selected: option.value === value }}
           onPress={() => void finishEdit(option.value)}
-          style={{ minHeight: 44, paddingHorizontal: 16, alignItems: "flex-end", justifyContent: "center" }}>
+          style={{ minHeight: 44, paddingHorizontal: 16, alignItems: "flex-start", justifyContent: "center" }}>
           <Text style={{ color: colors.ink }}>{label === "Currency" && currencyMark(option.value)} {option.label}</Text>
         </Pressable>
-      ))}</ScrollView>}
+      ))}</ScrollView></Modal>}
       {editInPlace && error ? <Notice>{error}</Notice> : null}
       {editing && !editInPlace ? (
         <View style={{ padding: 12, gap: 10 }}>
