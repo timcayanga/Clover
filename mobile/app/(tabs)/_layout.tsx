@@ -106,7 +106,7 @@ export default function TabLayout() {
                 headerShown: false,
                 tabBarAccessibilityLabel: "Add",
                 tabBarLabel: () => null,
-                tabBarIcon: () => <AddNavigationMark />,
+                tabBarIcon: () => <AddNavigationMark freestanding />,
               }}
             />
             <Tabs.Screen
@@ -120,6 +120,14 @@ export default function TabLayout() {
                     size={34}
                   />
                 ),
+              }}
+            />
+            <Tabs.Screen
+              name="more"
+              options={{
+                title: "More",
+                href: null,
+                header: () => <AppHeader title="More" back />,
               }}
             />
             <Tabs.Screen

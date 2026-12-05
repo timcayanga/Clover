@@ -1,57 +1,19 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { productPages } from "../../shared/circle-experience";
+import { quickAccessRows } from "../../shared/product-navigation";
 import { getNavigationIconSrc } from "@/lib/navigation-icons";
 import { FreeHomeBanners } from "./free-home-banners";
 export function HomeFeatureGrid() {
-  const track = useRef<HTMLDivElement>(null),
-    [page, setPage] = useState(0);
   return (
     <section className="home-product-access">
-      <nav aria-label="Quick Access">
-        <div
-          ref={track}
-          className="home-product-access__track"
-          onScroll={(e) => {
-            const n = e.currentTarget;
-            setPage(Math.round(n.scrollLeft / n.clientWidth));
-          }}
-        >
-          {productPages.map((items, index) => (
-            <div
-              key={index}
-              className="home-product-access__page"
-              aria-label={`Quick Access ${index + 1} of 3`}
-            >
-              {items.map((item) => (
-                <Link href={item.href} key={item.key}>
-                  <img
-                    src={getNavigationIconSrc(item.key)}
-                    width={40}
-                    height={40}
-                    alt=""
-                  />
-                  <span>{item.label}</span>
-                </Link>
-              ))}
-            </div>
-          ))}
-        </div>
-        <div className="home-product-access__dots">
-          {productPages.map((_, index) => (
-            <button
-              key={index}
-              type="button"
-              aria-label={`Quick Access page ${index + 1}`}
-              aria-current={page === index ? "page" : undefined}
-              onClick={() =>
-                track.current?.scrollTo({
-                  left: track.current.clientWidth * index,
-                  behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-                })
-              }
-            />
+      <nav aria-labelledby="home-quick-access-title">
+        <h2 id="home-quick-access-title">Quick Access</h2>
+        <div className="home-product-access__grid">
+          {quickAccessRows.flat().map((item) => (
+            <Link href={item.href} key={item.key}>
+              <img src={getNavigationIconSrc(item.key)} width={36} height={36} alt="" />
+              <span>{item.label}</span>
+            </Link>
           ))}
         </div>
       </nav>

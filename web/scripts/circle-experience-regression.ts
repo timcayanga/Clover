@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  homeProducts,
-  productPages,
   currencyTotals,
   circlePeriodStart,
   suggestCircleDate,
@@ -15,24 +13,23 @@ import {
   mergeMobileBillEdit,
 } from "../lib/mobile-split-bill-edit";
 import type { SplitBillSerializedBill } from "../lib/split-bill";
+import { moreSections, quickAccessRows } from "../../shared/product-navigation";
 assert.deepEqual(
-  homeProducts.map((p) => p.label),
+  quickAccessRows.map((row) => row.map((item) => item.label)),
   [
-    "Accounts",
-    "Transactions",
-    "Reports",
-    "Ask Clover",
-    "Recurring",
-    "Investments",
-    "Split Bills",
-    "Circles",
-    "Budgeting",
-    "Goals",
+    ["Accounts", "Transactions", "Reports", "Ask Clover"],
+    ["Recurring", "Split Bills", "Circles", "More"],
   ],
 );
 assert.deepEqual(
-  productPages.map((p) => p.length),
-  [4, 4, 2],
+  moreSections.map(({ title, items }) => [title, items.map(({ label }) => label)]),
+  [
+    ["Manage", ["Accounts", "Transactions", "Recurring", "Investments"]],
+    ["Understand", ["Ask Clover", "Reports"]],
+    ["Share", ["Split Bills", "Circles"]],
+    ["Plan", ["Budgeting", "Goals"]],
+    ["Support", ["Account", "Settings", "Notifications", "Help"]],
+  ],
 );
 assert.deepEqual(
   currencyTotals([

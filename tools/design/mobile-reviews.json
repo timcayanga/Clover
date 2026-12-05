@@ -40,5 +40,191 @@
     "digest": "0773214b9ce57852594e5bc6245bf7a81d641af65e9a72d7c62d0e699d91c01b",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
+  },
+  "mobile/app/(tabs)/_layout.tsx": {
+    "digest": "f92ee2ff764a88496122e7436df5bd773e018157e75e75cbc5eae44ab27adfed",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+  },
+  "mobile/app/(tabs)/account.tsx": {
+    "digest": "bd0d4b94ab96d42c33dddf8f1c99a3aa142859b42c2734d8d018c274fad36a34",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+  },
+  "mobile/app/(tabs)/more.tsx": {
+    "digest": "46b604e70cfdd51e8c3103d4b3f65ad507b83db4eff1397469c57a2cc3364cb5",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+  },
+  "mobile/assets/icons/navigation/accounts.png": {
+    "digest": "491a4eeaa40331530c655e1cc8721ca18ec9b6614ad4c1062c0b82b2fa5b7f14",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/budgeting.png": {
+    "digest": "0183bab2cf871e5004eca570baa6157859e7eb4a8b979583234c0bc4c9701141",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/categories.png": {
+    "digest": "c055ab106b3f670088667541d674f9dd74db6de4ba6a061ae22a1d758bf3f372",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/circles.png": {
+    "digest": "1d08c8243e81a761544dabf407248491b7953aefde37f5818cf553360ba3d0ce",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/data.png": {
+    "digest": "8e938113037eaefbbce4fad775a59834ba6b87715603a91de92842b795ec84e2",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/display.png": {
+    "digest": "24016dd20011cd1efd88217fec56c1cbf10fdd66662c4e323b724069e515a3f6",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/goals.png": {
+    "digest": "bd5338f2fd8a04103279b64f675da58466bd5f2849533eb9f9a2913933631403",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/help.png": {
+    "digest": "3b02a29b38d01ea673924c233f52f62d22071850791e2525ea0c207462dbcfc5",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/home.png": {
+    "digest": "1fd2934c67016d565ca66fefb774b44ff10046be1c0990df16f77aae578cb09a",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/investments.png": {
+    "digest": "8166562c4d5fdd9c028b7675f54d2a368c214ec1b2c86e60da9265b55bfba96b",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/more.png": {
+    "digest": "c85e508205b3815e6b0825e788d2317949e32443ab4071cf34d2673135e252d4",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/notifications.png": {
+    "digest": "f642927ef34d746db2a134a43c3de8ab19905f2c3699170f02c095ac95d0dda2",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/plan.png": {
+    "digest": "a770026820bf27a988a18f4edb8dc9db19d7aed1a23cdecabb203b8c21b557b5",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/profile.png": {
+    "digest": "a085eae42a1c4fc06a5119766344b600904c5abb4a6bc87d949bab7ff028e337",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/profiles.png": {
+    "digest": "6cb894bfff92579c818ae50f2d33aedb430a45fd6a6024268b05621b553a9b4c",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/recurring.png": {
+    "digest": "12eb49dba955671255fb0ce36b8aa41f20f653aba1559a770d992ffcd340149d",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/region.png": {
+    "digest": "8eb5f2af2f20596b5f78e564fdbf911ab4ef352b9975b9ecee410fdc98841f89",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/reports.png": {
+    "digest": "75f31b3b28d545b1f91f31de2f6d567ab576c55b5d790eb9b0dc150c9ef4ca4e",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/review.png": {
+    "digest": "2b593a5e4c5a75bf7750c70caaea6905f6c82c1f495925efa4c16d0f3479ffc1",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/search.png": {
+    "digest": "79d4f3a37ba139e80d66eb73393333aca0a66f9b475855eddaf66a913c740fd8",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/security.png": {
+    "digest": "ae205c788fa38ae1e358fbceee76259dad23688a98587c82b46f6b5f925709a6",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/settings.png": {
+    "digest": "c17d2718c61abf736cd04f3ccba8d01f2bd0904ebdc9e8672cd8885212970990",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/signOut.png": {
+    "digest": "518a2159153a735dc7e660fe750c5c6d18db16054e36fdb5767361f53d5fcde5",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/splitBills.png": {
+    "digest": "5eba6a6953ef586ad19d99bd28bf96fcdee5c5e07e108bcf23311fed5070ef7d",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/assets/icons/navigation/transactions.png": {
+    "digest": "3a21b828374759109fb2af58cee7ac09f29614ff70c2336587db8e4e82e9e799",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/src/home-quick-access.tsx": {
+    "digest": "aa2222c0eb3bf7e421288c66510979a777fcb8217d0c3e49bd00d230b2cff64a",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+  },
+  "mobile/src/icon-assets.ts": {
+    "digest": "6d136156825e438424e2fb2ab8154dbdeedc659a2ce2cc43e24561c02747ed02",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
+    "matchesDesign": true,
+    "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "mobile/src/ui.tsx": {
+    "digest": "2dba57a5635fcf7f4b5b4798c33b06b819a10bc299b62c06af7eb2d31514a80c",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "matchesDesign": true,
+    "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
   }
 }

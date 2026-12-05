@@ -1,100 +1,38 @@
 import {homeActionRow, homeActionStyle} from "./home-action-style";
-import { useAccessibilityPreferences } from "./accessibility-preferences";
-import { useRef, useState } from "react";
-import { Pressable, ScrollView, type ScrollViewInstance, View } from "react-native";
-import { router, useNavigation, type Href } from "expo-router";
+import { Image, Pressable, View } from "react-native";
+import { router } from "expo-router";
 import { Text } from "./app-text";
-import { Card, Icon, useTheme } from "./ui";
-import { productPages } from "../../shared/circle-experience";
+import { Icon, useTheme } from "./ui";
+import { quickAccessRows } from "../../shared/product-navigation";
+import { moreNavigationIcon } from "./icon-assets";
 import { FreeHomeBanners } from "./free-home-banners";
+
 export function HomeQuickAccess() {
-  const navigation = useNavigation();
-  const { reduceMotion } = useAccessibilityPreferences();
-  const { colors, dark } = useTheme(),
-    [width, setWidth] = useState(0),
-    [page, setPage] = useState(0),
-    scroll = useRef<ScrollViewInstance>(null);
-  const open = (path: string) => {
-    switch (path) {
-      case "/adviser": return navigation.dispatch({ type: "JUMP_TO", payload: { name: "adviser" } });
-      case "/transactions": return navigation.dispatch({ type: "JUMP_TO", payload: { name: "transactions" } });
-      case "/split-bill": return router.push("/split-bills");
-      default: return router.push(path as Href);
-    }
-  };
+  const { colors, dark } = useTheme();
   return (
     <>
-      <Card style={{ paddingHorizontal: 12, paddingVertical: 4, gap: 0 }}>
-        <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-          <ScrollView
-            ref={scroll}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            onMomentumScrollEnd={(e) =>
-              setPage(
-                Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width)),
-              )
-            }
-          >
-            {productPages.map((items, index) => (
-              <View key={index} style={{ width, flexDirection: "row" }}>
-                {items.map((item) => (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole="button"
-                    onPress={() => open(item.href)}
-                    style={{
-                      width: width / 4,
-                      alignItems: "center",
-                      gap: 4,
-                      paddingVertical: 4,
-                      minHeight: 60,
-                    }}
-                  >
-                    <Icon name={item.icon} size={36} />
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: colors.ink,
-                        textAlign: "center",
-                      }}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+      <View accessibilityLabel="Quick Access" style={{ gap: 4 }}>
+        <Text accessibilityRole="header" style={{ fontFamily: "Poppins-SemiBold", fontSize: 17, color: colors.ink }}>
+          Quick Access
+        </Text>
+        {quickAccessRows.map((items) => (
+          <View key={items[0].key} style={{ flexDirection: "row" }}>
+            {items.map((item) => (
+              <Pressable
+                key={item.key}
+                accessibilityRole="link"
+                onPress={() => router.navigate(item.native)}
+                style={{ flex: 1, minHeight: 64, alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 2 }}
+              >
+                {item.key === "more" ? (
+                  <Image source={moreNavigationIcon} style={{ width: 36, height: 36 }} accessible={false} />
+                ) : <Icon name={item.icon} size={36} />}
+                <Text style={{ fontSize: 11, color: colors.ink, textAlign: "center" }}>{item.label}</Text>
+              </Pressable>
             ))}
-          </ScrollView>
-        </View>
-        <View
-          style={{ flexDirection: "row", justifyContent: "center", gap: 4 }}
-        >
-          {productPages.map((_, index) => (
-            <Pressable
-              key={index}
-              accessibilityLabel={`Quick Access page ${index + 1} of ${productPages.length}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: page === index }}
-              onPress={() => {
-                scroll.current?.scrollTo({ x: width * index, animated: !reduceMotion });
-                setPage(index);
-              }}
-              style={{ paddingHorizontal: 10, paddingVertical: 5 }}
-            >
-              <View
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 4,
-                  backgroundColor: page === index ? colors.teal : colors.line,
-                }}
-              />
-            </Pressable>
-          ))}
-        </View>
-      </Card>
+          </View>
+        ))}
+      </View>
       <View style={homeActionRow}>
         {(["expense", "income"] as const).map((type) => (
           <Pressable
