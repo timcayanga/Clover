@@ -32,3 +32,6 @@ assert.deepEqual(freebies.items.map(({ description, amount, complimentary }) => 
 ]);
 assert.equal(parseReceiptLineItemNumber("FOC"), null);
 assert.deepEqual(parseReceiptLineItemsFromPayload({ receiptLineItems: freebies.items }).slice(1, 3).map(item => item.amount), [null, "0.00"]);
+
+const simpleTable = parseReceiptText(make("Item Amount", "Rice bowl 115.00"));
+assert.equal(simpleTable.items[0]?.description, "Rice bowl");

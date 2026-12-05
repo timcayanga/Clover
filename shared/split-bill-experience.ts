@@ -25,15 +25,50 @@ export function receiptServiceChargeItem(
   return Number.isSafeInteger(payable) && sum + feeCents === payable
     ? { description: "Service Charge", amount: (feeCents / 100).toFixed(2) } : null;
 }
+// A cropped receipt can start with an SKU or a priced purchase. Suppress
+// that OCR title only when a matching product independently identifies it.
+export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
+  if (!title) return false;
+  const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
+  const name = normalize(title);
+  const price = /\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(name);
+  return items.some(item => {
+    const label = normalize(item.description);
+    return (/^\d{3,}[- ]/.test(name) && name === label) ||
+      (!!price && name.slice(0,price.index) === label && Number(price[1].replace(/[.,]/g,"")) === Number(item.amount));
+  });
+}
+
+/** Add printed adjustments only when they explain the entire gap. Tax
+ * already included in the item prices must never be added again. */
+export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
+  total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null;
+}) {
+  const cents = (value?:string|null) => value && /^\d+(?:\.\d{1,2})?$/.test(value)
+    ? Math.round(Number(value)*100) : NaN;
+  const gap = cents(p.total) - items.reduce((sum,item)=>sum+cents(item.amount),0);
+  if (!items.length || !Number.isSafeInteger(gap) || gap <= 0) return [];
+  const charges = [
+    ["Service Charge",p.serviceCharge,/service charge|gratuity/i],
+    ["Tip",p.tip,/^tip$|gratuity/i],
+    ["Tax",p.tax,/^(?:tax|vat|gst|sales tax|ppn|pb1)$/i],
+  ] as const;
+  const extra = charges.flatMap(([description,value,pattern]) =>
+    cents(value)>0 && !items.some(item=>pattern.test(item.description))
+      ? [{description,amount:(cents(value)/100).toFixed(2)}] : []);
+  for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
+    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows;
+  }
+  return [];
+}
 /** Only offer rows whose amounts together account for the printed payable. */
 export function editableReceiptItems(preview: {
   items: readonly { description: string; amount: string | null }[];
-  serviceCharge?: string | null; total: string | null; currencyWarning?: string | null;
+  serviceCharge?: string | null; tax?: string | null; tip?: string | null; total: string | null; currencyWarning?: string | null;
 }) {
   const rows = preview.items.filter(i => i.description && Number(i.amount) > 0)
     .map(i => ({description:i.description, amount:i.amount!}));
-  const charge = receiptServiceChargeItem(rows, preview.serviceCharge, preview.total);
-  if (charge) rows.push(charge);
+  rows.push(...receiptAdjustmentItems(rows, preview));
   const sum = rows.reduce((n,row) => n + Math.round(Number(row.amount)*100),0);
   return sum === Math.round(Number(preview.total)*100) && !/mixed currencies|multiple currencies/i.test(preview.currencyWarning ?? "") ? rows : [];
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { repairReceiptDateFromEvidence } from "../lib/receipt-date-evidence";
+import { getExplicitEvidenceDates, repairReceiptDateFromEvidence } from "../lib/receipt-date-evidence";
 import { parseReceiptText } from "../lib/split-bill";
 
 const receipt = (...dates: string[]) =>
@@ -38,3 +38,7 @@ assert.equal(parseReceiptText(clockReceipt).merchantName, "333 FOODS INC.");
 assert.equal(parseReceiptText(clockReceipt).billDate?.slice(0, 10), "2023-08-04");
 assert.equal(repairReceiptDateFromEvidence(model, clockReceipt).transaction_date, "2023-08-04");
 assert.equal(repairReceiptDateFromEvidence(model, clockReceipt.replace("16:01:03", "25:61")).transaction_date, null);
+
+assert.deepEqual(getExplicitEvidenceDates("11 0ct 2026"), ["2026-10-11"]);
+assert.deepEqual(getExplicitEvidenceDates("31 N0v 2026"), []);
+assert.deepEqual(getExplicitEvidenceDates("11 000 2026"), []);

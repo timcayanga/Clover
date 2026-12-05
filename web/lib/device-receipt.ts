@@ -1,3 +1,6 @@
+import { isPricedItemTitle } from "../../shared/split-bill-experience";
+import { groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
 import { decimalReceiptSuggestion } from "./decimal-receipt";
@@ -254,6 +257,13 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  if (!documentState && !result.total && result.currency === "IDR" && !result.serviceCharge &&
+      !result.tax && !result.tip && !result.rounding && !hasConflictingReceiptTotalReading(lines)) {
+    const table = readGroupedCashTable(text);
+    if (table && (!result.discount || result.discount === table.discount)) {
+      return {...result,...table,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,result.confidence)};
+    }
+  }
   if (!documentState && !result.total && result.currency === "PHP" && !result.currencyWarning &&
       !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines)) {
     const payable = pesoPayableForReview(text);
@@ -275,8 +285,24 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const registerSuggestion = documentState === "unverified_invoice" && /tax invoice/i.test(text) &&
     /^(?:cash|change|tunai)\b/im.test(text) && !/adjustment note|payment pending|unpaid|overdue|outstanding|balance due|partially paid/i.test(text);
   if (documentState && !registerSuggestion) return result;
-  return regionalSuggestion(text, result, !receiptDateDisagreements(lines).length,
+  const regional = regionalSuggestion(text, result, !receiptDateDisagreements(lines).length,
     !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
+  if (!documentState && !regional.total && regional.currency === "IDR" && !regional.currencyWarning &&
+      !regional.discount && !regional.tip && !regional.rounding) {
+    const charges = groupedChargeSummary(text);
+    const payable = charges ?? groupedPayableForReview(text);
+    if (payable && (!regional.serviceCharge || charges?.serviceCharge === regional.serviceCharge)) {
+      const table = regional.items.length ? null : groupedItemsForReview(text,payable);
+      const suggestion = {...payable,...table};
+      if ((!regional.tax || suggestion.tax === regional.tax) &&
+          (!regional.subtotal || suggestion.subtotal === regional.subtotal)) {
+        const items = table?.items ?? regional.items;
+        const merchantName = isPricedItemTitle(regional.merchantName, items) ? null : regional.merchantName;
+        return {...regional,...suggestion,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
+      }
+    }
+  }
+  return regional;
 }
 
 // Both runtimes interpret the same optical evidence. Only the server checks
@@ -390,7 +416,8 @@ export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
   return !preview.merchantName || !!preview.currencyWarning || preview.currency==="MIXED" ||
-    !!preview.itemAmountsNeedReview || !editableReceiptItems(preview).length ||
+    (!!preview.itemAmountsNeedReview && !matchesPrintedCashTable(text,preview)) || !editableReceiptItems(preview).length ||
     quality.issues.some(issue=>issue!=="date missing") ||
-    (!preview.billDate && readReceiptOpticalEvidence(preview.receiptText).some(line=>singleReceiptDate(line.text)));
+    (!preview.billDate && (getExplicitEvidenceDates(text).length > 0 ||
+      readReceiptOpticalEvidence(preview.receiptText).some(line=>singleReceiptDate(line.text))));
 }

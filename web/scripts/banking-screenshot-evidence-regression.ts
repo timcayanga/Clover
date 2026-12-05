@@ -59,3 +59,8 @@ assert.deepEqual(parseImportTextGenericOnly(refundHistory, "history.png", "image
   [["income", 125]]);
 assert.deepEqual(parseImportTextGenericOnly(refundHistory.replace("Refund credited", "Refund initiated"), "history.png", "image/png"), []);
 console.log("Banking screenshots: home, banner, completed details, unsettled status and mixed history passed");
+
+const dinner = "Steak 50,000\nWELL DONE\nSoup 20,000\nSubtotal 70,000\nTax 7,000\nDue 77,000";
+assert.equal(inspectBankingScreenshot(dinner).kind, "unknown");
+assert.notEqual(assessFinancialUploadScope({text:dinner,fileName:"dinner.jpg",fileType:"image/jpeg"}).decision,"non_financial");
+assert.equal(inspectBankingScreenshot("Well done!\nTransfer Successful\nPHP 500.00\nDone").kind,"screen_only");

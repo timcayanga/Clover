@@ -1,3 +1,5 @@
+import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
+import { groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
 import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
 import {createHash} from "node:crypto";
 import {completeChargedReceipt, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
@@ -458,6 +460,16 @@ const model = { currency: "EUR", confidence_score: 90, total: "20.00", subtotal:
 const merged = (changes: Record<string, unknown> = {}, valid = true) =>
   mergeReceiptBackup(local, { ...model, ...changes }, null, { schemaValidated: valid });
 assert.equal(merged().items[0]?.description, "Tea");
+// A real photo response used 0.99 for the document and 0.98 per line.
+assert.equal(merged({confidence_score: 0.99}).items.length, 1);
+assert.equal(merged({confidence_score: 0.99}).backupParser?.confidence, 99);
+for (const score of [0.74, 1, -2, 101, NaN]) assert.deepEqual(merged({confidence_score: score}).items, []);
+const feeOnly = mergeReceiptBackup({...local, subtotal:null, serviceCharge:null}, {
+  ...model, subtotal:null, service_charge:2, line_items:[{description:"Soup",amount:18}],
+}, null, {schemaValidated:true});
+assert.equal(feeOnly.items[0]?.description, "Soup");
+assert.deepEqual(merged({line_items:[{description:"GCASH_HT",amount:20}]}).items, []);
+assert.equal(merged({line_items:[{description:"Tea",amount:10},{description:"Tea",amount:10}]}).items.length,2);
 assert.deepEqual(merged({total: "80.00", tip: "60.00"}).items, []);
 assert.equal(merged({total: "80.00", tip: "60.00"}).tip, local.tip);
 assert.equal(merged({currency: "USD"}).currency, "EUR");
@@ -957,4 +969,105 @@ for (const competing of [secondTill.replace("11.19","11.18"),secondTill.replace(
     assert.equal(read(text.replace(damaged,damaged.replace(".00",".01")))?.reliable,false,damaged);
   }
   console.log("PASS independent printed subtotal and fee proof with conflicting witness controls");
+}
+
+{
+  const text = "Forest Cafe\nSales Receipt\n12 N0v 2026\nItem Amount\nTea 20.00\nTotal EUR 20.00\nCash 20.00";
+  const cash = {...local, billDate:"2026-11-12", currency:"EUR", total:"20.00", tax:null, discount:null,
+    tip:null, rounding:null, serviceCharge:null, items:[{description:"Tea", amount:"20.00"}]};
+  assert.equal(matchesPrintedCashTable(text,cash),true);
+  assert.equal(matchesPrintedCashTable(text.replace("Cash 20","Cash 21"),cash),false);
+  assert.equal(matchesPrintedCashTable(text.replace("Tea","Tea 20.00\nTea"),cash),false);
+  const till = "Soup 18,000\nDISC ITEM -10%\nAMOUNT -1,800\nBag 0\nTOTAL 16.200\nCash 20,000\nChange 3,800";
+  assert.equal(readGroupedCashTable(till)?.discount,"1800.00");
+  assert.equal(readGroupedCashTable(till)?.items.length,2);
+  assert.equal(readGroupedCashTable(till.replace("3,800","3,900")),null);
+  assert.equal(readGroupedCashTable(till.replace("-10%","-5%")),null);
+  const rupiah = {...cash, items:[], currency:"IDR",currencyMentions:["IDR"],subtotal:null,total:null,
+    receiptText:"Tea 40.000\nTOTAL 40.000\nCash 40.000"};
+  const scaled = {...model,currency:"Rp",subtotal:40,total:40,line_items:[{description:"Tea",amount:40}]};
+  const recovered = mergeReceiptBackup(rupiah,scaled,null,{schemaValidated:true});
+  assert.equal(recovered.total,"40000.00");
+  assert.equal(recovered.items[0]?.amount,"40000.00");
+  assert.equal(recovered.requiresReview,true);
+  assert.equal(scaled.total,40);
+  assert.equal(mergeReceiptBackup(rupiah,{...scaled,line_items:[{description:"Tea",amount:41}]},null,{schemaValidated:true}).total,null);
+  const taxed = mergeReceiptBackup({...rupiah,receiptText:"Tea 40,000\nPB1 10% 4,000\nTotal 44,000"},
+    {...model,currency:"IDR",subtotal:40000,total:44000,line_items:[{description:"Tea",amount:40000}]},null,{schemaValidated:true});
+  assert.equal(taxed.tax,"4000.00");
+  const slip = "Juice\n250.00 × 20 5,000\nTOTAL : 5,000\nPPN: 500\nNetto : 5,500\nDebit : 5,500";
+  const vision = {...model,currency:"IDR",subtotal:5000,total:5500,tax:500,
+    line_items:[{description:"Juice",quantity:21,unit_price:250,amount:5000}]};
+  const net = (receiptText:string) => mergeReceiptBackup({...rupiah,total:"5000.00",receiptText},vision,null,{schemaValidated:true});
+  assert.equal(net(slip).total,"5500.00");
+  assert.equal(net(slip).items[0]?.quantity,20);
+  assert.equal(net(slip).requiresReview,true);
+  assert.equal(vision.line_items[0].quantity,21);
+  assert.equal(net(slip.replace("Debit : 5,500","Debit : 5,400")).total,"5000.00");
+  assert.equal(net(slip.replace("× 20","× 19")).items.length,0);
+  assert.equal(taxed.items.length,1);
+}
+
+{
+  const items = [{description:"Lunch",amount:"100.00"}];
+  const fees = {serviceCharge:"10",tax:"12",total:"122"};
+  assert.deepEqual(receiptAdjustmentItems(items,fees), [
+    {description:"Service Charge",amount:"10.00"}, {description:"Tax",amount:"12.00"},
+  ]);
+  assert.deepEqual(receiptAdjustmentItems(items,{...fees,total:"110"}), [{description:"Service Charge",amount:"10.00"}]);
+  assert.deepEqual(receiptAdjustmentItems(items,{...fees,total:"121.99"}), []);
+  assert.deepEqual(receiptAdjustmentItems([...items,{description:"VAT",amount:"12"}],{...fees,total:"134"}), []);
+}
+
+{
+  const cash = "Total 20,000\nTax 10.00 % 2,000\nGrand Total 22,000\nTunai 25,000\nKembali 3,000";
+  assert.deepEqual(groupedPayableForReview(cash),{total:"22000.00",subtotal:"20000.00",tax:"2000.00"});
+  for (const bad of [cash+"\nTotal 22,000",cash.replace("3,000","4,000"),cash.replace("2,000","1,000"),"Void\n"+cash]) {
+    assert.equal(groupedPayableForReview(bad),null);
+  }
+  assert.equal(groupedPayableForReview("22.000\nTotal\nCash 25,000\nChange 3,000")?.total,"22000.00");
+}
+
+assert.equal(groupedPayableForReview("Total Items 4\nTotal. 35.000,00\nCash\nTendered: 50.000,00\nChange: 15.000,00")?.total,"35000.00");
+assert.equal(groupedPayableForReview("Total 12,800\nCash 13,000\nChange 200")?.total,"12800.00");
+
+const chargedSummary = "Subtotal 100,000\nService Charge 10,000\nTax 10% 11,000\nDue 121,000";
+assert.equal(groupedChargeSummary(chargedSummary)?.total,"121000.00");
+assert.equal(groupedChargeSummary(chargedSummary.replace("121,000","122,000")),null);
+assert.equal(groupedChargeSummary("Deposit\n"+chargedSummary),null);
+
+assert.equal(groupedPayableForReview("TL 33 000\nCash 50,000\nCG\n17,000")?.total,"33000.00");
+{
+  const text = "Bean soup 20,000\nSalad 10,000\n** Lunch 30,000\nSubtotal 30,000\nTotal 30,000";
+  const vision = {...model,currency:"IDR",subtotal:30000,total:30000,line_items:[
+    {description:"Bean soup",amount:20000},{description:"Salad",amount:10000},{description:"Lunch",amount:30000},
+  ]};
+  const read = (receiptText:string)=>mergeReceiptBackup({...local,currency:"IDR",currencyMentions:["IDR"],receiptText,total:null,subtotal:null},vision,null,{schemaValidated:true});
+  assert.equal(read(text).items.length,2);
+  assert.equal(read(text.replace("** ","")).items.length,0);
+  assert.equal(vision.line_items.length,3);
+}
+
+{
+  const groceries = "Fruit\n8.000,00 x1 8.000,00\nFruit\n8.000,00 8.000,00\nTotal Items 2\nTotal 16.000,00";
+  const payable = {total:"16000.00"};
+  assert.equal(groupedItemsForReview(groceries,payable)?.items.length,2);
+  assert.equal(groupedItemsForReview(groceries.replace("Items 2","Items 3"),payable),null);
+  assert.equal(groupedItemsForReview(groceries.replace("Fruit","Cash"),payable),null);
+  assert.equal(groupedItemsForReview(groceries,{total:"17000.00"}),null);
+  const meal = "Rice 1 6,000 6,000\n1 10,000 10,000\nTea\nTotal 16,000";
+  assert.deepEqual(groupedItemsForReview(meal,payable)?.items.map(item=>item.description),["Rice","Tea"]);
+}
+
+const tea = [{description:"Green Tea",amount:"12000.00"}];
+assert.equal(isPricedItemTitle("Green Tea 12,000",tea),true);
+assert.equal(isPricedItemTitle("Green Tea",tea),false);
+assert.equal(isPricedItemTitle("1200-Green Tea",[{...tea[0],description:"1200-Green Tea"}]),true);
+
+{
+  const slip = "1 Fruit basket 72.000\n72.000\nTOTAL\nCASH 72.000\nCHANGED 0";
+  const payable = groupedPayableForReview(slip);
+  assert.equal(payable?.total,"72000.00");
+  assert.equal(groupedItemsForReview(slip,payable!)?.items[0]?.amount,"72000.00");
+  assert.equal(groupedPayableForReview(slip.replace("CHANGED 0","CHANGED 500")),null);
 }

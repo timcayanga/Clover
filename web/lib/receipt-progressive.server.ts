@@ -1,3 +1,7 @@
+import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
+import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
+import { matchesPrintedCashTable } from "./receipt-printed-table";
+import { needsReceiptPhotoBackup } from "./device-receipt";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
@@ -103,12 +107,29 @@ export async function storeReceiptDraft(prefix: string, draft: ReceiptDraft) {
   }
 }
 
-export function reconciledDeviceBill(evidence: unknown, currency: string, bytes: Uint8Array) {
+function matchedDeviceRead(evidence: unknown, currency: string, bytes: Uint8Array) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence) ||
       !("sha256" in evidence) || typeof evidence.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(evidence.sha256) ||
       evidence.sha256 !== createHash("sha256").update(bytes).digest("hex")) return null;
-  const parsed = parseDeviceReceipt(evidence, currency);
-  return parsed?.reliable ? parsed.preview : null;
+  return parseDeviceReceipt(evidence, currency);
+}
+
+export function reconciledDeviceBill(evidence: unknown, currency: string, bytes: Uint8Array) {
+  const parsed = matchedDeviceRead(evidence, currency, bytes);
+  if (!parsed) return null;
+  if (parsed.reliable) return parsed.preview;
+  if (!evidence || typeof evidence !== "object" || !("primary" in evidence) ||
+      ("witness" in evidence && evidence.witness != null)) return null;
+  const primary = normalizeDeviceTextEvidence(evidence.primary);
+  if (!primary?.complete || primary.pagesRead !== 1 || primary.totalPages !== 1) return null;
+  const preview = parsed.preview;
+  const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
+  if (classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text) ||
+      getClearLocalPhotoRejection({text, fileName:"receipt.jpg", fileType:"image/jpeg"})) return null;
+  if (matchesPrintedCashTable(text, preview) && !needsReceiptPhotoBackup(preview)) {
+    return {...preview, requiresReview:true};
+  }
+  return null;
 }
 
 export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings) {

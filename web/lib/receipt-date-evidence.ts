@@ -34,7 +34,15 @@ const toIsoDate = (year: number, month: number, day: number) => {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 };
 
+export const normalizePrintedMonth = (sourceText: string) => {
+  // Correct a zero inside a printed month only in a complete date.
+  // The month dictionary and calendar check still reject invalid dates.
+  return sourceText.replace(/\b(\d{1,2}[ \t]+)([a-z0]{3,9})(?=,?[ \t]+20\d{2}\b)/gi,
+    (_, day: string, month: string) => day + month.replace(/0/g, "o"));
+};
+
 export const getExplicitEvidenceDates = (sourceText: string) => {
+  sourceText = normalizePrintedMonth(sourceText);
   const dates = new Set<string>();
   const add = (year: number, month: number, day: number) => {
     const iso = toIsoDate(year, month, day);

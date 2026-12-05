@@ -1,6 +1,7 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  receiptServiceChargeItem,
+  isPricedItemTitle,
+  receiptAdjustmentItems,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
 import type { OfflineStore } from "./types";
@@ -17,6 +18,8 @@ export type Preview = {
   total: string | null;
   items: { description: string; amount: string | null }[];
   serviceCharge?: string | null;
+  tax?: string | null;
+  tip?: string | null;
   currencyWarning?: string | null;
   localizedTotalNeedsReview?: boolean;
   receiptText: string;
@@ -237,8 +240,8 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const items = p.items
     .filter((i) => i.description && positive(i.amount ?? ""))
     .map(({ description, amount }) => ({ description, amount: amount! }));
-  const fee = receiptServiceChargeItem(items, p.serviceCharge, p.total);
-  if (fee) items.push(fee);
+  const adjustments = receiptAdjustmentItems(items, p);
+  if (adjustments.length) items.push(...adjustments);
   else if (
     p.serviceCharge &&
     positive(p.serviceCharge) &&
@@ -312,7 +315,9 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     balances(old.items, old.total) &&
     !balances(cleaned, total);
   const fields = {
-    title: edited.title ? old.title : p.merchantName || old.title,
+    title: edited.title ? old.title :
+      (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
+        isPricedItemTitle(old.title,p.items) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
       : printedDate ||

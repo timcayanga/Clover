@@ -8,7 +8,7 @@ import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable
 import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
-import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
+import { normalizePrintedMonth, hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
 import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, pairedReceiptSeller, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, singleReceiptDate, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
@@ -564,6 +564,7 @@ const buildReceiptDate = (year: number | null, month: number, day: number) => {
 };
 
 export const parseBillDateFromText = (text: string) => {
+  text = normalizePrintedMonth(text);
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
     /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
@@ -1473,7 +1474,10 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
       continue;
     }
 
-    if (receiptNameFirstPriceHeader.test(line) || isSummaryLine(line) || isNoiseLine(line) || isReceiptAdministrativeLine(line) || isReceiptFooterValueLine(line)) {
+    // A two-column table has no unit-price column. Drop its heading
+    // without changing how we interpret quantities on the following rows.
+    if (/^\s*(?:item(?: description)?|description|product)\s+(?:amount|line total|total)\s*$/i.test(line) ||
+        receiptNameFirstPriceHeader.test(line) || isSummaryLine(line) || isNoiseLine(line) || isReceiptAdministrativeLine(line) || isReceiptFooterValueLine(line)) {
       finishPending();
       lastItemIndex = -1;
       continue;

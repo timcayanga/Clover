@@ -74,7 +74,12 @@ export function inspectBankingScreenshot(text: string): {
   const history = lines.some(line => HISTORY.test(line) || /^transactions\s*[:：]?$/i.test(line));
   const detail = lines.some(line => DETAIL.test(line));
   const home = lines.some(line => HOME.test(line)) && lines.filter(line => HOME_ACTION.test(line)).length >= 2;
-  const banner = lines.some(line => BANNER.test(line)) || (lines.length <= 4 && lines.some(line => PAYMENT_BANNER.test(line)));
+  // “Well done” can be a cooking instruction between priced restaurant
+  // rows. Let normal document checks handle it when a priced summary follows.
+  const hasBillSummary = lines.some(line => /^sub[ -]?total\s*:?\s*[^\d]{0,5}\d/i.test(line)) &&
+    lines.some(line => /^(?:amount due|due|grand total|total)\s*:?\s*[^\d]{0,5}\d/i.test(line));
+  const banner = lines.some(line => BANNER.test(line) &&
+    !(hasBillSummary && /^well done[.! ]*$/i.test(line))) || (lines.length <= 4 && lines.some(line => PAYMENT_BANNER.test(line)));
 
   if (history && dated > 0 && amounts.length >= 2 &&
       (signed >= 2 || directed >= 2 || (dated >= 2 && posted >= 2))) return { kind: "history" };
