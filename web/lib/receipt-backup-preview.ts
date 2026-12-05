@@ -258,13 +258,25 @@ export const mergeReceiptBackup = (
     const matches = [...optical.matchAll(pattern)];
     return matches.length===1 && Number(matches[0][1].replace(/[., ]/g,""))===Number(amount);
   };
-  const totals = [...optical.matchAll(/^[ \t]*(?:\d+[ \t]+)?(?:grand[ \t]+total|total?|tl)[ \t]*:?[ \t]*(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim)];
+  const totals = [...optical.matchAll(/^[ \t]*(?:\d+[ \t]+)?(?:(?:grand|dine[ -]in|take[ -]out|takeaway|delivery)[ \t]+total|total?|tl)[ \t]*:?[ \t]*(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim)];
   const canCorrectScale = backupAudit.schemaValidated && localPreview.currency==="IDR" &&
     !localPreview.total && !localPreview.currencyWarning && backupConfidence>=85 &&
     totals.length===1 && Number(totals[0][1].replace(/[., ]/g,""))===Number(backupTotal) &&
     !!backupSubtotal && backupItems.reduce((s,i)=>s+Number(i.amount),0)===Number(backupSubtotal);
+  // A decimal reader may truncate or round the third digit. Accept either
+  // only with the full grouped value printed on the matching summary row.
+  const sameClippedScale = (local: string, remote: string) => {
+    const cents = Math.round(Number(local) * 100);
+    if (cents === Math.floor(Number(remote) / 10) || cents === Math.round(Number(remote) / 10)) return true;
+    // Some tokenizers interpret all digits as cents. Require an independent
+    // cash settlement as well as the printed summary before restoring units.
+    const cash = [...optical.matchAll(/^[ \t]*cash[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim)];
+    const change = [...optical.matchAll(/^[ \t]*change[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim)];
+    return cents === Number(remote) && cash.length === 1 && change.length === 1 &&
+      Number(cash[0][1].replace(/[.,]/g,"")) - Number(change[0][1].replace(/[.,]/g,"")) === Number(backupTotal);
+  };
   const corroborated = (local:string|null, remote:string|null, label:RegExp) =>
-    canCorrectScale && local && remote && Math.abs(Number(remote)-Math.round(Number(local)*100)*10)<=5 &&
+    canCorrectScale && local && remote && sameClippedScale(local, remote) &&
     printedAmount(label,remote) ? remote : local;
   // OCR sometimes joins a register column to the summary labels. An
   // inferred local subtotal can be unrelated to any printed number. Only

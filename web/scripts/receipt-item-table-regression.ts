@@ -1380,3 +1380,16 @@ assert.equal(mergeReceiptBackup({...local,merchantName:null},{...model,merchant_
   ])
     assert.equal(netPromotionalTable(bad), null);
 }
+{
+  const base={...local,currency:"IDR",currencyMentions:[],currencyWarning:null,subtotal:"300.00",total:null,
+    serviceCharge:null,tax:null,discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",subtotal:30000,total:33000,tax:3000,confidence_score:90,
+    line_items:[{description:"Tea",amount:30000}]};
+  const text="Tea 30,000\nSubtotal 30,000\nTax 3,000\nDine In Total 33,000\nCash 50,000\nChange 17,000";
+  const read=(receiptText:string)=>mergeReceiptBackup({...base,receiptText},backup,null,{schemaValidated:true});
+  assert.equal(read(text).total,"33000.00");
+  assert.equal(read(text.replace("Dine In","Delivery")).items.length,1);
+  assert.equal(read(text.replace("17,000","16,000")).total,null);
+  assert.equal(read(text.replace("Dine In","Previous")).total,null);
+  assert.equal(read(text+"\nTake Out Total 12,000").total,null);
+}
