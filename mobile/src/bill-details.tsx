@@ -253,41 +253,89 @@ export function BillDetails({
   };
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
-  const [writing,setWriting]=useState(false);
-  const [failed,setFailed]=useState(false);
+  const [writing, setWriting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const changed = reviewingLines || writing || failed;
-  const latest=useRef(bill);
-  const handlers=useRef({session,onSaved});
-  handlers.current={session,onSaved};
-  useEffect(()=>{if(!writing && !failed) latest.current=bill;},[bill,writing,failed]);
-  type Patch=Record<string,unknown> & {addedParticipants?:typeof addedParticipants};
-  const [writer]=useState(()=>billWriter<Patch,EditableBill>(async patch=>{
-    const {session}=handlers.current;
-    if(session.demo)throw Error("Use a signed-in account to save bill changes.");
-    const base=latest.current;
-    const added=patch.addedParticipants?.filter(p=>!base.participants?.some(q=>q.id===p.id));
-    const result=await session.request<{bill:EditableBill}>(
-      `split-bills/${base.id}?workspaceId=${encodeURIComponent(session.profileId)}`,
-      {method:"PATCH",body:JSON.stringify({title:base.title,items:(base.items??[]).map(i=>({...i,splitMethod:i.splitMethod??"equal",allocations:i.allocations??[],participantIds:i.participantIds?.length?i.participantIds:(base.participants??[]).map(p=>p.id)})),...patch,addedParticipants:added})});
-    if(!result.bill)throw Error("Clover could not verify this change.");
-    return result.bill;
-  },(result,newer)=>{
-    latest.current=result;
-    handlers.current.onSaved(result);
-    if(!alive.current)return;
-    setAddedParticipants(old=>old.filter(p=>!result.participants?.some(q=>q.id===p.id)));
-    if(newer)return;
-    setWriting(false);setFailed(false);setError("");
-    if(!result.reviewItems && !result.detectedReceiptItems?.length)setItems((result.items??[]).map(i=>({...i,splitMethod:i.splitMethod??"equal",allocations:i.allocations??[]})));
-  },e=>{
-    if(!alive.current)return;
-    setWriting(false);setFailed(true);
-    setError(e instanceof Error?e.message:"Couldn’t save the change.");
-  }));
-  useEffect(()=>()=>{void writer.flush();},[writer]);
-  function edit(patch:Patch,delay=0){
-    setWriting(true);setFailed(false);setError("");
-    return writer.enqueue(patch,delay);
+  const latest = useRef(bill);
+  const handlers = useRef({ session, onSaved });
+  handlers.current = { session, onSaved };
+  useEffect(() => {
+    if (!writing && !failed) latest.current = bill;
+  }, [bill, writing, failed]);
+  type Patch = Record<string, unknown> & {
+    addedParticipants?: typeof addedParticipants;
+  };
+  const [writer] = useState(() =>
+    billWriter<Patch, EditableBill>(
+      async (patch) => {
+        const { session } = handlers.current;
+        if (session.demo)
+          throw Error("Use a signed-in account to save bill changes.");
+        const base = latest.current;
+        const added = patch.addedParticipants?.filter(
+          (p) => !base.participants?.some((q) => q.id === p.id),
+        );
+        const result = await session.request<{ bill: EditableBill }>(
+          `split-bills/${base.id}?workspaceId=${encodeURIComponent(session.profileId)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              title: base.title,
+              items: (base.items ?? []).map((i) => ({
+                ...i,
+                splitMethod: i.splitMethod ?? "equal",
+                allocations: i.allocations ?? [],
+                participantIds: i.participantIds?.length
+                  ? i.participantIds
+                  : (base.participants ?? []).map((p) => p.id),
+              })),
+              ...patch,
+              addedParticipants: added,
+            }),
+          },
+        );
+        if (!result.bill) throw Error("Clover could not verify this change.");
+        return result.bill;
+      },
+      (result, newer) => {
+        latest.current = result;
+        handlers.current.onSaved(result);
+        if (!alive.current) return;
+        setAddedParticipants((old) =>
+          old.filter((p) => !result.participants?.some((q) => q.id === p.id)),
+        );
+        if (newer) return;
+        setWriting(false);
+        setFailed(false);
+        setError("");
+        if (!result.reviewItems && !result.detectedReceiptItems?.length)
+          setItems(
+            (result.items ?? []).map((i) => ({
+              ...i,
+              splitMethod: i.splitMethod ?? "equal",
+              allocations: i.allocations ?? [],
+            })),
+          );
+      },
+      (e) => {
+        if (!alive.current) return;
+        setWriting(false);
+        setFailed(true);
+        setError(e instanceof Error ? e.message : "Couldn’t save the change.");
+      },
+    ),
+  );
+  useEffect(
+    () => () => {
+      void writer.flush();
+    },
+    [writer],
+  );
+  function edit(patch: Patch, delay = 0) {
+    setWriting(true);
+    setFailed(false);
+    setError("");
+    return writer.enqueue(patch, delay);
   }
   const actionPending = useRef(false);
   async function action(path: string, method: string, body?: unknown, reportInline = false) {
@@ -419,13 +467,13 @@ export function BillDetails({
         adjustment={reviewingLines || local ? 0 : adjustment}
         amountsPending={amountsPending}
         currency={currency}
-        onChange={(next) => local ? void local.queue.update(bill.id,{items:next}).catch(report) :
-          (() => {
+        onChange={(next) => {
+            if(local) return void local.queue.update(bill.id,{items:next}).catch(report);
             const rows=next.map((item,index)=>({...item,id:item.id??`new-${index}`,
               splitMethod:item.splitMethod??"equal",allocations:item.allocations??[]}));
             setItems(rows);
             void edit(reviewingLines ? {reviewItems:rows} : {items:rows},450).catch(report);
-          })()}
+          }}
       />
       {amountsPending ? <Notice>{local ? issue(local.row) : "Check the amount and line items before splitting this receipt."}</Notice> : null}
       {local?.row.inferredFee && !local.row.approved && <Notice>Check the service charge. Clover estimated it from the difference.</Notice>}

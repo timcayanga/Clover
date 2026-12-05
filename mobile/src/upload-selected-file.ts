@@ -64,7 +64,8 @@ export async function uploadSelectedFile<T>(
   if (problem || !size) throw new Error(problem || "The file is empty.");
   const parallelReceipt = Platform.OS === "ios" && file.uri.startsWith("file://") &&
       path.split("?")[0] === "split-bill-receipts/preview" &&
-      new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""]) && size <= 10 * 1024 * 1024 &&
+      (new URLSearchParams(path.split("?")[1]).get("deviceFirst") === "1" ||
+       new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""])) && size <= 10 * 1024 * 1024 &&
       isUploadPhoto(file.name, file.mimeType);
   if (!prepared && size <= receiptMultipartLimit && !(parallelReceipt && size >= 1024 * 1024 && CloverLocalAI?.readSplitReceipt)) {
     const useNativeXhr = progress && Platform.OS !== "web";

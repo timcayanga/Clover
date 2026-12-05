@@ -247,6 +247,58 @@ export function singleReadReceiptPreview(source: string, currency: string) {
 
 // Both runtimes interpret the same optical evidence. Only the server checks
 // its binding to the original bytes. Partial readings are editable suggestions.
+// Some registers print the payment as "Paid Cash" and omit quantities
+// from the OCR text. Prove the purchase sum and fee independently in cents.
+// This only qualifies device evidence. It never clears a review flag.
+function printedServiceBreakdown(
+  text: string,
+  preview: ReturnType<typeof singleReadReceiptPreview>,
+) {
+  if (
+    !preview.total ||
+    !preview.serviceCharge ||
+    !preview.subtotal ||
+    !preview.items.length
+  )
+    return false;
+  const cents = (value: string | null | undefined) =>
+    Math.round(Number(value) * 100);
+  const subtotal = cents(preview.subtotal),
+    fee = cents(preview.serviceCharge),
+    total = cents(preview.total);
+  if (
+    !(subtotal > 0 && fee > 0 && subtotal + fee === total) ||
+    preview.items.some((i) => !(cents(i.amount) > 0)) ||
+    preview.items.reduce((sum, i) => sum + cents(i.amount), 0) !== subtotal
+  )
+    return false;
+  const summary = text
+    .split(/\r?\n/)
+    .filter((line) =>
+      /^\s*(?:sub[ -]?total|service charge|paid cash|amount paid|cash paid|change|tip|tax|vat|balance due)\b/i.test(
+        line,
+      ),
+    );
+  let subs = 0,
+    fees = 0;
+  for (const line of summary) {
+    const m =
+      /^\s*(sub[ -]?total|service charge|paid cash|amount paid|cash paid)\s*:?\s*(?:[A-Z]{3}|[₱$€£¥])?\s*(\d+(?:,\d{3})*\.\d{2})\s*$/i.exec(
+        line,
+      );
+    if (!m) return false;
+    const value = cents(m[2].replace(/,/g, ""));
+    if (/^sub/i.test(m[1])) {
+      if (value !== subtotal) return false;
+      subs++;
+    } else if (/^service/i.test(m[1])) {
+      if (value !== fee) return false;
+      fees++;
+    } else if (value !== total) return false;
+  }
+  return subs === 1 && fees === 1;
+}
+
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
@@ -272,7 +324,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     // payment or subtotal. Keep the original review flags on the editable bill.
     const printed = editablePrintedTotal(raw,rows);
     const corroborated = other.tenders?.some(t=>Number(t.amount)===Number(other.total)) ||
-      hasPrintedItemizedTotal(raw,other.total);
+      hasPrintedItemizedTotal(raw,other.total) || printedServiceBreakdown(raw,other);
     const items = editableReceiptItems(other);
     return printed===other.total && corroborated && items.length>0 &&
       other.merchantName===preview.merchantName && other.billDate===preview.billDate &&

@@ -7,7 +7,7 @@
   },
   "mobile/src/bill-details.tsx": {
     "check": "Compared allocation frame 4285:5301 and shared Bill Details source. Existing grid retained. Shared row tests cover offline and saved states. Native visual verification pending.",
-    "digest": "5746abb31da4defb828ca7cbf86483e14bee704bcebdeb085776ce5b8ccf63c3",
+    "digest": "abd6853f0c5739a323c28be5ddafd2e1adf8e625a5cdc3daf696727712cac444",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },

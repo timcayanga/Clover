@@ -947,3 +947,14 @@ const secondTill = hashTenderInvoice.replace("GCASH HT #","GOASH_HT + ");
 assert.equal(pairedRegister(wornTill,opticalRegister(secondTill),"PHP")?.total,"2618.57");
 for (const competing of [secondTill.replace("11.19","11.18"),secondTill.replace("+ 2,618.57","+ 2,618.58"),secondTill+"\nKRW"])
   assert.equal(pairedRegister(wornTill,opticalRegister(competing),"PHP"),null);
+
+{
+  const text="RIVER CAFE\nManila, Philippines\n2026-11-19\nQty Item Amount\nCoffee 125.00\nSandwich 275.00\nSubtotal 400.00\nService Charge 40.00\nTOTAL PHP 440.00\nPaid Cash 440.00";
+  const primary={text,source:"apple_vision",complete:true,pagesRead:1,totalPages:1,version:1,durationMs:50};
+  const read=(other:string)=>parseDeviceReceipt({primary,witness:{...primary,text:other}},"PHP");
+  assert.equal(read(text)?.reliable,true);
+  for(const damaged of ["Subtotal 400.00","Service Charge 40.00","Paid Cash 440.00","Sandwich 275.00","TOTAL PHP 440.00"]){
+    assert.equal(read(text.replace(damaged,damaged.replace(".00",".01")))?.reliable,false,damaged);
+  }
+  console.log("PASS independent printed subtotal and fee proof with conflicting witness controls");
+}

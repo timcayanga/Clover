@@ -315,6 +315,11 @@ async function main() {
       const detail = (canReviewReceipt:boolean) => (mobileApiResponse("split-bill", {bill:{...bill,canReviewReceipt}}) as {bill:{detectedReceiptItems?:unknown}}).bill;
       assert.deepEqual(detail(true).detectedReceiptItems,evidence);
       assert.equal(detail(false).detectedReceiptItems,undefined);
+      const reviewItems=[{id:"edit",description:"Espresso",amount:"80.00",participantIds:[],splitMethod:"equal",allocations:[]}];
+      Object.assign(bill.rawPayload,{pendingReviewItems:reviewItems});
+      assert.deepEqual(detail(true).detectedReceiptItems,evidence);
+      assert.deepEqual(Reflect.get(detail(true),"reviewItems"),reviewItems);
+      assert.equal(Reflect.get(detail(false),"reviewItems"),undefined);
     }
     // An external manifest keeps customer photos and labels outside the checkout.
     const manifest = process.argv.indexOf("--camera-cases");
