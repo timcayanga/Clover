@@ -71,6 +71,7 @@ type Services = {
     bill: PendingBill,
     parts: UploadPartReader,
     progress: (fraction: number) => void,
+    awaitEvidence?: () => Promise<ReceiptEvidence|null>,
   ) => Promise<RemoteReceipt>;
   save: (
     bill: PendingBill,
@@ -670,19 +671,65 @@ export class SplitReceiptQueue {
       if (!part) throw Error("The saved photo is incomplete. Choose it again.");
       return part;
     };
+    const progress = (fraction: number) => {
+      const percent = Math.min(100, Math.round(fraction * 100));
+      if (this.rows.has(id) && percent > this.percent(id)) {
+        this.progress.set(id, percent);
+        this.publish();
+      }
+    };
+    let early:
+      Promise<{ remote: RemoteReceipt } | { error: unknown }> | undefined;
+    let releaseRead: (() => void) | undefined;
     try {
       let row = this.rows.get(id);
       if (!row || row.conflict || (row.error && !retry)) return;
       await this.service.access(row.file.workspaceId);
       if (this.closed || !this.rows.has(id)) return;
       if (row.evidence === undefined) {
+        // Only overlap a fresh camera read. Restored and interrupted jobs
+        // retain their normal recovery checks before any new transfer.
+        const overlap =
+          !!this.firstReads.get(id) &&
+          this.online &&
+          !row.started &&
+          !row.remote &&
+          row.file.mimeType?.startsWith("image/") &&
+          row.file.size >= 1024 * 1024;
         const marked = await this.serial(async () => {
           const current = this.rows.get(id);
           if (!current || this.closed) return false;
-          await this.put({ ...current, readingOnDevice: true });
+          await this.put({
+            ...current,
+            readingOnDevice: true,
+            ...(overlap ? { started: true } : {}),
+          });
           return true;
         });
         if (!marked) return;
+        if (overlap && this.online && !this.closed && this.rows.has(id)) {
+          const ready = new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+          early = this.service
+            .upload(row, parts, progress, async () => {
+              await ready;
+              const current = this.rows.get(id);
+              if (
+                !current ||
+                this.closed ||
+                !this.online ||
+                current.evidence === undefined
+              )
+                throw Error("Receipt sync paused.");
+              await this.service.access(current.file.workspaceId);
+              return current.evidence;
+            })
+            .then(
+              (remote) => ({ remote }),
+              (error) => ({ error }),
+            );
+        }
         const local = await (this.firstReads.get(id) ??
           this.service.read(row.file, parts, row.currency));
         this.firstReads.delete(id);
@@ -703,6 +750,7 @@ export class SplitReceiptQueue {
             });
         });
       }
+      releaseRead?.();
       await this.applyDeferred(id);
       row = this.rows.get(id);
       if (!row || !this.online || this.closed) return;
@@ -714,13 +762,11 @@ export class SplitReceiptQueue {
         });
         if (!this.rows.has(id) || this.closed || !this.online) return;
         await this.service.access(row.file.workspaceId);
-        const remote = await this.service.upload(row, parts, (fraction) => {
-          const percent = Math.min(100, Math.round(fraction * 100));
-          if (this.rows.has(id) && percent > this.percent(id)) {
-            this.progress.set(id, percent);
-            this.publish();
-          }
-        });
+        const result = await early;
+        if (result && "error" in result) throw result.error;
+        const remote = result
+          ? result.remote
+          : await this.service.upload(row, parts, progress);
         if (!remote.attemptId || !remote.receiptStorageKey)
           throw Error("Clover could not finish syncing the photo.");
         await this.serial(async () => {
@@ -809,6 +855,7 @@ export class SplitReceiptQueue {
           });
       }).catch(() => {});
     } finally {
+      releaseRead?.();
       this.running.delete(id);
       const current = this.rows.get(id);
       if (this.reconnect.delete(id) && this.online) void this.run(id, true);

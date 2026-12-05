@@ -55,7 +55,7 @@ export async function uploadSelectedFile<T>(
   selected: SelectedFile,
   progress?: (fraction: number) => void,
   local?: { currency: string; show: (preview: LocalBillPreview) => void },
-  prepared?: ReceiptEvidence | null,
+  prepared?: ReceiptEvidence | null | (()=>Promise<ReceiptEvidence|null>),
 ) {
   const file = Platform.OS === "web" ? selected : resolveSelectedFile(selected);
   const blob = Platform.OS === "web" ? await (await fetch(file.uri)).blob() : null;
@@ -77,7 +77,7 @@ export async function uploadSelectedFile<T>(
   // Start the optical read before initiating the network request.
   let deviceRead: Promise<unknown> | undefined;
   const selectedAt = Date.now();
-  let evidence = prepared;
+  let evidence = typeof prepared==="function" ? undefined : prepared;
   if (prepared === undefined && parallelReceipt && CloverLocalAI?.readSplitReceipt) {
     deviceRead = readReceiptEvidence(file.uri).then(result => {
       if (!result?.primary.complete || !result.witness?.complete) return;
@@ -138,6 +138,9 @@ export async function uploadSelectedFile<T>(
       await Promise.race([deviceRead,new Promise<void>(resolve => { timer = setTimeout(resolve,remaining); })]);
     } finally { clearTimeout(timer); }
   }
+  // Transfer can overlap the already running optical read. Finalize only once
+  // its evidence is durable and the queue still owns the active selection.
+  if(typeof prepared==="function") evidence=await prepared();
   const previewUrl = etag ? uploadUrl + "&directETag="+encodeURIComponent(etag) : uploadUrl;
   return request<T>(previewUrl, evidence
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ opticalEvidence: evidence }) }

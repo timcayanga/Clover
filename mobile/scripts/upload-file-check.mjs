@@ -379,6 +379,30 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     },
     saved:(_,bill)=>{assert.equal(bill.id,'one');saved++;},
   };
+  // Hold recognition open and prove transfer starts, but final processing
+  // cannot run until the exact read has been saved. No second upload on success.
+  {
+    let release, starts=0, finishes=0;
+    const first=new Promise(resolve=>{release=resolve});
+    const parallel=new SplitReceiptQueue(store,{...services,changed:()=>{},saved:()=>{},
+      read:async()=>{throw Error("unexpected second read")},
+      upload:async (_,part,progress,evidence)=>{
+        starts++;
+        assert.equal(await part(0),"photo");
+        assert.deepEqual(await evidence(),{proof:true});
+        finishes++;
+        return {attemptId:"parallel",receiptStorageKey:"source",preview};
+      },save:async()=>({id:"parallel"})});
+    parallel.connect(true);
+    await parallel.add({...seed,file:{...seed.file,id:"parallel",size:1500000}},async()=>"photo",first);
+    await settle();
+    assert.deepEqual([starts,finishes],[1,0]);
+    release({preview,evidence:{proof:true}});
+    await settle();
+    assert.deepEqual([starts,finishes,records.size],[1,1,0]);
+    await parallel.close();
+    console.log("PASS fresh transfer overlaps recognition and finalizes once with durable evidence");
+  }
   let queue=new SplitReceiptQueue(store,services);
   await queue.add(seed,async()=>'photo');
   await settle();

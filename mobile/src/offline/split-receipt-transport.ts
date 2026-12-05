@@ -45,7 +45,7 @@ export function receiptTransport(
       withUploadCopy(file, parts, async (uri) => {
         return readOriginalReceipt(uri, currency);
       }),
-    upload: (row, parts, progress) =>
+    upload: (row, parts, progress, awaitEvidence) =>
       withUploadCopy(row.file, parts, async (uri) => {
         const scope = receiptScope(undefined, row.groupId, row.person);
         const path =
@@ -77,7 +77,7 @@ export function receiptTransport(
           file,
           progress,
           undefined,
-          row.evidence ?? null,
+          awaitEvidence ?? row.evidence ?? null,
         );
       }),
     async save(row, body, recover) {

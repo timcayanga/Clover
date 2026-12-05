@@ -80,69 +80,145 @@ async function abortReceiptPart(id: string, upload: string) {
     .catch(error => {if (error.name !== "NoSuchUpload") throw error;});
 }
 async function directReceiptTransfer(row: Upload) {
-  let created: string | undefined;
+  const sign = async (upload: string) => ({
+    url: await getSignedUrl(
+      getReceiptPartSigner(),
+      new UploadPartCommand({
+        ...receiptObject(row.id),
+        UploadId: upload,
+        PartNumber: 1,
+        ContentLength: row.size,
+      }),
+      { expiresIn: 120, signableHeaders: new Set(["content-length"]) },
+    ),
+  });
+  if (row.state !== "uploading" || Object.keys(row.parts).length) return;
+  if (typeof row.response?.receiptMultipart === "string")
+    return sign(row.response.receiptMultipart);
+
+  // Never hold the database lock while contacting storage. Atomically choose
+  // one transfer, even if a start response was lost or chunk upload already won.
+  const created = (
+    await getR2Client().send(
+      new CreateMultipartUploadCommand({
+        ...receiptObject(row.id),
+        ContentType: row.contentType,
+      }),
+    )
+  ).UploadId;
+  if (!created) return;
+  let attached = false;
   try {
-    const upload = await prisma.$transaction(async tx => {
-      const [current] = await tx.$queryRaw<Upload[]>`SELECT * FROM "NativeUploadSession" WHERE "id"=${row.id}
-        AND "userId"=${row.userId} AND "workspaceId"=${row.workspaceId} FOR UPDATE`;
-      if (!current || current.state !== "uploading" || current.expiresAt <= new Date() ||
-          Object.keys(current.parts).length) throw new NativeInputError("Choose the receipt again.");
-      if (typeof current.response?.receiptMultipart === "string") return current.response.receiptMultipart;
-      created = (await getR2Client().send(new CreateMultipartUploadCommand({
-        ...receiptObject(row.id), ContentType:row.contentType
-      }))).UploadId;
-      if (!created) throw Error("Receipt storage is unavailable.");
-      await tx.$executeRaw`UPDATE "NativeUploadSession" SET "response"=${JSON.stringify({receiptMultipart:created})}::jsonb WHERE "id"=${row.id}`;
-      return created;
-    }, {timeout:15000});
-    const url = await getSignedUrl(getReceiptPartSigner(), new UploadPartCommand({
-      ...receiptObject(row.id), UploadId:upload, PartNumber:1, ContentLength:row.size
-    }), {expiresIn:120, signableHeaders:new Set(["content-length"])});
-    return {url};
-  } catch (error) {
-    if (created) await abortReceiptPart(row.id,created).catch(() => {});
-    throw error;
+    const signed = await sign(created);
+    const changed = await prisma.$executeRaw`UPDATE "NativeUploadSession"
+      SET "response"=${JSON.stringify({ receiptMultipart: created })}::jsonb
+      WHERE "id"=${row.id} AND "userId"=${row.userId} AND "workspaceId"=${row.workspaceId}
+        AND "state"='uploading' AND "expiresAt">CURRENT_TIMESTAMP
+        AND "parts"='{}'::jsonb AND ("response"->>'receiptMultipart') IS NULL`;
+    if (changed === 1) {
+      attached = true;
+      return signed;
+    }
+    const current = await owned(row.id, row.userId, row.workspaceId);
+    if (
+      current.state === "uploading" &&
+      typeof current.response?.receiptMultipart === "string"
+    )
+      return sign(current.response.receiptMultipart);
+  } finally {
+    if (!attached) await abortReceiptPart(row.id, created).catch(() => {});
   }
 }
 
-async function readDirectReceipt(row: Upload, etag: string) {
-  if (!/^"[a-f0-9]{32}"$/i.test(etag)) throw new NativeInputError("Invalid receipt upload acknowledgement.");
-  await prisma.$transaction(async tx => {
-    const [locked] = await tx.$queryRaw<Upload[]>`SELECT * FROM "NativeUploadSession" WHERE "id"=${row.id}
-      AND "userId"=${row.userId} AND "workspaceId"=${row.workspaceId} FOR UPDATE`;
-    const upload = locked?.response?.receiptMultipart;
-    if (!locked || locked.state !== "uploading" || locked.expiresAt <= new Date() ||
-        typeof upload !== "string") throw new NativeInputError("Choose the receipt again.");
-    try {
-      await getR2Client().send(new CompleteMultipartUploadCommand({...receiptObject(row.id),
-        UploadId:upload,MultipartUpload:{Parts:[{ETag:etag,PartNumber:1}]}}));
-    } catch (error) {
-      // A previous completion can commit at storage before the response arrives.
-      // Only an existing object for this owned upload can recover that result.
-      if ((error as Error).name !== "NoSuchUpload") throw error;
-    }
-  }, {timeout:15000});
+async function readDirectReceipt(
+  id: string,
+  userId: string,
+  workspaceId: string,
+  etag: string,
+  prepare?: (name: string, type: string) => void,
+) {
+  if (!/^"[a-f0-9]{32}"$/i.test(etag))
+    throw new NativeInputError("Invalid receipt upload acknowledgement.");
+  const row = await prisma.$transaction(
+    async (tx) => {
+      const [locked] = await tx.$queryRaw<
+        Upload[]
+      >`SELECT * FROM "NativeUploadSession" WHERE "id"=${id}
+      AND "userId"=${userId} AND "workspaceId"=${workspaceId} FOR UPDATE`;
+      const upload = locked?.response?.receiptMultipart;
+      if (
+        !locked ||
+        locked.state !== "uploading" ||
+        locked.expiresAt <= new Date() ||
+        typeof upload !== "string"
+      )
+        throw new NativeInputError("Choose the receipt again.");
+      prepare?.(locked.fileName, locked.contentType);
+      try {
+        await getR2Client().send(
+          new CompleteMultipartUploadCommand({
+            ...receiptObject(id),
+            UploadId: upload,
+            MultipartUpload: { Parts: [{ ETag: etag, PartNumber: 1 }] },
+          }),
+        );
+      } catch (error) {
+        // A previous completion can commit at storage before the response arrives.
+        // Only an existing object for this owned upload can recover that result.
+        if ((error as Error).name !== "NoSuchUpload") throw error;
+      }
+      return locked;
+    },
+    { timeout: 15000 },
+  );
   const source = receiptObject(row.id);
   const object = await getR2Client().send(new GetObjectCommand(source));
-  if (!object.Body) throw new NativeInputError("Upload part is unavailable. Resume the upload.");
+  if (!object.Body)
+    throw new NativeInputError(
+      "Upload part is unavailable. Resume the upload.",
+    );
   const bytes = Buffer.from(await object.Body.transformToByteArray());
-  if (bytes.length !== row.size || etag.toLowerCase() !== '"'+createHash("md5").update(bytes).digest("hex")+'"') throw new NativeInputError("Upload verification failed. Choose the original file again.");
+  if (
+    bytes.length !== row.size ||
+    etag.toLowerCase() !==
+      '"' + createHash("md5").update(bytes).digest("hex") + '"'
+  )
+    throw new NativeInputError(
+      "Upload verification failed. Choose the original file again.",
+    );
   // Bind the copy to the exact object we verified. If it expired or changed,
   // persist the verified bytes instead. Never trust a client-supplied source key.
   const persistOriginal = async (destination: string) => {
     if (object.ETag) {
       try {
-        const copy = await getR2Client().send(new CopyObjectCommand({
-          Bucket:source.Bucket, Key:destination, CopySource:source.Bucket+"/"+source.Key,
-          CopySourceIfMatch:object.ETag, MetadataDirective:"REPLACE",
-          ContentType:row.contentType || "application/octet-stream",
-        }));
+        const copy = await getR2Client().send(
+          new CopyObjectCommand({
+            Bucket: source.Bucket,
+            Key: destination,
+            CopySource: source.Bucket + "/" + source.Key,
+            CopySourceIfMatch: object.ETag,
+            MetadataDirective: "REPLACE",
+            ContentType: row.contentType || "application/octet-stream",
+          }),
+        );
         if (copy.CopyObjectResult?.ETag) return;
-      } catch { /* The temporary part may already have been cleaned up. */ }
+      } catch {
+        /* The temporary part may already have been cleaned up. */
+      }
     }
-    await uploadObject(destination,bytes,row.contentType || "application/octet-stream");
+    await uploadObject(
+      destination,
+      bytes,
+      row.contentType || "application/octet-stream",
+    );
   };
-  return {bytes,persistOriginal};
+  return {
+    name: row.fileName,
+    type: row.contentType,
+    size: bytes.length,
+    sourceBytes: bytes,
+    persistOriginal,
+  };
 }
 async function cleanup(row: Upload) {
   if (typeof row.response?.receiptMultipart === "string") await abortReceiptPart(row.id,row.response.receiptMultipart);
@@ -253,15 +329,15 @@ async function assembleUpload(row: Upload, concurrency = 4) {
 export async function readReceiptUpload(id: string, userId: string, workspaceId: string,
   beforeAssemble?: (name: string, type: string) => void, directETag?: string | null) {
   z.string().uuid().parse(id);
+  if(directETag)return readDirectReceipt(id,userId,workspaceId,directETag,beforeAssemble);
   const row = await owned(id, userId, workspaceId);
   if (row.state !== "uploading") throw new NativeInputError("Choose the receipt again.");
   beforeAssemble?.(row.fileName, row.contentType);
   // Fetch the parts of a typical full-resolution phone JPEG in one R2 round trip.
-  const direct = directETag ? await readDirectReceipt(row,directETag) : undefined;
-  const bytes = direct?.bytes ?? await assembleUpload(row, 6);
+  const bytes = await assembleUpload(row, 6);
   // A multipart receipt is already assembled and verified. Pass those exact
   // bytes to the reader without cloning the whole upload through a File.
-  return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes, persistOriginal:direct?.persistOriginal };
+  return { name: row.fileName, type: row.contentType, size: bytes.byteLength, sourceBytes: bytes, persistOriginal:undefined };
 }
 
 type ImportProcessor = (request: Request, id: string) => Promise<Response>;
