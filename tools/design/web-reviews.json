@@ -64,5 +64,11 @@
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6122",
     "matchesDesign": true,
     "check": "Approved freestanding art reviewed on light and dark surfaces; exact release icon set used."
+  },
+  "web/lib/clover-token-usage.ts": {
+    "digest": "c0adc6a0bddbd8680a949c7a3c0ad13e61719d2a03a6a3fb98fa1e42e32377bc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "ownerRequest": "Raise upload and AI limits for the test accounts.",
+    "check": "Server allowance calculation only. Reviewed the diff against the deployed source. No components, styling, copy or layout changed. Split Bills is an affected upload surface. No visual exception or screenshot comparison is claimed."
   }
 }
