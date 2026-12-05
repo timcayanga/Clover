@@ -22,7 +22,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, reconciledDeviceBill, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -274,14 +274,15 @@ export async function POST(request: Request) {
           }
           const ocrStarted = performance.now();
           const optical: LocalReceiptOcrTimings = {};
-          let devicePreview = null;
+          let deviceRead = null;
           let backupMs = 0;
           let backupRoute = "skipped";
           if (mobileContext && uploadId && (offlineSync || params.get("scope") === JSON.stringify(["","",""])) &&
               request.headers.get("content-type")?.startsWith("application/json")) {
             const input = await request.json().catch(() => null);
-            devicePreview = reconciledDeviceBill(input?.opticalEvidence, currency, validationInput.bytes);
+            deviceRead = deviceBillRead(input?.opticalEvidence, currency, validationInput.bytes);
           }
+          const devicePreview = deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           let preview: ReceiptPreviewResult | null = devicePreview;
           if (!preview) {
@@ -292,6 +293,7 @@ export async function POST(request: Request) {
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
             }
           }
+          if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           const initial = preview ?? parseReceiptPhotoText("", currency);
           // Only persist after local file validation and non-financial rejection.
           // Backup reads the same immutable bytes. Join both before publishing a draft.
@@ -322,6 +324,7 @@ export async function POST(request: Request) {
           if (original.status === "rejected") throw original.reason;
           if (recognition.status === "rejected") throw recognition.reason;
           preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
+          if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
@@ -332,7 +335,7 @@ export async function POST(request: Request) {
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
             `receipt_backup;dur=${backupMs.toFixed(1)};desc=${backupRoute}`,
-            "receipt_device;desc=" + (devicePreview ? "accepted" : "server"),
+            "receipt_device;desc=" + (devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
             "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(Math.max(0, recognitionStarted - ocrStarted)).toFixed(1)}`,

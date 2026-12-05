@@ -558,6 +558,29 @@ export function countedTaxTable(text: string) {
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+  // Skew can separate labels and prices. Only repair a split register
+  // when its printed item count, tax rate and cash settlement all agree.
+  const count = /^(\d+)\s+items?[,.:]?$/i.exec(lines.at(-1) ?? "");
+  if (count && /^cash\b/i.test(lines.at(-2) ?? "")) {
+    lines.pop();
+    const end = lines.length - 2;
+    if (/^total$/i.test(lines[end]) && /^[\d.,]+$/.test(lines[end - 1] ?? "")) {
+      lines.splice(end - 1, 2, "Total " + lines[end - 1]);
+    }
+    if (!/^total\s+[\d.,]+$/i.test(lines.at(-2) ?? "")) return null;
+    lines[lines.length - 2] = count[1] + " " + lines[lines.length - 2];
+    const taxIndex = lines.length - 3;
+    lines[taxIndex] = (lines[taxIndex] ?? "").replace(
+      /^p\.?\s*rest\s+(\d{1,2})%?\s+([\d.,]+)$/i, "Tax $1% $2",
+    );
+    if (taxIndex < 2 || !lines[taxIndex].includes("%")) return null;
+    for (let k = taxIndex - 3; k >= 0; k--) {
+      const pair = /^([1-9]\d?)\s+([\d.,]+)$/.exec(lines[k]);
+      if (pair && /^\p{L}[\p{L} '-]+$/u.test(lines[k + 1])) {
+        lines.splice(k, 2, pair[1] + " " + lines[k + 1] + " " + pair[2]);
+      }
+    }
+  }
   const start = lines.findIndex((s) => /^sub\s*total\b/i.test(s));
   if (start < 1) return null;
   const money = (s: string) =>
@@ -566,15 +589,17 @@ export function countedTaxTable(text: string) {
   const tax = /^(?:pb\s*1|ppn|vat|tax)\s*:?\s+(?:\(?\d+(?:[.,]\d+)?\s*%\)?\s+)?([\d.,]+)$/i.exec(
     lines[start + 1] ?? "",
   );
-  const total = /^(?:(\d+)\s+)?(?:grand\s+)?total\s*:?\s+([\d.,]+)$/i.exec(lines[start + 2] ?? "");
+  const total = /^(?:(\d+)\s+)?(?:(?:grand|dine\s+in|take\s+away)\s+)?total\s*:?\s+([\d.,]+)$/i.exec(lines[start + 2] ?? "");
   if (!subtotal || !tax || !total) return null;
   const base = money(subtotal[1]),
-    fee = money(tax[1]),
+    fee = /^\d{1,3}$/.test(tax[1]) ? Number(tax[1]) : money(tax[1]),
     due = money(total[2]);
   if (!Number.isSafeInteger(due) || base <= 0 || fee <= 0 || base + fee !== due) return null;
+  const rate = /(\d+(?:[.,]\d+)?)\s*%/.exec(lines[start + 1]);
+  if (rate && Math.abs((base * Number(rate[1].replace(",", "."))) / 100 - fee) > 1) return null;
   const tail = lines.slice(start + 3).filter((s) => /\d/.test(s));
   if (tail.length) {
-    const paid = /^(?:cash|bayar|tendered)\s*:?\s+([\d.,]+)$/i.exec(tail[0]);
+    const paid = /^(?:cash|bayar|tendered)\s*:?\s+(?:Rp\.?\s*)?([\d.,]+)$/i.exec(tail[0]);
     const change = /^(?:change|kembali)\s*:?\s+([\d.,]+)$/i.exec(tail[1] ?? "");
     if (
       !paid ||
@@ -586,7 +611,12 @@ export function countedTaxTable(text: string) {
   }
   const items: { description: string; quantity: number; amount: string; unitPrice: null }[] = [];
   for (const line of lines.slice(0, start)) {
-    const row = /^([1-9]\d?)(?:\.0+)?\s+(.+?)\s+([\d.,]+)$/.exec(line);
+    // Some registers omit quantities. Require a cash settlement and a
+    // printed tax rate as additional checks before suggesting single units.
+    const plain = tail.length && rate && !total[1]
+      ? /^(\p{L}.*?)\s+([\d.,]+)$/u.exec(line)
+      : null;
+    const row = plain ? [line, "1", plain[1], plain[2]] : /^([1-9]\d?)(?:\.0+)?\s+(.+?)\s+([\d.,]+)$/.exec(line);
     if (!row) {
       if (items.length || (/\d/.test(line) && !/^20\d\d-\d\d-\d\d$/.test(line))) return null;
       continue;
@@ -595,7 +625,7 @@ export function countedTaxTable(text: string) {
     if (
       !Number.isSafeInteger(amount) ||
       !/[\p{L}]/u.test(row[2]) ||
-      /\b(?:total|cash|card|paid|payment|change|tax|serial|reference|invoice|gcash)\b/i.test(row[2])
+      /\b(?:total|cash|card|paid|payment|change|tax|serial|reference|invoice|gcash|phone|table|order|date|time|address|tel|vat|tin|balance|subtotal|receipt)\b/i.test(row[2])
     )
       return null;
     items.push({ description: row[2], quantity: Number(row[1]), amount: amount.toFixed(2), unitPrice: null });
@@ -718,4 +748,302 @@ export function netPromotionalTable(text: string) {
     total: total.toFixed(2),
     discount: null,
   };
+}
+
+// These review paths only handle whole rupiah with explicit grouping.
+function positiveGrouped(value: string) {
+  if (!/^[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*$/.test(value)) return NaN;
+  const amount = Number(value.replace(/[.,]/g, ""));
+  return Number.isSafeInteger(amount) ? amount : NaN;
+}
+const groupedOrZero = (value: string) => (value === "0" ? 0 : positiveGrouped(value));
+
+// Mixed voucher/cash registers can print the count of charged units beside
+// the subtotal. Zero-priced modifiers remain visible and do not add units.
+// This table is only a review suggestion, never evidence of a payment account.
+export function voucherRegisterForReview(text: string) {
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((s) => /^items\s*:/i.test(s));
+  if (
+    start < 1 ||
+    lines.length !== start + 6 ||
+    /\b(?:refund|void|unpaid|discount|cancelled|deposit)\b/i.test(text)
+  )
+    return null;
+  const money = groupedOrZero;
+  const counts = /^items\s*:\s*(\d+)\s+([\d.,]+)$/i.exec(lines[start]);
+  const tax = /^(?:tax|vat|ppn)\s+(\d+(?:[.]\d+)?)%\s+([\d.,]+)$/i.exec(lines[start + 1]);
+  const total = /^(?:grand\s+)?total\s+([\d.,]+)$/i.exec(lines[start + 2]);
+  const voucher = /^(?:[\w-]+\s+){0,3}voucher\s+([\d.,]+)$/i.exec(lines[start + 3]);
+  const cash = /^(?:cash|tunai)\s+([\d.,]+)$/i.exec(lines[start + 4]);
+  const change = /^(?:change|kembali)\s+([\d.,]+)$/i.exec(lines[start + 5]);
+  if (!counts || !tax || !total || !voucher || !cash || !change) return null;
+  const base = money(counts[2]),
+    fee = money(tax[2]),
+    due = money(total[1]);
+  if (
+    !Number.isSafeInteger(due) ||
+    base <= 0 ||
+    base + fee !== due ||
+    Math.round((base * Number(tax[1])) / 100) !== fee ||
+    money(change[1]) > money(cash[1]) ||
+    money(voucher[1]) + money(cash[1]) - money(change[1]) !== due
+  )
+    return null;
+  const items = [];
+  for (const line of lines.slice(0, start)) {
+    const row = /^(?:-\s*)?(.+?)\s+([1-9]\d?)\s+([\d.,]+)$/.exec(line);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(row[1]) ||
+      /\b(?:total|cash|card|paid|tax|voucher|change|serial|payment|gcash)\b/i.test(row[1])
+    )
+      return null;
+    const amount = money(row[3]);
+    if (!Number.isSafeInteger(amount)) return null;
+    items.push({ description: row[1], quantity: Number(row[2]), amount: amount.toFixed(2), unitPrice: null });
+  }
+  if (
+    items.reduce((s, i) => s + Number(i.amount), 0) !== base ||
+    items.reduce((s, i) => s + (Number(i.amount) > 0 ? i.quantity : 0), 0) !== Number(counts[1])
+  )
+    return null;
+  return { items, subtotal: base.toFixed(2), tax: fee.toFixed(2), total: due.toFixed(2) };
+}
+
+// Some registers put a redeemable voucher below the payable. Treat it as
+// tender only if the two payments cover the total and the tax rate agrees.
+export function splitTenderForReview(text: string) {
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((s) => /^sub\s*total\b/i.test(s));
+  if (start < 1 || /\b(?:refund|void|unpaid|discount|cancelled|deposit|change|kembali)\b/i.test(text))
+    return null;
+  const amount = (s: string) =>
+    /^[1-9]\d{0,2}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const subtotal = /^sub\s*total\s*:?\s+([\d.,]+)$/i.exec(lines[start]);
+  const tax = /^(?:tax|vat|ppn|pb1|p\.?\s*rest)\s+(\d+)\s*%\s+([\d.,]+)$/i.exec(lines[start + 1] ?? "");
+  const tail = lines.slice(start + 2);
+  const due = /^(?:total\s+([\d.,]+)|([\d.,]+)\s+total)$/i.exec(tail.slice(0, -3).join(" "));
+  const coupon = /^(?:kupon|coupon|voucher)\s+([\d.,]+)$/i.exec(tail.at(-3) ?? "");
+  const paid = /^(?:t-cash|cash|tunai|debit|credit card)\s+([\d.,]+)$/i.exec(tail.at(-2) ?? "");
+  const count = /^(\d+)\s+items?[,.:]?$/i.exec(tail.at(-1) ?? "");
+  if (!subtotal || !tax || !due || !coupon || !paid || !count || Number(count[1]) !== start) return null;
+  const base = amount(subtotal[1]),
+    fee = amount(tax[2]),
+    total = amount(due[1] || due[2]);
+  if (
+    !Number.isSafeInteger(total) ||
+    base + fee !== total ||
+    Math.round((base * Number(tax[1])) / 100) !== fee ||
+    amount(coupon[1]) + amount(paid[1]) !== total
+  )
+    return null;
+  const items = [];
+  for (const line of lines.slice(0, start)) {
+    const row = /^(.+?)\s+([\d.,]+)$/.exec(line);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(row[1]) ||
+      /\b(?:total|cash|payment|tax|voucher|serial|paid|card|gcash)\b/i.test(row[1])
+    )
+      return null;
+    items.push({ description: row[1], amount: amount(row[2]).toFixed(2), quantity: null, unitPrice: null });
+  }
+  if (items.reduce((sum, i) => sum + Number(i.amount), 0) !== base) return null;
+  return { items, subtotal: base.toFixed(2), tax: fee.toFixed(2), total: total.toFixed(2) };
+}
+
+// Wrapped retail rows followed by a subtotal and an exact cash payment.
+// A nonzero discount or missing line breaks this proof.
+export function wrappedCashForReview(text: string) {
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !/^[*=_-]+$/.test(s));
+  if (
+    lines.length < 4 ||
+    lines.length % 2 ||
+    /\b(?:cancel|refund|void|unpaid|deposit|tax|change|discount|serial|invoice|voucher|payment|balance)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const subtotal = /^sub\s*total\s*:?\s+([\d.,]+)$/i.exec(lines.at(-2)!);
+  const paid = /^(?:cash|tunai)\s*:?\s+([\d.,]+)$/i.exec(lines.at(-1)!);
+  const money = positiveGrouped;
+  if (!subtotal || !paid) return null;
+  const due = money(subtotal[1]);
+  if (!Number.isSafeInteger(due) || money(paid[1]) !== due) return null;
+  const items = [];
+  for (let i = 0; i < lines.length - 2; i += 2) {
+    const description = lines[i];
+    const row = /^([1-9]\d?)\s*[x×]\s*([\d.,]+)\s+0(?:[.,]00)?\s+([\d.,]+)$/i.exec(lines[i + 1]);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(description) ||
+      /\b(?:total|cash|tunai|gcash|card|paid)\b/i.test(description)
+    )
+      return null;
+    const quantity = Number(row[1]),
+      unit = money(row[2]),
+      amount = money(row[3]);
+    if (quantity * unit !== amount) return null;
+    items.push({ description, quantity, unitPrice: unit.toFixed(2), amount: amount.toFixed(2) });
+  }
+  if (items.reduce((s, item) => s + Number(item.amount), 0) !== due) return null;
+  return { items, subtotal: due.toFixed(2), total: due.toFixed(2), tax: null };
+}
+
+// A quantity-only line describes the next extended price. It is never
+// another purchase. Require every extension and an independent card tender.
+export function cardExtensionsForReview(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = positiveGrouped;
+  const payment = /^(?:credit|debit)(?: card)?\s+\*?([\d.,]+)$/i.exec(rows.pop() ?? "");
+  if (!payment) return null;
+  const paid = money(payment[1]);
+  const amount = rows.pop() ?? "";
+  if (!Number.isSafeInteger(paid) || paid !== money(amount) || !/^total$/i.test(rows.pop() ?? ""))
+    return null;
+  const items = [];
+  let pending: null | { quantity: number; unit: number } = null;
+  for (const s of rows) {
+    const qty = /^([1-9]\d?)\s*[x×]\s+([\d.,]+)$/i.exec(s);
+    if (qty) {
+      if (pending) return null;
+      pending = { quantity: Number(qty[1]), unit: money(qty[2]) };
+      continue;
+    }
+    const row = /^(.+?)\s+[·.]?\s*([\d.,]+)$/.exec(s);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(row[1]) ||
+      /\b(?:total|tax|payment|cash|card|void|refund|discount|voucher|serial|change|service|paid|gcash)\b/i.test(
+        row[1],
+      )
+    )
+      return null;
+    const price = money(row[2]);
+    if (!Number.isSafeInteger(price) || (pending && pending.quantity * pending.unit !== price)) return null;
+    items.push({
+      description: row[1],
+      amount: price.toFixed(2),
+      quantity: pending?.quantity ?? null,
+      unitPrice: pending?.unit.toFixed(2) ?? null,
+    });
+    pending = null;
+  }
+  if (pending || items.reduce((sum, i) => sum + Number(i.amount), 0) !== paid) return null;
+  return { items, subtotal: paid.toFixed(2), tax: null, total: paid.toFixed(2) };
+}
+
+// Some tills print the tax breakdown below tax-inclusive menu prices.
+// Keep the exact extensions when quantity, unit price, cash and change
+// agree. A one-rupiah tax discrepancy remains visible for review.
+export function inclusiveExtensionsForReview(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = groupedOrZero;
+  const summary = rows.splice(-5);
+  const m =
+    /^(?:PB1|VAT|PPN|TAX):? ([\d.,]+)\nSubtotal:? ([\d.,]+)\nTotal:? ([\d.,]+)\nCash:? ([\d.,]+)\nChange:? ([\d.,]+)$/i.exec(
+      summary.join("\n"),
+    );
+  if (!m) return null;
+  const [tax, subtotal, due, cash, change] = m.slice(1).map(money);
+  if (
+    ![tax, subtotal, due, cash, change].every(Number.isSafeInteger) ||
+    !tax ||
+    !subtotal ||
+    Math.abs(tax + subtotal - due) > 1 ||
+    cash - change !== due
+  )
+    return null;
+  const items = [];
+  for (const s of rows) {
+    if (items.length && /^\d{1,3}%$/.test(s)) continue;
+    const row = /^([1-9]\d?)\s*[x×]\s+(.+?)\s+@([\d.,]+)\s+([\d.,]+)$/i.exec(s);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(row[2]) ||
+      /\b(?:total|tax|payment|cash|card|void|refund|discount|voucher|serial|change|service|paid|gcash)\b/i.test(
+        row[2],
+      )
+    )
+      return null;
+    const quantity = Number(row[1]),
+      unit = money(row[3]),
+      price = money(row[4]);
+    if (!price || quantity * unit !== price) return null;
+    items.push({ description: row[2], quantity, unitPrice: unit.toFixed(2), amount: price.toFixed(2) });
+  }
+  if (!items.length || items.reduce((sum, i) => sum + Number(i.amount), 0) !== due) return null;
+  return { items, total: due.toFixed(2), tax: tax.toFixed(2), subtotal: subtotal.toFixed(2) };
+}
+
+// OCR sometimes separates groups with a colon and misreads unpriced
+// customization percentages as prices. Accept only a complete cash proof.
+export function countedModifierTable(text: string) {
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const summary = lines.splice(-5);
+  const m =
+    /^sub\s*total:? ([\d.,:]+)\n(?:pajak|tax|vat|ppn) (\d+)% ([\d.,]+)\n(\d+) total ([\d.,]+)\n(?:tendered|cash|tunai) ([\d.,]+)\n(?:kembali|change) ([\d.,]+)$/i.exec(
+      summary.join("\n"),
+    );
+  if (!m || /\b(?:void|refund|discount|unpaid|deposit|cancelled)\b/i.test(text)) return null;
+  const money = groupedOrZero;
+  const base = money(m[1].replace(":", ".")),
+    tax = money(m[3]),
+    due = money(m[5]);
+  if (
+    !Number.isSafeInteger(due) ||
+    !tax ||
+    base + tax !== due ||
+    Math.round((base * Number(m[2])) / 100) !== tax ||
+    money(m[6]) - money(m[7]) !== due
+  )
+    return null;
+  const items = [];
+  for (const line of lines) {
+    if (items.length && /^\*(?:\d+x\s+)?[\p{L} ]+\s+\d{1,3}%$/iu.test(line)) continue;
+    const row = /^(?:([1-9]\d?)\s+)?(.+?)\s+([\d.,]+)$/.exec(line);
+    if (
+      !row ||
+      !/[\p{L}]/u.test(row[2]) ||
+      /\b(?:total|tax|payment|cash|card|voucher|serial|change|service|paid|gcash)\b/i.test(row[2])
+    )
+      return null;
+    items.push({
+      description: row[2],
+      amount: money(row[3]).toFixed(2),
+      quantity: Number(row[1] ?? 1),
+      unitPrice: null,
+    });
+  }
+  if (
+    items.reduce((sum, i) => sum + i.quantity, 0) !== Number(m[4]) ||
+    items.reduce((sum, i) => sum + Number(i.amount), 0) !== base
+  )
+    return null;
+  return { items, subtotal: base.toFixed(2), tax: tax.toFixed(2), total: due.toFixed(2) };
 }

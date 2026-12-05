@@ -1,5 +1,5 @@
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -259,6 +259,16 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     receiptText:source };
   if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.tip &&
       !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
+    // The cash-only check excludes vouchers. Require explicit proof of both
+    // tenders, change, quantities, tax and the printed payable instead.
+    const wrapped = wrappedCashForReview(text);
+    const counted = countedModifierTable(text);
+    const mixed = wrapped ?? counted ?? voucherRegisterForReview(text) ?? splitTenderForReview(text) ?? cardExtensionsForReview(text) ?? inclusiveExtensionsForReview(text);
+    if (mixed && !result.serviceCharge && (!result.total || result.total===mixed.total) &&
+        (!result.subtotal || result.subtotal===mixed.subtotal || (wrapped && Number(result.subtotal)*100===Number(wrapped.subtotal)) || (counted && Number(result.subtotal)===Number(counted.subtotal)%1000 && /sub\s*total:? \d+:\d{3}/i.test(text))) && (!result.tax || result.tax===mixed.tax)) {
+      const merchantName = isPricedItemTitle(result.merchantName,mixed.items) ? null : result.merchantName;
+      return {...result,...mixed,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,result.confidence)};
+    }
     const net = netPromotionalTable(text);
     if (net && (!result.total || result.total===net.total) && (!result.subtotal || result.subtotal===net.subtotal) &&
         (!result.tax || result.tax===net.tax) && (!result.serviceCharge || result.serviceCharge===net.serviceCharge)) {
@@ -312,7 +322,9 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     const counted = !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
       !hasConflictingReceiptTotalReading(lines) ? countedTaxTable(text) : null;
     if (counted && (!regional.total || regional.total===counted.total) && (!regional.tax || regional.tax===counted.tax) && (!regional.subtotal ||
-        regional.subtotal===counted.subtotal || Math.round(Number(counted.subtotal)/10)===Math.round(Number(regional.subtotal)*100))) {
+        regional.subtotal===counted.subtotal ||
+        Number(counted.subtotal) === Math.round(Number(regional.subtotal)*100) ||
+        Math.round(Number(counted.subtotal)/10)===Math.round(Number(regional.subtotal)*100))) {
       const merchantName=isPricedItemTitle(regional.merchantName,counted.items)?null:regional.merchantName;
       return {...regional,...counted,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
     }
@@ -403,7 +415,8 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const lines = primary.opticalLines ?? [];
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
-  const preview = singleReadReceiptPreview(source, currency);
+  const original = singleReadReceiptPreview(source, currency);
+  const preview = recoverWrappedDescriptions(original, lines);
   const matching = (candidate:typeof primary) => {
     if (!candidate.complete || candidate.pagesRead !== 1 || candidate.totalPages !== 1) return false;
     const rows = candidate.opticalLines ?? [];
@@ -426,7 +439,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
       JSON.stringify(items)===JSON.stringify(editableReceiptItems(preview));
   };
   const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
-  const reliable = Boolean(matching(primary) && (primary.source==="google_mlkit" ||
+  const reliable = Boolean(preview === original && matching(primary) && (primary.source==="google_mlkit" ||
     (witness && witness.source===primary.source && matching(witness))));
   // Suggest an OCR-damaged month only on the editable local screen. Never
   // let a repaired digit qualify a purchase for the trusted device shortcut.
@@ -454,4 +467,73 @@ export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
     quality.issues.some(issue=>issue!=="date missing") ||
     (!preview.billDate && (getExplicitEvidenceDates(text).length > 0 ||
       readReceiptOpticalEvidence(preview.receiptText).some(line=>singleReceiptDate(line.text))));
+}
+
+// A narrow description column can wrap onto a second line while quantity
+// and price stay on the first. Require the next known purchase below it,
+// and no competing price on the continuation. Never change the amounts.
+export function recoverWrappedDescriptions(
+  preview: ReceiptPreviewResult,
+  lines: OpticalTextLine[],
+): ReceiptPreviewResult {
+  if (
+    lines.length > 350 ||
+    preview.items.length < 2 ||
+    preview.items.length > 80 ||
+    !editableReceiptItems(preview).length
+  )
+    return preview;
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const mid = (line: OpticalTextLine) => (line.box[1] + line.box[3]) / 2;
+  let changed = false;
+  const items = preview.items.map((item, i) => {
+    const next = preview.items[i + 1];
+    if (!next) return item;
+    const heads = lines.filter(
+      (l) => norm(item.description) === norm(l.text) || norm(item.description) === norm(l.text) + " 1",
+    );
+    if (heads.length !== 1) return item;
+    const head = heads[0],
+      height = head.box[3] - head.box[1];
+    if (height <= 0) return item;
+    const same = lines.filter((l) => l.box[0] > head.box[2] && Math.abs(mid(l) - mid(head)) < height * 0.65);
+    const qty = same.filter((l) => l.text.trim() === "1");
+    if (qty.length !== 1 || same.length !== 2) return item;
+    const price = same.find((l) => l !== qty[0])!;
+    if (
+      !/^\d{1,3}(?:,\d{3})*(?:\.\d{2})?$/.test(price.text.trim()) ||
+      Number(price.text.replace(/,/g, "")) !== Number(item.amount)
+    )
+      return item;
+    const below = lines.filter(
+      (l) => mid(l) > mid(head) + height * 0.65 && mid(l) < mid(head) + height * 2.05,
+    );
+    if (below.length !== 1) return item;
+    const continuation = below[0];
+    if (
+      Math.abs(continuation.box[0] - head.box[0]) > height ||
+      continuation.box[2] >= qty[0].box[0] ||
+      (continuation.confidence ?? 0) < 0.65 ||
+      !/^[\p{L}][\p{L} '&-]{1,40}$/u.test(continuation.text) ||
+      /\b(?:tax|vat|total|subtotal|cash|paid|service|discount|change|card|payment|tip|void|refund|balance)\b/i.test(
+        continuation.text,
+      )
+    )
+      return item;
+    if (
+      !lines.some(
+        (l) =>
+          mid(l) > mid(continuation) + height * 0.55 &&
+          mid(l) < mid(continuation) + height * 1.9 &&
+          Math.abs(l.box[0] - head.box[0]) <= height &&
+          (norm(next.description) === norm(l.text) || norm(next.description) === norm(l.text) + " 1"),
+      )
+    )
+      return item;
+    changed = true;
+    return { ...item, description: head.text.trim() + " " + continuation.text.trim() };
+  });
+  return changed
+    ? { ...preview, items, requiresReview: true, confidence: Math.min(65, preview.confidence) }
+    : preview;
 }

@@ -120,6 +120,7 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  deviceItemEvidence?: string;
   localizedTotalNeedsReview?: boolean;
   receiptText: string;
   receiptType: "restaurant_receipt" | "official_receipt" | "tax_invoice" | "travel_ticket" | "wallet_transfer" | "generic_receipt";

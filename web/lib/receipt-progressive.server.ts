@@ -5,7 +5,7 @@ import { needsReceiptPhotoBackup } from "./device-receipt";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
-import { readChargedReceiptTable } from "./receipt-item-table";
+import { hasConflictingCashSettlement, hasPrintedItemizedTotal, readChargedReceiptTable } from "./receipt-item-table";
 import { parseReceiptPhotoText } from "./split-bill";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ import { getBoundedImportImagePreview } from "./import-image-validation.server";
 import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
 import type { ReceiptPreviewResult } from "./split-bill";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
-import { completeChargedReceipt, hasUncertainPhotoDate, parseDeviceReceipt, singleReadReceiptPreview } from "./device-receipt";
+import { completeChargedReceipt, hasUncertainPhotoDate, recoverWrappedDescriptions, parseDeviceReceipt, singleReadReceiptPreview } from "./device-receipt";
 export { canSaveReceiptForReview, completeChargedReceipt, singleReadReceiptPreview } from "./device-receipt";
 import { getClearLocalPhotoRejection } from "./financial-upload-scope";
 
@@ -115,21 +115,145 @@ function matchedDeviceRead(evidence: unknown, currency: string, bytes: Uint8Arra
 }
 
 export function reconciledDeviceBill(evidence: unknown, currency: string, bytes: Uint8Array) {
+  return deviceBillRead(evidence, currency, bytes)?.verified ?? null;
+}
+
+export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8Array) {
   const parsed = matchedDeviceRead(evidence, currency, bytes);
   if (!parsed) return null;
-  if (parsed.reliable) return parsed.preview;
-  if (!evidence || typeof evidence !== "object" || !("primary" in evidence) ||
-      ("witness" in evidence && evidence.witness != null)) return null;
+  if (parsed.reliable) return { verified: parsed.preview, suggestion: null };
+  if (
+    !evidence ||
+    typeof evidence !== "object" ||
+    !("primary" in evidence) ||
+    ("witness" in evidence && evidence.witness != null)
+  )
+    return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
   if (!primary?.complete || primary.pagesRead !== 1 || primary.totalPages !== 1) return null;
   const preview = parsed.preview;
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
-  if (classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text) ||
-      getClearLocalPhotoRejection({text, fileName:"receipt.jpg", fileType:"image/jpeg"})) return null;
-  if ((matchesPrintedCashTable(text, preview) || (preview.billDate && (matchesExtendedRegister(text, preview) || matchesCountedTaxTable(text, preview)))) && !needsReceiptPhotoBackup(preview)) {
-    return {...preview, requiresReview:true};
+  if (
+    classifyUnsettledPurchaseDocument(text) ||
+    /\b(?:void|refund)\b/i.test(text) ||
+    getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
+  )
+    return null;
+  if (
+    (matchesPrintedCashTable(text, preview) ||
+      (preview.billDate &&
+        (matchesExtendedRegister(text, preview) || matchesCountedTaxTable(text, preview)))) &&
+    !needsReceiptPhotoBackup(preview)
+  ) {
+    return { verified: { ...preview, requiresReview: true }, suggestion: null };
   }
-  return null;
+  // Preserve partial optical evidence during an OCR outage. It must never
+  // qualify for fast acceptance or suppress the ordinary consent checks.
+  if (!preview.total && !preview.items.length) return null;
+  return {
+    verified: null,
+    suggestion: {
+      ...preview,
+      confidence: Math.min(45, preview.confidence),
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+    },
+  };
+}
+
+// Keep an independently balanced device breakdown if the server only
+// found the same payable. Never mix conflicting charges or replace a
+// populated item list. Retain both readings for review.
+export function recoverDeviceItems(
+  server: ReceiptPreviewResult,
+  phone?: ReceiptPreviewResult | null,
+): ReceiptPreviewResult {
+  if (
+    !phone ||
+    !phone.items.length ||
+    (server.total && server.total !== phone.total) ||
+    (server.merchantName && phone.merchantName &&
+      server.merchantName.trim().toLowerCase() !== phone.merchantName.trim().toLowerCase()) ||
+    server.currency !== phone.currency ||
+    server.currency === "MIXED" ||
+    server.currencyWarning ||
+    phone.currencyWarning ||
+    server.discount ||
+    phone.discount ||
+    server.receiptType === "wallet_transfer" ||
+    phone.receiptType === "wallet_transfer"
+  )
+    return server;
+  for (const key of [
+    "billDate",
+    "documentNumber",
+    "subtotal",
+    "tax",
+    "tip",
+    "serviceCharge",
+    "rounding",
+  ] as const) {
+    if (server[key] && server[key] !== phone[key]) return server;
+  }
+  // An OCR worker can return a valid envelope with no text. Keep the
+  // hash-bound phone suggestion editable, including its original evidence.
+  if (!server.total) {
+    const text = readLocalReceiptOcrText(server.receiptText) ?? server.receiptText;
+    if (text.trim() || server.items.length || server.merchantName || server.billDate) return server;
+    return {
+      ...phone,
+      receiptText: server.receiptText,
+      deviceItemEvidence: phone.receiptText,
+      backupParser: server.backupParser,
+      confidence: Math.min(45, phone.confidence),
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+    };
+  }
+  if (server.items.length) {
+    if (
+      server.items.length !== phone.items.length ||
+      server.items.some((item, i) => item.amount !== phone.items[i].amount)
+    )
+      return server;
+    const extended = recoverWrappedDescriptions(server, readReceiptOpticalEvidence(phone.receiptText));
+    return extended === server ? server : { ...extended, deviceItemEvidence: phone.receiptText };
+  }
+  for (const read of [server, phone]) {
+    const text = readLocalReceiptOcrText(read.receiptText) ?? read.receiptText;
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      hasConflictingCashSettlement(text) ||
+      /\b(?:void|refund|cancelled)\b/i.test(text) ||
+      !hasPrintedItemizedTotal(text, server.total)
+    )
+      return server;
+  }
+  if (
+    phone.items.some(
+      (i) =>
+        !i.description.trim() ||
+        !(Number(i.amount) > 0) ||
+        /^(?:total|subtotal|tax|cash|change|card|payment|paid|gcash|service charge)(?:\b|_)/i.test(
+          i.description,
+        ),
+    ) ||
+    !editableReceiptItems(phone).length
+  )
+    return server;
+  return {
+    ...server,
+    items: phone.items,
+    subtotal: phone.subtotal,
+    tax: phone.tax,
+    tip: phone.tip,
+    serviceCharge: phone.serviceCharge,
+    rounding: phone.rounding,
+    deviceItemEvidence: phone.receiptText,
+    confidence: Math.min(45, server.confidence, phone.confidence),
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+  };
 }
 
 export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings) {
