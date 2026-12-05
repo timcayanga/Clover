@@ -1620,3 +1620,31 @@ import { recoverWrappedDescriptions } from "../lib/device-receipt";
   assert.equal(countedTaxTable(text.replace("1 Items", "2 Items")), null);
   assert.equal(countedTaxTable(text.replace("Cash 7", "Cash 8")), null);
 }
+
+import { printedProductBelowCode } from "../lib/receipt-backup-preview";
+{
+  const text = "AB123456 100.00 100.00\nCD00009\nBlue Shoes, 4\nGross Total 100.00";
+  assert.equal(printedProductBelowCode(text, "AB123456", "100.00"), "Blue Shoes, 4");
+  for (const bad of [
+    text + "\n" + text,
+    text.replace("Blue Shoes", "Customer Name"),
+    text.replace("Total 100", "Total 200"),
+  ]) {
+    assert.equal(printedProductBelowCode(bad, "AB123456", "100.00"), null);
+  }
+}
+
+import { settledWholeRegister } from "../lib/receipt-printed-table";
+{
+  const text =
+    "2 Lemon Tea 18.000\n1 Rice 12 000\nSubtotal 30 000\nService Charge 1 500\nPajak Rest 10 3 150\n3 Total 34.650";
+  assert.equal(singleReadReceiptPreview(text, "IDR").total, "34650.00");
+  assert.equal(settledWholeRegister(text)?.total, "34650.00");
+  assert.equal(settledWholeRegister(text.replace("3 Total", "2 Total")), null);
+  assert.equal(settledWholeRegister(text.replace("18.000", "19.000")), null);
+  assert.equal(settledWholeRegister(text + "\nCash 40 000"), null);
+  const cash = singleReadReceiptPreview("1 Lunch 25 000\n1 Total 25.000\nCash 25 000", "IDR");
+  assert.equal(cash.total, "25000.00");
+  assert.equal(cash.items[0]?.description, "Lunch");
+  assert.equal(cash.requiresReview, true);
+}

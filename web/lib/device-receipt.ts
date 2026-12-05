@@ -1,5 +1,5 @@
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -319,6 +319,24 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
   if (!documentState && (!regional.total || !regional.items.length) && regional.currency === "IDR" && !regional.currencyWarning &&
       !regional.discount && !regional.tip && !regional.rounding) {
+    const settled = !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines)
+      ? settledWholeRegister(text) : null;
+    if (settled && (["subtotal", "tax", "serviceCharge", "total"] as const).every(key => {
+      const prior = regional[key], printed = settled[key];
+      // A split thousands group can leave the generic reader with just
+      // the trailing digits. Require the full charge on the same labeled row.
+      if (key === "serviceCharge" && prior && printed) {
+        const charge = /^servi(?:ce)?\s+charge[ \t]+(\d{1,3})[ \t]+(\d{3})[ \t]*$/im.exec(text);
+        if (charge && Number(charge[2]) === Number(prior) &&
+            Number(charge[1] + charge[2]) === Number(printed)) return true;
+      }
+      return !prior || prior === printed || (key !== "total" && !!printed &&
+        [100, 1000].some(scale => Math.round(Number(prior) * scale) === Number(printed)));
+    })) {
+      const merchantName = isPricedItemTitle(regional.merchantName, settled.items) ? null : regional.merchantName;
+      return {...regional, ...settled, merchantName, requiresReview:true, itemAmountsNeedReview:true,
+        confidence:Math.min(45, regional.confidence)};
+    }
     const counted = !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
       !hasConflictingReceiptTotalReading(lines) ? countedTaxTable(text) : null;
     if (counted && (!regional.total || regional.total===counted.total) && (!regional.tax || regional.tax===counted.tax) && (!regional.subtotal ||

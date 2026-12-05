@@ -465,6 +465,9 @@ export const mergeReceiptBackup = (
         item.description.toLowerCase().replace(/1/g,"l").replace(/0/g,"o")!==next.toLowerCase()) return item;
     return {...item,description:next};
   });
+  const product = items.length === 1 && items[0].amount === total
+    ? printedProductBelowCode(localText, items[0].description, total)
+    : null;
   const localName = isPricedItemTitle(localPreview.merchantName,items) ? null : localPreview.merchantName;
   const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
     ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
@@ -497,13 +500,13 @@ export const mergeReceiptBackup = (
     discount,
     rounding,
     total,
-    items,
+    items: product ? [{ ...items[0], description: product }] : items,
     participants: localPreview.participants.length > 0 ? localPreview.participants : backupAllocations.map((allocation) => allocation.participantName),
     splitAllocations: localPreview.splitAllocations.length > 0 ? localPreview.splitAllocations : backupAllocations,
-    confidence: correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75)
+    confidence: product || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75)
       ? Math.min(45, localPreview.confidence)
       : Math.min(89, Math.max(localPreview.confidence, Math.round(backupConfidence))),
-    ...(correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75) ? {itemAmountsNeedReview:true} : {}),
+    ...(product || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75) ? {itemAmountsNeedReview:true} : {}),
     requiresReview: true,
     backupParser,
   };
@@ -589,4 +592,38 @@ function corroboratesPurchaseRows(
       Number(row[3].replace(/[.,]/g, "")) === Number(item.amount)
     );
   });
+}
+
+// Some retail registers print the SKU in the price row and the readable
+// product on the following line. Keep the original code in optical evidence.
+export function printedProductBelowCode(text: string, code: string, total: string | null) {
+  if (!total || !/^(?=.*[A-Z])(?=.*\d{3})[A-Z0-9-]{6,24}$/i.test(code)) return null;
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hits = lines.flatMap((line, i) => (line.split(/\s+/)[0] === code ? [i] : []));
+  if (hits.length !== 1) return null;
+  const index = hits[0];
+  const prices = lines[index].split(/\s+/).slice(1);
+  if (
+    !prices.length ||
+    prices.length > 2 ||
+    prices.some((v) => !/^\d+(?:\.\d{2})?$/.test(v) || Number(v) !== Number(total))
+  )
+    return null;
+  let next = index + 1;
+  if (/^[A-Z]{0,4}\d{5,}$/i.test(lines[next] ?? "")) next++;
+  const label = lines[next] ?? "";
+  if (
+    !/^\p{L}[\p{L}\d ,.'()/-]{2,79}$/u.test(label) ||
+    !/\p{L}{2} +\p{L}{2}/u.test(label) ||
+    /\b(?:cash|card|payment|address|phone|serial|invoice|total|discount|tax|change|thank|member|customer|cashier|store)\b/i.test(
+      label,
+    )
+  )
+    return null;
+  const summary = /^(?:gross|net|grand|sub)?\s*total\s+(\d+(?:\.\d{2})?)$/i.exec(lines[next + 1] ?? "");
+  return summary && Number(summary[1]) === Number(total) ? label : null;
 }

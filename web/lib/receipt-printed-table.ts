@@ -1047,3 +1047,81 @@ export function countedModifierTable(text: string) {
     return null;
   return { items, subtotal: base.toFixed(2), tax: tax.toFixed(2), total: due.toFixed(2) };
 }
+
+// A thermal printer may leave a space where OCR expects a grouping mark.
+// Interpret it only in whole-rupiah registers with independent arithmetic.
+export function settledWholeRegister(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = (s: string) =>
+    /^(?:0|\d{1,3}(?:[., ]\d{3})+)$/.test(s) ? Number(s.replace(/[., ]/g, "")) : NaN;
+  const price = "([0-9]{1,3}(?:[., ]\\d{3})+|0)";
+  const take = (label: string) => {
+    const m = new RegExp("^(?:" + label + ")\\s*:?\\s+" + price + "$", "i").exec(rows.at(-1) ?? "");
+    if (!m) return null;
+    rows.pop();
+    return money(m[1]);
+  };
+  const change = take("change|kembali");
+  const cash = take("cash|tunai");
+  const totalRow = new RegExp(
+    "^(?:(\\d+)\\s+)?(?:(?:grand|for here|dine in|take away)\\s*)?total\\s*:?\\s+" + price + "$",
+    "i",
+  ).exec(rows.pop() ?? "");
+  if (!totalRow) return null;
+  const total = money(totalRow[2]);
+  if (
+    !Number.isSafeInteger(total) ||
+    total <= 0 ||
+    (cash === null ? change !== null : cash - (change ?? 0) !== total)
+  )
+    return null;
+  const taxLine = /^(?:pb1[- ]tax\s+tax|tax|ppn|pajak\s+resto?)\s*:?\s+(.+)$/i.exec(rows.at(-1) ?? "");
+  const rate =
+    taxLine && !Number.isFinite(money(taxLine[1])) ? /^(\d{1,2})%?\s+(.+)$/.exec(taxLine[1]) : null;
+  const tax = taxLine ? money(rate?.[2] ?? taxLine[1]) : null;
+  if (taxLine) rows.pop();
+  const service = take("servi(?:ce)?\\s+charge");
+  const subtotal = take("sub\\s*total");
+  if ((tax !== null || service !== null) && subtotal === null) return null;
+  if (cash === null && (!totalRow[1] || !tax || !subtotal)) return null;
+  const base = subtotal ?? total;
+  if (base + (tax ?? 0) + (service ?? 0) !== total) return null;
+  if (tax) {
+    if (rate && Math.abs(((base + (service ?? 0)) * Number(rate[1])) / 100 - tax) > 1) return null;
+  }
+  const items = [];
+  for (const row of rows) {
+    if (
+      /\b(?:void|refund|cancelled|unpaid|deposit|discount|receipt|total|tax|service|change|cash|card|payment|gcash|serial|invoice|reference|paid|balance|tip|rounding)\b/i.test(
+        row,
+      )
+    )
+      return null;
+    const m = new RegExp("^(?:([1-9]\\d?)\\s+)?(\\p{L}.*?)\\s+" + price + "$", "u").exec(row);
+    if (!m) {
+      if (items.length || /\d/.test(row)) return null;
+      continue;
+    }
+    const value = money(m[3]);
+    if ((!m[1] && !subtotal) || !Number.isSafeInteger(value) || value <= 0 || /\d\s*$/.test(m[2]))
+      return null;
+    items.push({ description: m[2], amount: value.toFixed(2), quantity: Number(m[1] ?? 1), unitPrice: null });
+  }
+  if (
+    !items.length ||
+    items.reduce((s, i) => s + Number(i.amount), 0) !== base ||
+    (totalRow[1] && items.reduce((s, i) => s + i.quantity, 0) !== Number(totalRow[1]))
+  )
+    return null;
+  return {
+    items,
+    total: total.toFixed(2),
+    subtotal: subtotal?.toFixed(2) ?? null,
+    tax: tax?.toFixed(2) ?? null,
+    serviceCharge: service?.toFixed(2) ?? null,
+  };
+}
