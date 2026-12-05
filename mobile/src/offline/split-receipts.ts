@@ -551,9 +551,15 @@ export class SplitReceiptQueue {
     });
     void this.run(id);
   }
+  isEditing(id: string) {
+    return this.editing.has(id);
+  }
   hold(id: string, open: boolean) {
-    if (open) this.editing.add(id);
-    else if (this.editing.delete(id)) {
+    if (open) {
+      this.editing.add(id);
+      this.publish();
+    } else if (this.editing.delete(id)) {
+      this.publish();
       void this.run(id);
     }
   }
@@ -710,7 +716,7 @@ export class SplitReceiptQueue {
         await this.service.access(row.file.workspaceId);
         const remote = await this.service.upload(row, parts, (fraction) => {
           const percent = Math.min(100, Math.round(fraction * 100));
-          if (percent > this.percent(id)) {
+          if (this.rows.has(id) && percent > this.percent(id)) {
             this.progress.set(id, percent);
             this.publish();
           }

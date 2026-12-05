@@ -13,7 +13,7 @@ const h = React.createElement;
 const session = {
   profileId: "a",
   offlineStatus: { online: true },
-  receipts: { percent: () => 100 },
+  receipts: { percent: () => 100, isEditing: () => false },
   pendingBills: [],
 };
 const colors = {
@@ -28,7 +28,12 @@ const host =
   (tag) =>
   ({ children, ...props }) =>
     h(tag, { "data-props": JSON.stringify(props) }, children);
+let swipe;
 const deps = {
+  "./swipe-delete-row": { SwipeDeleteRow: props => {
+    swipe = props;
+    return props.children;
+  } },
   react: React,
   "react/jsx-runtime": jsx,
   "react-native": {
@@ -163,23 +168,39 @@ for (const [state, patch] of Object.entries({
     { person: "Sam" },
     { groupId: "g", person: "Sam" },
   ]) {
-    // Compare the whole list, including its wrapper. Extra cards and gaps fail.
-    // A failed scan needs attention, already indicated for the one-person fixture.
-    assert.equal(
-      scoped(scope),
-      expected,
-      state + " row differs in " + JSON.stringify(scope),
-    );
+    const active = ["reading", "syncing", "saving"].includes(state);
+    swipe = undefined;
+    const html = scoped(scope);
+    assert.equal(swipe.flush, true);
+    assert.equal(swipe.immediate, true);
+    assert.equal(swipe.label, "Cafe");
+    // Only the category slot and accessibility label change while syncing.
+    if (active) assert.match(html, /spinner-box/);
+    const category = expected.match(/<category-mark.*?<\/category-mark>/)[0];
+    assert.equal(html.replace(/<spinner-box.*?<\/spinner-box>/, category)
+      .replace("Cafe, syncing receipt", "Cafe"), expected, state);
   }
   const progress = render(h(ReceiptSyncProgress));
   if (state === "reading") assert.match(progress, /Reading receipt/);
-  else
-    assert.equal(
-      progress,
-      "",
-      state + " pinned a foreground progress indicator",
-    );
+  else if (state === "syncing") assert.match(progress, /Checking receipt details/);
+  else if (state === "saving") assert.match(progress, /Saving bill/);
+  else assert.equal(progress, "");
 }
+let deleted;
+session.receipts.discard = async id => { deleted = id; };
+await swipe.onDelete();
+assert.equal(deleted, "1");
+session.offlineStatus.online = true;
+session.pendingBills = [{...row}, {...row,file:{workspaceId:"a",id:"2"},posting:true}];
+session.receipts.isEditing = id => id === "1";
+session.receipts.percent = () => 50;
+assert.match(render(h(ReceiptSyncProgress)), /Syncing receipt/);
+session.pendingBills[0].deferred = {};
+assert.match(render(h(ReceiptSyncProgress)), /Close Bill Details/);
+session.pendingBills[0] = {...row,remote:{}};
+assert.equal(render(h(ReceiptSyncProgress)), "");
+session.receipts.isEditing = () => false;
+session.pendingBills = [{...row,error:"Retry sync"}];
 assert.doesNotMatch(scoped({ groupId: "other" }), /Cafe/);
 assert.doesNotMatch(scoped({ person: "other" }), /Cafe/);
 assert.doesNotMatch(scoped({ search: "other" }), /Cafe/);

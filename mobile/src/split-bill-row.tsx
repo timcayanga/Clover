@@ -1,4 +1,4 @@
-import { Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { useUser } from "@clerk/expo";
 import { Text } from "./app-text";
 import { PersonAvatar } from "./person-avatar";
@@ -91,12 +91,14 @@ export function SplitBillRow({
   bill,
   people,
   demo,
+  syncing = false,
   onOpen,
   children,
 }: {
   bill: EditableBill;
   people: { id?: string; name: string; avatarUrl?: string | null }[];
   children?: React.ReactNode;
+  syncing?: boolean;
   demo: boolean;
   onOpen: () => void;
 }) {
@@ -105,7 +107,7 @@ export function SplitBillRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`View ${bill.title}`}
+      accessibilityLabel={`View ${bill.title}${syncing ? ", syncing receipt" : ""}`}
       onPress={onOpen}
       style={{
         backgroundColor: colors.white,
@@ -116,9 +118,13 @@ export function SplitBillRow({
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <CategoryMark
-          name={bill.categoryName || suggestBillCategory(bill.title)?.name}
-        />
+        {syncing ? (
+          <ActivityIndicator color={colors.teal} style={{ width: 24, height: 24 }} />
+        ) : (
+          <CategoryMark
+            name={bill.categoryName || suggestBillCategory(bill.title)?.name}
+          />
+        )}
         <View style={{ flex: 1 }}>
           <Text
             style={{

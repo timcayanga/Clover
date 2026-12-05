@@ -2,7 +2,7 @@ import { SplitBillRow } from "./split-bill-row";
 
 import { type ReactNode } from "react";
 import { suggestBillCategory } from "../../shared/split-bill-experience";
-import { useEffect, useState } from "react";
+import { SwipeDeleteRow } from "./swipe-delete-row";
 import { ActivityIndicator, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSession } from "./session";
@@ -27,32 +27,31 @@ export function status(row: PendingBill, online: boolean) {
   );
 }
 
+// Transfer bytes measure only the upload. Reserve the final stages for
+// reconciliation and the durable save, even when the first preview is usable.
+function syncStage(row: PendingBill, online: boolean, uploaded: number) {
+  if (row.error || row.deferred) return null;
+  if (row.evidence === undefined) return { label: "Reading receipt…", value: 5 };
+  if (!online) return null;
+  if (row.posting) return { label: "Saving bill…", value: 95 };
+  if (row.remote) return null;
+  if (uploaded >= 100) return { label: "Checking receipt details…", value: 85 };
+  return { label: "Syncing receipt…", value: 15 + Math.round(uploaded * 0.65) };
+}
+
 export function ReceiptSyncProgress() {
-  const { pendingBills, profileId, receipts } = useSession();
+  const { pendingBills, profileId, receipts, offlineStatus } = useSession();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  // The foreground task ends when the bill is readable. File transfer and
-  // server reconciliation continue independently and must never pin the bar.
-  const row = pendingBills.find(
-    (b) =>
-      b.file.workspaceId === profileId && !b.error && b.evidence === undefined,
-  );
-  const [last, setLast] = useState<string | null>(null);
-  const id = row?.file.id;
-  useEffect(() => {
-    if (id) {
-      setLast(id);
-      return;
-    }
-    const timer = setTimeout(() => setLast(null), 650);
-    return () => clearTimeout(timer);
-  }, [id]);
-  if (
-    !receipts ||
-    (!row && (!last || pendingBills.some((b) => b.file.id === last && b.error)))
-  )
-    return null;
-  const percent = row ? undefined : 100;
+  if (!receipts) return null;
+  const rows = pendingBills.filter(row => row.file.workspaceId === profileId);
+  const opened = rows.find(row => receipts.isEditing(row.file.id));
+  const stageFor = (row: PendingBill) =>
+    syncStage(row, offlineStatus.online, receipts.percent(row.file.id));
+  const row = opened ?? rows.find(row => stageFor(row));
+  if (!row || row.error) return null;
+  const stage = stageFor(row);
+  if (!stage && !row.deferred) return null;
   return (
     <View
       pointerEvents="none"
@@ -78,17 +77,17 @@ export function ReceiptSyncProgress() {
           borderRadius: 20,
         }}
       >
-        <View style={{ flexDirection: "row" }}>
-          {percent === undefined ? (
-            <>
-              <ActivityIndicator />
-              <Body> Reading receipt…</Body>
-            </>
-          ) : (
-            <ProgressLabel label="Receipt in Split Bills" value={percent} />
-          )}
-        </View>
-        {percent !== undefined && <Progress value={percent} />}
+        {stage ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <ActivityIndicator color={colors.teal} />
+              <ProgressLabel label={stage.label} value={stage.value} />
+            </View>
+            <Progress value={stage.value} />
+          </>
+        ) : (
+          <Body>Receipt details are ready. Close Bill Details to see the updates.</Body>
+        )}
       </View>
     </View>
   );
@@ -114,7 +113,7 @@ export function BillRows({
   includeLocal?: boolean;
   empty?: ReactNode;
 }) {
-  const { pendingBills, profileId, receipts } = useSession();
+  const { pendingBills, profileId, receipts, offlineStatus, demo } = useSession();
   const local =
     includeLocal && receipts
       ? pendingBills
@@ -128,13 +127,23 @@ export function BillRows({
           .map((row) => ({
             date: row.fields.date,
             node: (
-              <SplitBillRow
-                demo={false}
-                onOpen={() => onLocalOpen?.(row.file.id)}
+              <SwipeDeleteRow
                 key={"local-" + row.file.id}
-                bill={localBill(row)}
-                people={people}
-              />
+                flush
+                immediate
+                disabled={demo}
+                label={row.fields.title || "receipt"}
+                onOpen={() => onLocalOpen?.(row.file.id)}
+                onDelete={() => receipts.discard(row.file.id)}
+              >
+                <SplitBillRow
+                  demo={false}
+                  syncing={Boolean(syncStage(row, offlineStatus.online, receipts.percent(row.file.id)))}
+                  onOpen={() => onLocalOpen?.(row.file.id)}
+                  bill={localBill(row)}
+                  people={people}
+                />
+              </SwipeDeleteRow>
             ),
           }))
       : [];

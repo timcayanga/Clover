@@ -397,6 +397,7 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   queue.hold('scan',false);
   await settle();
   assert.equal(rows[0].error,'lost response');
+  await assert.rejects(queue.discard('scan'), /saved bill/);
   await queue.close();
   queue=new SplitReceiptQueue(store,services);
   await queue.restore();
@@ -404,6 +405,30 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   queue.flush();
   await settle();
   assert.deepEqual([reads,uploads,attempts,saved,rows.length,records.size],[1,1,2,1,0,0]);
+  await queue.close();
+
+  // Swipe while the upload is running. Late callbacks cannot restore the row.
+  let finishUpload, reportProgress;
+  queue = new SplitReceiptQueue(store, {
+    ...services,
+    upload: (_, part, progress) => new Promise(resolve => {
+      reportProgress = progress;
+      finishUpload = resolve;
+    }),
+  });
+  queue.connect(true);
+  await queue.add(seed, async () => 'photo');
+  await settle();
+  reportProgress(0.5);
+  assert.equal(queue.percent('scan'), 50);
+  await queue.discard('scan');
+  reportProgress(1);
+  finishUpload({attemptId:'late',receiptStorageKey:'source',preview});
+  await settle();
+  assert.equal(queue.percent('scan'), 0);
+  assert.equal(rows.length, 0);
+  assert.equal(records.size, 0);
+  assert.equal(attempts, 2);
   await queue.close();
 
   // Simulate process death after persisting the photo but before OCR returns.

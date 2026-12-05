@@ -12,16 +12,22 @@
     "matchesDesign": true
   },
   "mobile/src/pending-split-bills.tsx": {
-    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
-    "digest": "76df47e0f129445bceccddfced2b6a50480f3bdbb4f73df093791ab1409306e0",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "matchesDesign": true
+    "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
+    "digest": "19bfee507181840c613790f492b68dc5c44808dcf50beb20961ff5135ee43a5c",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4931",
+    "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/session.tsx": {
     "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
     "digest": "aaf58a047711bcceae572425d4bde74245db115a3484365072af4823cd3117cd",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "matchesDesign": true
+  },
+  "mobile/src/split-bill-row.tsx": {
+    "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
+    "digest": "ad78bfae5277b9325828ab0ae6e04a891736edc0be7d316d49bbf537f98bd27c",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4931",
+    "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/split-group-details.tsx": {
     "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
