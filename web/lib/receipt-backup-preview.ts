@@ -417,48 +417,84 @@ export const mergeReceiptBackup = (
   };
 };
 
-function corroboratesSinglePurchase(text:string,item:{description:string;amount:string},total:string|null) {
-  if (!total || item.amount!==total || !/\p{L}/u.test(item.description)) return false;
-  const rows=text.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  if(rows.length!==3)return false;
-  const matches=(m:RegExpExecArray|null)=>!!m && Number(m[1].replace(/[., ]/g,""))===Number(total);
-  const row=/^(.+?)\s+[·]?([0-9]{1,3}(?:[., ]\d{3})+)$/.exec(rows[0]);
-  return !!row && row[1].toLowerCase()===item.description.trim().toLowerCase() &&
-    Number(row[2].replace(/[., ]/g,""))===Number(total) &&
+function corroboratesSinglePurchase(
+  text: string,
+  item: { description: string; amount: string },
+  total: string | null,
+) {
+  if (!total || item.amount !== total || !/\p{L}/u.test(item.description)) return false;
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rows.length !== 3) return false;
+  const matches = (m: RegExpExecArray | null) => !!m && Number(m[1].replace(/[., ]/g, "")) === Number(total);
+  const row = /^(.+?)\s+[·]?([0-9]{1,3}(?:[., ]\d{3})+)$/.exec(rows[0]);
+  return (
+    !!row &&
+    row[1].toLowerCase() === item.description.trim().toLowerCase() &&
+    Number(row[2].replace(/[., ]/g, "")) === Number(total) &&
     matches(/^(?:tl|total)\s+[·]?(\d{1,3}(?:[., ]\d{3})+)$/i.exec(rows[1])) &&
-    matches(/^cash\s+[·]?(\d{1,3}(?:[., ]\d{3})+)$/i.exec(rows[2]));
+    matches(/^cash\s+[·]?(\d{1,3}(?:[., ]\d{3})+)$/i.exec(rows[2]))
+  );
 }
 
 function confirmsClippedPayable(text: string, local: number, due: number, subtotal: number, tax: number) {
-  if (local <= 0 || local * 1000 !== due || /\b(?:refund|void|discount|unpaid|cancelled|deposit|balance due)\b/i.test(text))
+  if (
+    local <= 0 ||
+    local * 1000 !== due ||
+    /\b(?:refund|void|discount|unpaid|cancelled|deposit|balance due)\b/i.test(text)
+  )
     return false;
-  const rows = text.trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const tail = rows.slice(-5);
-  if (tail.length !== 5 || rows.slice(0,-5).some(s => /\b(?:total|cash|change|tunai|kembali)\b/i.test(s))) return false;
+  if (tail.length !== 5 || rows.slice(0, -5).some((s) => /\b(?:total|cash|change|tunai|kembali)\b/i.test(s)))
+    return false;
   const amount = (line: string, label: RegExp) => {
     const rest = line.replace(label, "");
-    return rest !== line && /^\d{1,3}(?:[.,]\d{3})+$/.test(rest) ? Number(rest.replace(/[.,]/g,"")) : NaN;
+    return rest !== line && /^\d{1,3}(?:[.,]\d{3})+$/.test(rest) ? Number(rest.replace(/[.,]/g, "")) : NaN;
   };
   const printed = /^grand\s+total\s+(\d{1,3}[.,]\d{2})$/i.exec(tail[2]);
   const cash = amount(tail[3], /^(?:cash|tuna[it])\s+/i);
   const change = amount(tail[4], /^(?:change|kem[be]al[i1]?)\s+/i);
-  return !!printed && Number(printed[1].replace(",",".")) === local &&
+  return (
+    !!printed &&
+    Number(printed[1].replace(",", ".")) === local &&
     amount(tail[0], /^(?:sub\s*total|tota)\s+/i) === subtotal &&
-    amount(tail[1], /^tax\s+(?:[\d.,]+\s*%\s+)?/i) === tax && cash - change === due;
+    amount(tail[1], /^tax\s+(?:[\d.,]+\s*%\s+)?/i) === tax &&
+    cash - change === due
+  );
 }
 
-function corroboratesPurchaseRows(text: string, items: {description:string; amount:string; quantity?:number|null}[], total:string|null) {
-  if (!total || items.length < 2 || /\b(?:void|refund|discount|cancelled|return|unpaid)\b/i.test(text)) return false;
-  const rows = text.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  const totals = rows.filter(s=>/^(?:tl|total|grand total)\b/i.test(s));
+function corroboratesPurchaseRows(
+  text: string,
+  items: { description: string; amount: string; quantity?: number | null }[],
+  total: string | null,
+) {
+  if (!total || items.length < 2 || /\b(?:void|refund|discount|cancelled|return|unpaid)\b/i.test(text))
+    return false;
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const totals = rows.filter((s) => /^(?:tl|total|grand total)\b/i.test(s));
   const printed = totals.length === 1 && /\s(\d{1,3}(?:[.,]\d{3})+)$/.exec(totals[0]);
-  if (!printed || Number(printed[1].replace(/[.,]/g,"")) !== Number(total)) return false;
+  if (!printed || Number(printed[1].replace(/[.,]/g, "")) !== Number(total)) return false;
   const start = rows.indexOf(totals[0]) - items.length;
-  if (start < 0 || rows.slice(0,start).some(s=>/\d[.,]\d{3}/.test(s))) return false;
-  return items.every((item,i)=>{
-    const row = /^([1-9]\d?)\s+(.+?)\s+[-·]?\s*(\d{1,3}(?:[.,]\d{3})+)$/.exec(rows[start+i]);
-    return !!row && Number(row[1]) === (item.quantity ?? 1) &&
+  if (start < 0 || rows.slice(0, start).some((s) => /\d[.,]\d{3}/.test(s))) return false;
+  return items.every((item, i) => {
+    const row = /^([1-9]\d?)\s+(.+?)\s+[-·]?\s*(\d{1,3}(?:[.,]\d{3})+)$/.exec(rows[start + i]);
+    return (
+      !!row &&
+      Number(row[1]) === (item.quantity ?? 1) &&
       row[2].toLowerCase() === item.description.trim().toLowerCase() &&
-      Number(row[3].replace(/[.,]/g,"")) === Number(item.amount);
+      Number(row[3].replace(/[.,]/g, "")) === Number(item.amount)
+    );
   });
 }

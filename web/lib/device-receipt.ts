@@ -1,5 +1,5 @@
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -257,6 +257,15 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.tip &&
+      !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
+    const net = netPromotionalTable(text);
+    if (net && (!result.total || result.total===net.total) && (!result.subtotal || result.subtotal===net.subtotal) &&
+        (!result.tax || result.tax===net.tax) && (!result.serviceCharge || result.serviceCharge===net.serviceCharge)) {
+      const merchantName = isPricedItemTitle(result.merchantName,net.items) ? null : result.merchantName;
+      return {...result,...net,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,result.confidence)};
+    }
+  }
   if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.serviceCharge &&
       !result.tax && !result.tip && !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
     const clipped = clippedCashTable(text);

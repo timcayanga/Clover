@@ -612,16 +612,33 @@ export function countedTaxTable(text: string) {
 // Only protect the exact table. A changed amount, quantity or adjustment must
 // still go through the ordinary review path.
 export function matchesCountedTaxTable(text: string, p: ReceiptPreviewResult) {
-  if (p.currency !== "IDR" || p.currencyWarning || !p.tax || p.discount || p.tip || p.rounding || p.serviceCharge)
+  if (
+    p.currency !== "IDR" ||
+    p.currencyWarning ||
+    !p.tax ||
+    p.discount ||
+    p.tip ||
+    p.rounding ||
+    p.serviceCharge
+  )
     return false;
   const table = countedTaxTable(text);
-  return !!table && table.total === p.total && table.tax === p.tax && table.subtotal === p.subtotal &&
-    table.items.length === p.items.length && table.items.every((row, i) => {
+  return (
+    !!table &&
+    table.total === p.total &&
+    table.tax === p.tax &&
+    table.subtotal === p.subtotal &&
+    table.items.length === p.items.length &&
+    table.items.every((row, i) => {
       const item = p.items[i];
-      return row.description === item.description && row.amount === item.amount &&
+      return (
+        row.description === item.description &&
+        row.amount === item.amount &&
         row.quantity === (item.quantity ?? 1) &&
-        (!item.unitPrice || Number(item.unitPrice) * row.quantity === Number(row.amount));
-    });
+        (!item.unitPrice || Number(item.unitPrice) * row.quantity === Number(row.amount))
+      );
+    })
+  );
 }
 
 // A clipped grouped price can look like a decimal. Try the missing zero
@@ -634,4 +651,71 @@ export function clippedCashTable(text: string) {
   if (!/^[ \t]*(?:changed?|cg)\b/im.test(text)) return null;
   const table = readGroupedCashTable(text.replace(totals[0], totals[0].trimEnd() + "0"));
   return table && table.items.length >= 2 && !table.discount ? table : null;
+}
+
+// Some registers show gross product prices followed by an item-level
+// discount and a NET subtotal. Keep repeated purchases separate. Apply
+// the reduction once to the immediately preceding row, only with exact
+// percentage, subtotal and payable evidence. The raw OCR keeps gross prices.
+export function netPromotionalTable(text: string) {
+  if (
+    !/\bdisc(?:ount)?\s+-?\d+%/i.test(text) ||
+    /\b(?:refund|void|cancelled|deposit|unpaid|balance due)\b/i.test(text)
+  )
+    return null;
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = (token?: string) => (token ? Number(token.replace(/[.,]/g, "")) : NaN);
+  const subtotal = money(/^(?:subttl|sub\s*total)\s+(\d{1,3}(?:[.,]\d{3})+)$/i.exec(lines.at(-4) ?? "")?.[1]);
+  const service = money(
+    /^(?:svc chg|service charge)\s+(?:[\d.]+%\s+)?(\d{1,3}(?:[.,]\d{3})+)$/i.exec(lines.at(-3) ?? "")?.[1],
+  );
+  const tax = money(
+    /^(?:pb1|tax|vat|ppn)\s+(?:[\d.]+%\s+)?(\d{1,3}(?:[.,]\d{3})+)$/i.exec(lines.at(-2) ?? "")?.[1],
+  );
+  const total = money(/^(?:grand\s+)?total\s+(\d{1,3}(?:[.,]\d{3})+)$/i.exec(lines.at(-1) ?? "")?.[1]);
+  if (!Number.isSafeInteger(total) || subtotal <= 0 || subtotal + service + tax !== total) return null;
+  const items: { description: string; amount: string }[] = [];
+  let discounted = false,
+    canDiscount = false;
+  for (const line of lines.slice(0, -4)) {
+    const reduction = /^disc(?:ount)?\s+-?(\d{1,3})%(?:\s*\([\w-]+\))?\s+-(\d{1,3}(?:[.,]\d{3})+)$/i.exec(
+      line,
+    );
+    if (reduction) {
+      const last = items.at(-1);
+      if (!last || !canDiscount) return null;
+      const price = Number(last.amount),
+        rate = Number(reduction[1]),
+        off = money(reduction[2]);
+      if (rate <= 0 || rate > 100 || price * rate !== off * 100) return null;
+      last.amount = (price - off).toFixed(2);
+      discounted = true;
+      canDiscount = false;
+      continue;
+    }
+    const row = /^(?:1\s+)?(.+?)\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(line);
+    if (
+      !row ||
+      !/\p{L}/u.test(row[1]) ||
+      /\b(?:total|cash|change|disc|discount|tax|payment|paid|card|serial|invoice|reference|gcash|subtotal)\b/i.test(
+        row[1],
+      )
+    )
+      return null;
+    items.push({ description: row[1], amount: money(row[2]).toFixed(2) });
+    canDiscount = true;
+  }
+  if (!discounted || items.reduce((sum, row) => sum + Number(row.amount), 0) !== subtotal) return null;
+  return {
+    items,
+    subtotal: subtotal.toFixed(2),
+    serviceCharge: service.toFixed(2),
+    tax: tax.toFixed(2),
+    total: total.toFixed(2),
+    discount: null,
+  };
 }
