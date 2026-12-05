@@ -69,6 +69,10 @@ assert.deepEqual(splitItemTotals(people, items, -120), {
   sam: 405,
 });
 assert.equal(suggestBillCategory("Food")?.name, "Food & Dining");
+assert.equal(suggestBillCategory("North Kitchen",["Soup","Noodles"])?.name,"Food & Dining");
+assert.equal(suggestBillCategory("North",["Ramen","Service Charge"])?.name,"Food & Dining");
+assert.equal(suggestBillCategory("North Supermarket",["Noodles","Coffee"])?.name,"Groceries");
+assert.equal(suggestBillCategory("Kitchen Supplies",["Soup bowls","Noodle maker"]),null);
 assert.equal(suggestBillCategory("Unknown")?.name, undefined);
 const message = paymentRequestMessage("Jamie", [
   {

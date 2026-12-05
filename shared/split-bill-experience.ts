@@ -123,6 +123,16 @@ export function suggestBillCategory(
   title: string,
   descriptions: string[] = [],
 ) {
+  // A grocery merchant is stronger evidence than a food word on a single
+  // product. A kitchen name alone could just as easily sell appliances.
+  if (/\b(groceries|grocery|supermarket)\b/i.test(title))
+    return {name:"Groceries",confidence:85,reason:"The merchant identifies a grocery store."};
+  const dishes = descriptions.filter(line =>
+    /\b(soups?|noodles?|ramen|dumplings?|burgers?|sandwich(?:es)?|salads?|tacos?|risotto|curry|sushi|fried rice|latte|cappuccino)\b/i.test(line) &&
+    !/\b(bowls?|plates?|spoons?|makers?|cookware|appliances?|utensils?)\b/i.test(line));
+  const service = descriptions.some(line => /\bservice (?:charge|fee)\b/i.test(line));
+  if (dishes.length && (service || /\b(kitchen|grill|eatery|diner|brasserie|canteen|café)\b/i.test(title)))
+    return {name:"Food & Dining",confidence:80,reason:"Menu items match the venue or a dining service charge."};
   const text = [title, ...descriptions].join(" ").toLowerCase();
   const rules = [
     [
