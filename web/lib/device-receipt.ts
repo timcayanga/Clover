@@ -1,5 +1,5 @@
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { countedCashTable, discountedRegisterTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -257,6 +257,15 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.serviceCharge &&
+      !result.tax && !result.tip && !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
+    const clipped = clippedCashTable(text);
+    const agrees = (value:string|null) => !value || value === clipped?.total ||
+      Math.round(Number(value)*100)*10 === Number(clipped?.total);
+    if (clipped && agrees(result.total) && agrees(result.subtotal)) {
+      return {...result,...clipped,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,result.confidence)};
+    }
+  }
   if (!documentState && !result.total && result.currency === "IDR" && !result.serviceCharge &&
       !result.tax && !result.tip && !result.rounding && !hasConflictingReceiptTotalReading(lines)) {
     const table = readGroupedCashTable(text);
@@ -289,8 +298,16 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   if (documentState && !registerSuggestion) return result;
   const regional = regionalSuggestion(text, result, !receiptDateDisagreements(lines).length,
     !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
-  if (!documentState && !regional.total && regional.currency === "IDR" && !regional.currencyWarning &&
+  if (!documentState && (!regional.total || !regional.items.length) && regional.currency === "IDR" && !regional.currencyWarning &&
       !regional.discount && !regional.tip && !regional.rounding) {
+    const counted = !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(lines) ? countedTaxTable(text) : null;
+    if (counted && (!regional.total || regional.total===counted.total) && (!regional.tax || regional.tax===counted.tax) && (!regional.subtotal ||
+        regional.subtotal===counted.subtotal || Math.round(Number(counted.subtotal)/10)===Math.round(Number(regional.subtotal)*100))) {
+      const merchantName=isPricedItemTitle(regional.merchantName,counted.items)?null:regional.merchantName;
+      return {...regional,...counted,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
+    }
+    if (regional.total) return regional;
     const extended = !regional.tax && !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
       !hasConflictingReceiptTotalReading(lines) ? extendedRegisterTable(text) ?? countedCashTable(text) ?? discountedRegisterTable(text) : null;
     if (extended && (!regional.subtotal || regional.subtotal === extended.subtotal)) {
@@ -424,7 +441,7 @@ export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
   return !preview.merchantName || !!preview.currencyWarning || preview.currency==="MIXED" ||
-    (!!preview.itemAmountsNeedReview && !matchesPrintedCashTable(text,preview) && !matchesExtendedRegister(text,preview)) || !editableReceiptItems(preview).length ||
+    (!!preview.itemAmountsNeedReview && !matchesPrintedCashTable(text,preview) && !matchesExtendedRegister(text,preview) && !matchesCountedTaxTable(text,preview)) || !editableReceiptItems(preview).length ||
     quality.issues.some(issue=>issue!=="date missing") ||
     (!preview.billDate && (getExplicitEvidenceDates(text).length > 0 ||
       readReceiptOpticalEvidence(preview.receiptText).some(line=>singleReceiptDate(line.text))));

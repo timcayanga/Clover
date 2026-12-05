@@ -542,3 +542,96 @@ export function countedCashTable(text: string) {
     return null;
   return { items, subtotal: total.toFixed(2), total: total.toFixed(2) };
 }
+
+// The leading count and trailing extension belong to the same physical
+// row. A fractional product name after the count must survive unchanged.
+// Require independent subtotal, tax and total witnesses before proposing it.
+export function countedTaxTable(text: string) {
+  if (
+    /\b(?:discount|refund|cancelled|void|deposit|unpaid|service|rounding|pembulatan|tip|balance due)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((s) => /^sub\s*total\b/i.test(s));
+  if (start < 1) return null;
+  const money = (s: string) =>
+    /^(?:0|\d{1,3}(?:[.,]\d{3})+)$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const subtotal = /^sub\s*total\s*:?\s+([\d.,]+)$/i.exec(lines[start]);
+  const tax = /^(?:pb\s*1|ppn|vat|tax)\s*:?\s+(?:\(?\d+(?:[.,]\d+)?\s*%\)?\s+)?([\d.,]+)$/i.exec(
+    lines[start + 1] ?? "",
+  );
+  const total = /^(?:(\d+)\s+)?(?:grand\s+)?total\s*:?\s+([\d.,]+)$/i.exec(lines[start + 2] ?? "");
+  if (!subtotal || !tax || !total) return null;
+  const base = money(subtotal[1]),
+    fee = money(tax[1]),
+    due = money(total[2]);
+  if (!Number.isSafeInteger(due) || base <= 0 || fee <= 0 || base + fee !== due) return null;
+  const tail = lines.slice(start + 3).filter((s) => /\d/.test(s));
+  if (tail.length) {
+    const paid = /^(?:cash|bayar|tendered)\s*:?\s+([\d.,]+)$/i.exec(tail[0]);
+    const change = /^(?:change|kembali)\s*:?\s+([\d.,]+)$/i.exec(tail[1] ?? "");
+    if (
+      !paid ||
+      tail.length > 2 ||
+      (tail.length === 2 && !change) ||
+      money(paid[1]) - money(change?.[1] ?? "0") !== due
+    )
+      return null;
+  }
+  const items: { description: string; quantity: number; amount: string; unitPrice: null }[] = [];
+  for (const line of lines.slice(0, start)) {
+    const row = /^([1-9]\d?)(?:\.0+)?\s+(.+?)\s+([\d.,]+)$/.exec(line);
+    if (!row) {
+      if (items.length || (/\d/.test(line) && !/^20\d\d-\d\d-\d\d$/.test(line))) return null;
+      continue;
+    }
+    const amount = money(row[3]);
+    if (
+      !Number.isSafeInteger(amount) ||
+      !/[\p{L}]/u.test(row[2]) ||
+      /\b(?:total|cash|card|paid|payment|change|tax|serial|reference|invoice|gcash)\b/i.test(row[2])
+    )
+      return null;
+    items.push({ description: row[2], quantity: Number(row[1]), amount: amount.toFixed(2), unitPrice: null });
+  }
+  if (
+    !items.length ||
+    items.reduce((s, i) => s + Number(i.amount), 0) !== base ||
+    (total[1] && items.reduce((s, i) => s + i.quantity, 0) !== Number(total[1]))
+  )
+    return null;
+  return { items, subtotal: base.toFixed(2), tax: fee.toFixed(2), total: due.toFixed(2) };
+}
+
+// Only protect the exact table. A changed amount, quantity or adjustment must
+// still go through the ordinary review path.
+export function matchesCountedTaxTable(text: string, p: ReceiptPreviewResult) {
+  if (p.currency !== "IDR" || p.currencyWarning || !p.tax || p.discount || p.tip || p.rounding || p.serviceCharge)
+    return false;
+  const table = countedTaxTable(text);
+  return !!table && table.total === p.total && table.tax === p.tax && table.subtotal === p.subtotal &&
+    table.items.length === p.items.length && table.items.every((row, i) => {
+      const item = p.items[i];
+      return row.description === item.description && row.amount === item.amount &&
+        row.quantity === (item.quantity ?? 1) &&
+        (!item.unitPrice || Number(item.unitPrice) * row.quantity === Number(row.amount));
+    });
+}
+
+// A clipped grouped price can look like a decimal. Try the missing zero
+// only when every product and an independent cash settlement prove it.
+// Keep the original OCR intact and require review.
+export function clippedCashTable(text: string) {
+  if (/\b(?:refund|void|cancelled|unpaid|discount|deposit|balance due)\b/i.test(text)) return null;
+  const totals = text.match(/^[ \t]*(?:grand[ \t]+)?total\b.*$/gim);
+  if (totals?.length !== 1 || !/\s\d{1,3}[.,]\d{2}\s*$/.test(totals[0])) return null;
+  if (!/^[ \t]*(?:changed?|cg)\b/im.test(text)) return null;
+  const table = readGroupedCashTable(text.replace(totals[0], totals[0].trimEnd() + "0"));
+  return table && table.items.length >= 2 && !table.discount ? table : null;
+}

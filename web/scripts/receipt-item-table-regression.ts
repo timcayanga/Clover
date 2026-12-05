@@ -1,5 +1,5 @@
 import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
-import { countedCashTable, discountedRegisterTable, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
+import { clippedCashTable, matchesCountedTaxTable, countedTaxTable, countedCashTable, discountedRegisterTable, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
 import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
 import {createHash} from "node:crypto";
 import {completeChargedReceipt, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
@@ -1177,3 +1177,66 @@ assert.equal(groupedChargeSummary("Subtotal 30,000\nVAT 3,000\nTotal 33,000\nTot
 }
 assert.equal(isPricedItemTitle("9.500,00 %1 9.500,00",[{description:"Bread",amount:"9500.00"}]),true);
 assert.equal(mergeReceiptBackup({...local,merchantName:null},{...model,merchant_clean:"null",merchant_raw:"N/A"},null,{schemaValidated:true}).merchantName,null);
+{
+  const text="2 Rice Bowl 40.000\n1 1/2 Chicken 10.000\nSubtotal 50.000\nPB 1 5.000\n3 Total 55.000\nBayar 60.000\nKembali 5.000";
+  assert.equal(countedTaxTable(text)?.items[1].description,"1/2 Chicken");
+  for(const bad of [text.replace("3 Total","5 Total"),text.replace("60.000","65.000"),text.replace("40.000","41.000"),"VOID\n"+text]){
+    assert.equal(countedTaxTable(bad),null);
+  }
+  const slip="Iced Tea ·7,000\nTL 7 000\nCASH ·7,000";
+  const base={...local,receiptText:slip,currency:"IDR",currencyMentions:[],currencyWarning:null,
+    subtotal:null,total:null,serviceCharge:null,tax:null,discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",total:7000,confidence_score:65,line_items:[{description:"Iced Tea",amount:7000,confidence_score:65}]};
+  assert.equal(mergeReceiptBackup(base,backup,null,{schemaValidated:true}).items.length,1);
+  assert.equal(mergeReceiptBackup({...base,receiptText:slip.replace("CASH ·7","CASH ·8")},backup,null,{schemaValidated:true}).items.length,0);
+}
+{
+  const fragment={...local,items:[{description:"Tea Coffee",amount:null}]};
+  assert.equal(mergeReceiptBackup(fragment,model,null,{schemaValidated:true}).items[0].amount,"20.00");
+  assert.equal(mergeReceiptBackup(fragment,badSummary,null,{schemaValidated:true}).items[0].amount,null);
+}
+{
+  const receiptText="Soup 20.000\nTea 10.000\nSubtotal 30.000\nTax 10% 3.000\nGrand Total 33.00\nCash 50.000\nChange 17.000";
+  const base={...local,receiptText,currency:"IDR",currencyMentions:[],currencyWarning:null,
+    subtotal:null,total:"33.00",serviceCharge:null,tax:"3000.00",discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",subtotal:30000,total:33000,tax:3000,confidence_score:90,
+    line_items:[{description:"Soup",amount:20000},{description:"Tea",amount:10000}]};
+  const merge=(text:string)=>mergeReceiptBackup({...base,receiptText:text},backup,null,{schemaValidated:true});
+  assert.equal(merge(receiptText).total,"33000.00");
+  assert.equal(merge(receiptText).items.length,2);
+  assert.equal(merge(receiptText).requiresReview,true);
+  for(const bad of [receiptText.replace("17.000","16.000"),receiptText.replace("30.000","30.500"),"Void\n"+receiptText])
+    assert.equal(merge(bad).total,"33.00");
+  const rows="1 Soup 20.000\n2 Tea 10.000\nTotal 30.000";
+  const low={currency:"IDR",total:30000,confidence_score:69,
+    line_items:[{description:"Soup",amount:20000,quantity:1},{description:"Tea",amount:10000,quantity:2}]};
+  const read=(text:string)=>mergeReceiptBackup({...base,receiptText:text,total:null,tax:null},low,null,{schemaValidated:true});
+  assert.equal(read(rows).items.length,2);
+  for(const bad of [rows.replace("2 Tea","1 Tea"),rows.replace("Soup","Cake"),rows.replace("10.000","11.000")])
+    assert.equal(read(bad).items.length,0);
+}
+{
+  const text="Coffee 20.000\nTea 10.000\nTotal 30.00\nCash 50.000\nChange 20.000";
+  assert.equal(clippedCashTable(text)?.total,"30000.00");
+  for(const bad of [text.replace("50.000","60.000"),text.replace("10.000","11.000"),"Refund\n"+text,text+"\nTotal 30.00"])
+    assert.equal(clippedCashTable(bad),null);
+  const taxText="2 Rice Bowl 40.000\nSubtotal 40.000\nVAT 4.000\n2 Total 44.000";
+  const checked={...local,...countedTaxTable(taxText)!,currency:"IDR",currencyWarning:null,discount:null,tip:null,rounding:null,serviceCharge:null};
+  const verified={...checked,receiptText:taxText,merchantName:"Garden Cafe",billDate:"2026-11-12",currencyMentions:["IDR"],itemAmountsNeedReview:true};
+  assert.equal(needsReceiptPhotoBackup(verified),false);
+  assert.equal(needsReceiptPhotoBackup({...verified,merchantName:null}),true);
+  assert.equal(matchesCountedTaxTable(taxText,checked),true);
+  assert.equal(matchesCountedTaxTable(taxText,{...checked,total:"40000.00"}),false);
+}
+{
+  const text="Rice 10.000\nTea 5.000\nS Sub Total 15.000\nTax 1.500\nA Grand Total 16.500\nCredit Card 16.500";
+  const base={...local,currency:"IDR",currencyMentions:[],currencyWarning:null,subtotal:"17.00",total:null,
+    serviceCharge:null,tax:null,discount:null,tip:null,rounding:null};
+  const backup={currency:"IDR",subtotal:15000,total:16500,tax:1500,confidence_score:93,
+    line_items:[{description:"Rice",amount:10000},{description:"Tea",amount:5000}]};
+  const read=(receiptText:string)=>mergeReceiptBackup({...base,receiptText},backup,null,{schemaValidated:true});
+  assert.equal(read(text).total,"16500.00");
+  assert.equal(read(text).items.length,2);
+  for (const bad of [text+"\nTotal 18.000",text.replace("16.500","16.000"),text.replace("15.000","17.000"),text.replace("Credit Card","Notes")])
+    assert.equal(read(bad).total,null);
+}
