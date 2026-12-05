@@ -1,3 +1,4 @@
+import { uploadSessionsPerDay } from "@/lib/qa-upload-policy";
 import { capturePostHogServerEvent } from "./analytics-server";
 import { normalizeReceiptCaptureLocation } from "../../shared/receipt-capture-location";
 import { measureImportTiming } from "./import-timing";
@@ -385,6 +386,7 @@ export async function nativeUploadRequest(
                  COUNT(*) FILTER (WHERE "createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours') AS daily,
                  COUNT(*) FILTER (WHERE "state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP) AS active
           FROM "NativeUploadSession" WHERE "userId"=${userId} AND session."id" IS NULL
+            AND ("createdAt">CURRENT_TIMESTAMP-INTERVAL '24 hours' OR ("state" NOT IN ('done','cancelled') AND "expiresAt">CURRENT_TIMESTAMP))
         ) limits ON true`;
       if (!existing.ownerExists) throw new NativeInputError("Your account is unavailable. Please sign in again.");
       if (existing.deleting) throw new NativeInputError("This account is being deleted.");
@@ -403,7 +405,7 @@ export async function nativeUploadRequest(
         throw new NativeInputError(
           "This import ID is already in use. Choose the file again.",
         );
-      if (Number(existing.daily) >= 100)
+      if (Number(existing.daily) >= uploadSessionsPerDay(userId))
         throw new NativeInputError(
           "Too many upload sessions today. Please try again tomorrow.",
         );
