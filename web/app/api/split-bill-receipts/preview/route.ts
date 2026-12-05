@@ -281,36 +281,47 @@ export async function POST(request: Request) {
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
             }
           }
-          if (offlineSync && !devicePreview) {
-            const initial = preview ?? parseReceiptPhotoText("", currency);
-            const text = readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText;
-            const recovered = await tryReceiptBackup({
-              consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
-              receiptText: text, preview: initial, onUsage: recordUsage,
-            });
-            preview = recovered === initial ? initial : {...recovered,requiresReview:true};
-          }
+          if (!preview && !offlineSync) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
+          const initial = preview ?? parseReceiptPhotoText("", currency);
+          // Only persist after local file validation and non-financial rejection.
+          // Backup reads the same immutable bytes. Join both before publishing a draft.
           const storageStarted = performance.now();
-          if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
+          const persist = async () => {
+            if ("persistOriginal" in selectedFile && selectedFile.persistOriginal) {
+              await selectedFile.persistOriginal(receiptStorageKey);
+            } else {
+              await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
+            }
+            return performance.now() - storageStarted;
+          };
+          const [original, recognition] = await Promise.allSettled([
+            persist(),
+            offlineSync && !devicePreview ? tryReceiptBackup({
+              consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
+              receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
+              preview: initial, onUsage: recordUsage,
+            }) : Promise.resolve(initial),
+          ]);
+          if (original.status === "rejected") throw original.reason;
+          if (recognition.status === "rejected") throw recognition.reason;
+          preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
-          if ("persistOriginal" in selectedFile && selectedFile.persistOriginal) {
-            await selectedFile.persistOriginal(receiptStorageKey);
-          } else {
-            await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
-          }
           const draft = prefix && draftId
             ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
             : null;
+          const draftStarted = performance.now();
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
             "receipt_device;desc=" + (devicePreview ? "accepted" : "server"),
             "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
-            `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
+            `receipt_storage;dur=${(original.value + performance.now() - draftStarted).toFixed(1)}`,
+            `receipt_finalize_parallel;dur=${(draftStarted - storageStarted).toFixed(1)}`,
           ];
+          if (optical.outcome) timings.push(`receipt_worker;desc="${optical.outcome}"`);
           if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
             timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
           }

@@ -197,6 +197,20 @@ console.log("PASS selected photo reuses complete Android OCR and retries partial
 const { stageReceipt } = load('../../shared/receipt-upload.ts', { './native-upload': limits });
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 const receiptFile = { name: 'receipt.jpg', mimeType: 'image/jpeg', size: limits.NATIVE_UPLOAD_PART_SIZE * 4 };
+for (const [size,slots] of [[7*1024*1024,3],[9*1024*1024,2]]) {
+  let release;
+  const barrier = new Promise(resolve=>{release=resolve});
+  const ranges = [];
+  const pending = stageReceipt('bounded', {...receiptFile,size},async()=>assert.fail('unexpected base64'),
+    async()=>({binaryParts:true,binaryPartsPerRequest:2}),undefined,
+    async(index,length)=>{ranges.push([index,length]);await barrier});
+  await nextTurn();
+  assert.equal(ranges.length,slots);
+  release();
+  await pending;
+  assert.deepEqual(ranges.map(([index])=>index),[0,2,4]);
+  assert.equal(ranges.reduce((sum,[,length])=>sum+length,0),size);
+}
 for (const fail of [false, true]) {
   const events = [];
   const progress = [];
@@ -519,6 +533,14 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(saveBody(assigned).receipt.items.length,8);
   assert.ok(issue({...assigned,participants:seed.participants}));
   await queue.close();records.clear();
+  for(const localized of [true,false]){
+    const foreign={...preview,merchantName:"Market",receiptText:"SUMA PLN 7,50",currency:"PLN",currencyWarning:"Check payable",localizedTotalNeedsReview:localized,total:"7.50",items:[{description:"Bread",amount:"7.50"}],requiresReview:true,itemAmountsNeedReview:true};
+    queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:foreign,evidence:null})});
+    await queue.add({...seed,currency:"PHP"},async()=>"photo");await settle();
+    assert.equal(rows[0].fields.currency,localized?"PLN":"PHP");
+    assert.equal(needsApproval({...rows[0],participants:[{name:"A"},{name:"B"}],remote:{preview:foreign,reliableForScopedSplit:true}}),true);
+    await queue.close();records.clear();
+  }
   for(const [patch,count,inferred] of [[{receiptText:"Service Charge 174.57"},6,false],[{merchantName:"Another Cafe"},8,false],[{total:"2619.57"},8,false],[{receiptText:"Service Charge 125.00"},8,false]]){
     queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,...patch},evidence:null})});
     await queue.add(seed,async()=>"photo");await settle();

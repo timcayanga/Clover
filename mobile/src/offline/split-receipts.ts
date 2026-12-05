@@ -18,6 +18,7 @@ export type Preview = {
   items: { description: string; amount: string | null }[];
   serviceCharge?: string | null;
   currencyWarning?: string | null;
+  localizedTotalNeedsReview?: boolean;
   receiptText: string;
   confidence: number;
   requiresReview?: boolean;
@@ -319,11 +320,14 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           ? old.date
           : p.billDate?.slice(0, 10)) ||
         old.date,
-    currency: edited.currency
+    // Keep a retained amount in its original currency through a weaker sync.
+    // A single localized payable carries a specific suggested currency even
+    // when confirmation is required. Mixed readings still keep the old code.
+    currency: edited.currency || (!p.total && !!old.total)
       ? old.currency
       : pesos
         ? "PHP"
-        : p.currencyWarning || !/^[A-Z]{3}$/.test(p.currency)
+        : (p.currencyWarning && !p.localizedTotalNeedsReview) || !/^[A-Z]{3}$/.test(p.currency)
           ? old.currency
           : p.currency,
     total,

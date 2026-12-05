@@ -27,7 +27,11 @@ export async function stageReceipt(
     }
     const count = Math.ceil(file.size / NATIVE_UPLOAD_PART_SIZE);
     let uploaded = 0;
-    await transferUploadParts(Math.ceil(count / partsPerRequest), 2, async batch => {
+    const batches = Math.ceil(count / partsPerRequest);
+    // Avoid a second network round for a short final chunk. Bound the total
+    // binary payload in flight and keep larger and base64 transfers at two.
+    const parallel = batches === 3 && partsPerRequest > 1 && file.size <= 8 * 1024 * 1024 ? 3 : 2;
+    await transferUploadParts(batches, parallel, async batch => {
       const index = batch * partsPerRequest;
       const length = Math.min(file.size - index * NATIVE_UPLOAD_PART_SIZE, partsPerRequest * NATIVE_UPLOAD_PART_SIZE);
       if (useBinary && postBinaryPart) await postBinaryPart(index, length);

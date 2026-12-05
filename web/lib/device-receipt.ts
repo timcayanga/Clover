@@ -1,3 +1,7 @@
+import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
+import { contradictsLocalizedTotal } from "./localized-photo-total";
+import { decimalReceiptSuggestion } from "./decimal-receipt";
+import { regionalSuggestion } from "./regional-receipt";
 import { deviceRegisterPreview, pairedRegisterText } from "../../shared/register-preview";
 import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
@@ -205,6 +209,13 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const text = readLocalReceiptOcrText(source) ?? source;
   const optics = receiptOptics(source);
   const parsed = parseReceiptPhotoText(source, currency, optics);
+  if (parsed.localizedTotalNeedsReview) {
+    return {
+      ...parsed,
+      billDate: hasUncertainPhotoDate(source, optics.evidence) ? null : parsed.billDate,
+      total: hasConflictingCashSettlement(text) ? null : parsed.total,
+    };
+  }
   const lines = optics.evidence;
   const documentState = classifyUnsettledPurchaseDocument(text);
   const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) ?? readDamagedMenuRegister(text, lines) : null;
@@ -236,13 +247,36 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     ? parseBillDateFromText(dated[0].timestampSuggestion) : null;
   const clearPurchaseDate = timestamp && !dateUncertain && dated[0].dateDigitsClear
     ? parseBillDateFromText(timestamp) : null;
-  return { ...preview, merchantName:registerHeader?.merchantName ?? preview.merchantName, items:reviewedMenuDescriptions(registerHeader?.merchantName ?? preview.merchantName, preview.items),
+  const result = { ...preview, merchantName:registerHeader?.merchantName ?? preview.merchantName, items:reviewedMenuDescriptions(registerHeader?.merchantName ?? preview.merchantName, preview.items),
     billDate:registerHeader ? registerHeader.billDate : tilted && !timestamp && !dated[0]?.dateDigitsCorroborated ? null : invoice?.billDate ?? timestampSuggestion ?? (damagedTable && !dated[0]?.dateDigitsCorroborated ? clearPurchaseDate : paperDate),
     total:reconciled ? preview.total : printedSuggestion,
     ...(printedSuggestion ? {itemAmountsNeedReview:true} : {}),
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  if (!documentState && !result.total && result.currency === "PHP" && !result.currencyWarning &&
+      !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines)) {
+    const payable = pesoPayableForReview(text);
+    if (payable) {
+      const table = !result.serviceCharge && !result.tax && !result.tip && !result.discount && !result.rounding &&
+        result.items.reduce((sum,item)=>sum+Math.round(Number(item.amount)*100),0)!==Math.round(Number(payable)*100)
+        ? recoverQuantityTable(lines,payable) : null;
+      return {...result,total:payable,items:table ?? result.items,itemAmountsNeedReview:true,requiresReview:true,confidence:Math.min(result.confidence,45)};
+    }
+  }
+  if (!documentState && !result.total && /€|₴|zł|\b(?:EUR|CHF|NOK|PLN|UAH)\b/i.test(text) &&
+      !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines)) {
+    const suggestion = decimalReceiptSuggestion(text,result);
+    // A second locale reader must never restore a disputed card payment.
+    return suggestion.total && contradictsLocalizedTotal(text,suggestion.total) ? result : suggestion;
+  }
+  if (result.currency !== "MYR" && result.currency !== "IDR") return result;
+  // A register tax invoice may show an editable payable without proving settlement.
+  const registerSuggestion = documentState === "unverified_invoice" && /tax invoice/i.test(text) &&
+    /^(?:cash|change|tunai)\b/im.test(text) && !/adjustment note|payment pending|unpaid|overdue|outstanding|balance due|partially paid/i.test(text);
+  if (documentState && !registerSuggestion) return result;
+  return regionalSuggestion(text, result, !receiptDateDisagreements(lines).length,
+    !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
 }
 
 // Both runtimes interpret the same optical evidence. Only the server checks
@@ -334,6 +368,18 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
   const reliable = Boolean(matching(primary) && (primary.source==="google_mlkit" ||
     (witness && witness.source===primary.source && matching(witness))));
+  // Suggest an OCR-damaged month only on the editable local screen. Never
+  // let a repaired digit qualify a purchase for the trusted device shortcut.
+  if (!reliable && !preview.billDate && preview.total && readDamagedMenuRegister(text, lines) && !receiptDateDisagreements(lines).length &&
+      !lines.some(line=>singleReceiptDate(line.text))) {
+    const stamps = text.match(/^.*\bdate\s*:.*$/gim) ?? [];
+    const damaged = stamps.length === 1 && /^(?:receipt|recept|purchase|sale) date:\s*(20\d{2})[.\/-](1)\s*[iIl|][.\/-](\d{2})(?:\s|$)/i.exec(stamps[0]);
+    if (damaged) {
+      const date = damaged[1]+"-"+damaged[2]+"1-"+damaged[3];
+      if (Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date))
+        return {preview:{...preview,billDate:date,requiresReview:true,confidence:Math.min(preview.confidence,45)},reliable:false};
+    }
+  }
   return {preview,reliable};
 }
 

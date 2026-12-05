@@ -1,5 +1,7 @@
+import { containsPrintedAmount } from "./printed-payable";
+import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
-import { readServiceRecapTable } from "./receipt-item-table";
+import { hasConflictingCashSettlement, readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
@@ -118,6 +120,7 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  localizedTotalNeedsReview?: boolean;
   receiptText: string;
   receiptType: "restaurant_receipt" | "official_receipt" | "tax_invoice" | "travel_ticket" | "wallet_transfer" | "generic_receipt";
   merchantName: string | null;
@@ -2825,6 +2828,16 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
       parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
     }
   }
+  // Protect the editable preview when OCR interpreted identifiers as prices.
+  // This only concerns an inferred large total absent from both readings.
+  if (parsed.total && Number(parsed.total) >= 1_000_000 &&
+      !containsPrintedAmount(optical + "\n" + reading, parsed.total) &&
+      !readReceiptSettlementEvidence(layout.body)) {
+    // Preserve the independent table flag. The date reader uses it to
+    // identify damaged layouts, and a rejected amount says nothing about the date.
+    parsed = {...parsed, subtotal:null, total:null, requiresReview:true,
+      confidence:Math.min(45,parsed.confidence)};
+  }
   if (transcript && !layout.footer && parsed.currencyMentions.length <= 1 &&
       parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
     // A missing price can prevent table reconciliation while the trading
@@ -2841,7 +2854,26 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
         confidence:Math.min(suggestion ? 45 : 65,parsed.confidence)};
     }
   }
-  if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;
+  if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) {
+    const spatial = localizedPhotoTotal(layout.body);
+    const linear = transcript && transcript !== layout.body ? localizedPhotoTotal(transcript) : null;
+    if (spatial && linear && (spatial.total !== linear.total || spatial.currency !== linear.currency)) return parsed;
+    const suggestion = spatial ?? linear;
+    if (!suggestion || (parsed.total && !parsed.requiresReview) || layout.footer || parsed.receiptType === "wallet_transfer" || parsed.receiptType === "travel_ticket" ||
+        classifyUnsettledPurchaseDocument(layout.body) ||
+        (parsed.currencyMentions.some(code => code !== suggestion.currency) &&
+          !(suggestion.currency === "BRL" && parsed.currencyMentions.every(code => code === "USD") &&
+            !layout.body.replace(/R\$/giu, "").includes("$"))) ||
+        (parsed.total === suggestion.total && parsed.currency === suggestion.currency)) return parsed;
+    for (const reading of new Set([layout.body, transcript ?? layout.body])) {
+      if (contradictsLocalizedTotal(reading, suggestion.total) || hasConflictingCashSettlement(reading)) return parsed;
+      const settlement = readReceiptSettlementEvidence(reading);
+      if (settlement && (settlement.kind !== "payable" || settlement.amount !== Number(suggestion.total))) return parsed;
+    }
+    return { ...parsed, ...suggestion, currencySource: undefined, currencyMentions: [suggestion.currency],
+      currencyWarning: "Check the printed currency, payable and item amounts before saving.",
+      localizedTotalNeedsReview: true, itemAmountsNeedReview: true, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+  }
   // A low-ranked alternative for the total can disagree with the primary OCR.
   // Keep the primary value editable when both independent printed sums prove it.
   const recap = transcript && !layout.footer && readServiceRecapTable(transcript);

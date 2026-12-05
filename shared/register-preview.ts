@@ -13,7 +13,7 @@ export function readDamagedMenuRegister(
     .filter(Boolean);
   const tableHeader = lines.findIndex(line => /^Item\s+Price\s+[QO][til]y\s+Amount$/i.test(line));
   if (
-    !lines.slice(0, 3).some(line => /^DIRTY HA(?:ND|NID|RD)S$/i.test(line)) ||
+    !lines.slice(0, 3).some(line => /^DIRTY HA(?:ND|NID|RD|HD)S$/i.test(line)) ||
     tableHeader < 0 ||
     !/\bMEAL Tomb[iı][kl]\b/i.test(text) ||
     !/\bFalafel\b/i.test(text) ||
@@ -78,6 +78,16 @@ export function readDamagedMenuRegister(
         i = next;
       }
     }
+    // ML Kit can read 5 as S and zero as O. Only repair the numeric
+    // suffix when one price is intact, the paired price independently
+    // agrees, and the full basket reconciles below.
+    const worn = /^(.+?)\s+([S\d]+[. ][\dO]{2})\s+(?:1\s+)?([S\d]+[. ][\dO]{2})$/.exec(line);
+    if (worn && /[SO]/.test(worn[2]+worn[3])) {
+      if (/[SO]/.test(worn[2]) && /[SO]/.test(worn[3])) return null;
+      const repair = (s:string)=>s.replace(/S/g,"5").replace(/O/g,"0");
+      if (cents(repair(worn[2])) !== cents(repair(worn[3]))) return null;
+      line = [worn[1],repair(worn[2]),repair(worn[3])].join(" ");
+    }
     const ambiguousQty = line.match(/^(.+?)\s+(\d+[. ]\d{2})\s+([2-9])\s+(\d+[. ]\d{2})$/);
     if (ambiguousQty) {
       const [, name, unit, digit, extended] = ambiguousQty;
@@ -122,6 +132,8 @@ export function readDamagedMenuRegister(
   if (!items.length || sum !== net + tax) return null;
   // Normalize only these reviewed spellings from this merchant's menu.
   const reviewedModifiers: Record<string, string> = {
+    "MEAL Tombik · Beef, A LA TURKA, DH lced Tea": "MEAL Tombik · Beef, A LA TURKA, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, Dcca Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, A L.A TURKA, Bottled Water": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
     "MEAL Tombik · Beef, PARIS PARIS, Dhicca Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, PARIS PARIS, DHicca Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
