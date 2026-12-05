@@ -7,7 +7,7 @@ export function readDamagedMenuRegister(
   text: string,
   evidence: OpticalTextLine[],
 ) {
-  const lines = text.replace(/^Item\s+Price\s*\n(?=[QO][til]y Amount$)/gim, "Item Price ").replace(/^VAT Amount:?\s*\n(?=\d)/gim, "VAT Amount ")
+  const lines = text.replace(/^Item Price Amount[ \t]*\r?\nQty$/gim, "Item Price Qty Amount").replace(/^Item\s+Price\s*\n(?=[QO][til]y Amount$)/gim, "Item Price ").replace(/^VAT Amount:?\s*\n(?=\d)/gim, "VAT Amount ")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
@@ -26,9 +26,20 @@ export function readDamagedMenuRegister(
     const matches = lines.flatMap((line) => line.match(label)?.slice(1) ?? []);
     return matches.length === 1 ? cents(matches[0]) : NaN;
   };
-  const total = value(/^TOTAL:?\s+([\d., ]+)$/i);
-  const tender = value(/^GCASH(?:[_ ]?HT|\w*)?\s+[₱P₽]?\s*([\d., ]+)$/i);
-  const net = value(/^SUBTO[TI]AL:?\s+([\d., ]+)$/i);
+  const printedTotal = value(/^TOTAL:?\s+([\d., ]+)$/i);
+  const tender = value(/^GCASH(?:[_ ]?H[TI]|\w*)?\s+[₱P₽#]?\s*([\d., ]+)$/i);
+  // With no payable label, the basket plus fee may supply the amount only
+  // when the independent tender and VAT breakdown below also agree. Never
+  // replace an unreadable or conflicting printed payable this way.
+  const total = lines.some(line => /^(?:grand total|total|amount due|balance due)\b/i.test(line))
+    ? printedTotal : tender;
+  let net = value(/^SUBTO[TI]AL:?\s+([\d., ]+)$/i);
+  // Vision sometimes joins a stray vertical stroke to the subtotal.
+  // Recover only the duplicated VATable amount, with the same digits and
+  // independent item, VAT, payment and total checks below.
+  const taxable = value(/^VATable sales:?\s+([\d., ]+)$/i);
+  if (Number.isSafeInteger(taxable) && String(net) === "1" + String(taxable) &&
+      lines.some(line => /^SUBTOTAL:?\s+1\d{1,3},\d{3},\d{2}$/i.test(line))) net = taxable;
   const tax = value(/^VAT Amount:?\s+([\d., ]+)$/i);
   // Some scans read the divider before the charge as a minus. Accept its
   // magnitude only when both payable and tender prove it was added.
@@ -38,7 +49,7 @@ export function readDamagedMenuRegister(
   const rates = lines.flatMap(line => /^service charge\s*\((\d+(?:\.\d+)?)%\)/i.exec(line)?.slice(1) ?? []);
   const difference = total - net - tax;
   const damagedFee = lines.some(line => /^service charge\s*\([^)]*\):?\s+\d{3,}$/i.test(line));
-  const fee = damagedFee && rates.length === 1 && Number(rates[0]) <= 100 &&
+  const fee = damagedFee && Number.isSafeInteger(printedTotal) && rates.length === 1 && Number(rates[0]) <= 100 &&
     Math.round(net * Number(rates[0]) / 100) === difference && difference > 0 &&
     Number.isSafeInteger(printedFee) ? difference : printedFee;
   if (
@@ -111,6 +122,9 @@ export function readDamagedMenuRegister(
   if (!items.length || sum !== net + tax) return null;
   // Normalize only these reviewed spellings from this merchant's menu.
   const reviewedModifiers: Record<string, string> = {
+    "MEAL Tombik · Beef, A L.A TURKA, Bottled Water": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
+    "MEAL Tombik · Beef, PARIS PARIS, Dhicca Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
+    "MEAL Tombik · Beef, PARIS PARIS, DHicca Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, PARIS PARIS, DH IcCa Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, PARIS PARIS, Dh inco Tea": "MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea",
     "MEAL Tombik · Beef, A LA TURKA, Botled Waler": "MEAL Tombik · Beef, A LA TURKA, Bottled Water",
@@ -141,19 +155,39 @@ export function readDamagedMenuRegister(
   };
 }
 
+// A damaged peso glyph can resemble a won sign. Only normalize the
+// payment marker when both renderings independently agree on the final
+// total, tender and purchase date. Keep original optical lines for audit.
+export function pairedRegisterText(primary: OpticalTextLine[], witness: OpticalTextLine[], currency: string) {
+  const text = orderReceiptOpticalLines(primary);
+  if (currency !== "PHP" || !/^GCASH_HI ₩ /im.test(text)) return text;
+  const other = orderReceiptOpticalLines(witness);
+  const dates = (s: string) => [...s.matchAll(/\bDate:?\s+(\d{4}\.\d\d\.\d\d)\b/gi)];
+  const a = dates(text), b = dates(other);
+  if (a.length !== 1 || b.length !== 1 || a[0][1] !== b[0][1] ||
+      /\b(?:KRW|USD|EUR|GBP|JPY|CNY|refund|discount|void)\b|[$€£¥]/i.test(text + "\n" + other) || other.includes("₩")) return text;
+  const amounts = (s: string) => [...s.matchAll(/^(TOTAL:?|G[CO]ASH_H[IT]) +[₩+₱]? *(\d[\d,]*[.,]\d\d)\.?$/gim)];
+  const pairs = [amounts(text), amounts(other)];
+  if (!pairs.every(p => p.length === 2 && /^TOTAL/i.test(p[0][1]) && /^G/i.test(p[1][1]))) return text;
+  if (new Set(pairs.flat().map(m => m[2].replace(/\D/g,""))).size !== 1) return text;
+  return text.replace(/^GCASH_HI ₩ /im,"GCASH_HT ");
+}
+
 // Match an on-device purchase table to independent tender, tax and fee evidence.
 // Keep the saved draft scoped to PHP until other currencies have labeled coverage.
 export function deviceRegisterPreview(primary: OpticalTextLine[], witness: OpticalTextLine[], currency: string) {
   if (currency !== "PHP" || !primary.length || !witness.length) return null;
-  const text = orderReceiptOpticalLines(primary);
+  const text = pairedRegisterText(primary, witness, currency);
   if (/\b(?:USD|EUR|SGD|HKD|AUD|GBP|refund|void|deposit|balance due|discount)\b|[$€£]/i.test(text)) return null;
   const parsed = readDamagedMenuRegister(text, primary);
   if (!parsed?.billDate) return null;
+  const otherDates = orderReceiptOpticalLines(witness).matchAll(/\bDate:?\s+(\d{4})[ .-](\d{2})[.-](\d{2})\b/gi);
+  if ([...otherDates].some(m => m.slice(1).join("-") !== parsed.billDate)) return null;
   const headerWitness = witness.some(l => /^DIRTY HANDS$/i.test(l.text.trim()));
   const witnessText = orderReceiptOpticalLines(witness);
-  const pairedAmounts = [...witnessText.matchAll(/^(?:TOTAL:?|GCASH[_ ]?HT)\s+[P₱]?\s*([\d,. ]+)$/gim)];
+  const pairedAmounts = [...witnessText.matchAll(/^(?:TOTAL:?|G[CO]ASH[_ ]?HT)\s+[P₱+#]?\s*([\d,. ]+)$/gim)];
   const settlementWitness = pairedAmounts.length === 2 && /^TOTAL/i.test(pairedAmounts[0][0]) &&
-    /^GCASH/i.test(pairedAmounts[1][0]) && pairedAmounts.every(m => m[1].replace(/\D/g, "") === parsed.total.replace(".", ""));
+    /^G[CO]ASH/i.test(pairedAmounts[1][0]) && pairedAmounts.every(m => m[1].replace(/\D/g, "") === parsed.total.replace(".", ""));
   if (!headerWitness && !settlementWitness) return null;
   const amount = parsed.total.replace(".", "");
   // The other rendering must see both the amount charged and the tender.

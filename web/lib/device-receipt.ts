@@ -1,4 +1,4 @@
-import { deviceRegisterPreview } from "../../shared/register-preview";
+import { deviceRegisterPreview, pairedRegisterText } from "../../shared/register-preview";
 import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
@@ -126,7 +126,7 @@ function parseDevicePair(evidence: unknown, currency: string) {
     if (state && state !== "unverified_invoice") return null;
     const register = deviceRegisterPreview(read.opticalLines, witness.opticalLines, currency);
     if (register) {
-      const source = encodeLocalReceiptOcr({engine:"apple_vision", text:orderReceiptOpticalLines(read.opticalLines), opticalLines:read.opticalLines, witness:witness.opticalLines});
+      const source = encodeLocalReceiptOcr({engine:"apple_vision", text:pairedRegisterText(read.opticalLines,witness.opticalLines,currency), opticalLines:read.opticalLines, witness:witness.opticalLines});
       const preview = singleReadReceiptPreview(source,currency);
       if (preview.merchantName === register.merchantName && preview.total === register.total &&
           preview.billDate === register.billDate && preview.serviceCharge === register.serviceCharge &&
@@ -176,7 +176,7 @@ function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
   if (!amount || Number(amount) <= 0 || !amounts.every(value => value === amount)) return null;
   if (state === "unverified_invoice") {
     const tenders = text.split(/\r?\n/).flatMap(line => {
-      const match = /^(?:gcash(?:[_ ]ht)?|cash paid|payment received|visa|mastercard)\s*:?\s+(?:₱|PHP|P)?\s*(\d[\d,]*\.\d{2})$/i.exec(line);
+      const match = /^(?:gcash(?:[_ ]ht)?|cash paid|payment received|visa|mastercard)\s*:?\s+(?:₱|PHP|P|#)?\s*(\d[\d,]*\.\d{2})$/i.exec(line);
       return match ? [match[1].replace(/,/g,"")] : [];
     });
     if (tenders.length !== 1 || tenders[0] !== amount) return null;

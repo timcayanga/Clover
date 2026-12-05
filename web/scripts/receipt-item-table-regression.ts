@@ -894,3 +894,56 @@ assert.equal(readDamagedMenuRegister(quantityVariant,[qtyEvidence,{...adjacentPr
   assert.equal(needsReceiptPhotoBackup({...android.preview,receiptText:"VOID REFUND",total:null}),false);
   console.log("PASS device agreement, uncertainty escalation and photo backup gate");
 }
+
+// A payment marker misread as # must not turn a verified sales invoice
+// into a list of timestamps, serial numbers and duplicate payments.
+const hashTenderInvoice = `DIRTY HANDS
+Recelpt Date: 2026.11.19 19 04.32
+Serial #: SAMPLE10133
+SALES INVOICE
+Item Price Qty Amount
+MEAL Tombik 595.00 595.00
+Beef, A L.A TURKA, Bottled Water
+MEAL Tombik 595.00 595.00
+Beef, A LA TURKA, DH Iced Tea
+MEAL Tombik 595 00 595.00
+Beef, PARIS PARIS, Dhicca Tea
+Mezze Platter 399.00 399.00
+Falafel 260.00 260.00
+SUBTOTAL: 2182.14
+12% VAT 261.86
+Service Charge (8%) 174.57
+TOTAL: 2,618.57
+GCASH HT #2,618.57
+VATable sales 2,182.14
+VAT Amount 261.86
+Zero-Rated Sales 0.00`;
+const hashPreview = singleReadReceiptPreview(hashTenderInvoice, "PHP");
+assert.equal(hashPreview.total,"2618.57");
+assert.equal(hashPreview.billDate,"2026-11-19");
+assert.deepEqual(editableReceiptItems(hashPreview).map(i=>[i.description,i.amount]),[
+  ["MEAL Tombik · Beef, A LA TURKA, Bottled Water","595.00"],
+  ["MEAL Tombik · Beef, A LA TURKA, DH Iced Tea","595.00"],
+  ["MEAL Tombik · Beef, PARIS PARIS, DH Iced Tea","595.00"],
+  ["Mezze Platter","399.00"],["Falafel","260.00"],["Service Charge","174.57"]
+]);
+const absentPayable = hashTenderInvoice.replace("TOTAL: 2,618.57\n","");
+assert.equal(readDamagedMenuRegister(absentPayable,[])?.total,"2618.57");
+assert.equal(readDamagedMenuRegister(absentPayable.replace("#2,618.57","#2,618.58"),[]),null);
+assert.equal(readDamagedMenuRegister(hashTenderInvoice.replace("TOTAL: 2,618.57","TOTAL: unclear"),[]),null);
+const disputedBasket = singleReadReceiptPreview(hashTenderInvoice.replace("399.00 399.00","499.00 499.00"),"PHP");
+assert.equal(disputedBasket.total,"2618.57");
+assert.equal(disputedBasket.itemAmountsNeedReview,true);
+assert.equal(disputedBasket.requiresReview,true);
+import {deviceRegisterPreview as pairedRegister} from "../../shared/register-preview";
+const opticalRegister = (s:string):OpticalTextLine[] => s.split("\n").map((text,i)=>({
+  text, box:[0,i/50,1,(i+0.5)/50],confidence:0.95
+}));
+const wornTill = opticalRegister(hashTenderInvoice
+  .replace("Item Price Qty Amount","Item Price Amount\nQty")
+  .replace("2182.14","12,182,14").replace("174.57","77457")
+  .replace("GCASH HT #2,618.57","GCASH_HI ₩ 2,618,57"));
+const secondTill = hashTenderInvoice.replace("GCASH HT #","GOASH_HT + ");
+assert.equal(pairedRegister(wornTill,opticalRegister(secondTill),"PHP")?.total,"2618.57");
+for (const competing of [secondTill.replace("11.19","11.18"),secondTill.replace("+ 2,618.57","+ 2,618.58"),secondTill+"\nKRW"])
+  assert.equal(pairedRegister(wornTill,opticalRegister(competing),"PHP"),null);
