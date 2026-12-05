@@ -1,3 +1,4 @@
+import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
 import { classifyUnsettledPurchaseDocument } from "@/lib/purchase-document-payment";
@@ -195,7 +196,7 @@ export async function POST(request: Request) {
         }
       : undefined;
     try {
-      assertRateLimit(`split-bill-receipt-preview:${user.id}`, 12, 60_000);
+      assertRateLimit(`split-bill-receipt-preview:${user.id}`, previewsPerMinute(user.clerkUserId), 60_000);
     } catch {
       return NextResponse.json({ error: "Too many receipt previews. Please try again shortly." }, { status: 429 });
     }

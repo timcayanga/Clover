@@ -1,3 +1,4 @@
+import { hasQaUploadAllowance, qaTokens } from "@/lib/qa-upload-policy";
 import { trialAwareUser } from "./trial-aware-tier";
 import { isLunaModel, LUNA_PRICING } from "./openai-model-policy";
 import type { PlanTier, Prisma } from "@prisma/client";
@@ -241,7 +242,7 @@ export const getCloverTokenUsage = async (
   const monthlyUsed = monthlyParts.localParserTokens + monthlyParts.backupParserTokens + monthlyParts.adviserTokens;
   const rollingUsed = rollingParts.localParserTokens + rollingParts.backupParserTokens + rollingParts.adviserTokens;
   const unlimited = hasUnlimitedPlanLimits(user) || process.env.NODE_ENV !== "production";
-  const limits = CLOVER_TOKEN_LIMITS[user.planTier];
+  const limits = hasQaUploadAllowance(user.clerkUserId) ? qaTokens : CLOVER_TOKEN_LIMITS[user.planTier];
 
   return {
     planTier: user.planTier,
