@@ -1483,7 +1483,11 @@ Resolve decimal and thousands separators consistently using printed arithmetic. 
 Rp, Bayar, Kembali, PB1 or three-digit groups often indicate whole rupiah: 12.500 and 12,500 mean
 12500, and 12.500,00 means 12500. TL can mean total. PB1 is tax. Do not infer currency from examples.
 Return one row per priced purchase, including free items explicitly priced zero. Omit unpriced modifiers,
-standalone inventory codes and category summaries. Keep printed prefixes attached to product names.
+standalone inventory codes and category summaries. Separate SKU, unit count and price columns
+from names. Preserve numbers intrinsic to a product (size, variant, menu number). Read faint letters
+against repeated words on the same slip. A temperature or flavor on its own is usually a modifier.
+Distinguish payment discounts already applied to the subtotal from cash change and loyalty balances.
+Check that purchases plus signed adjustments reach the payable. Never invent a balancing item.
 Check narrow columns for the final letters of words wrapped above a price. Preserve size and variant
 labels belonging to the purchased row. Keep repeated products and gross prices before item discounts.
 When both gross and discounted subtotals appear, use the gross subtotal with the separate discount.
@@ -4073,7 +4077,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v6" : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v7" : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

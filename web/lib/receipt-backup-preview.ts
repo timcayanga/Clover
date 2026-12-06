@@ -559,7 +559,13 @@ export const mergeReceiptBackup = (
   const localRows = localPreview.items.map(item => ({
     amount:parseAmountValue(item.amount), quantity:item.quantity ?? null, unit_price:parseAmountValue(item.unitPrice ?? null),
   }));
-  const incomplete = !!printedSummary || localRows.some(row=>row.amount===null) ||
+  // A receipt can print only a payable. Compare each basket independently
+  // against that payable, including fees and either inclusive or added tax.
+  // Never fabricate a subtotal on the returned preview.
+  const localSum = localRows.reduce((n,row)=>n+Math.round((row.amount ?? 0)*100),0);
+  const missingSubtotalMismatch = summary.subtotal===null && summary.total!==null &&
+    localRows.length>0 && !receiptSummaryReconciles({...summary,subtotal:localSum/100});
+  const incomplete = missingSubtotalMismatch || !!printedSummary || localRows.some(row=>row.amount===null) ||
     (summary.subtotal!==null && receiptReconciliationIssues(summary,localRows).length>0);
   const needsItems = !localPreview.items.length || incomplete || localPreview.items.some(i=>isReceiptTenderLabel(i.description)) ||
     (localPreview.itemAmountsNeedReview && !matchesPrintedCashTable(localText, localPreview)) || issues.some(issue =>
@@ -668,7 +674,7 @@ export const mergeReceiptBackup = (
   const localName = isPurchase(localPreview.merchantName) ? null : localPreview.merchantName;
   const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
     ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
-  const needsAmountReview = taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  const needsAmountReview = (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,

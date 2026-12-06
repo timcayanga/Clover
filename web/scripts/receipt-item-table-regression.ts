@@ -2058,3 +2058,19 @@ import { pricedCodeRegister } from "../lib/receipt-printed-table";
   assert.notEqual(read(text.replace("12.000", "13.000")).total, "33000.00");
   assert.notEqual(read(text.replace("7×200", "7.200")).total, "33000.00");
 }
+
+{
+  const read = (second:number, label="Toast") => mergeReceiptBackup(
+    {...local, receiptText:"Tea 35\nToast 55\nService Charge 10\nTOTAL 100",
+      currency:"PHP", currencyMentions:["PHP"], currencyWarning:null, total:"100.00",
+      subtotal:null, tax:null, tip:null, rounding:null, discount:null, serviceCharge:"10.00",
+      items:[{description:"Tea",amount:"35.00",quantity:1,unitPrice:null}],itemAmountsNeedReview:false},
+    {currency:"PHP",total:100,confidence_score:91,line_items:[
+      {description:"Tea",amount:35},{description:label,amount:second}]},
+    null,{schemaValidated:true});
+  assert.deepEqual(read(55).items.map(i=>i.description),["Tea","Toast"]);
+  assert.equal(read(55).subtotal,null);
+  assert.equal(read(55).itemAmountsNeedReview,true);
+  assert.equal(read(54).items.length,1);
+  assert.equal(read(55,"GCASH_HT").items.length,1);
+}
