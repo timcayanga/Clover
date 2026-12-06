@@ -54,7 +54,8 @@ export function reconcilePrintedExtensions(
     (p.backupParser.confidence ?? 0) < 90 ||
     !p.itemAmountsNeedReview ||
     editableReceiptItems(p).length > 0 ||
-    p.currency !== phone.currency ||
+    (p.currency !== phone.currency &&
+      !(p.currency === "MYR" && phone.currencySource === "user_default")) ||
     p.currency === "MIXED" ||
     (phone.total && phone.total !== p.total) ||
     [phone, p].some(
@@ -76,6 +77,10 @@ export function reconcilePrintedExtensions(
     return p;
   const source = readLocalReceiptOcrText(p.receiptText),
     device = readLocalReceiptOcrText(phone.receiptText);
+  const coded =
+    source && device && barcodeCash(p, phone, visual, source, device);
+  if (coded) return coded;
+  if (p.currency !== phone.currency) return p;
   const raw = source && netPriceEvidence(source, visual.discount);
   // An aggregate discount is descriptive only if every printed reduction
   // was already applied to its corresponding net price and their sum agrees.
@@ -455,9 +460,12 @@ function inclusiveInventory(
       /\b(?:total|cash|tax|change|payment|refund|discount)\b/i.test(label)
     )
       return null;
-    const name = String(item.description ?? "")
+    let name = String(item.description ?? "")
       .replace(new RegExp("^" + sku + " +"), "")
       .trim();
+    const pack = / (\d+) pc @ *(\d+\.\d\d)$/i.exec(name);
+    if (ext && pack && Number(pack[1]) === q && pack[2] === unit)
+      name = name.slice(0, pack.index);
     const x = key(name),
       y = key(label);
     const same = sameInventoryLabel(x, y);
@@ -1357,7 +1365,10 @@ function inclusiveService(
       return p;
     items.push({
       // The saved split row retains only the label and extended amount.
-      description: (m[2] ? line.slice(0, line.lastIndexOf(" ")) : m[1]).replace(/\\n/g, " "),
+      description: (m[2] ? line.slice(0, line.lastIndexOf(" ")) : m[1]).replace(
+        /\\n/g,
+        " ",
+      ),
       quantity: Number(m[2] ?? 1),
       unitPrice: m[3] ?? m[4],
       amount: m[4],
@@ -1663,4 +1674,270 @@ export function pairedRegisterPreview(p: Bill, h?: Bill | null): Bill | null {
         deviceItemEvidence: h.receiptText,
       })
     : null;
+}
+
+// Compare net prices in print order. Repeated "Original Price" rows are
+// comparisons, not charges. Both reads must agree on each actual reduction.
+export function pairedNetSale(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.total ||
+    p.total !== h.total ||
+    p.currency !== "USD" ||
+    h.currency !== p.currency ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.merchantName ||
+    p.merchantName !== h.merchantName ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.tip) ||
+        Number(x.serviceCharge) ||
+        Number(x.rounding) ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ) ||
+        receiptDateDisagreements(readReceiptOpticalEvidence(x.receiptText))
+          .length,
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    !netPriceEvidence(a) ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:void|refund|deposit|unpaid|partial|tip|coupon|gratuity|credit|reversal)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  function read(text: string) {
+    const summary =
+      /^Subtotal \$(\d+\.\d\d)\n([A-Z]{2} Sales Tax \((\d+(?:\.\d+)?)%\)) \$(\d+\.\d\d)\nTotal \$(\d+\.\d\d)\nCash \$(\d+\.\d\d)\n(?:Change \$(\d+\.\d\d)|\$(\d+\.\d\d)\nChange)$/m.exec(
+        text,
+      );
+    if (
+      !summary ||
+      summary[5] !== p.total ||
+      cents(summary[1]) + cents(summary[4]) !== cents(summary[5]) ||
+      Math.round((cents(summary[1]) * Number(summary[3])) / 100) !==
+        cents(summary[4]) ||
+      cents(summary[6]) - cents(summary[7] ?? summary[8]) !==
+        cents(summary[5]) ||
+      /\$|\d+\.\d\d|\b(?:total|paid|cash|balance|discount)\b/i.test(
+        text.slice(summary.index + summary[0].length),
+      )
+    )
+      return null;
+    const lines = text
+      .slice(0, summary.index)
+      .split("\n")
+      .map((l) => l.trim());
+    const items: Bill["items"] = [],
+      proof: string[] = [],
+      reductions: string[] = [];
+    let sum = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const sale = /^(.+?) \$(\d+\.\d\d)$/.exec(lines[i]);
+      if (!sale) {
+        if (
+          /^(\(\$\d+\.\d\d each\))$/i.test(lines[i]) &&
+          items.length &&
+          /[x×] *\d+$/i.test(items[items.length - 1].description)
+        )
+          continue;
+        if (
+          /\$|\d+\.\d\d|\b(?:total|subtotal|paid|cash|balance|discount|original price)\b/i.test(
+            lines[i],
+          )
+        )
+          return null;
+        continue;
+      }
+      const original = lines[++i] ?? "",
+        off = /^Discount:[^$]*\((\d{1,2})%\) -\$(\d+\.\d\d)$/i.exec(
+          lines[++i] ?? "",
+        );
+      if (
+        !/^Original Price(?: [\d.$-]+)?$/i.test(original) ||
+        !off ||
+        !cents(sale[2]) ||
+        !cents(off[2]) ||
+        (cents(sale[2]) + cents(off[2])) * Number(off[1]) !==
+          100 * cents(off[2]) ||
+        /\b(?:payment|total|tax|discount|cash|change|tip)\b/i.test(sale[1])
+      )
+        return null;
+      const label = sale[1].replace(/×/g, "x");
+      if (!/[a-z]/i.test(label)) return null;
+      proof.push(key(label), sale[2], off[2]);
+      reductions.push(off[2]);
+      sum += cents(sale[2]);
+      items.push({ description: label, amount: sale[2] });
+    }
+    if (
+      items.length < 2 ||
+      items.length > 120 ||
+      sum !== cents(summary[1]) ||
+      [p, h!].some(
+        (x) =>
+          (x.discount && !reductions.includes(x.discount)) ||
+          (x.tax && x.tax !== summary[4]),
+      )
+    )
+      return null;
+    return {
+      items,
+      subtotal: summary[1],
+      tax: summary[4],
+      proof: JSON.stringify([summary.slice(1, 7), proof]),
+    };
+  }
+  const first = read(a);
+  if (!first || first.proof !== read(b)?.proof) return null;
+  return review(p, {
+    items: first.items,
+    subtotal: first.subtotal,
+    tax: first.tax,
+    discount: null,
+    discountParts: undefined,
+    deviceItemEvidence: h.receiptText,
+  });
+}
+
+// A register may report GST already included in each barcode price. Require
+// the tender, change, unit count, tax recap and ordered visual amounts to agree.
+function barcodeCash(
+  p: Bill,
+  h: Bill,
+  v: Record<string, unknown>,
+  a: string,
+  b: string,
+): Bill | null {
+  if (
+    p.currency !== "MYR" ||
+    !["RM", "MYR"].includes(String(v.currency)) ||
+    (h.currency !== "MYR" && h.currencySource !== "user_default") ||
+    !p.total ||
+    Number(v.total) !== Number(p.total) ||
+    v.discount ||
+    v.service_charge ||
+    v.rounding ||
+    [p, h].some(
+      (x) =>
+        Number(x.discount) || Number(x.serviceCharge) || Number(x.rounding),
+    ) ||
+    !Array.isArray(v.line_items) ||
+    !a.includes("GST Reg No") ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:discount|refund|deposit|partial|void|unpaid|reversal|voucher|credit|coupon|tip)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const recap =
+    /^SUBTOTAL (\d+\.\d\d)\nTOTAL\(INCL GST\) \1\nCASH (\d+\.\d\d)\nCHANGE\.? DUE (\d+\.\d\d)\nITE[MN]S PURCHASED: (\d+)\nGST - RATE [^\n]*\(RM\)[^\n]*\n(\d+)% (\d+\.\d\d) (\d+\.\d\d)$/im.exec(
+      a,
+    );
+  if (
+    !recap ||
+    recap[1] !== p.total ||
+    cents(recap[2]) - cents(recap[3]) !== cents(p.total) ||
+    cents(recap[6]) + cents(recap[7]) !== cents(p.total) ||
+    Math.round((cents(recap[6]) * Number(recap[5])) / 100) !==
+      cents(recap[7]) ||
+    Number(v.tax) !== Number(recap[7]) ||
+    ![Number(p.total), Number(recap[6])].includes(Number(v.subtotal)) ||
+    [
+      ...b.matchAll(
+        /^(?:total(?:\([^)]*\))?|subtotal|balance due|amount due) +(\d+\.\d\d)/gim,
+      ),
+    ].some((m) => m[1] !== p.total) ||
+    (b.match(/^cash\b/gim) ?? []).length !== 1 ||
+    !b.includes("CASH " + recap[2]) ||
+    !b.includes("DUE " + recap[3]) ||
+    !b.includes(recap[6] + " " + recap[7]) ||
+    /\d+\.\d\d|\b(?:total|paid|cash|balance)\b/i.test(
+      a.slice(recap.index + recap[0].length),
+    )
+  )
+    return null;
+  const head = a.slice(0, recap.index).trim().split(/\r?\n/);
+  const start = head.findIndex((l) => /^[IJ]TEM # \d{8,14}$/i.test(l));
+  if (
+    start < 1 ||
+    /\d+\.\d\d|\b(?:total|balance|payment)\b/i.test(
+      head.slice(0, start).join("\n"),
+    )
+  )
+    return null;
+  const codes = Array.from(
+    b.matchAll(/^[IJ]TE[MH] # (\d{8,14})$/gim),
+    (m) => m[1],
+  );
+  const deviceRows = b.split(/^[IJ]TE[MH] # \d{8,14}$/gim).slice(1);
+  const items: Bill["items"] = [];
+  for (let i = start; i < head.length; i += 2) {
+    const code = /^[IJ]TEM # (\d{8,14})$/i.exec(head[i]);
+    const row = /^(.+?)(?: 1)? (\d+\.\d\d)S?$/.exec(head[i + 1] ?? "");
+    const item = v.line_items[items.length];
+    if (
+      !code ||
+      codes[items.length] !== code[1] ||
+      !row ||
+      Array.from(
+        (deviceRows[items.length] ?? "")
+          .split(/^subtotal\b/im)[0]
+          .matchAll(/\d+\.\d\d/g),
+      ).some((m) => m[0] !== row[2]) ||
+      !item ||
+      item.participant_allocations?.length ||
+      Number(item.quantity ?? 1) !== 1 ||
+      Number(item.amount) !== Number(row[2]) ||
+      !cents(row[2]) ||
+      (item.unit_price != null && Number(item.unit_price) !== Number(row[2])) ||
+      !sameInventoryLabel(key(row[1]), key(String(item.description ?? ""))) ||
+      /\b(?:total|tax|cash|payment|balance|change)\b/i.test(row[1])
+    )
+      return null;
+    items.push({
+      description: "ITEM # " + code[1] + " " + row[1],
+      amount: row[2],
+    });
+  }
+  if (
+    items.length !== codes.length ||
+    items.length !== Number(recap[4]) ||
+    items.length !== v.line_items.length ||
+    items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(p.total)
+  )
+    return null;
+  const title = b.trim().split("\n")[0].trim();
+  return review(p, {
+    merchantName:
+      /^[A-Z]{4,30}$/.test(title) &&
+      p.merchantName?.startsWith(title + " ") &&
+      a.trim().startsWith(title + " ")
+        ? title
+        : p.merchantName,
+    items,
+    subtotal: p.total,
+    tax: null,
+    deviceItemEvidence: h.receiptText,
+  });
 }

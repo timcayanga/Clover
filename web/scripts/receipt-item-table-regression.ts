@@ -4269,3 +4269,26 @@ import { recoverWitnessedSummary } from "../lib/receipt-witnessed-summary";
   assert.equal(date(text.replace("4/3","3/4")),null);
   assert.equal(date(text.split("Closed")[0]),null);
 }
+
+import { pairedNetSale } from "../lib/receipt-register-reconciliation";
+{
+  const text="Cafe\nTea $4.50\nOriginal Price $5.00\nDiscount: member (10%) -$0.50\nSoup $9.00\nOriginal Price $10.00\nDiscount: member (10%) -$1.00\nSubtotal $13.50\nCA Sales Tax (8%) $1.08\nTotal $14.58\nCash $20.00\nChange $5.42";
+  const bill=(s:string)=>({...echoed,items:[],total:"14.58",currency:"USD",tax:null,receiptText:opticalText(s)});
+  const sale=pairedNetSale(bill(text),bill(text));
+  assert.equal(sale?.discount,null);
+  assert.equal(sale?.requiresReview,true);
+  assert.deepEqual(sale?.items.map(i=>i.amount),["4.50","9.00"]);
+  for(const bad of [text.replace("5.42","5.43"),text.replace("Tea","Coffee"),text.replace("10%","12%"),text+"\nBalance 4.50"]){
+    assert.equal(pairedNetSale(bill(text),bill(bad)),null);
+  }
+}
+{
+  const raw="MARKET STORE\nGST Reg No 123\nITEM # 1234567890123\nOrange Juice 5.30\nSUBTOTAL 5.30\nTOTAL(INCL GST) 5.30\nCASH 6.00\nCHANGE DUE 0.70\nITEMS PURCHASED: 1\nGST - RATE AMT(RM) TAX(RM)\n6% 5.00 0.30";
+  const p={...registerRead,items:[],itemAmountsNeedReview:true,total:"5.30",currency:"MYR",tax:null,receiptText:opticalText(raw)};
+  const v={currency:"RM",total:5.30,subtotal:5.30,tax:0.30,line_items:[{description:"Orange Juice",amount:5.30}]};
+  const check=(text:string)=>reconcilePrintedExtensions(p,{...p,currency:"USD",currencySource:"user_default",receiptText:opticalText(text)},v);
+  assert.equal(check(raw).items[0].description,"ITEM # 1234567890123 Orange Juice");
+  for(const bad of [raw.replace("1234567890123","1234567890124"),raw.replace("Juice 5.30","Juice 4.30"),raw+"\nTotal 6.00"]){
+    assert.equal(check(bad),p);
+  }
+}

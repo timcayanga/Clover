@@ -1,5 +1,5 @@
 import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
-import { pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
+import { pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
 import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
@@ -330,7 +330,7 @@ export async function POST(request: Request) {
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
           const agreed = offlineSync && !devicePreview && preview
-            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion) ?? pairedRegisterPreview(preview, deviceRead?.suggestion)
+            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion) ?? pairedRegisterPreview(preview, deviceRead?.suggestion) ?? pairedNetSale(preview, deviceRead?.suggestion)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";
