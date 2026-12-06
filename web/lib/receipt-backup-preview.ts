@@ -1,6 +1,6 @@
 import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
-import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel } from "./receipt-word-wrap";
+import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
 import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
@@ -779,7 +779,13 @@ export const mergeReceiptBackup = (
   });
   const labelledItems = currency === "IDR" && useBackupItems && selectedItems.length <= 100 && localText.length <= 20000
     ? selectedItems.map(item => {
-        const description = printedExtensionLabel(localText, item) ?? quantityOnlyLabel(localText,item) ??
+        if (printedRestaurantTax(item.description,item.amount,subtotal,tax,total) &&
+            selectedItems.filter(i=>/^(?:PB[- ]?1|tax)\b/i.test(i.description)).length===1 &&
+            localText.split(/\r?\n/).some(row=>row.trim().startsWith(item.description+" ") &&
+              Number(row.trim().slice(item.description.length).replace(/[.,]/g,""))===Number(tax)))
+          return {...item,description:"Tax"};
+        const description = printedCountSuffix(localText,item,localPreview.items) ??
+          printedExtensionLabel(localText, item) ?? quantityOnlyLabel(localText,item) ??
           printedVariantLabel(localText,item,localPreview.items);
         return description ? {...item, description} : item;
       })

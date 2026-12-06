@@ -200,3 +200,10 @@ assert.deepEqual(receiptDiscountItems(basket,{total:"100",discount:"10",tax:"10"
 assert.deepEqual(receiptDiscountItems(basket,{total:"105",discount:"10",tax:"10",serviceCharge:"5"}),[]);
 assert.deepEqual(disputedPrintedRows("1 Coffoe\n1 Toast\nTotal 15,000","15000",disputedRows),disputedRows);
 assert.equal(disputedPrintedRows("1 Coffoe\n1 Coffie\n1 Toast\nTotal 15,000","15000",disputedRows),undefined);
+import {printedCountSuffix,printedRestaurantTax} from "../lib/receipt-word-wrap";
+const branded=[{description:"Garden Tea x 1",amount:"12000.00"}];
+assert.equal(printedCountSuffix("Garden Tea x 1 12.000",variant,branded),"Garden Tea");
+assert.equal(printedCountSuffix("Garden Tea x 1 13.000",variant,branded),null);
+assert.equal(printedCountSuffix("Garden Tea x 1 12.000",variant,[]),null);
+assert.equal(printedRestaurantTax("PB-1 10%","2818","28182","2818","31000"),true);
+assert.equal(printedRestaurantTax("PB-1 10%","2818","28182","2818","28182"),false);

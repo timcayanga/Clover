@@ -100,3 +100,28 @@ export function printedVariantLabel(text:string,item:{description:string;amount:
   });
   return rows.length===1?label:null;
 }
+
+// A visual reader may remove a brand printed in the purchased product name.
+// Preserve the full optical label only with matching local row, count and price.
+export function printedCountSuffix(text:string,item:{description:string;amount:string|null;quantity?:number|null},
+  local:readonly {description:string;amount:string|null}[]) {
+  if (!item.quantity || !item.amount) return null;
+  const matches=text.split(/\r?\n/).flatMap(row=>{
+    const m=/^([\p{L}][\p{L} .'-]{2,80})\s+[x×]\s*(\d+)\s+(\d{1,3}(?:[.,]\d{3})+)$/iu.exec(row.trim());
+    if (!m || Number(m[2])!==item.quantity || Number(m[3].replace(/[.,]/g,""))!==Number(item.amount) ||
+        !m[1].toLowerCase().endsWith(" "+item.description.toLowerCase()) ||
+        /\b(?:cash|total|change|tax|payment|invoice|receipt|order|table|cashier)\b/i.test(m[1])) return [];
+    const full=row.trim().slice(0,-m[3].length).trim();
+    return local.some(i=>i.description===full && i.amount===item.amount)?[m[1].trim()]:[];
+  });
+  return matches.length===1?matches[0]:null;
+}
+
+// Normalize a printed Indonesian restaurant tax already included as a row.
+// Require agreement with the summary and rate to avoid counting that tax twice.
+export function printedRestaurantTax(label:string,amount:string|null,subtotal:string|null,tax:string|null,total:string|null) {
+  const m=/^PB[- ]?1\s+(\d{1,2}(?:[.,]\d{1,2})?)\s*%$/i.exec(label.trim());
+  if (!m || !amount || Number(amount)<=0 || Number(amount)!==Number(tax) ||
+      Number(subtotal)+Number(tax)!==Number(total)) return false;
+  return Math.round(Number(subtotal)*Number(m[1].replace(",","."))/100)===Number(tax);
+}
