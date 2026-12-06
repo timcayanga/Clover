@@ -1,3 +1,6 @@
+import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
+import { pairedHeader } from "@/lib/receipt-paired-header";
+import { recoverPricedProof } from "@/lib/receipt-priced-proof";
 import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
 import { pairedDiningOrder, pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
 import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
@@ -130,10 +133,12 @@ const tryReceiptBackup = async (params: {
     const ordered = reconcileDetachedRegister(taxed, params.phone, visual);
     const extended = reconcilePrintedExtensions(ordered, params.phone, visual);
     const coded = recoverCodedBasket(recoverRegisterRecap(extended, params.phone, visual), visual);
-    const recap = recoverWitnessedSummary(coded, params.phone, visual);
+    const witnessed = recoverWitnessedSummary(coded, params.phone, visual);
+    const recap = recoverPricedProof(witnessed, params.phone, visual);
     // A text-only phone read can corroborate labels after reconciliation.
     // Keep it out of routing, date selection and monetary recovery.
-    const final = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
+    const labeled = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
+    const final = pairedHeader(labeled, params.phone, visual);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -329,8 +334,15 @@ export async function POST(request: Request) {
           }
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
+          const phone = deviceRead?.suggestion;
           const agreed = offlineSync && !devicePreview && preview
-            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion) ?? pairedRegisterPreview(preview, deviceRead?.suggestion) ?? pairedNetSale(preview, deviceRead?.suggestion) ?? pairedDiningOrder(preview, deviceRead?.suggestion)
+            ? corroboratedGuestCheck(preview, phone)
+              ?? matchingPrintedBasket(preview, phone)
+              ?? matchingLevyReceipt(preview, phone)
+              ?? pairedRegisterPreview(preview, phone)
+              ?? pairedNetSale(preview, phone)
+              ?? pairedDiningOrder(preview, phone)
+              ?? pairedInclusiveVat(preview, phone)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";

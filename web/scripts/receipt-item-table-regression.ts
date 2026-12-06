@@ -4330,3 +4330,63 @@ import { pairedDiningOrder } from "../lib/receipt-register-reconciliation";
     assert.equal(paired(bad),null);
   }
 }
+import { pairedHeader } from "../lib/receipt-paired-header";
+{
+  const text="Copper\n123 Oak Street\nBoston, MA 02110\n05/21/12 9:33 PM";
+  const bill=(s:string)=>({...registerRead,merchantName:"Cooper",billDate:"2012-05-12T00:00:00.000Z",receiptText:opticalText(s)});
+  const pair=(s:string)=>pairedHeader(bill(text),{...bill(s),billDate:null},{merchant_raw:"Cooper"});
+  assert.equal(pair(text).merchantName,"Copper");
+  assert.equal(pair(text).billDate?.slice(0,10),"2012-05-21");
+  assert.equal(pair(text).requiresReview,true);
+  assert.equal(pair(text.replace("Copper","Cooper")).merchantName,"Cooper");
+  assert.equal(pair(text+"\nExpires 05/21/12").billDate,bill(text).billDate);
+  assert.equal(pair(text.replace("9:33","8:33")).billDate,bill(text).billDate);
+  const named=text.replace("05/21/12","Jun 26, 15");
+  const p={...bill(named),billDate:"2026-06-01T00:00:00.000Z"};
+  assert.equal(pairedHeader(p,{...p,billDate:null},{transaction_date:"2015-06-26"}).billDate?.slice(0,10),"2015-06-26");
+  assert.equal(pairedHeader(p,{...p,billDate:null},{transaction_date:"2015-06-25"}).billDate,p.billDate);
+}
+import { pairedInclusiveVat } from "../lib/receipt-inclusive-vat";
+import { recoverPricedProof } from "../lib/receipt-priced-proof";
+{
+  const text = "Cafe\nLondon SW1A 1NY\n+44 123\nCustomer Check #19\nOpen :02/09/2020 21:18\nItem Amount\nTea 5.00\nCake 7.00\nTotal Items 2\nSub total £ 12.00\nService Charge £ 1.20\nSub total £ 13.20\nVAT 20% £ 2.00\nGrand Total £ 13.20\nService Charge Included";
+  const bill = (s:string) => ({...echoed, currency:"GBP", total:"13.20", subtotal:"12.00", tax:"2.00", serviceCharge:"1.20", items:[], billDate:null, receiptText:opticalText(s)});
+  const shifted = text.replace("Tea 5.00\nCake 7.00","5.00\nTea 7.00\nCake");
+  const read = (s:string) => pairedInclusiveVat(bill(text),bill(s));
+  assert.equal(read(shifted)?.items[1].amount,"7.00");
+  assert.equal(read(shifted)?.tax,null);
+  assert.equal(read(shifted)?.requiresReview,true);
+  for (const bad of [shifted.replace("Tea 7.00\nCake","Tea Cake 7.00"),text.replace("VAT 20","VAT 10"),text+"\nGrand Total £ 15.20",text+"\nExtra 1.00",text.replace("#19","#20")]) assert.equal(read(bad),null);
+}
+{
+  const bill = (s:string) => ({...registerRead,subtotal:"10.00",tax:"0.75",receiptText:opticalText(s)});
+  const sale = "Cafe\n2 Soup $12.00\n1 Comp Item ($2.00)\nNet Total: $10.00\nTax $0.75\nTOTAL : $10.75\nAmount Due: $10.75";
+  const visual = {currency:"USD",total:10.75,subtotal:10,tax:0.75,line_items:[{description:"Soup",quantity:2,amount:12},{description:"Comp Item",amount:-2}]};
+  const p=bill(sale);
+  const read=(s:string)=>recoverPricedProof(p,bill(s),visual);
+  assert.equal(read(sale).discount,"2.00");
+  assert.equal(read(sale).items[0].quantity,2);
+  assert.equal(read(sale).requiresReview,true);
+  for(const bad of [sale.replace("2 Soup","1 Soup"),sale.replace("($2.00)","$2.00"),sale+"\nExtra 1.00",sale.replace("Due: $10","Due: $20")]) assert.equal(read(bad),p);
+  const sku="Soup 123456789012 10.00 T\nSUBTOTAL 10.00\nTAX 1 7.500 %\n0.75\nTOTAL 10.75\nDEBIT TEND 10.75\nCHANGE DUE 0.00\n# ITEMS SOLD 1";
+  const q=bill(sku);
+  const single=(s:string)=>recoverPricedProof(q,bill(s),{...visual,line_items:[{description:"Soup",amount:10},{description:"Tax",amount:0.75}]});
+  assert.equal(single(sku).items.length,1);
+  assert.equal(single(sku).tax,"0.75");
+  assert.equal(single(sku+"\nExtra 1.00"),q);
+  assert.equal(single(sku+"\nTOTAL 11.75"),q);
+}
+{
+  const fee = (receiptText:string) => receiptAdjustmentItems([{description:"Tea",amount:"20"}],{total:"22.50",serviceCharge:"2.50",receiptText});
+  const line="Service Charge @ 12.5% £2.50";
+  assert.equal(fee(opticalText(line))[0].description,"Service Charge @ 12.5%");
+  assert.equal(fee(line+"\n"+line)[0].description,"Service Charge");
+  assert.equal(fee(line.replace("£2.50","£2.51"))[0].description,"Service Charge");
+}
+{
+  const raw="Cafe\nshop.co.uk\n03/04/2020 11:23:43\nTea £5.00";
+  const bill=(s:string)=>({...registerRead,currency:"GBP",billDate:null,receiptText:opticalText(s)});
+  const read=(s:string)=>pairedHeader(bill(raw),bill(s),{}).billDate;
+  assert.equal(read(raw.replace("03/","o3/"))?.slice(0,10),"2020-04-03");
+  for(const bad of [raw.replace("03/","05/"),raw.replace(".uk",".us"),raw+"\nExpiry 03/04/2021"]) assert.equal(read(bad),null);
+}

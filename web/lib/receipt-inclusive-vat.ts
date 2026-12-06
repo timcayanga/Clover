@@ -1,0 +1,180 @@
+import type { ReceiptPreviewResult as Bill } from "./split-bill";
+import {
+  readLocalReceiptOcrText,
+  readReceiptOpticalEvidence,
+  receiptDateDisagreements,
+  hasConflictingReceiptTotalReading,
+} from "./local-receipt-ocr-envelope";
+import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
+import { hasConflictingCashSettlement } from "./receipt-item-table";
+
+const cents = (s: string) => Math.round(Number(s) * 100);
+const prices = (s: string) => s.match(/\b\d+\.\d\d\b/g) ?? [];
+const key = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+
+// UK customer checks can put each amount immediately before its label on
+// the phone. Require every label and price in order, including both gross
+// readings, and verify the VAT already included in the merchandise subtotal.
+export function pairedInclusiveVat(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.total ||
+    !p.merchantName ||
+    p.merchantName !== h.merchantName ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "GBP" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.discount) ||
+        Number(x.rounding) ||
+        Number(x.tip) ||
+        (x.total && x.total !== p.total),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(h.receiptText)?.trim();
+  if (
+    !a ||
+    !b ||
+    ![a, b].every(
+      (t) =>
+        /^Customer Check #\d+$/im.test(t) &&
+        /\b[A-Z]{1,2}\d[A-Z0-9]? \d[A-Z]{2}\b/.test(t) &&
+        /^\+44/m.test(t) &&
+        t.split("\n").slice(0, 5).includes(p.merchantName!) &&
+        /^Service Charge Included$/im.test(t) &&
+        !classifyUnsettledPurchaseDocument(t) &&
+        !hasConflictingCashSettlement(t) &&
+        !/\b(?:refund|void|unpaid|partial|deposit|discount|coupon|reversal|tip|gratuity|balance|payment|paid|cash|change|tender|credit|due)\b|[(−-] *£? *\d+\.\d\d/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  for (const x of [p, h]) {
+    const e = readReceiptOpticalEvidence(x.receiptText);
+    if (
+      receiptDateDisagreements(e).length ||
+      hasConflictingReceiptTotalReading(e)
+    )
+      return null;
+  }
+  const stamp = (s: string) =>
+    /^Open *: *(\d\d)\/(\d\d)\/(20\d\d) +([0-2]\d:[0-5]\d)$/im.exec(s);
+  const date = stamp(a);
+  if (
+    !date ||
+    date[0] !== stamp(b)?.[0] ||
+    ![a, b].every(
+      (t) => t.match(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g)?.length === 1,
+    ) ||
+    /^Customer Check #\d+$/im.exec(a)?.[0] !==
+      /^Customer Check #\d+$/im.exec(b)?.[0]
+  )
+    return null;
+  const iso = date[3] + "-" + date[2] + "-" + date[1],
+    dt = new Date(iso + "T00:00:00Z");
+  if (
+    !Number.isFinite(+dt) ||
+    !dt.toISOString().startsWith(iso) ||
+    +dt > Date.now() + 86400000 ||
+    [p, h].some((x) => x.billDate && !x.billDate.startsWith(iso))
+  )
+    return null;
+  const recap =
+    /^Total Items (\d{1,3})\nSub total[ A-Z]*£ *(\d+\.\d\d)\nService Charge £ *(\d+\.\d\d)\nSub tota[ A-Z.]*£ *(\d+\.\d\d)\nVAT (\d{1,2})% £ *(\d+\.\d\d)\nGrand Total £ *\4$/im.exec(
+      a,
+    );
+  if (!recap) return null;
+  const [, count, sub, fee, gross, rate, vat] = recap;
+  if (
+    !cents(sub) ||
+    !cents(fee) ||
+    !cents(vat) ||
+    gross !== p.total ||
+    cents(sub) + cents(fee) !== cents(gross) ||
+    Math.round((cents(sub) * Number(rate)) / (100 + Number(rate))) !==
+      cents(vat) ||
+    [p, h].some(
+      (x) =>
+        (x.tax && x.tax !== vat) ||
+        (x.serviceCharge && x.serviceCharge !== fee),
+    )
+  )
+    return null;
+  const head = a
+    .slice(0, recap.index)
+    .trim()
+    .split(/^Item Amount$/im);
+  const witness = b.split(/^Item(?: Amount)?$/im);
+  if (head.length !== 2 || witness.length !== 2) return null;
+  const parts = witness[1].split(/^Total Items /im);
+  if (
+    parts.length !== 2 ||
+    !parts[1].match(/^\d+\b/) ||
+    parts[1].match(/^\d+/)?.[0] !== count ||
+    !parts[1].includes("VAT " + rate + "%") ||
+    !/^Service Charge(?: £ *\d+\.\d\d)?$/im.test(parts[1])
+  )
+    return null;
+  // A clipped final digit is tolerable only with an independent, full gross
+  // and exact agreement on every other price. Never round a conflicting value.
+  const last = /^Grand Total *[:£]? *(\d+\.\d{1,2})$/im.exec(parts[1]);
+  if (
+    !last ||
+    !gross.startsWith(last[1]) ||
+    last[1].length < gross.length - 1 ||
+    ![a, b].every((t) => t.match(/^Grand Total\b/gim)?.length === 1) ||
+    JSON.stringify(prices(parts[1].replace(last[0], ""))) !==
+      JSON.stringify([sub, fee, gross, vat]) ||
+    prices(a).length !== Number(count) + 5 ||
+    prices(witness[0]).length
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (const line of head[1].trim().split("\n")) {
+    const row = /^(.{2,90}) (\d+\.\d\d)$/.exec(line);
+    if (
+      !row ||
+      !/[a-z]/i.test(row[1]) ||
+      !cents(row[2]) ||
+      /\b(?:subtotal|total|tax|vat|charge|tender)\b/i.test(row[1])
+    )
+      return null;
+    items.push({ description: row[1], amount: row[2] });
+  }
+  if (
+    items.length !== Number(count) ||
+    items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(sub) ||
+    ![true, false].some(
+      (priceFirst) =>
+        key(parts[0]) ===
+        key(
+          items
+            .map((i) =>
+              priceFirst
+                ? i.amount + " " + i.description
+                : i.description + " " + i.amount,
+            )
+            .join(" "),
+        ),
+    )
+  )
+    return null;
+  return {
+    ...p,
+    items,
+    subtotal: sub,
+    serviceCharge: fee,
+    tax: null,
+    billDate: dt.toISOString(),
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}

@@ -106,8 +106,22 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
 
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
+// Preserve an unambiguous printed rate only after the adjustment balances.
+// Keep accounting decisions independent of the display label.
+function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
+  if (!text || (kind!=="Tax" && kind!=="Service Charge")) return kind;
+  const body=text.split("[[OCR_TEXT]]").pop()!;
+  const prefix=kind==="Tax" ? /^(?:[A-Z]{2} )?Sales Tax\b/i : /^(?:Suggested )?Service Charge\b/i;
+  const lines=body.split(/\r?\n/).map(s=>s.trim()).filter(s=>prefix.test(s));
+  if (lines.length!==1) return kind;
+  const match=/^(.{3,32}? +(?:@ *)?(?:\(\d{1,2}(?:\.\d{1,3})?%\)|\d{1,2}(?:\.\d{1,3})?%)) +[$£€₱]? *(\d+\.\d\d)$/.exec(lines[0]);
+  if (!match || match[2]!==amount || !/^(?:@ *)?\(?\d/.test(match[1].replace(prefix,"").trim())) return kind;
+  const rate=Number(/(\d+(?:\.\d+)?)%/.exec(match[1])?.[1]);
+  return base>0 && Math.round(base*rate/100+1e-8)===Math.round(Number(amount)*100) ? match[1] : kind;
+}
+
 export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
-  total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null; rounding?:string|null;
+  receiptText?:string|null; discount?:string|null; total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null; rounding?:string|null;
 }) {
   const cents = (value?:string|null) => value && /^\d+(?:\.\d{1,2})?$/.test(value)
     ? Math.round(Number(value)*100) : NaN;
@@ -123,7 +137,7 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
     cents(value)>0 && !items.some(item=>pattern.test(item.description))
       ? [{description,amount:(cents(value)/100).toFixed(2)}] : []);
   for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
-    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows;
+    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,cents(p.total)-gap-Math.abs(Math.round(Number(p.discount ?? 0)*100)),p.receiptText)}));
   }
   return [];
 }
