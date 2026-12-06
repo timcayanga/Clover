@@ -1,4 +1,5 @@
-import { recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
+import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
+import { pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
 import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
@@ -128,7 +129,8 @@ const tryReceiptBackup = async (params: {
     const taxed = corroboratedTaxCorrection(named, params.phone, visual);
     const ordered = reconcileDetachedRegister(taxed, params.phone, visual);
     const extended = reconcilePrintedExtensions(ordered, params.phone, visual);
-    const recap = recoverCodedBasket(recoverRegisterRecap(extended, params.phone, visual), visual);
+    const coded = recoverCodedBasket(recoverRegisterRecap(extended, params.phone, visual), visual);
+    const recap = recoverWitnessedSummary(coded, params.phone, visual);
     // A text-only phone read can corroborate labels after reconciliation.
     // Keep it out of routing, date selection and monetary recovery.
     const final = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
@@ -328,7 +330,7 @@ export async function POST(request: Request) {
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
           const agreed = offlineSync && !devicePreview && preview
-            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion)
+            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion) ?? pairedRegisterPreview(preview, deviceRead?.suggestion)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";

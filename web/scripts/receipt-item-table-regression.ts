@@ -4217,3 +4217,40 @@ import { recoverSingleRegisterTotal } from "../lib/receipt-register-reconciliati
   assert.equal(read(packed)?.items[0].unitPrice, "5.00");
   assert.equal(read(packed.replace("2 Item(s)", "3 Item(s)")), null);
 }
+
+import { pairedRegisterPreview } from "../lib/receipt-register-reconciliation";
+import { recoverWitnessedSummary } from "../lib/receipt-witnessed-summary";
+{
+  const raw = "Cafe\nTea 3.00\nSoup 7.00\nSubtotal 10.00\nTax 0.75\nTotal 10.75";
+  const blank = {
+    ...echoed, currency: "USD", items: [], total: "10.75", discount: null,
+    serviceCharge: null, receiptText: opticalText(raw),
+    backupParser: { ...echoed.backupParser!, schemaValidated: true, confidence: 98 },
+  };
+  const visual = { currency:"USD", subtotal:10, total:10.75, tax:0.75,
+    line_items:[{description:"Tea",amount:3},{description:"Soup",amount:7}] };
+  const phone = (s:string) => ({...blank,receiptText:opticalText(s)});
+  const result = recoverWitnessedSummary(blank,phone(raw),visual);
+  assert.equal(result.items.length,2);
+  assert.equal(result.requiresReview,true);
+  assert.equal(result.itemAmountsNeedReview,true);
+  assert.equal(recoverWitnessedSummary(blank,null,visual),blank);
+  for(const bad of [raw.replace("Tea","Tea 3.00\nTea"),raw.replace("Tax 0.75","Tax 1.25\n0.75"),
+    raw.replace("3.00","7.00").replace("Soup 7","Soup 3"),raw+"\nTotal 12.00","Refund\n"+raw]){
+    assert.equal(recoverWitnessedSummary(blank,phone(bad),visual),blank);
+  }
+  const till = "Cafe\n06/04/2021\nItem Qty S/Price Amount Tax\n123 2 5.30 10.60 SR\nTea\nTotal Qty 2 10.60\nTotal Sales (Excluding GST) 10.00\nDiscount 0.00\nTotal GST 0.60\nRounding 0.00\nTotal Sales (Inclusive of GST) 10.60\nCASH 10.60\nChange 0.00\nGST SUMMARY\nTax Code % Amt (RM) Tax(RM)\nSR 6 10.00 0.60";
+  const register = (s:string)=>({...echoed,items:[],currency:"MYR",total:"10.60",subtotal:null,tax:null,receiptText:opticalText(s)});
+  assert.equal(pairedRegisterPreview(register(till),register(till))?.items[0].description,"123 Tea");
+  for(const bad of [till+"\nBalance 2.00",till.replace("123","234"),till.replace("Tea","Coffee"),till.replace("06/04","04/06"),till+"\nSR 6 10.00 0.30"]){
+    assert.equal(pairedRegisterPreview(register(till),register(bad)),null);
+  }
+}
+import { receiptAdjustmentItems as printedAdjustments } from "../../shared/split-bill-experience";
+{
+  const tax = (text:string)=>printedAdjustments([{description:"Soup",amount:"10.00"}],
+    {total:"10.75",tax:"0.75",receiptText:opticalText(text)})[0].description;
+  assert.equal(tax("Sales Tax $0.75"),"Sales Tax");
+  assert.equal(tax("Sales Tax $0.76"),"Tax");
+  assert.equal(tax("Sales Tax $0.75\nTax 1 0.75"),"Tax");
+}

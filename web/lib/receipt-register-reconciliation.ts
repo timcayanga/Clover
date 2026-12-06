@@ -1289,15 +1289,14 @@ export function recoverCodedBasket(
 function inclusiveService(
   p: Bill,
   phone: Bill,
-  v: Record<string, unknown>,
+  v: Record<string, unknown> | null,
   text: string,
   device: string,
 ): Bill {
   if (
     p.currency !== "GBP" ||
     phone.currency !== "GBP" ||
-    v.currency !== "GBP" ||
-    !Array.isArray(v.line_items)
+    (v && (v.currency !== "GBP" || !Array.isArray(v.line_items)))
   )
     return p;
   const recap =
@@ -1313,10 +1312,12 @@ function inclusiveService(
     cents(sub) + cents(fee) !== cents(total) ||
     Math.round((cents(sub) * Math.round(Number(percent) * 100)) / 10000) !==
       cents(fee) ||
-    Number(v.total) !== Number(total) ||
-    Number(v.subtotal) !== Number(sub) ||
-    Number(v.service_charge) !== Number(fee) ||
-    (v.tax != null && Number(v.tax) !== Number(vat))
+    [p, phone].some((x) => x.total && x.total !== total) ||
+    (v &&
+      (Number(v.total) !== Number(total) ||
+        Number(v.subtotal) !== Number(sub) ||
+        Number(v.service_charge) !== Number(fee) ||
+        (v.tax != null && Number(v.tax) !== Number(vat))))
   )
     return p;
   const prices = (s: string, m: RegExpExecArray) =>
@@ -1326,7 +1327,9 @@ function inclusiveService(
       .filter((l) => /\d+\.\d\d\s*$/.test(l));
   const lines = prices(normalize(text), a);
   if (
-    lines.length !== v.line_items.length ||
+    !lines.length ||
+    lines.length > 100 ||
+    (v && lines.length !== (v.line_items as unknown[]).length) ||
     JSON.stringify(lines) !== JSON.stringify(prices(normalize(device), b)) ||
     [normalize(text), normalize(device)].some((s) =>
       /^(?:total|balance due|subtotal|cash|payment|change)\b/im.test(
@@ -1338,14 +1341,16 @@ function inclusiveService(
   const items: Bill["items"] = [];
   for (const [i, line] of lines.entries()) {
     const m = /^(.+?)(?: \((\d+) *@ *(\d+\.\d\d)\))? (\d+\.\d\d)$/.exec(line),
-      item = v.line_items[i];
+      item = (v?.line_items as Record<string, unknown>[] | undefined)?.[i];
     if (
       !m ||
-      !item ||
-      item.participant_allocations?.length ||
       !key(m[1]) ||
-      key(m[1]) !== key(String(item.description ?? "")) ||
-      Number(item.amount) !== Number(m[4]) ||
+      (v &&
+        (!item ||
+          (Array.isArray(item.participant_allocations) &&
+            item.participant_allocations.length) ||
+          key(m[1]) !== key(String(item.description ?? "")) ||
+          Number(item.amount) !== Number(m[4]))) ||
       !cents(m[4]) ||
       Number(m[2] ?? 1) * cents(m[3] ?? m[4]) !== cents(m[4])
     )
@@ -1467,4 +1472,194 @@ export function recoverSingleRegisterTotal(p: Bill, h?: Bill | null): Bill {
       },
     ],
   });
+}
+
+// Bypass the paid reader only for a complete, independently witnessed basket.
+// Keep the same review and source evidence as a reconciled visual suggestion.
+export function pairedRegisterPreview(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    p === h ||
+    !p.billDate ||
+    p.currency !== h.currency ||
+    !["GBP", "MYR"].includes(p.currency) ||
+    (h.billDate && h.billDate.slice(0, 10) !== p.billDate.slice(0, 10)) ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.discount) ||
+        Number(x.rounding) ||
+        Number(x.tip),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(h.receiptText)?.trim();
+  if (
+    !a ||
+    !b ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:void|refund|partial|unpaid|deposit|voucher|coupon|reversal|gratuity|tip)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const [y, m, d] = p.billDate.slice(0, 10).split("-");
+  if (
+    ![a, b].every((t) => {
+      const dates = t.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g);
+      return dates?.length === 1 && dates[0] === d + "/" + m + "/" + y;
+    })
+  )
+    return null;
+  if (
+    [p, h].some((x) => {
+      const e = readReceiptOpticalEvidence(x.receiptText);
+      return (
+        receiptDateDisagreements(e).length ||
+        hasConflictingReceiptTotalReading(e)
+      );
+    })
+  )
+    return null;
+  if (p.currency === "GBP") {
+    const title = a.split(/\r?\n/)[0];
+    if (
+      !/^[A-Z][a-zA-Z '&.-]{2,55}$/.test(title) ||
+      /\b(?:receipt|invoice|copy|welcome|customer|order|sale|payment|thank|statement)\b/i.test(
+        title,
+      ) ||
+      [p, h].some(
+        (x) =>
+          x.merchantName &&
+          key(x.merchantName) !== key(title) &&
+          ![a, b].every((t) =>
+            t
+              .split(/Balance Due/i)[1]
+              ?.toLowerCase()
+              .includes(x.merchantName!.toLowerCase()),
+          ),
+      ) ||
+      title !== b.split(/\r?\n/)[0] ||
+      ![a, b].every(
+        (t) =>
+          /^[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}$/m.test(t) &&
+          /^VAT Number \d+$/im.test(t) &&
+          !/discount|[-−] *£?\d+\.\d\d/i.test(t),
+      )
+    )
+      return null;
+    const result = inclusiveService(p, h, null, a, b);
+    return result === p ? null : { ...result, merchantName: title };
+  }
+  if (
+    !p.merchantName ||
+    p.merchantName !== h.merchantName ||
+    !p.total ||
+    p.total !== h.total
+  )
+    return null;
+  const read = (s: string) => {
+    const rows = s.split(/\r?\n/).map((l) => l.trim());
+    const start = rows.findIndex((l) =>
+      /^Item Qty S\/Price Amount Tax$/i.test(l),
+    );
+    if (
+      start < 1 ||
+      !rows.slice(0, start).includes(p.merchantName!) ||
+      !/Tax Code % Amt \(RM\)/i.test(s)
+    )
+      return null;
+    const items: Bill["items"] = [],
+      codes: string[] = [];
+    let j = start + 1,
+      units = 0,
+      sum = 0;
+    while (j < rows.length) {
+      const row = /^(\d{3,}) (\d{1,3}) (\d+\.?\d\d) (\d+\.\d\d) SR$/.exec(
+        rows[j],
+      );
+      if (!row) break;
+      const label = rows[j + 1],
+        q = Number(row[2]),
+        unit = Number(row[3].replace(".", ""));
+      if (
+        !label ||
+        !/[a-z]/i.test(label) ||
+        /\b(?:tax|total|cash|change|discount)\b/i.test(label) ||
+        !unit ||
+        !q ||
+        q * unit !== cents(row[4])
+      )
+        return null;
+      codes.push(row[1]);
+      items.push({
+        description: row[1] + " " + label,
+        amount: row[4],
+        quantity: q,
+        unitPrice: money(unit),
+      });
+      units += q;
+      sum += cents(row[4]);
+      j += 2;
+    }
+    const recap =
+      /^Tota[li] (?:Qty )?(\d+) (\d+\.\d\d) (?:Qty )?Total Sales \(Excluding GST\) (\d+\.\d\d) Discount 0\.00 Total GST (\d+\.\d\d) Rounding 0\.00 Total Sales \(Inclusive of GST\) \2 CASH \2 Change 0\.00 GST SUMMARY /i.exec(
+        rows
+          .slice(j)
+          .join(" ")
+          .replace(/ *: */g, " ")
+          .replace(/(\d)\. +(\d\d)\b/g, "$1.$2")
+          .replace(/(Excluding GST\)|Discount) (\d+) (\d\d)\b/gi, "$1 $2.$3"),
+      );
+    if (
+      !recap ||
+      !items.length ||
+      units !== Number(recap[1]) ||
+      recap[2] !== p.total ||
+      sum !== cents(p.total!) ||
+      cents(recap[3]) + cents(recap[4]) !== sum ||
+      rows.filter((l) => /^SR \d+ /.test(l)).length !== 1 ||
+      rows.slice(j).filter((l) => /^Total GST\b/i.test(l)).length !== 1 ||
+      rows.slice(j).filter((l) => /^Total Sales\b/i.test(l)).length !== 2 ||
+      !rows.some(
+        (l) =>
+          /^SR \d+ /.test(l) && l.endsWith(" " + recap[3] + " " + recap[4]),
+      ) ||
+      rows.slice(j).filter((l) => /^cash\b/i.test(l)).length !== 1 ||
+      rows
+        .slice(j)
+        .some((l) =>
+          /^(?:balance|amount due|payment|grand total|total due|total payable|amount paid|card|refund)\b/i.test(
+            l,
+          ),
+        )
+    )
+      return null;
+    return {
+      items,
+      proof: JSON.stringify([
+        codes,
+        recap.slice(1),
+        items.map((i) => [key(i.description), i.amount, i.quantity]),
+      ]),
+    };
+  };
+  const first = read(a);
+  return first && first.proof === read(b)?.proof
+    ? review(p, {
+        items: first.items,
+        subtotal: p.total,
+        tax: null,
+        serviceCharge: null,
+        deviceItemEvidence: h.receiptText,
+      })
+    : null;
 }

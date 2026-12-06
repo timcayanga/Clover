@@ -104,9 +104,22 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
   });
 }
 
+// Keep a specific printed tax label only when the same line identifies the
+// reconciled charge. OCR alternatives outside the reading order are not proof.
+function printedTaxLabel(raw:string|null|undefined, amount:string) {
+  if (!raw) return "Tax";
+  const marker="\n[[OCR_TEXT]]\n";
+  const text=raw.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR_V1]]")
+    ? raw.split(marker)[1] ?? "" : raw;
+  const matches=text.split(/\r?\n/).map(line=>/^\s*((?:[A-Z]{2} +)?Sales Tax|Tax +\d{1,2})( *(?:\(\d+(?:\.\d+)?%\)))? *:? *[$£€]? *(\d*\.\d\d)\s*$/i.exec(line)).filter(m=>m!==null);
+  if(matches.length!==1 || Number(matches[0][3])!==Number(amount)) return "Tax";
+  return (matches[0][1]+(matches[0][2]??"")).replace(/ +/g," ");
+}
+
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
 export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
+  receiptText?:string|null;
   total:string|null; serviceCharge?:string|null; tax?:string|null; tip?:string|null; rounding?:string|null;
 }) {
   const cents = (value?:string|null) => value && /^\d+(?:\.\d{1,2})?$/.test(value)
@@ -117,13 +130,14 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
     ["Service Charge",p.serviceCharge,/service charge|gratuity/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
-    ["Tax",p.tax,/^(?:tax|vat|gst|sales tax|ppn|pb1)$/i],
+    ["Tax",p.tax,/^(?:tax(?: +\\d{1,2})?|vat|gst|(?:[A-Z]{2} +)?sales tax|ppn|pb1)(?: *\\(\\d+(?:\\.\\d+)?%\\))?$/i],
   ] as const;
   const extra = charges.flatMap(([description,value,pattern]) =>
     cents(value)>0 && !items.some(item=>pattern.test(item.description))
       ? [{description,amount:(cents(value)/100).toFixed(2)}] : []);
   for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
-    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows;
+    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows.map(row=>
+      row.description==="Tax" ? {...row,description:printedTaxLabel(p.receiptText,row.amount)} : row);
   }
   return [];
 }
