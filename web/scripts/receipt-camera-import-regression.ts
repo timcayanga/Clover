@@ -481,7 +481,7 @@ assert.match(
   /structured_receipt_detail_retry[\s\S]{0,1800}?scoreReceiptExtractionCandidate/,
   "incomplete low-detail receipt reads should be compared against a high-detail retry"
 );
-const compactSchemaSource = openAIParserSource.split("const openAIReceiptCoreJsonSchema =")[1]?.split("const expandReceiptResponseForInternalValidation")[0] ?? "";
+const compactSchemaSource = openAIParserSource.split("const openAIReceiptCoreJsonSchema =")[1]?.split("} as const;")[0] ?? "";
 assert.match(compactSchemaSource, /parser_evidence/);
 assert.doesNotMatch(compactSchemaSource, /line_items|transactions/, "The first-pass schema excludes optional itemization and rows.");
 assert.match(openAIParserSource, /const buildOpenAIReceiptCoreSystemPrompt =[\s\S]{0,2400}?Defer itemization/);

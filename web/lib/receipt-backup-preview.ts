@@ -3,7 +3,7 @@ import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill
 import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
-import { matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
+import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
 import { readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
 import { readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { receiptReconciliationIssues, receiptSummaryReconciles } from "./receipt-reconciliation";
@@ -242,7 +242,7 @@ function corroboratedTaxBase(
     !(base > 0 && tax > 0 && base + tax === due) ||
     classifyUnsettledPurchaseDocument(text) ||
     hasConflictingCashSettlement(text) ||
-    /\b(?:void|cancelled|refund|discount|unpaid|deposit|change|kembali|rounding|tip)\b/i.test(text)
+    /\b(?:void|cancelled|refund|discount|unpaid|deposit|kembali|rounding|tip)\b/i.test(text) || /^\s*change(?!\s+to\b)/im.test(text)
   )
     return false;
   const rows = text
@@ -255,6 +255,14 @@ function corroboratedTaxBase(
     return false;
   const tail = rows.slice(start).join("\n");
   const money = (s: string) => Number(s.replace(/[.,]/g, ""));
+  // Some tills prefix the payable with the order type. A menu
+  // substitution such as "change to ..." is not cash returned.
+  const labelled =
+    /^sub *total[.:]? +(\d{1,3}(?:[.,]\d{3})+)\n(?:pb[1i](?:-tax)?(?: +tax)?|tax)(?: +\(\d{1,2}[%a]\))? *:? +(\d{1,3}(?:[.,]\d{3})+)\n(?:(?:for here|take *away|dine[ -]in|grand) +)?total[.:]? +(\d{1,3}(?:[.,]\d{3})+)(?:\n(?:[a-z]+pay|visa|card) +(\d{1,3}(?:[.,]\d{3})+))?$/i.exec(tail);
+  if (labelled)
+    return money(labelled[1]) === base && money(labelled[2]) === tax &&
+      money(labelled[3]) === due && (!labelled[4] || money(labelled[4]) === due) &&
+      Math.round(Number(local.subtotal) * 100) === base;
   const card =
     /^subtotal\s+(\d{1,4}[.,]\d{3})\ntax *(\d{1,2})% +(\d{1,3}[.,]\d{3})\nsubtotal +(\d{1,4}[.,]\d{3})\ncredit *card\s+(\d{1,4}[.,]\d{3})(?:\n(?:quantity|persn) +\d+)*$/i.exec(
       tail,
@@ -302,8 +310,19 @@ function printedNetPayable(local: ReceiptPreviewResult, backup: Record<string, u
     const [, , rate, fee, payable, cash, change] = matches[0];
     const units = (s: string) => /^\d{1,3}(?:[.,×]\d{3})*$/.test(s) ? Number(s.replace(/[.,×]/g, "")) : NaN;
     const charge = units(fee), due = units(payable);
+    // A damaged change token is not authoritative. In this case the
+    // printed extensions must independently support every visual row,
+    // in order, before suggesting the tax-inclusive payable for review.
+    const purchases = text.slice(0,matches[0].index).trim().split(/\r?\n/);
+    const visual = backup.line_items;
+    const damagedChange = /^\d{1,3}×\d{3}$/.test(change) && units(cash) >= due &&
+      purchases.length >= 2 && Array.isArray(visual) && visual.length === purchases.length &&
+      purchases.every((line,i) => {
+        const price = /\s(\d{1,3}(?:[.,]\d{3})+)\s*$/.exec(line);
+        return !!price && units(price[1]) === Number(visual[i]?.amount);
+      });
     if (base > 0 && charge > 0 && Number.isSafeInteger(due) && base + charge === due &&
-        Math.round(base * Number(rate) / 100) === charge && units(cash) - units(change) === due &&
+        Math.round(base * Number(rate) / 100) === charge && (damagedChange || (!change.includes("×") && units(cash) - units(change) === due)) &&
         Number(local.total) === base && (!local.subtotal || Number(local.subtotal) === base) &&
         (!local.tax || Number(local.tax) === charge) && Number(backup.total) === due &&
         Number(backup.subtotal) === base && Number(backup.tax) === charge &&
@@ -518,7 +537,11 @@ export const mergeReceiptBackup = (
       !printedSummary && !receiptSummaryReconciles(summary) && !localPreview.total && currency === "IDR" &&
       backupTotal && Number(backupTotal) > 0 && backupConfidence >= 70) {
     const text = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
-    const totals = text.split(/\r?\n/).filter(row => /^\s*(?:\d+\s+)?(?:grand\s*total|total|tl|amount due)\b/i.test(row));
+    // "Total items 3 Total qty 4" is a count, never a competing
+    // payable. Keep any ambiguous or amount-bearing second total.
+    const countOnly = /^\s*total\s+(?:ite[mn]s?|qty|quantity)\s*:?\s*\d{1,4}(?:\s+total\s+(?:qty|quantity)\s*:?\s*\d{1,4})?\s*$/i;
+    const totals = text.split(/\r?\n/).filter(row =>
+      /^\s*(?:\d+\s+)?(?:grand\s*total|total|tl|amount due)\b/i.test(row) && !countOnly.test(row));
     const printed = totals.length === 1 && /^\s*(?:\d+\s+)?(?:grand\s*total|total)\s*:?\s*(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)\s*$/i.exec(totals[0]);
     if (printed && Number(printed[1].replace(/[.,]/g,"")) === Number(backupTotal) &&
         !localPreview.currencyWarning && !classifyUnsettledPurchaseDocument(text) &&
@@ -573,7 +596,13 @@ export const mergeReceiptBackup = (
       const score = asNumber(row?.confidence_score);
       return score !== null && score >= 85 && score <= 100;
     });
-  const useBackupItems = !matchesExactCashExtension(localText, localPreview) && !matchesExtendedRegister(localText,localPreview) && !matchesCountedTaxTable(localText,localPreview) && completeItems && needsItems && (backupConfidence >= 75 || strongRows || (backupConfidence>=60 && (purchaseWitness || summaryWitness))) &&
+  const stock = currency === "IDR" && /qty\s*:/i.test(localText) ? stockCodeRegister(localText) : null;
+  const coded = currency === "IDR" && /gross total/i.test(localText) ? pricedCodeRegister(localText) : null;
+  const checkedStock = stock ?? coded?.table;
+  const verifiedStock = checkedStock && checkedStock.total === localPreview.total &&
+    checkedStock.items.length === localPreview.items.length && checkedStock.items.every((item,i) =>
+      item.description === localPreview.items[i].description && item.amount === localPreview.items[i].amount);
+  const useBackupItems = !verifiedStock && !matchesExactCashExtension(localText, localPreview) && !matchesExtendedRegister(localText,localPreview) && !matchesCountedTaxTable(localText,localPreview) && completeItems && needsItems && (backupConfidence >= 75 || strongRows || (backupConfidence>=60 && (purchaseWitness || summaryWitness))) &&
     backupItems.length > 0 && (subtotal !== null || matchesPayable) &&
     !receiptReconciliationIssues(summary, candidateItems).length;
 
@@ -594,12 +623,33 @@ export const mergeReceiptBackup = (
         item.description.toLowerCase().replace(/1/g,"l").replace(/0/g,"o")!==next.toLowerCase()) return item;
     return {...item,description:next};
   });
-  const items = currency === "IDR" && useBackupItems && selectedItems.length <= 100 && localText.length <= 20000
+  const labelledItems = currency === "IDR" && useBackupItems && selectedItems.length <= 100 && localText.length <= 20000
     ? selectedItems.map(item => {
         const description = printedExtensionLabel(localText, item);
         return description ? {...item, description} : item;
       })
     : selectedItems;
+  // A second reader sometimes emits the name as an unpriced row.
+  // Use it only for a single extra OCR letter with matching code, price
+  // and row order. Keep the correction editable and flagged for review.
+  const items = coded && verifiedStock ? [...labelledItems] : labelledItems;
+  const visualRows = backup.line_items;
+  if (verifiedStock && coded && backupConfidence >= 85 && Array.isArray(visualRows) &&
+      visualRows.length === items.length * 2) {
+    items.forEach((item,index) => {
+      const price = visualRows[index*2], name = visualRows[index*2+1];
+      const label = asText(name?.description);
+      if (!label || name.amount != null || price?.description !== coded.codes[index] ||
+          asAmount(price.amount) !== item.amount || label.length < 12 ||
+          label.length+1 !== item.description.length) return;
+      for (let i=0;i<item.description.length;i++) {
+        if (/[a-z]/i.test(item.description[i]) && item.description.slice(0,i)+item.description.slice(i+1)===label) {
+          items[index] = {...item,description:label};
+          break;
+        }
+      }
+    });
+  }
   const labelRepaired = items.some((item, index) => item !== selectedItems[index]);
   const product = items.length === 1 && items[0].amount === total
     ? joinedReceiptWord(items[0].description, total, currency, readReceiptOpticalEvidence(localPreview.receiptText)) ??

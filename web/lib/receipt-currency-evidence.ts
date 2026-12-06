@@ -30,6 +30,14 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
+    // Slash-delimited, zero-padded catalogue references can look like
+    // Malaysian prices. Keep genuine RM amounts, including RM0.50.
+    if (cleaned === "RM" && !allowBareMark && /[/(#-]\s*$/.test(before) &&
+        /^00\d{2,}(?=$|[)\s/-])/.test(after)) continue;
+    // A menu label ending in CUP before a price is ambiguous. Keep
+    // explicit currency declarations, totals and post-price units.
+    if (cleaned === "CUP" && !allowBareMark && /\p{L}/u.test(before) &&
+        !/\d[.,]\d+\s*$/.test(before) && /^\s+\d/.test(after)) continue;
     // SVC is also a currency code. A service percentage is not a currency declaration.
     if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an

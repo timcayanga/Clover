@@ -1897,3 +1897,164 @@ import { isPricedItemTitle as pricedTitle } from "../../shared/split-bill-experi
   assert.notEqual(read(card.replace("10%","15%"),"110.00").total,"110000.00");
   assert.notEqual(read(cash.replace("Cash 110","Cash 120"),"1000.00").total,"110000.00");
 }
+
+{
+  const base = {
+    ...local,
+    currency: "IDR",
+    currencyMentions: ["IDR"],
+    currencyWarning: null,
+    total: null,
+    subtotal: null,
+    tax: null,
+    tip: null,
+    discount: null,
+    serviceCharge: null,
+    rounding: null,
+  };
+  const read = (receiptText: string) =>
+    mergeReceiptBackup(
+      { ...base, receiptText },
+      {
+        currency: "IDR",
+        subtotal: 20000,
+        total: 22000,
+        tax: 1000,
+        confidence_score: 90,
+        line_items: [{ description: "Lunch", amount: 20000 }],
+      },
+      null,
+      { schemaValidated: true },
+    );
+  const text = "Lunch 20,000\nTotal 22,000\nTotal Items 1 Total Qty 1";
+  assert.equal(read(text).total, "22000.00");
+  assert.equal(read(text).itemAmountsNeedReview, true);
+  assert.equal(read(text + "\nTotal 21,000").total, null);
+  assert.equal(read(text + " 21,000").total, null);
+  const labelled = (receiptText: string) =>
+    mergeReceiptBackup(
+      { ...base, subtotal: "200.00", receiptText },
+      {
+        currency: "IDR",
+        subtotal: 20000,
+        total: 22000,
+        tax: 2000,
+        confidence_score: 94,
+        line_items: [{ description: "Lunch", amount: 20000 }],
+      },
+      null,
+      { schemaValidated: true },
+    );
+  const takeout =
+    "Lunch 20,000\nSubtotal. 20,000\nPB1-Tax Tax 2,000\nTake Away Total. 22,000\nWalletPay 22,000";
+  assert.equal(labelled(takeout).total, "22000.00");
+  assert.equal(labelled(takeout).requiresReview, true);
+  assert.notEqual(labelled(takeout.replace("WalletPay 22", "WalletPay 23")).total, "22000.00");
+}
+
+import { stockCodeRegister } from "../lib/receipt-printed-table";
+{
+  const text = "Body Soap\n50ML ST512345\n20,000\nHand Cream ST512346\n30,000\nQty: 2 Amount: 50,000";
+  const p = singleReadReceiptPreview(text, "IDR");
+  assert.equal(p.total, "50000.00");
+  assert.deepEqual(
+    p.items.map((i) => i.description),
+    ["Body Soap 50ML", "Hand Cream"],
+  );
+  assert.equal(p.requiresReview, true);
+  assert.ok(p.receiptText.includes("ST512345"));
+  for (const bad of [
+    text.replace("Qty: 2", "Qty: 3"),
+    text.replace("50,000", "60,000"),
+    text.replace("ST512346", "XX512346"),
+  ])
+    assert.equal(stockCodeRegister(bad), null);
+}
+
+import { pricedCodeRegister } from "../lib/receipt-printed-table";
+{
+  const text =
+    "2\nAB2045 2 150.00 300.00\nBlue Water Bottle\nCD2190 1 25.00 25.00\nPaper Stiickers\nGross Total 325.00\nNet Total 325.00";
+  const table = pricedCodeRegister(text)?.table;
+  assert.ok(table);
+  assert.deepEqual(
+    table.items.map((i) => i.description),
+    ["Blue Water Bottle", "Paper Stiickers"],
+  );
+  for (const bad of [text.replace("2 150", "3 150"), text.replace("Net Total 325", "Net Total 320")])
+    assert.equal(pricedCodeRegister(bad), null);
+  const localRead = {
+    ...local,
+    ...table,
+    receiptText: text,
+    currency: "IDR",
+    currencyWarning: null,
+    currencyMentions: ["IDR"],
+    tax: null,
+    serviceCharge: null,
+    tip: null,
+    discount: null,
+    rounding: null,
+    itemAmountsNeedReview: true,
+  };
+  const read = (code: string) =>
+    mergeReceiptBackup(
+      localRead,
+      {
+        currency: "IDR",
+        confidence_score: 95,
+        subtotal: 325,
+        total: 325,
+        line_items: [
+          { description: "AB2045", amount: 300 },
+          { description: "Blue Water Bottle", amount: null },
+          { description: code, amount: 25 },
+          { description: "Paper Stickers", amount: null },
+        ],
+      },
+      null,
+      { schemaValidated: true },
+    );
+  assert.equal(read("CD2190").items[1].description, "Paper Stickers");
+  assert.equal(read("WRONG").items[1].description, "Paper Stiickers");
+  assert.equal(localRead.items[1].description, "Paper Stiickers");
+}
+
+{
+  const text =
+    "Tea 12.000\nLunch 18.000\nTOTAL 30.000\nTAX 10% 3.000\nGRAND TOTAL 33.000\nCASH 40.000\nCHANGE 7×200";
+  const read = (receiptText: string) =>
+    mergeReceiptBackup(
+      {
+        ...local,
+        receiptText,
+        currency: "IDR",
+        currencyWarning: null,
+        currencyMentions: ["IDR"],
+        subtotal: null,
+        total: "30000.00",
+        tax: null,
+        discount: null,
+        serviceCharge: null,
+        tip: null,
+        rounding: null,
+      },
+      {
+        currency: "IDR",
+        confidence_score: 90,
+        subtotal: 30000,
+        total: 33000,
+        tax: 3000,
+        line_items: [
+          { description: "Tea", amount: 12000 },
+          { description: "Lunch", amount: 18000 },
+        ],
+      },
+      null,
+      { schemaValidated: true },
+    );
+  assert.equal(read(text).total, "33000.00");
+  assert.equal(read(text).itemAmountsNeedReview, true);
+  assert.notEqual(read(text.replace("12.000", "13.000")).total, "33000.00");
+  assert.notEqual(read(text.replace("7×200", "7.200")).total, "33000.00");
+}

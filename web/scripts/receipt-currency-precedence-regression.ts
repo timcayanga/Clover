@@ -83,3 +83,9 @@ assert.equal(applyReceiptDefaultCurrency(ringgitDraft, "PHP", detachedUnit + "\n
 
 assert.equal(readPrintedReceiptCurrency("SVC 5% 21,880\nTotal 505,428")?.currency ?? null,null);
 assert.equal(readPrintedReceiptCurrency("Currency: SVC\nTotal 50.00")?.currency,"SVC");
+
+assert.equal(parseReceiptPhotoText("Sample Cafe\nCHOCOLATE CUP 36,000\nTotal 36,000", "IDR").currency, "IDR");
+assert.equal(parseReceiptPhotoText("Sample Cafe\nChocolate 36.00\nTotal CUP 36.00", "PHP").currency, "CUP");
+assert.equal(parseReceiptPhotoText("Sample Cafe\nCurrency: CUP\nTea 36.00\nTotal 36.00", "PHP").currency, "CUP");
+assert.equal(parseReceiptPhotoText("Store\nBlue /RM0003) 1000600098\n53,000\nTotal 53,000", "IDR").currency, "IDR");
+assert.equal(parseReceiptPhotoText("Store\nTea RM0.50\nTotal RM0.50", "PHP").currency, "MYR");

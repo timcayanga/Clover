@@ -1316,3 +1316,92 @@ export function pairedTaxRegister(text: string) {
   if (items.reduce((sum, row) => sum + Number(row.amount), 0) !== subtotal) return null;
   return { items, subtotal: subtotal.toFixed(2), tax: tax.toFixed(2), total: due.toFixed(2) };
 }
+
+// Some registers print a shared stock-code prefix immediately before
+// each separate price. The numeric suffix can look like an amount.
+// Keep codes in raw OCR. Use the separate prices only when the footer
+// verifies both the number of units and their sum.
+export function stockCodeRegister(text: string) {
+  if (
+    /\b(?:void|refund|cancelled|unpaid|deposit|subtotal|total|tax|discount|change|service charge)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const footer = /^qty\s*:\s*(\d+)\s+amount\s*:\s*(\d{1,3}(?:[.,]\d{3})+)$/i.exec(rows.pop() ?? "");
+  if (!footer || Number(footer[1]) < 2 || rows.length > 400) return null;
+  const money = (s: string) => Number(s.replace(/[.,]/g, ""));
+  const items = [];
+  let prefix = "";
+  let label: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const m = /^(.+?)\s+([A-Z]{2,4})\d{5,10}$/.exec(rows[i]);
+    if (!m) {
+      if (label.length >= 2 || !/\p{L}/u.test(rows[i]) || /\d[.,]\d{2,3}\s*$/.test(rows[i])) return null;
+      label.push(rows[i]);
+      continue;
+    }
+    if (prefix && prefix !== m[2]) return null;
+    prefix = m[2];
+    const price = rows[++i];
+    if (!/^\d{1,3}(?:[.,]\d{3})+$/.test(price) || !Number.isSafeInteger(money(price)) || !money(price))
+      return null;
+    const description = [...label, m[1]].join(" ");
+    if (!/\p{L}/u.test(description) || description.length > 240) return null;
+    const amount = money(price).toFixed(2);
+    items.push({ description, amount, quantity: 1, unitPrice: amount });
+    label = [];
+  }
+  const due = money(footer[2]);
+  if (
+    label.length ||
+    !Number.isSafeInteger(due) ||
+    items.length !== Number(footer[1]) ||
+    items.reduce((sum, item) => sum + Number(item.amount), 0) !== due
+  )
+    return null;
+  return { items, total: due.toFixed(2), subtotal: due.toFixed(2) };
+}
+
+// In some registers the priced row is a stock number and the following
+// line is the product name. Verify both totals and every unit extension.
+export function pricedCodeRegister(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (
+    rows.length > 205 ||
+    /\b(?:void|cancelled|refund|discount|deposit|unpaid|change|tax|service charge)\b/i.test(text)
+  )
+    return null;
+  const net = /^net total\s*:?\s*(\d+\.\d\d)$/i.exec(rows.pop() ?? "");
+  if (/^[a-z]{1,12}$/i.test(rows.at(-1) ?? "")) rows.pop();
+  const gross = /^gross total\s*:?\s*(\d+\.\d\d)$/i.exec(rows.pop() ?? "");
+  if (!net || !gross || gross[1] !== net[1] || Number(net[1]) <= 0) return null;
+  if (/^\d+$/.test(rows[0]) && Number(rows.shift()) * 2 !== rows.length) return null;
+  if (rows.length < 4 || rows.length % 2) return null;
+  const items = [];
+  const codes: string[] = [];
+  let cents = 0;
+  for (let i = 0; i < rows.length; i += 2) {
+    const price = /^([A-Z]{2,8}\d{3,12})\s+([1-9]\d?)\s+(\d+\.\d\d)\s+(\d+\.\d\d)$/.exec(rows[i]);
+    const description = rows[i + 1];
+    if (!price || !/\p{L}/u.test(description) || description.length > 240 || /\d[.,]\d\d$/.test(description))
+      return null;
+    const quantity = Number(price[2]),
+      extension = Number(price[4].replace(".", ""));
+    if (extension <= 0 || quantity * Number(price[3].replace(".", "")) !== extension) return null;
+    cents += extension;
+    codes.push(price[1]);
+    items.push({ description, quantity, unitPrice: price[3], amount: price[4] });
+  }
+  if (!Number.isSafeInteger(cents) || cents !== Number(net[1].replace(".", ""))) return null;
+  return { codes, table: { items, total: net[1], subtotal: net[1] } };
+}

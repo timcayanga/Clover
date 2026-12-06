@@ -1,6 +1,6 @@
 import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -320,6 +320,14 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
   if (!documentState && (!regional.total || !regional.items.length) && regional.currency === "IDR" && !regional.currencyWarning &&
       !regional.discount && !regional.tip && !regional.rounding) {
+    const stock = !regional.total && !regional.serviceCharge && !regional.tax &&
+      !hasConflictingReceiptTotalReading(lines) ? stockCodeRegister(text) ?? pricedCodeRegister(text)?.table : null;
+    if (stock) {
+      const name = regional.merchantName?.trim().toLowerCase();
+      const merchantName = name && stock.items.some(item => item.description.toLowerCase().includes(name))
+        ? null : regional.merchantName;
+      return {...regional,...stock,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
+    }
     const paired = !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
       !hasConflictingReceiptTotalReading(lines) ? pairedTaxRegister(text) : null;
     if (paired && !regional.items.length && (["subtotal","tax","total"] as const)
