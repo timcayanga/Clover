@@ -1538,6 +1538,8 @@ export function pairedRegisterPreview(p: Bill, h?: Bill | null): Bill | null {
     )
   )
     return null;
+  const guest = pairedGuestTable(p, h, a, b);
+  if (guest) return guest;
   const [y, m, d] = p.billDate.slice(0, 10).split("-");
   if (
     ![a, b].every((t) => {
@@ -2144,4 +2146,91 @@ export function pairedDiningOrder(p: Bill, h?: Bill | null): Bill | null {
     tax: recap[4],
     deviceItemEvidence: h.receiptText,
   });
+}
+
+// A guest check with a separate SC line is usable for review when both
+// readings agree on the complete table and the charge is exactly ten percent.
+function pairedGuestTable(p: Bill, h: Bill, a: string, b: string): Bill | null {
+  if (
+    p.currency !== "GBP" ||
+    !p.total ||
+    p.total !== h.total ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.merchantName ||
+    key(p.merchantName) !== key(h.merchantName ?? "") ||
+    [p, h].some(
+      (x) =>
+        Number(x.tax) ||
+        receiptDateDisagreements(readReceiptOpticalEvidence(x.receiptText))
+          .length ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ),
+    )
+  )
+    return null;
+  const [year, month, day] = p.billDate.slice(0, 10).split("-");
+  if (Number(day) <= 12) return null;
+  const read = (text: string) => {
+    const dates = text.match(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g);
+    const [head, body, ...extra] = text.split(
+      /^Qty Code Item Description Price$/im,
+    );
+    if (
+      !body ||
+      extra.length ||
+      !/^GUEST CHECK$/im.test(head) ||
+      key(head.split("\n")[0]) !== key(p.merchantName!) ||
+      dates?.length !== 1 ||
+      dates[0] !== day + "/" + month + "/" + year.slice(-2) ||
+      /\d+\.\d\d|\b(?:subtotal|total|balance|paid|change|cash|discount|payment)\b/i.test(
+        head,
+      )
+    )
+      return null;
+    const lines = body.trim().split(/\r?\n/);
+    if (lines.pop() !== "Total: £" + p.total) return null;
+    const fee = /^SC (\d+\.\d\d)$/i.exec(lines.pop() ?? "");
+    if (
+      !fee ||
+      !cents(fee[1]) ||
+      !lines.length ||
+      lines.length > 120 ||
+      [p, h].some((x) => x.serviceCharge && x.serviceCharge !== fee[1])
+    )
+      return null;
+    const items: Bill["items"] = [];
+    let sum = 0;
+    for (const line of lines) {
+      const m = /^(?:(\d{1,2})x )?([a-z][a-z '&.-]{1,70}) (\d+\.\d\d)$/i.exec(
+        line,
+      );
+      if (
+        !m ||
+        !cents(m[3]) ||
+        Number(m[1] ?? 1) < 1 ||
+        /\b(?:tax|total|subtotal|charge|sc|cash|payment|change|balance|discount|paid|tip)\b/i.test(
+          m[2],
+        )
+      )
+        return null;
+      items.push({
+        description: m[2],
+        quantity: Number(m[1] ?? 1),
+        amount: m[3],
+      });
+      sum += cents(m[3]);
+    }
+    if (
+      Math.round(sum / 10) !== cents(fee[1]) ||
+      sum + cents(fee[1]) !== cents(p.total!)
+    )
+      return null;
+    return { items, subtotal: money(sum), serviceCharge: fee[1] };
+  };
+  const first = read(a);
+  return first && JSON.stringify(first) === JSON.stringify(read(b))
+    ? review(p, { ...first, deviceItemEvidence: h.receiptText })
+    : null;
 }

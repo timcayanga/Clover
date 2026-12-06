@@ -4318,3 +4318,15 @@ import { pairedDiningOrder } from "../lib/receipt-register-reconciliation";
     assert.equal(paired(bad),null);
   }
 }
+{
+  const text="Cafe\nGUEST CHECK\nDate: 16/04/21\nQty Code Item Description Price\nTea 4.00\n2x Soup 6.00\nSC 1.00\nTotal: £11.00";
+  const bill=(s:string)=>({...echoed,billDate:"2021-04-16T00:00:00.000Z",items:[],currency:"GBP",total:"11.00",tax:null,receiptText:opticalText(s)});
+  const paired=(s:string)=>pairedRegisterPreview(bill(text),bill(s));
+  assert.equal(paired(text)?.items[1].amount,"6.00");
+  assert.equal(paired(text)?.items[1].quantity,2);
+  assert.equal(paired(text)?.serviceCharge,"1.00");
+  assert.equal(paired(text)?.requiresReview,true);
+  for(const bad of [text.replace("Tea","Coffee"),text.replace("SC 1","SC 2"),text.replace("2x","3x"),text+"\nCash 12.00"]){
+    assert.equal(paired(bad),null);
+  }
+}
