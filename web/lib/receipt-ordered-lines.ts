@@ -1,3 +1,4 @@
+import { suggestedUSPurchaseDate } from "./receipt-date-evidence";
 import { readGuestCheck } from "./receipt-tax-columns";
 import type { ReceiptPreviewResult } from "./split-bill";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
@@ -317,6 +318,40 @@ function unitExtension(label: string, amount: string | null) {
   return { description: m[1], quantity: Number(m[2]), unitPrice: m[3] };
 }
 
+// Only tolerate one optical glyph inside a word after both reads have
+// independently proved the full price sequence. Never fold SKU digits,
+// quantities or short labels. For two plausible letters require the same
+// spelling elsewhere on the phone receipt.
+function sameBasketDescription(
+  server: string,
+  phone: string,
+  phoneText: string,
+) {
+  if (key(server) === key(phone)) return true;
+  const words = (s: string): string[] =>
+    s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const a = words(server),
+    b = words(phone);
+  if (a.length !== b.length) return false;
+  const differences = a.flatMap((word, i) =>
+    word === b[i] ? [] : [[word, b[i]]],
+  );
+  if (differences.length !== 1) return false;
+  const [expected, seen] = differences[0];
+  if (!/^[a-z]{5,}$/.test(expected) || expected.length !== seen.length)
+    return false;
+  const changed = [...expected].flatMap((c, i) => (c === seen[i] ? [] : [i]));
+  if (changed.length !== 1 || changed[0] < 2) return false;
+  const i = changed[0];
+  if (expected[i] === "l" && seen[i] === "1" && expected[i - 1] === "l")
+    return true;
+  return (
+    expected[i] === "m" &&
+    seen[i] === "n" &&
+    words(phoneText).includes(expected)
+  );
+}
+
 export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
   if (
     !phone ||
@@ -478,7 +513,7 @@ export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
           ((v.quantity != null && v.quantity !== units.quantity) ||
             (v.unitPrice != null && v.unitPrice !== units.unitPrice))) ||
         !key(v.description) ||
-        key(a.description) !== key(v.description) ||
+        !sameBasketDescription(a.description, v.description, text) ||
         a.amount !== v.amount ||
         (a.quantity ?? 1) !== (v.quantity ?? 1) ||
         !key(text).includes(key(v.description)) ||
@@ -1859,6 +1894,48 @@ export function corroboratePurchaseTimestamp(
   const [year, month, day] = iso.split("-");
   const uk = p.currency === "GBP";
   const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  // Require both optical readings and the visual date to agree. A default
+  // dollar preference alone does not establish month-first ordering.
+  if (p.currency === "USD" && phone.currency === "USD") {
+    const device = readLocalReceiptOcrText(phone.receiptText) ?? "";
+    const dates = (source: string) => [
+      ...source.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)\b/g),
+    ];
+    const corroborated = [text, device].every((source) => {
+      const found = dates(source);
+      return (
+        found.length === 1 &&
+        Number(found[0][1]) === Number(month) &&
+        Number(found[0][2]) === Number(day) &&
+        (found[0][3] === year || "20" + found[0][3] === year) &&
+        !/\b(?:expiry|expires?|valid until|birth|due date|dd\/mm)\b/i.test(
+          source,
+        ) &&
+        !/\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b/.test(
+          source.replace(found[0][0], ""),
+        )
+      );
+    });
+    if (
+      corroborated &&
+      [text, device].some(
+        (source) => suggestedUSPurchaseDate(source, true) === date.toISOString(),
+      ) &&
+      [p, phone].every(
+        (b) =>
+          !receiptDateDisagreements(readReceiptOpticalEvidence(b.receiptText))
+            .length,
+      )
+    ) {
+      return {
+        ...p,
+        billDate: date.toISOString(),
+        deviceItemEvidence: phone.receiptText,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+    }
+  }
   if (uk) {
     if (
       !/\b[A-Z]{1,2}\d[A-Z0-9]? +\d[A-Z]{2}\b/i.test(text) ||

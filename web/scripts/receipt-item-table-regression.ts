@@ -3695,3 +3695,354 @@ assert.equal(readFood(foodPhone.replace("Soup\nBread\n5.00", "Soup $5.00\nBread"
   assert.equal(locationHint(register.replace("GST", "tax")), null);
   assert.equal(locationHint(register + "\nNew Zealand"), null);
 }
+
+import { corroborateRegisterLabels } from "../lib/receipt-register-reconciliation";
+import {
+  matchingLevyReceipt,
+  recoverRegisterRecap,
+  reconcilePrintedExtensions,
+} from "../lib/receipt-register-reconciliation";
+{
+  const text =
+    "Cafe\n2 Mushroom soup 14.00\nBread 4.00\nSubtotal 18.00\nService Charge 1.80\nTax 0.90\nRounding adjustment 0.02\nTotal 20.72";
+  const visual = {
+    currency: "USD",
+    total: 20.72,
+    subtotal: 18,
+    tax: 0.9,
+    service_charge: 1.8,
+    line_items: [
+      { description: "Mushroom soup", quantity: 2, unit_price: 7, amount: 14 },
+      { description: "Bread", quantity: 1, unit_price: 4, amount: 4 },
+    ],
+  };
+  const bill = {
+    ...registerRead,
+    total: "20.72",
+    itemAmountsNeedReview: true,
+    receiptText: opticalText(text),
+  };
+  const fixed = reconcilePrintedExtensions(bill, { ...bill }, visual);
+  assert.deepEqual(
+    fixed.items.map((i) => i.amount),
+    ["14.00", "4.00"],
+  );
+  assert.equal(fixed.rounding, "0.02");
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(fixed.receiptText, bill.receiptText);
+  for (const invalid of [
+    text + "\nRefund",
+    text + "\nTotal 30.00",
+    text.replace("Bread", "Cash"),
+    text.replace("14.00", "13.00"),
+    text.replace("0.02", "0.03"),
+    text.replace("2 Mushroom", "1 Mushroom"),
+    text.replace("Bread", "Extra 2.00\nBread"),
+  ]) {
+    const changed = { ...bill, receiptText: opticalText(invalid) };
+    assert.equal(reconcilePrintedExtensions(changed, bill, visual), changed);
+  }
+  assert.equal(
+    reconcilePrintedExtensions(bill, { ...bill, total: "22.72" }, visual),
+    bill,
+  );
+  assert.equal(
+    reconcilePrintedExtensions(bill, bill, { ...visual, discount: 2 }),
+    bill,
+  );
+  assert.equal(
+    reconcilePrintedExtensions(bill, bill, { ...visual, currency: "CAD" }),
+    bill,
+  );
+  const sale =
+    "Cafe\nSandwich $9.00\nOriginal Price $10.00\nDiscount: lunch (10%) -$1.00\nSubtotal $9.00\nSales Tax $0.90\nTotal $9.90\nCash $10.00\nChange $0.10";
+  const deal = {
+    ...bill,
+    total: "9.90",
+    discount: "1.00",
+    receiptText: opticalText(sale),
+  };
+  const read = {
+    currency: "USD",
+    total: 9.9,
+    subtotal: 9,
+    tax: 0.9,
+    line_items: [{ description: "Sandwich", amount: 9 }],
+  };
+  assert.equal(reconcilePrintedExtensions(deal, deal, read).discount, null);
+  for (const invalid of [
+    sale.replace("0.10", "0.11"),
+    sale.replace("10%", "20%"),
+    sale.replace("-$1.00", "-$2.00"),
+  ]) {
+    const changed = { ...deal, receiptText: opticalText(invalid) };
+    assert.equal(reconcilePrintedExtensions(changed, deal, read), changed);
+  }
+}
+
+{
+  const menu = (name: string) => ({
+    ...echoed,
+    items: [{ description: name, amount: "5.00" }, witnessRows[1]],
+    receiptText: opticalText(
+      "Cafe\n" +
+        name +
+        " 5.00\nStew 5.00\nSubtotal 10.00\nTax 0.75\nTotal 10.75",
+    ),
+  });
+  assert.ok(matchEcho(menu("Small soup"), menu("Smal1 soup")));
+  assert.equal(matchEcho(menu("Small soup"), menu("Small soda")), null);
+  assert.equal(matchEcho(menu("Roll 1"), menu("Roll 2")), null);
+  assert.equal(
+    matchEcho(menu("Small soup"), { ...menu("Smal1 soup"), total: "11.00" }),
+    null,
+  );
+  const levyText =
+    "Cafe\n2 Lime soda 4.00 8.00 1\n1 Salad 12.00 1\nTax and Service Detail\nArticles Tax Total\nSales Tax 5% 20.00 1.00 21.00\nCity Tax 2% 0.40\nService 10% 2.00\nTotal 23.40";
+  const levy = {
+    ...echoed,
+    receiptText: opticalText(levyText),
+    total: "23.40",
+  };
+  const paired = matchingLevyReceipt(levy, { ...levy });
+  assert.equal(paired?.tax, "1.40");
+  assert.equal(paired?.serviceCharge, "2.00");
+  assert.equal(paired?.items[0].quantity, 2);
+  assert.equal(matchingLevyReceipt(levy, levy), null);
+  for (const text of [
+    levyText.replace("4.00", "4.01"),
+    levyText.replace("0.40", "0.04"),
+    levyText + "\nTotal 24.00",
+    levyText + "\nRefund",
+  ]) {
+    assert.equal(
+      matchingLevyReceipt(levy, { ...levy, receiptText: opticalText(text) }),
+      null,
+    );
+  }
+  const shifted =
+    "Cafe\n1 Noodle Bowl 7.50\n7.50\nSubtotal\n.60\nSales Tax\n8.10\nTotal\nSuggested Tips\n15%=1.22";
+  const pending = {
+    ...registerRead,
+    receiptText: opticalText(shifted),
+    total: null,
+  };
+  const visual = {
+    currency: "USD",
+    subtotal: 7.5,
+    tax: 0.6,
+    total: 8.1,
+    line_items: [{ description: "Noodle Bowl", amount: 7.5 }],
+  };
+  assert.equal(recoverRegisterRecap(pending, pending, visual).total, "8.10");
+  assert.equal(
+    recoverRegisterRecap(pending, pending, { ...visual, tax: 0.9 }),
+    pending,
+  );
+  assert.equal(
+    recoverRegisterRecap(pending, pending, { ...visual, total: 9 }),
+    pending,
+  );
+  assert.equal(
+    recoverRegisterRecap(pending, { ...pending, total: "9.10" }, visual),
+    pending,
+  );
+  const receipt =
+    "Tax Invoice\nDescription Amount TX\n100001 Tea 4.00 SR\n100002 Cakes\n2 pc 3.30 6.60 SR\nTotal RM Including GST 6% 10.60\nRounding Adj. 0.00\nTotal Rounded 10.60\nCash -10.60\nGST SR 6% 10.60 0.60\nAmt. Excl. GST 10.00\nNo. of Items 3";
+  const sale = {
+    ...registerRead,
+    currency: "MYR",
+    total: "10.60",
+    itemAmountsNeedReview: true,
+    receiptText: opticalText(receipt),
+  };
+  const basket = {
+    currency: "RM",
+    subtotal: 10,
+    tax: 0.6,
+    total: 10.6,
+    line_items: [
+      { description: "Tea", amount: 4 },
+      { description: "Cakes", quantity: 2, unit_price: 3.3, amount: 6.6 },
+    ],
+  };
+  const recovered = reconcilePrintedExtensions(sale, sale, basket);
+  assert.equal(recovered.items.length, 2);
+  assert.equal(recovered.tax, null);
+  assert.equal(recovered.items[1].amount, "6.60");
+  for (const invalid of [
+    receipt.replace("3.30", "3.40"),
+    receipt.replace("Items 3", "Items 2"),
+    receipt + "\nUnpaid",
+    receipt.replace("-10.60", "-10.50"),
+  ]) {
+    const changed = { ...sale, receiptText: opticalText(invalid) };
+    assert.equal(reconcilePrintedExtensions(changed, changed, basket), changed);
+  }
+}
+
+{
+  const stamp =
+    "Cafe\n123 Market Street\nLos Angeles, CA 90012\nDate 4/3/2019 10:12 AM";
+  const undated = {
+    ...registerRead,
+    billDate: null,
+    receiptText: opticalText(stamp),
+  };
+  const visual = { transaction_date: "2019-04-03" };
+  assert.equal(
+    corroboratePurchaseTimestamp(
+      undated,
+      { ...undated },
+      visual,
+    ).billDate?.slice(0, 10),
+    visual.transaction_date,
+  );
+  for (const invalid of [
+    stamp.replace("4/3", "3/4"),
+    stamp + "\nExpires 5/1/19",
+    stamp.replace("2019", "2018"),
+  ]) {
+    assert.equal(
+      corroboratePurchaseTimestamp(
+        undated,
+        { ...undated, receiptText: opticalText(invalid) },
+        visual,
+      ).billDate,
+      null,
+    );
+  }
+  const raw =
+    "Cafe\n+60312345678\nQTY ITEM RM\nRice 9.99\nSubtotal 10.00\nGST 06%: 0.60\nRounding Adj 0.01\nNet Total 10.61";
+  const missing = {
+    ...registerRead,
+    total: null,
+    currencySource: "user_default" as const,
+    rounding: "0.01",
+    receiptText: opticalText(raw),
+    items: [{ description: "Rice", amount: "9.99" }],
+  };
+  const recap = {
+    currency: "RM",
+    subtotal: 10,
+    tax: 0.6,
+    total: 10.61,
+    line_items: [{ description: "Rice", amount: 10 }],
+  };
+  const resolved = recoverRegisterRecap(missing, missing, recap);
+  assert.equal(resolved.total, "10.61");
+  assert.equal(resolved.currency, "MYR");
+  assert.equal(resolved.items[0].amount, "9.99");
+  assert.equal(resolved.itemAmountsNeedReview, true);
+  assert.equal(
+    recoverRegisterRecap(missing, { ...missing, rounding: "0.02" }, recap),
+    missing,
+  );
+  assert.equal(
+    recoverRegisterRecap(missing, missing, { ...recap, total: 10.62 }),
+    missing,
+  );
+}
+
+{
+  const raw =
+    "Cafe\n69001 LYON\n1 Tea 4.40\n1 Lunch 12.00\nHT Service Compris TVA TTC\nTVA 10% 4.00 0.40 4.40\nTVA 20% 10.00 2.00 12.00\nTOTAL 16.40\nRCS. 123 456 789 12345";
+  const pending = {
+    ...registerRead,
+    currencySource: "user_default" as const,
+    total: null,
+    receiptText: opticalText(raw),
+  };
+  const visual = {
+    currency: "EUR",
+    total: 16.4,
+    line_items: [
+      { description: "Tea", amount: 4.4 },
+      { description: "Lunch", amount: 12 },
+    ],
+  };
+  const bill = recoverRegisterRecap(pending, pending, visual);
+  assert.equal(bill.currency, "EUR");
+  assert.equal(bill.tax, null);
+  assert.equal(bill.items.length, 2);
+  assert.equal(bill.requiresReview, true);
+  for (const invalid of [
+    raw.replace("10.00 2.00", "10.00 3.00"),
+    raw + "\nTotal 20.00",
+    raw.replace("RCS.", "ID."),
+    raw.replace("Lunch", "Cash"),
+  ]) {
+    const changed = { ...pending, receiptText: opticalText(invalid) };
+    assert.equal(recoverRegisterRecap(changed, changed, visual), changed);
+  }
+  assert.equal(
+    recoverRegisterRecap(
+      { ...pending, currencySource: undefined },
+      pending,
+      visual,
+    ).total,
+    null,
+  );
+}
+{
+  const raw =
+    "Cafe\n54000 Town\nTel: 60123456789\n2 Tea 10.00\nNET TOTAL 10.00\nS.CHRG 10% 1.00\nSub-Total 11.00\nROUNDING ADJ 0.00\nPLEASE PAY 11.00";
+  const pending = {
+    ...registerRead,
+    currencySource: "user_default" as const,
+    total: null,
+    receiptText: opticalText(raw),
+  };
+  const visual = {
+    currency: "MYR",
+    subtotal: 10,
+    service_charge: 1,
+    tax: 1,
+    total: 11,
+    line_items: [{ description: "Tea", quantity: 2, amount: 10 }],
+  };
+  const bill = recoverRegisterRecap(pending, pending, visual);
+  assert.equal(bill.total, "11.00");
+  assert.equal(bill.serviceCharge, "1.00");
+  assert.equal(bill.tax, null);
+  assert.equal(
+    recoverRegisterRecap(pending, pending, { ...visual, total: 12 }),
+    pending,
+  );
+}
+{
+  const text =
+    "Cafe\nSoft Drinks 5.00\nItalian Sodas\nSalad 5.00\nSubtotal 10.00\nTax 0.75\nTotal 10.75";
+  const bill = {
+    ...echoed,
+    items: [
+      { description: "Soft Drinks", amount: "5.00" },
+      { description: "Salad", amount: "5.00" },
+    ],
+    receiptText: opticalText(text),
+  };
+  const visual = { line_items: bill.items };
+  assert.equal(
+    corroborateRegisterLabels(bill, bill, visual).items[0].description,
+    "Soft Drinks Italian Sodas",
+  );
+  assert.equal(
+    corroborateRegisterLabels(
+      bill,
+      { ...bill, receiptText: opticalText(text.replace("Italian Sodas", "")) },
+      visual,
+    ),
+    bill,
+  );
+  const feeText = text.replace("Tax 0.75", "Customer Assistance Fee 0.75");
+  const fee = {
+    ...bill,
+    receiptText: opticalText(feeText),
+    tax: null,
+    serviceCharge: "0.75",
+  };
+  const labeled = corroborateRegisterLabels(fee, fee, visual);
+  assert.equal(labeled.serviceCharge, null);
+  assert.equal(labeled.items.at(-1)?.description, "Customer Assistance Fee");
+  assert.equal(editableReceiptItems(labeled).length, 3);
+}

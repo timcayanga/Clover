@@ -1,3 +1,4 @@
+import { corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
 import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
@@ -120,13 +121,17 @@ const tryReceiptBackup = async (params: {
           : null,
       }
     );
-    params.onRoute?.(merged.items !== params.preview.items ? "items_recovered" :
-      merged.total !== params.preview.total ? "total_recovered" : "review");
     const visual = result.receiptDetails as unknown as Record<string, unknown>;
     const dated = corroboratePurchaseTimestamp(merged, params.phone, visual);
     const named = corroborateMerchant(dated, params.phone, visual);
     const taxed = corroboratedTaxCorrection(named, params.phone, visual);
-    return reconcileDetachedRegister(taxed, params.phone, visual);
+    const ordered = reconcileDetachedRegister(taxed, params.phone, visual);
+    const extended = reconcilePrintedExtensions(ordered, params.phone, visual);
+    const recap = recoverRegisterRecap(extended, params.phone, visual);
+    const final = corroborateRegisterLabels(recap, params.phone, visual);
+    params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
+      final.total !== params.preview.total ? "total_recovered" : "review");
+    return final;
   } catch (error) {
     console.warn("Receipt backup parser failed; keeping local preview", error instanceof Error ? error.name : "unknown");
     return keepLocal("failed");
@@ -320,7 +325,7 @@ export async function POST(request: Request) {
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
           const agreed = offlineSync && !devicePreview && preview
-            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion)
+            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion) ?? matchingLevyReceipt(preview, deviceRead?.suggestion)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";
