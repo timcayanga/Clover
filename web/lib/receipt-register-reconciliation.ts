@@ -696,6 +696,16 @@ export function recoverRegisterRecap(
       return p;
   } else if (service) {
     fee = cents(service[3]);
+    // Some providers put the service amount in the tax slot. Require the
+    // second optical read to identify that exact fee and no separate tax.
+    const misplacedFee =
+      v.service_charge == null &&
+      Number(v.tax) === Number(service[3]) &&
+      !/\b(?:tax|gst|vat)\b/i.test(text + "\n" + device) &&
+      device.split(/\r?\n/).some((line) => {
+        const match = /^S\.?CHRG +(\d+)[%X] +(\d+\.\d\d)$/i.exec(line.trim());
+        return match && match[1] === service[2] && match[2] === service[3];
+      });
     if (
       currency !== "MYR" ||
       !/^\d{5} [A-Z][A-Z0-9 .-]{2,40}$/im.test(head) ||
@@ -705,7 +715,7 @@ export function recoverRegisterRecap(
       cents(service[1]) + fee !== total ||
       cents(service[1]) * Number(service[2]) !== fee * 100 ||
       Number(v.subtotal) !== Number(service[1]) ||
-      Number(v.service_charge) !== Number(service[3]) ||
+      (!misplacedFee && Number(v.service_charge) !== Number(service[3])) ||
       (v.tax != null && Number(v.tax) !== Number(service[3])) ||
       !device.includes("PLEASE PAY " + service[4])
     )

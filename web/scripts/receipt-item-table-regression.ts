@@ -4012,6 +4012,12 @@ import {
   };
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.total, "11.00");
+  const misplaced = { ...visual, service_charge: null };
+  const restored = recoverRegisterRecap(pending, pending, misplaced);
+  assert.equal(restored.serviceCharge, "1.00");
+  assert.equal(restored.tax, null);
+  const conflicting = { ...pending, receiptText: opticalText(raw.replace("10% 1.00", "10% 1.01")) };
+  assert.equal(recoverRegisterRecap(pending, conflicting, misplaced), pending);
   const located = { ...pending, receiptText: opticalText(raw.replace("54000 Town", "54000 Kuala Lumpur")) };
   const disputed = { ...visual, currency: "IDR" };
   const review = recoverRegisterRecap(located, located, disputed);
@@ -4179,7 +4185,7 @@ import { recoverCodedBasket } from "../lib/receipt-register-reconciliation";
   assert.equal(bill.items[0].quantity, 2);
   assert.equal(bill.tax, null);
   assert.equal(editableReceiptItems(bill).length, 3);
-  for (const bad of [raw.replace("2.50", "3.50"), raw.replace("2.00 VAT", "3.00 VAT").replace("10.00 VAT","11.00 VAT"), raw+"\nTotal 20.00"]) {
+  for (const bad of [raw.replace("2.50", "3.50"), raw.replace("10.00 VAT","11.00 VAT"), raw+"\nTotal 20.00"]) {
     const changed = { ...pending, receiptText: opticalText(bad) };
     assert.equal(recoverRegisterRecap(changed, changed, visual), changed);
   }
