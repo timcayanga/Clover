@@ -1,3 +1,4 @@
+import { splitItemTotals } from "../../shared/split-bill-experience";
 import { z } from "zod";
 import {
   mergeSplitBillItemSplitMetadata,
@@ -42,7 +43,8 @@ export const mobileBillEdit = z
           .object({
             id: z.string().min(1),
             description: z.string().trim().min(1).max(500),
-            amount,
+            amount: z.string().regex(/^-?\d+(?:\.\d{1,2})?$/)
+              .refine(v=>Math.abs(Number(v))<=1_000_000_000),
             participantIds: z.array(z.string().min(1)).min(1).max(30),
             splitMethod: z.enum(["equal", "exact", "percentage", "shares"]),
             allocations: z
@@ -86,6 +88,24 @@ export function mergeMobileBillEdit(
   const people = new Set(participants.map((p) => p.id));
   if (new Set(body.items.map((item) => item.id)).size !== body.items.length)
     throw new Error("Each line item must have a distinct ID.");
+  // Existing receipt credits and printed free items must survive unrelated edits.
+  // Never allow an edit to introduce a new credit or duplicate an existing one.
+  const nonpositive=body.items.filter(item=>Number(item.amount)<=0);
+  if (nonpositive.length) {
+    const original=new Map(bill.items.map(item=>[item.id,item]));
+    for (const item of nonpositive) {
+      const saved=original.get(item.id);
+      if (bill.sourceType!=="receipt" || !saved || saved.amount==null ||
+          Number(saved.amount)!==Number(item.amount) ||
+          (Number(item.amount)<0 && (item.description!=="Discount" || saved.description!=="Discount" ||
+            item.splitMethod!=="equal" || item.allocations.length))) {
+        throw new Error("Keep the original receipt credit or free item amount.");
+      }
+    }
+    if (nonpositive.some(item=>Number(item.amount)<0) &&
+        Object.values(splitItemTotals(participants,body.items)).some(value=>value<0))
+      throw new Error("Assign the discount to people with enough purchases.");
+  }
   for (const item of body.items) {
     if (
       item.participantIds.some((id) => !people.has(id)) ||

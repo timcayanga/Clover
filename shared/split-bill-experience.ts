@@ -97,6 +97,42 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   }
   return [];
 }
+// Keep gross purchases intact. A printed discount is a signed adjustment,
+// never an inferred difference or a second deduction from already-net prices.
+export function receiptDiscountItems(items: readonly {description:string; amount:string}[], p: {
+  total:string|null; discount?:string|null; discountParts?:string[]; serviceCharge?:string|null; tax?:string|null;
+  tip?:string|null; rounding?:string|null;
+}) {
+  if (!p.discount || !/^-?\d+(?:\.\d{1,2})?$/.test(p.discount) ||
+      !p.total || !/^\d+(?:\.\d{1,2})?$/.test(p.total) || !items.length ||
+      items.some(i=>!/^(?:\d+)(?:\.\d{1,2})?$/.test(i.amount) || /^(?:disc(?:ount)?|rebate)\b/i.test(i.description))) return [];
+  const discount=Math.abs(Math.round(Number(p.discount)*100));
+  const payable=Math.round(Number(p.total)*100);
+  if (!discount || !payable || !Number.isSafeInteger(payable+discount)) return [];
+  // Net item prices may already balance with an inclusive tax. Never
+  // manufacture a cancelling tax/discount pair in that ambiguous case.
+  const listed=items.reduce((n,i)=>n+Math.round(Number(i.amount)*100),0);
+  if (listed===payable || receiptAdjustmentItems(items,p).length) return [];
+  const gross=payable+discount;
+  const charges=receiptAdjustmentItems(items,{...p,total:(gross/100).toFixed(2)});
+  const sum=[...items,...charges].reduce((n,i)=>n+Math.round(Number(i.amount)*100),0);
+  const parts=p.discountParts ?? [(discount/100).toFixed(2)];
+  if (sum!==gross || parts.some(v=>!/^\d+(?:\.\d{1,2})?$/.test(v) || Number(v)<=0) ||
+      parts.reduce((n,v)=>n+Math.round(Number(v)*100),0)!==discount) return [];
+  return [...charges,...parts.map(v=>({description:"Discount",amount:(-Number(v)).toFixed(2)}))];
+}
+
+export function receiptCreditsMatch(items:readonly ReceiptPrice[], discount?:string|null, parts?:readonly string[]) {
+  const credits=items.filter(i=>i.amount?.startsWith("-"));
+  if (!credits.length) return true;
+  const expected=(parts ?? [String(Math.abs(Number(discount)))]).map(v=>Math.round(Number(v)*100)).sort((a,b)=>a-b);
+  const actual=credits.map(i=>-Math.round(Number(i.amount)*100)).sort((a,b)=>a-b);
+  if (expected.length!==actual.length || expected.some((n,i)=>!Number.isSafeInteger(n) || n!==actual[i])) return false;
+  return credits.every(credit=>credit.description.trim()==="Discount" &&
+    /^-\d+(?:\.\d{1,2})?$/.test(credit.amount ?? "") && Number(credit.amount)<0) &&
+    credits.reduce((n,c)=>n+Math.round(Number(c.amount)*100),0)===-Math.abs(Math.round(Number(discount)*100));
+}
+
 /** Only offer rows whose amounts together account for the printed payable. */
 export function editableReceiptItems(preview: {
   items: readonly { description: string; amount: string | null }[];
@@ -317,4 +353,18 @@ export function reconcileReceiptRows<T extends {description:string;amount:string
     }
   }
   return result;
+}
+
+// Validate discounts against the actual selected shares, including cent rounding.
+export function nonnegativeReceiptShares(count:number, rows:readonly {
+  description:string; amount:string; participantIndexes?:number[]; splitMethod?:SplitItem["splitMethod"];
+  allocations?:{participantIndex:number;value:string}[];
+}[]) {
+  if (!rows.some(row=>row.amount.startsWith("-"))) return true;
+  const people=Array.from({length:count},(_,i)=>({id:String(i),name:String(i)}));
+  const totals=splitItemTotals(people,rows.map(row=>({
+    ...row,participantIds:row.participantIndexes?.map(String) ?? people.map(p=>p.id),
+    allocations:row.allocations?.map(a=>({participantId:String(a.participantIndex),value:a.value})),
+  })));
+  return Object.values(totals).every(n=>n>=0);
 }

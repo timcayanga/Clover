@@ -234,6 +234,28 @@ async function detect(cv, image, size, slenderBoxes) {
   }
   return boxes;
 }
+// Severe blur can turn letters into hundreds of isolated detections.
+// Try grouping on a smaller grid before running either recognizer. Keep
+// original pixels for reading, and the original boxes if grouping loses
+// either end of the receipt or still produces mostly fragments.
+function fragmentedPage(boxes, image) {
+  if (Math.max(image.width,image.height)<1100 || boxes.length<80) return false;
+  const fragments=boxes.filter(box=>{
+    const width=distance(box[0],box[1]);
+    return width<image.width*0.08 && width<1.6*distance(box[0],box[3]);
+  });
+  return fragments.length>=boxes.length*0.65;
+}
+function usableGrouping(original, grouped) {
+  if (grouped.length<8 || grouped.length>original.length/2) return false;
+  const wide=grouped.filter(b=>distance(b[0],b[1])>=2*distance(b[0],b[3]));
+  if (wide.length<grouped.length/2) return false;
+  const extent=boxes=>boxes.flatMap(b=>b.map(point=>point[1]));
+  const a=extent(original), b=extent(grouped);
+  const tolerance=(Math.max(...a)-Math.min(...a))*0.15;
+  return Math.min(...b)<=Math.min(...a)+tolerance && Math.max(...b)>=Math.max(...a)-tolerance;
+}
+
 async function crops(cv, image, boxes, slenderBoxes) {
   if (!boxes.length) return [];
   const small = Math.max(image.width, image.height) < 720;
@@ -619,8 +641,16 @@ async function run(preview, timings) {
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
   const ocrStarted = performance.now();
   if (timings) timings.threads = threads;
-  const slenderBoxes = new Set();
-  const boxes = await detect(cv, image, 1536, slenderBoxes);
+  let slenderBoxes = new Set();
+  let boxes = await detect(cv, image, 1536, slenderBoxes);
+  if (fragmentedPage(boxes,image)) {
+    const smallerSlender = new Set();
+    const grouped = await detect(cv,image,736,smallerSlender);
+    if (usableGrouping(boxes,grouped)) {
+      boxes=grouped;
+      slenderBoxes=smallerSlender;
+    }
+  }
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
   const recognitionStarted = performance.now();
   if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
@@ -767,7 +797,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

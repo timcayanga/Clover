@@ -138,3 +138,65 @@ assert.equal(
 console.log(
   "PASS Split Bills: landing example totals, checkbox deselection, penny reconciliation, manual items and assignments, category suggestions, multi-bill friendly messages and request retrieval.",
 );
+
+import {receiptDiscountItems} from "../../shared/split-bill-experience";
+const basket=[{description:"Tea",amount:"100.00"}];
+const sale={total:"88.00",discount:"20",tax:"8"};
+assert.deepEqual(receiptDiscountItems(basket,sale),[
+  {description:"Tax",amount:"8.00"},{description:"Discount",amount:"-20.00"}]);
+assert.deepEqual(receiptDiscountItems(basket,{...sale,total:"100"}),[]);
+assert.deepEqual(receiptDiscountItems(basket,{...sale,discountParts:["10","9"]}),[]);
+const discounted={...input,total:"80",expense:{workspaceId:"test",splitOnly:true,attemptId:"8319927a-626c-4e49-b802-f1427e5e1531"},
+  receipt:{fileName:"scan.jpg",mimeType:"image/jpeg",storageKey:"split-bill-receipts/test",text:"Discount 20",confidence:80,discount:"20",items:basket},
+  reviewedItems:[...basket,{description:"Discount",amount:"-20"}]};
+assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse(discounted)).items[1].amount,"-20");
+for(const bad of [
+  {...discounted,receipt:undefined},
+  {...discounted,receipt:{...discounted.receipt,discount:"30"}},
+  {...discounted,reviewedItems:[{...basket[0],participantIndexes:[0]},discounted.reviewedItems[1]]},
+  {...discounted,reviewedItems:[basket[0],{description:"Cash",amount:"-20"}]}
+]) assert.equal(mobileSplitBillInput.safeParse(bad).success,false);
+const multiple={...discounted,receipt:{...discounted.receipt,discountParts:["15","5"]},
+  reviewedItems:[basket[0],{description:"Discount",amount:"-5"},{description:"Discount",amount:"-15"}]};
+assert.equal(mobileSplitBillInput.safeParse(multiple).success,true);
+assert.equal(mobileSplitBillInput.safeParse({...multiple,receipt:{...multiple.receipt,discountParts:["10","10"]}}).success,false);
+import {printedRupiahDiscounts} from "../lib/receipt-printed-discounts";
+const rawSale={confidence_score:95,total:8800,subtotal:8000,tax:800,line_items:[{description:"Tea",amount:10000}]};
+const paper="Tea 10.000\nDisc Item 20%\n-2.000\nBag 0\nSubtotal 8000\nTax 800\nTotal 8800";
+assert.deepEqual(printedRupiahDiscounts(paper,rawSale)?.parts,["2000.00"]);
+assert.equal(printedRupiahDiscounts(paper,rawSale)?.backup.line_items.length,2);
+for(const changed of [paper+"\nVOID",paper+"\nTotal 8800",paper.replace("20%","10%"),paper.replace("-2.","2."),paper.replace("8000","7000")])
+  assert.equal(printedRupiahDiscounts(changed,rawSale),null);
+assert.equal(printedRupiahDiscounts(paper,{...rawSale,discount:1000}),null);
+import {rupiahCashConflict} from "../lib/receipt-cash-crosscheck";
+import {quantityOnlyLabel} from "../lib/receipt-word-wrap";
+const tender="Tea 10,000\nSubtotal 18,000\nTax 1,000\nTotal\n11,000\nCash 20,000\nChange Rp.9,000";
+const mistaken={total:19000,tax:1000,line_items:[{description:"Tea",amount:10000}]};
+assert.equal(rupiahCashConflict(tender,mistaken)?.items.length,1);
+assert.equal(rupiahCashConflict(tender.replace("10,000","12,000"),mistaken)?.items.length,0);
+assert.equal(rupiahCashConflict(tender.replace("9,000","8,000"),mistaken),null);
+assert.equal(rupiahCashConflict(tender,{...mistaken,total:11000}),null);
+const codedTea="Tea A123456\n2 10,000 20,000";
+const qty={description:"2",amount:"20000"};
+assert.equal(quantityOnlyLabel(codedTea,qty),"Tea");
+assert.equal(quantityOnlyLabel(codedTea+"\n"+codedTea,qty),null);
+assert.equal(quantityOnlyLabel(codedTea.replace("Tea","Invoice"),qty),null);
+assert.equal(quantityOnlyLabel(codedTea,{...qty,amount:"10000"}),null);
+import {printedVariantLabel} from "../lib/receipt-word-wrap";
+const variant={description:"Tea",amount:"12000.00",quantity:1};
+const localVariants=[{...variant,description:"B Tea"}];
+assert.equal(printedVariantLabel("1 B Tea 12.000",variant,localVariants),"B Tea");
+assert.equal(printedVariantLabel("1 C Tea 12.000",variant,localVariants),null);
+assert.equal(printedVariantLabel("1 B Tea 12.000",variant,[...localVariants,...localVariants]),null);
+assert.equal(rupiahCashConflict(tender,{...mistaken,line_items:[{description:"Pie",amount:10000}]})?.items.length,0);
+import {disputedPrintedRows} from "../lib/receipt-backup-preview";
+const disputedRows=[{description:"Coffee",amount:"12000"},{description:"Toast",amount:"2000"}];
+const disputedText="1 Coffee\n1 Toast\nTotal\n15,000";
+assert.deepEqual(disputedPrintedRows(disputedText,"15000",disputedRows),disputedRows);
+assert.equal(disputedPrintedRows(disputedText,"14000",disputedRows),undefined);
+assert.equal(disputedPrintedRows(disputedText,"15000",[...disputedRows].reverse()),undefined);
+assert.equal(disputedPrintedRows(disputedText+"\nVOID","15000",disputedRows),undefined);
+assert.deepEqual(receiptDiscountItems(basket,{total:"100",discount:"10",tax:"10"}),[]);
+assert.deepEqual(receiptDiscountItems(basket,{total:"105",discount:"10",tax:"10",serviceCharge:"5"}),[]);
+assert.deepEqual(disputedPrintedRows("1 Coffoe\n1 Toast\nTotal 15,000","15000",disputedRows),disputedRows);
+assert.equal(disputedPrintedRows("1 Coffoe\n1 Coffie\n1 Toast\nTotal 15,000","15000",disputedRows),undefined);

@@ -1,7 +1,7 @@
 import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { editableReceiptItems, freeItemsMatchSource } from "../../shared/split-bill-experience";
+import { editableReceiptItems, freeItemsMatchSource, receiptCreditsMatch, nonnegativeReceiptShares } from "../../shared/split-bill-experience";
 import { hasPrintedItemizedTotal } from "./receipt-item-table";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
 import { parseReceiptPhotoText } from "./split-bill";
@@ -76,9 +76,9 @@ export const mobileSplitBillInput = z
             description: z.string().trim().min(1).max(500),
             amount: z
               .string()
-              .regex(/^\d+(\.\d{1,2})?$/)
+              .regex(/^-?\d+(\.\d{1,2})?$/)
               .refine(
-                (value) => Number(value) >= 0 && Number(value) <= 1_000_000_000,
+                (value) => Math.abs(Number(value)) <= 1_000_000_000,
               ),
           })
           .strict(),
@@ -91,6 +91,8 @@ export const mobileSplitBillInput = z
         fileName: z.string().max(240),
         mimeType: z.string().max(100),
         needsReview:z.boolean().optional(),
+        discountParts:z.array(z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/)).min(1).max(200).optional(),
+        discount:z.string().regex(/^-?\d{1,10}(?:\.\d{1,2})?$/).optional(),
         dateSource:z.literal("upload").optional(),
         storageKey: z.string().max(600).startsWith("split-bill-receipts/"),
         text: z.string().max(200000),
@@ -148,6 +150,13 @@ export const mobileSplitBillInput = z
           "Reviewed items must add up to the confirmed bill total. Include any extra charges before saving.",
         path: ["reviewedItems"],
       });
+    }
+    const credits=value.reviewedItems?.filter(item=>item.amount.startsWith("-")) ?? [];
+    if (credits.length && (!value.expense?.splitOnly || !value.receipt || !(Number(value.total)>0) ||
+        !receiptCreditsMatch(value.reviewedItems!,value.receipt.discount,value.receipt.discountParts) ||
+        !nonnegativeReceiptShares(value.participants.length,value.reviewedItems!) ||
+        credits.some(item=>(item.splitMethod ?? "equal")!=="equal" || item.allocations?.length))) {
+      ctx.addIssue({code:"custom",path:["reviewedItems"],message:"Check the printed discount and its split."});
     }
     if (value.reviewedItems?.some(item=>Number(item.amount)===0) &&
         (!value.total || !freeItemsMatchSource(value.reviewedItems,value.receipt?.items ?? []))) {
@@ -252,6 +261,7 @@ export function mobileSplitBillPayload(
             receipt: {
               text: input.receipt.text,
               items: input.receipt.items,
+              ...(input.receipt.discount ? {discount:input.receipt.discount,...(input.receipt.discountParts ? {discountParts:input.receipt.discountParts} : {})} : {}),
               confidence: input.receipt.confidence,
             },
             receiptNeedsReview: needsReview,

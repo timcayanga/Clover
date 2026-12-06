@@ -615,6 +615,39 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     if(label!=="Replacement meal")assert.equal(body.receipt.needsReview,true);
     await queue.close();records.clear();
   }
+  // Gross purchases, two printed credits and a fee must survive reconnect.
+  // A balanced shared receipt still needs approval before allocating credits.
+  {
+    const sale={...preview,total:"78.00",discount:"10.00",discountParts:["3.00","7.00"]};
+    let saves=0;
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"sale",receiptStorageKey:"source",preview:sale,reliableForScopedSplit:true}),
+      save:async()=>{saves++;throw Error("Unexpected automatic split");}});
+    await queue.add({...seed,participants:[{name:"Alex"},{name:"Sam"}]},async()=>"photo",
+      Promise.resolve({preview:sale,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(saves,0);
+    assert.equal(issue(rows[0]),"");
+    assert.equal(needsApproval(rows[0]),true);
+    const body=saveBody(rows[0]);
+    assert.deepEqual(Array.from(body.reviewedItems,i=>i.amount),["80.00","8.00","-3.00","-7.00"]);
+    assert.deepEqual(Array.from(body.receipt.discountParts),sale.discountParts);
+    await queue.close();records.clear();
+  }
+  {
+    const disputed={...preview,items:[],reviewOnlyItems:[{description:"Coffee",amount:"60.00"},{description:"Toast",amount:"20.00"}],
+      itemAmountsNeedReview:true,requiresReview:true};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"disputed",receiptStorageKey:"source",preview:disputed})});
+    await queue.add({...seed,participants:[{name:"Alex"},{name:"Sam"}]},async()=>"photo",
+      Promise.resolve({preview:disputed,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(rows[0].fields.items.length,2);
+    assert.match(issue(rows[0]),/printed total/);
+    assert.equal(needsApproval(rows[0]),true);
+    assert.equal(saveBody(rows[0]).receipt.items.length,2);
+    await queue.close();records.clear();
+  }
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),

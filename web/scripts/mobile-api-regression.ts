@@ -21,10 +21,18 @@ import {
 import { assertTrustedRequestOrigin } from "../lib/request-security";
 import { getSessionContext, isLocalDevHost } from "../lib/auth";
 
+import {checkMobileReceiptContract} from "./mobile-receipt-contract";
+
 async function main() {
+  await checkMobileReceiptContract();
   const transport = {binaryParts:true, binaryPartsPerRequest:2};
   assert.deepEqual(mobileApiResponse("split-receipt-preview", {...transport, state:"uploading", parts:[], userId:"private"}), transport);
   assert.deepEqual(mobileApiResponse("split-receipt-preview", {ok:true}), {ok:true});
+  const amounts={total:"110",tax:"8",tip:"4",rounding:"1",discount:"3",discountParts:["1","2"],localizedTotalNeedsReview:true};
+  const candidate={description:"Tea",amount:"100"};
+  assert.deepEqual(mobileApiResponse("split-receipt-preview",{receiptStorageKey:"receipt",
+    preview:{...amounts,backupParser:{private:true},reviewOnlyItems:[{...candidate,private:true}]}}),
+    {receiptStorageKey:"receipt",reliableForScopedSplit:false,preview:{...amounts,reviewOnlyItems:[candidate]}});
   for (const reliableForScopedSplit of [true, false, undefined]) {
     const projected = mobileApiResponse("split-receipt-preview", { reliableForScopedSplit, receiptStorageKey: "receipt", preview: { total: "80.00" } });
     assert.deepEqual(projected, { reliableForScopedSplit: reliableForScopedSplit === true, receiptStorageKey: "receipt", preview: { total: "80.00" } });

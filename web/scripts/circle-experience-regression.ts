@@ -207,3 +207,14 @@ assert.equal(
 console.log(
   "PASS Circle experience: products, currencies, one-time periods, localized dates, exact item splits, membership isolation, native photos and payment-preserving edits.",
 );
+const existing = [
+  {...editableItem, amount:"470"},
+  {...editableItem,id:"credit",description:"Discount",amount:"-20"},
+  {...editableItem,id:"bag",description:"Bag",amount:"0"},
+];
+const receiptBill = {...bill,sourceType:"receipt" as const,items:existing.map((item,sortOrder)=>({...item,sortOrder}))};
+const editReceipt = (items:typeof existing) => mergeMobileBillEdit(receiptBill,mobileBillEdit.parse({title:"Dinner",items,addedParticipants:[]}));
+assert.equal(editReceipt(existing).items.length,3);
+for(const override of [{id:"new"},{amount:"-21"},{description:"Cash"}])
+  assert.throws(()=>editReceipt([existing[0],{...existing[1],...override},existing[2]]),/original receipt/);
+assert.throws(()=>editReceipt([{...existing[0],participantIds:["me"]},existing[1],existing[2]]),/enough purchases/);

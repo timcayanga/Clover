@@ -1,7 +1,7 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
   isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
-  receiptAdjustmentItems,
+  receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
 import type { OfflineStore } from "./types";
@@ -18,6 +18,9 @@ export type Preview = {
   total: string | null;
   items: { description: string; amount: string | null }[];
   serviceCharge?: string | null;
+  discount?: string | null;
+  discountParts?: string[];
+  reviewOnlyItems?: {description:string;amount:string}[];
   tax?: string | null;
   rounding?: string | null;
   tip?: string | null;
@@ -186,7 +189,8 @@ export function issue(row: PendingBill) {
   if (!total && row.participants.length > 1)
     return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";
-  if (items.some((i) => !i.description.trim() || (!positive(i.amount) && !printedFreeItem(i))) ||
+  if (!receiptCreditsMatch(items,(row.remote?.preview ?? row.devicePreview)?.discount, (row.remote?.preview ?? row.devicePreview)?.discountParts) ||
+      items.some((i) => !i.description.trim() || (!positive(i.amount) && !printedFreeItem(i) && !i.amount.startsWith("-"))) ||
       !freeItemsMatchSource(items,row.remote?.preview.items ?? row.devicePreview?.items ?? []) ||
       (items.length > 0 && !positive(total)))
     return "Check the item names and amounts";
@@ -207,6 +211,7 @@ export function issue(row: PendingBill) {
       ids.some((i) => !Number.isInteger(i) || !row.participants[i])
     )
       return "Choose people for each item";
+    if (item.amount.startsWith("-") && splitMethod !== "equal") return "Choose an equal split for the discount";
     if (splitMethod === "equal") continue;
     if (
       splitMethod === "shares" ||
@@ -225,6 +230,8 @@ export function issue(row: PendingBill) {
     )
       return "Check each person's share";
   }
+  if (!nonnegativeReceiptShares(row.participants.length,items.map(item=>assignment(item,row.participants.length))))
+    return "Assign the discount to people with enough purchases";
   return "";
 }
 export function needsApproval(row: PendingBill) {
@@ -233,7 +240,7 @@ export function needsApproval(row: PendingBill) {
     !row.deferred &&
     !row.approved &&
     (row.participants.length > 1 || !!row.inferredFee) &&
-    (row.peopleEdited ||
+    (row.fields.items.some(i=>i.amount.startsWith("-")) || row.peopleEdited ||
       row.retainedBreakdown || row.inferredFee ||
       !row.remote.reliableForScopedSplit ||
       Object.keys(row.edited).length > 0 ||
@@ -242,13 +249,17 @@ export function needsApproval(row: PendingBill) {
   );
 }
 function merge(row: PendingBill, p: Preview): PendingBill {
-  const items = p.items
+  // Shared bills need the disputed breakdown in the editor before anyone
+  // can approve a split. Solo bills can sync the payable with review evidence.
+  const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
+  const items = (evidence ?? p.items)
     .filter((i) => i.description && (positive(i.amount ?? "") || printedFreeItem(i)))
     .map(({ description, amount }) => ({ description, amount: amount! }));
-  const adjustments = receiptAdjustmentItems(items, p);
+  const credits = p.items.length===items.length ? receiptDiscountItems(items,p) : [];
+  const adjustments = evidence ? [] : credits.length ? credits : receiptAdjustmentItems(items, p);
   if (adjustments.length) items.push(...adjustments);
   else if (
-    p.serviceCharge &&
+    !evidence && p.serviceCharge &&
     positive(p.serviceCharge) &&
     !items.some((item) => /service|gratuity/i.test(item.description)) &&
     items.reduce((sum, item) => sum + cents(item.amount), 0) !==
@@ -268,7 +279,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       .map((i) => i.description),
     p.receiptText,
   ].join("\n");
-  const fixed = repair(p.merchantName || old.title, items, total, text);
+  const fixed = evidence ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
   // A unique printed, unambiguous US-style date outranks upload-day defaults.
   const purchaseText = text
@@ -379,8 +390,9 @@ export function saveBody(row: PendingBill) {
       mimeType: row.file.mimeType,
       storageKey: receiptStorageKey,
       text: p.receiptText,
+      ...(items.some(i=>i.amount.startsWith("-")) && p.discount ? {discount:p.discount,discountParts:p.discountParts} : {}),
       confidence: p.confidence,
-      items: p.items.map(({ description, amount }) => ({
+      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(({ description, amount }) => ({
         description,
         amount: amount ?? "",
       })),
@@ -392,7 +404,7 @@ export function saveBody(row: PendingBill) {
         !row.approved &&
         !!(
           row.retainedBreakdown || row.inferredFee ||
-          p.requiresReview ||
+          p.reviewOnlyItems?.length || items.some(i=>i.amount.startsWith("-")) || p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||
           !p.billDate ||

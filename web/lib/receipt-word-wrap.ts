@@ -66,3 +66,37 @@ export function printedExtensionLabel(
   if (label !== printed && label.replace(/([a-z])I(?=[a-z])/g, "$1l") === printed) return printed;
   return null;
 }
+
+// A quantity can be misread as the product name on two-line register layouts.
+// Only use an adjacent name with a distinct stock code and a unique extension.
+export function quantityOnlyLabel(text:string,item:{description:string;amount:string|null;quantity?:number|null}) {
+  if (!/^[1-9]\d?$/.test(item.description) || (item.quantity!=null && item.quantity!==Number(item.description))) return null;
+  const rows=text.split(/\r?\n/).map(s=>s.trim());
+  const hits=rows.flatMap((row,index)=>{
+    const m=/^([1-9]\d?)\s+(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(row);
+    const units=(s:string)=>Number(s.replace(/[.,]/g,""));
+    return m && m[1]===item.description && units(m[2])*Number(m[1])===units(m[3]) && units(m[3])===Number(item.amount)?[index]:[];
+  });
+  if(hits.length!==1)return null;
+  const label=/^([\p{L}][\p{L} .'-]{2,64})\s+([A-Z\d]{6,18})$/u.exec(rows[hits[0]-1]??"");
+  if(!label || !/[A-Z]/.test(label[2]) || !/\d/.test(label[2]) ||
+     /\b(?:invoice|receipt|cash|card|payment|tax|order no|serial|table|customer|cashier|total|reference|phone|transaction|ref)\b/i.test(label[1]))return null;
+  return label[1].trim();
+}
+
+// Preserve a product variant letter dropped by the visual reader only when
+// both the optical row and the local parser put it after the quantity.
+export function printedVariantLabel(text:string,item:{description:string;amount:string|null;quantity?:number|null},
+  local:readonly {description:string;amount:string|null}[]) {
+  if (!item.quantity || !item.amount) return null;
+  const candidates=local.filter(row=>row.amount===item.amount &&
+    /^[A-Z] /.test(row.description) && row.description.slice(2).toLowerCase()===item.description.toLowerCase());
+  if (candidates.length!==1 || local.filter(row=>row.amount===item.amount).length!==1) return null;
+  const label=candidates[0].description;
+  const rows=text.split(/\r?\n/).filter(row=>{
+    const match=/^\s*(\d+)\s+(.+?)\s+(\d{1,3}(?:[.,]\d{3})+)\s*$/.exec(row);
+    return match && Number(match[1])===item.quantity && match[2]===label &&
+      Number(match[3].replace(/[.,]/g,""))===Number(item.amount);
+  });
+  return rows.length===1?label:null;
+}

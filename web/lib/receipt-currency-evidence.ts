@@ -130,6 +130,12 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
       }
       continue;
     }
+    // Between subtotal and payable, SVC often labels the service fee,
+    // including flat charges with no percent sign. Preserve explicit codes
+    // on the total, currency declaration and ordinary product prices.
+    if (/^svc\s*:?\s*\d[\d.,]*$/i.test(line) &&
+        lines.slice(Math.max(0,index-5),index).some(s=>/^sub\s*(?:total|ttl)\b/i.test(s)) &&
+        lines.slice(index+1,index+6).some(s=>saleTotal.test(s))) continue;
     for (const [currency, evidence] of currencyMarks(line, false, region)) amounts.set(currency, evidence);
   }
   const candidates = primary.size ? primary : amounts;

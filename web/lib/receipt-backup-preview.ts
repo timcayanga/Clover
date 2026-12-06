@@ -1,4 +1,6 @@
-import { joinedReceiptWord, printedExtensionLabel } from "./receipt-word-wrap";
+import { printedRupiahDiscounts } from "./receipt-printed-discounts";
+import { rupiahCashConflict } from "./receipt-cash-crosscheck";
+import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
 import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
@@ -393,6 +395,36 @@ function reversedCharges(source:string, currency:string, subtotal:string, servic
     p.value===Number(ordered[i]===base?subtotal:ordered[i]===fee?tax:service));
 }
 
+export function disputedPrintedRows(text:string,total:string,items:readonly {description:string;amount:string|null}[]) {
+  const rows=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const normalize=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]/g,"");
+  const totals=rows.filter(s=>/^(?:grand\s+)?total\b/i.test(s));
+  if (totals.length!==1 || /\b(?:void|refund|cancelled|unpaid)\b/i.test(text)) return;
+  const end=rows.indexOf(totals[0]);
+  const value=totals[0].replace(/^(?:grand\s+)?total\s*:?\s*/i,"") || rows[end+1] || "";
+  if (!/^(?:\d+|\d{1,3}(?:[.,]\d{3})+)$/.test(value) || Number(value.replace(/[.,]/g,""))!==Number(total)) return;
+  const candidates=rows.slice(0,end).map(s=>normalize(s.replace(/^\d+\s+/,"")));
+  let start=0;
+  const evidence=[];
+  for (const item of items) {
+    const prefix=normalize(item.description).slice(0,6);
+    if (prefix.length<4 || !item.amount || !(Number(item.amount)>0) || item.description.length>500 ||
+        isReceiptTenderLabel(item.description) || /^(?:tax|total|subtotal|cash|change|service charge|discount)\b/i.test(item.description)) return;
+    let index=candidates.findIndex((s,i)=>i>=start && s.startsWith(prefix));
+    // For review only, tolerate one OCR substitution after an exact start
+    // when there is only one plausible line left in reading order.
+    if (index<0 && prefix.length===6) {
+      const near=candidates.flatMap((s,i)=>i>=start && s.length>=6 && s.startsWith(prefix.slice(0,3)) &&
+        [...prefix].filter((letter,j)=>s[j]!==letter).length===1 ? [i] : []);
+      if (near.length===1) index=near[0];
+    }
+    if (index<0) return;
+    start=index+1;
+    evidence.push({description:item.description,amount:item.amount});
+  }
+  return evidence;
+}
+
 export const mergeReceiptBackup = (
   localPreview: ReceiptPreviewResult,
   backup: Record<string, unknown>,
@@ -400,6 +432,12 @@ export const mergeReceiptBackup = (
   backupAudit: { model?: string | null; promptVersion?: string | null; confidence?: number | null; schemaValidated?: boolean | null; reason?: string | null }
 ): ReceiptPreviewResult => {
   const originalTotal = localPreview.total;
+  const discountText = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
+  const printedDiscount = backupAudit.schemaValidated && localPreview.currency==="IDR" &&
+    !localPreview.currencyWarning && (!backup.currency || backup.currency==="IDR") &&
+    !classifyUnsettledPurchaseDocument(discountText) && !hasConflictingCashSettlement(discountText)
+    ? printedRupiahDiscounts(discountText,backup) : null;
+  if (printedDiscount) backup=printedDiscount.backup;
   if (backupAudit.schemaValidated) {
     backup = regionalBackup(localPreview, backup);
     localPreview = printedNetPayable(localPreview, backup);
@@ -590,6 +628,19 @@ export const mergeReceiptBackup = (
     schemaValidated: typeof backupAudit.schemaValidated === "boolean" ? backupAudit.schemaValidated : null,
     reason: asText(backupAudit.reason),
   };
+  const settlement = backupAudit.schemaValidated && !conflictingCurrency &&
+    ![localPreview.tax,localPreview.serviceCharge,localPreview.discount,localPreview.tip,localPreview.rounding].some(Number) &&
+    localPreview.currency==="IDR" && !localPreview.currencyWarning &&
+    !localPreview.total && !localPreview.items.length && !localPreview.participants.length &&
+    (!backup.currency || /^(?:IDR|Rp\.?)$/i.test(String(backup.currency))) &&
+    !classifyUnsettledPurchaseDocument(discountText) ? rupiahCashConflict(discountText,backup) : null;
+  if (settlement) {
+    const {due,items,tax}=settlement;
+    return {...localPreview,total:due.toFixed(2),items,subtotal:items.length?(due-tax).toFixed(2):null,
+      tax:tax?tax.toFixed(2):null,confidence:Math.min(45,localPreview.confidence),
+      itemAmountsNeedReview:true,requiresReview:true,backupParser:{...backupParser,
+        reason:"Printed payable matches cash minus change. Check the conflicting visual read before splitting."}};
+  }
   // A disputed subtotal blocks allocation, but need not erase an independently
   // printed peso payable. Require a unique labelled line, explicit peso evidence,
   // agreement to the cent and no conflicting settlement or currency.
@@ -728,7 +779,8 @@ export const mergeReceiptBackup = (
   });
   const labelledItems = currency === "IDR" && useBackupItems && selectedItems.length <= 100 && localText.length <= 20000
     ? selectedItems.map(item => {
-        const description = printedExtensionLabel(localText, item);
+        const description = printedExtensionLabel(localText, item) ?? quantityOnlyLabel(localText,item) ??
+          printedVariantLabel(localText,item,localPreview.items);
         return description ? {...item, description} : item;
       })
     : selectedItems;
@@ -775,7 +827,15 @@ export const mergeReceiptBackup = (
   const localName = isPurchase(localPreview.merchantName) ? null : localPreview.merchantName;
   const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
     ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
-  const needsAmountReview = swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  // Preserve disputed visual rows as evidence for the owner's editor only.
+  // Require ordered optical labels and a separately printed payable. Never
+  // allocate the difference or include the candidates in reconciled items.
+  const reviewOnlyItems = !items.length && backupAudit.schemaValidated && backupConfidence>=75 &&
+    completeItems && backupItems.length>=2 && backupItems.length<=100 && total && total===backupTotal &&
+    !matchesPayable && !conflictingCurrency && !localPreview.currencyWarning && currency==="IDR" &&
+    !classifyUnsettledPurchaseDocument(localText) && !hasConflictingCashSettlement(localText)
+    ? disputedPrintedRows(localText,total,backupItems) : undefined;
+  const needsAmountReview = !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,
@@ -805,6 +865,8 @@ export const mergeReceiptBackup = (
     discount,
     rounding,
     total,
+    ...(reviewOnlyItems ? {reviewOnlyItems} : {}),
+    ...(printedDiscount && useBackupItems ? {discountParts:printedDiscount.parts} : {}),
     items: product ? [{ ...items[0], description: product }] : items,
     participants: localPreview.participants.length > 0 ? localPreview.participants : backupAllocations.map((allocation) => allocation.participantName),
     splitAllocations: localPreview.splitAllocations.length > 0 ? localPreview.splitAllocations : backupAllocations,

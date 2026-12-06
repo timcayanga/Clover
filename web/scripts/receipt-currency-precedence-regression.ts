@@ -94,3 +94,8 @@ const importedProduct = "Green Tea (Taiwan)\n123456789\n125,000";
 assert.equal(inferReceiptLocationCurrency(importedProduct),null);
 assert.equal(inferReceiptLocationCurrency("Taiwan\n"+importedProduct)?.currency,"TWD");
 assert.equal(inferReceiptLocationCurrency("Taiwan City\n123456789\n125,000")?.currency,"TWD");
+
+const serviceSummary="Cafe\nSUBTTL 166,000\nSVC 10,790\nPB1 17,679\nTOTAL 194,469";
+assert.equal(parseReceiptPhotoText(serviceSummary,"IDR").currency,"IDR");
+assert.equal(parseReceiptPhotoText(serviceSummary+"\nCurrency: SVC","IDR").currency,"SVC");
+assert.equal(parseReceiptPhotoText("Lunch SVC 20\nTOTAL SVC 20","IDR").currency,"SVC");
