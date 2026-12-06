@@ -4045,4 +4045,20 @@ import {
   assert.equal(labeled.serviceCharge, null);
   assert.equal(labeled.items.at(-1)?.description, "Customer Assistance Fee");
   assert.equal(editableReceiptItems(labeled).length, 3);
+  const spelling = {
+    ...fee,
+    total: null,
+    serviceCharge: null,
+    items: [],
+    receiptText: opticalText(feeText.replace("Customer Assistance Fee 0.75", "0.75\nCustomer Assistance Fee")),
+  };
+  const restored = corroborateRegisterLabels(fee, spelling, visual);
+  assert.equal(restored.items.at(-1)?.description, "Customer Assistance Fee");
+  assert.equal(restored.total, fee.total);
+  assert.equal(restored.requiresReview, true);
+  assert.equal(corroborateRegisterLabels(fee, {
+    ...spelling, receiptText: opticalText(feeText.replace("0.75", "10.75")),
+  }, visual).serviceCharge, "0.75");
+  const differentFee = { ...fee, receiptText: opticalText(feeText.replace("0.75", "10.75")) };
+  assert.equal(corroborateRegisterLabels(differentFee, differentFee, visual).serviceCharge, "0.75");
 }

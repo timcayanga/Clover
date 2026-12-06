@@ -61,6 +61,7 @@ const tryReceiptBackup = async (params: {
   onUsage?: (usage: OpenAIImportModelUsage) => void;
   onRoute?: (reason: string) => void;
   phone?: ReceiptPreviewResult | null;
+  spelling?: ReceiptPreviewResult | null;
   oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
 
 }) => {
@@ -128,7 +129,9 @@ const tryReceiptBackup = async (params: {
     const ordered = reconcileDetachedRegister(taxed, params.phone, visual);
     const extended = reconcilePrintedExtensions(ordered, params.phone, visual);
     const recap = recoverRegisterRecap(extended, params.phone, visual);
-    const final = corroborateRegisterLabels(recap, params.phone, visual);
+    // A text-only phone read can corroborate labels after reconciliation.
+    // Keep it out of routing, date selection and monetary recovery.
+    const final = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -336,7 +339,7 @@ export async function POST(request: Request) {
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
-            preview: initial, oriented, phone: deviceRead?.suggestion, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+            preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.

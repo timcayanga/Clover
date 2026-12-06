@@ -984,7 +984,7 @@ export function corroborateRegisterLabels(
     if (
       fees.length === 1 &&
       fee &&
-      fee.input.endsWith(serviceCharge) &&
+      fee.input.slice(fee[0].length).replace(/^[$£€]/, "") === serviceCharge &&
       [key(fee[0] + serviceCharge), key(serviceCharge + fee[0])].some((t) =>
         compact.includes(t),
       ) &&
