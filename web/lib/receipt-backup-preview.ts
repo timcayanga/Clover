@@ -1,6 +1,6 @@
 import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
-import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax } from "./receipt-word-wrap";
+import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax, collapseFreeCount, registerProduct } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
 import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
@@ -434,12 +434,12 @@ export const mergeReceiptBackup = (
   const originalTotal = localPreview.total;
   const discountText = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
   const printedDiscount = backupAudit.schemaValidated && localPreview.currency==="IDR" &&
-    !localPreview.currencyWarning && (!backup.currency || backup.currency==="IDR") &&
+    !localPreview.currencyWarning && (!backup.currency || /^(?:IDR|Rp\.?)$/i.test(String(backup.currency))) &&
     !classifyUnsettledPurchaseDocument(discountText) && !hasConflictingCashSettlement(discountText)
     ? printedRupiahDiscounts(discountText,backup) : null;
   if (printedDiscount) backup=printedDiscount.backup;
   if (backupAudit.schemaValidated) {
-    backup = regionalBackup(localPreview, backup);
+    backup = regionalBackup(localPreview, collapseFreeCount(discountText,backup));
     localPreview = printedNetPayable(localPreview, backup);
   }
   const changedPayable = originalTotal !== localPreview.total;
@@ -565,7 +565,56 @@ export const mergeReceiptBackup = (
     backupItems.length > 0 && backupItems.every(item => Number(item.amount) > 0) &&
     backupItems.reduce((sum,item) => sum + Number(item.amount),0) === Number(backupSubtotal) &&
     corroboratedTaxBase(optical,localPreview,Number(backupSubtotal),Number(backup.tax),Number(backupTotal),backupItems);
-  const localSubtotal = printedSummary || taxBase ? backupSubtotal : corroborated(localPreview.subtotal,backupSubtotal,
+  // Some readers interpret a grouped integer as cents. Require a unique
+  // printed subtotal, a separate tax and payable, and a matching basket.
+  const groupedTax = asAmount(backup.tax);
+  const taxRate = /^[ \t]*(?:[pf]ajak|pb[1i]|tax)[ \t]+\(?(\d{1,2})[%a]/im.exec(optical);
+  // A reader can invent a second unit to make a basket balance, citing
+  // only the subtotal as its source. Do not allocate that difference.
+  // Keep the other labels editable and retain the original provider evidence.
+  const unsupported = new Set<number>();
+  const visualRows = backup.line_items;
+  if (backupSubtotal && Array.isArray(visualRows) && visualRows.length === backupItems.length &&
+      backupItems.every((item,i) => item.description === visualRows[i]?.description &&
+        item.amount === asAmount(visualRows[i]?.amount))) {
+    visualRows.forEach((row,i) => {
+      const quote = asText(row.parser_evidence?.source_text)?.replace(/^["']|["']$/g,"");
+      const recap = /^sub[ -]?total\s*:?\s*([\d.,]+)$/i.exec(quote ?? "");
+      if (!recap || !(Number(row.confidence_score) < 60) || row.quantity != null || row.unit_price != null ||
+          Number(row.amount) <= 0 || Number(row.amount) >= Number(backupSubtotal) ||
+          !backupItems.some((item,j) => j !== i && item.description === row.description)) return;
+      const value = /^\d{1,3}(?:[.,]\d{3})+$/.test(recap[1])
+        ? Number(recap[1].replace(/[.,]/g,"")) : Number(recap[1].replace(/,/g,""));
+      if (value === Number(backupSubtotal)) unsupported.add(i);
+    });
+  }
+  // Provider confidence can fluctuate on identical bytes. Require the
+  // printed extensions in order, including repeated prices, before using
+  // the normal review threshold for a scale repair.
+  const printedExtensionsMatch = () => {
+    const body = optical.split(/^[ \t]*subtotal\b/im, 1)[0];
+    const prices = [...body.matchAll(/[ \t](\d{1,3}(?:[.,]\d{3})*)[ \t]*$/gm)];
+    const supported = backupItems.filter((_,i) => !unsupported.has(i));
+    return supported.length > 0 && prices.length === supported.length && prices.every((match, index) =>
+      Number(match[1].replace(/[.,]/g, "")) === Number(supported[index].amount));
+  };
+  const groupedPayable = backupAudit.schemaValidated && reportedCurrency==="IDR" && currency==="IDR" && localPreview.currency==="IDR" &&
+    !localPreview.currencyWarning && !localPreview.total && backupConfidence>=75 && !!backupSubtotal && !!backupTotal &&
+    !!groupedTax && Number(groupedTax)>0 && Math.round(Number(localPreview.subtotal)*100)===Number(backupSubtotal) &&
+    Number(backupSubtotal)+Number(groupedTax)===Number(backupTotal) &&
+    (optical.match(/^[ \t]*(?:[pf]ajak|pb[1i]|tax)\b/gim) ?? []).length===1 &&
+    (!taxRate || Math.round(Number(backupSubtotal)*Number(taxRate[1])/100)===Number(groupedTax)) &&
+    ![backup.discount,backup.service_charge,backup.tip,backup.rounding].some(Number) &&
+    backupItems.length>0 && backupItems.every(i=>Number(i.amount)>0 && !isReceiptTenderLabel(i.description)) &&
+    backupItems.reduce((sum,i)=>sum+Number(i.amount),0)===Number(backupSubtotal) &&
+    !classifyUnsettledPurchaseDocument(optical) && !hasConflictingCashSettlement(optical) &&
+    !/\b(?:void|refund|cancelled|unpaid|discount|service|tip|rounding)\b/i.test(optical) &&
+    !/\b(?:cash|tunai|change(?![ \t]+to[ \t]+[a-z])|kembali|kembalian)\b/i.test(optical) &&
+    printedExtensionsMatch() && (optical.match(/\btotal\b/gi)??[]).length===1 &&
+    printedAmount(/^[ \t]*subtotal:?[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,backupSubtotal) &&
+    printedAmount(/^[ \t]*(?:[pf]ajak|pb[1i]|tax)(?:[ \t]+\(?\d{1,2}[%a]\)?)?:?[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,groupedTax) &&
+    printedAmount(/^[ \t]*(?:(?:i|take away|dine in|grand)[ \t]+)?total:?[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,backupTotal);
+  const localSubtotal = groupedPayable || printedSummary || taxBase ? backupSubtotal : corroborated(localPreview.subtotal,backupSubtotal,
     /^[ \t]*sub[ \t]*total[ \t]*:?[ \t]*(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim);
   const subtotal = localSubtotal ?? backupSubtotal;
   // A clipped last digit can turn a grouped payable into a decimal.
@@ -793,8 +842,7 @@ export const mergeReceiptBackup = (
   // A second reader sometimes emits the name as an unpriced row.
   // Use it only for a single extra OCR letter with matching code, price
   // and row order. Keep the correction editable and flagged for review.
-  const items = coded && verifiedStock ? [...labelledItems] : labelledItems;
-  const visualRows = backup.line_items;
+  let items = coded && verifiedStock ? [...labelledItems] : labelledItems;
   if (verifiedStock && coded && backupConfidence >= 85 && Array.isArray(visualRows) &&
       visualRows.length === items.length * 2) {
     items.forEach((item,index) => {
@@ -811,9 +859,39 @@ export const mergeReceiptBackup = (
       }
     });
   }
+  // A final wrapped product can look like a second, unpriced purchase.
+  // Require the independent transcript to put that exact continuation
+  // between the priced row and a reconciled subtotal. Never add a charge.
+  if (backupAudit.schemaValidated && backupConfidence >= 80 && total && subtotal &&
+      Array.isArray(visualRows) && items.length && visualRows.length === items.length + 1 &&
+      items.every((item, i) => Number(item.amount) > 0 &&
+        visualRows[i]?.description === item.description && asAmount(visualRows[i]?.amount) === item.amount) &&
+      items.reduce((sum, item) => sum + Math.round(Number(item.amount)*100), 0) === Math.round(Number(subtotal)*100)) {
+    const tail = visualRows[items.length];
+    const suffix = asText(tail?.description);
+    const last = items[items.length-1];
+    if (suffix && Number(tail.confidence_score) >= 70 && tail.amount == null &&
+        tail.quantity == null && tail.unit_price == null && tail.parser_evidence?.source_text === suffix &&
+        /^[\p{L}][\p{L} '-]{3,39}$/u.test(suffix) &&
+        !/\b(?:cash|card|payment|paid|tax|service|discount|free|change|tip|total|subtotal|balance|void|refund|thank|takeaway|dine|order|table|server|hot|cold|extra|note)\b/i.test(suffix) &&
+        !items.some(item => item.description.includes(suffix))) {
+      const rows = localText.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+      const pos = rows.indexOf(suffix);
+      const priced = /^(.*?)\s+1\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(rows[pos-1] ?? "");
+      const base = /^sub\s*total\s*:?\s+(\d{1,3}(?:[.,]\d{3})+)$/i.exec(rows[pos+1] ?? "");
+      if (pos > 0 && pos === rows.lastIndexOf(suffix) && priced && base &&
+          last.quantity === 1 && priced[1] === last.description &&
+          Number(priced[2].replace(/[.,]/g,"")) === Number(last.amount) &&
+          Number(base[1].replace(/[.,]/g,"")) === Number(subtotal)) {
+        items = items.slice();
+        items[items.length-1] = {...last, description:last.description+" "+suffix};
+      }
+    }
+  }
   const labelRepaired = items.some((item, index) => item !== selectedItems[index]);
+  const registerName = currency==="IDR" ? registerProduct(localText,asText(backup.merchant_raw),items) : null;
   const product = items.length === 1 && items[0].amount === total
-    ? joinedReceiptWord(items[0].description, total, currency, readReceiptOpticalEvidence(localPreview.receiptText)) ??
+    ? registerName ?? joinedReceiptWord(items[0].description, total, currency, readReceiptOpticalEvidence(localPreview.receiptText)) ??
       printedProductBelowCode(localText, items[0].description, total)
     : null;
   const isPurchase = (name: string | null) => {
@@ -836,16 +914,18 @@ export const mergeReceiptBackup = (
   // Preserve disputed visual rows as evidence for the owner's editor only.
   // Require ordered optical labels and a separately printed payable. Never
   // allocate the difference or include the candidates in reconciled items.
-  const reviewOnlyItems = !items.length && backupAudit.schemaValidated && backupConfidence>=75 &&
+  const retained = useBackupItems && unsupported.size ? items.flatMap((item,i) =>
+    unsupported.has(i) || !item.amount ? [] : [{description:item.description,amount:item.amount}]) : undefined;
+  const reviewOnlyItems = retained ?? (!items.length && backupAudit.schemaValidated && backupConfidence>=75 &&
     completeItems && backupItems.length>=2 && backupItems.length<=100 && total && total===backupTotal &&
     !matchesPayable && !conflictingCurrency && !localPreview.currencyWarning && currency==="IDR" &&
     !classifyUnsettledPurchaseDocument(localText) && !hasConflictingCashSettlement(localText)
-    ? disputedPrintedRows(localText,total,backupItems) : undefined;
-  const needsAmountReview = !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+    ? disputedPrintedRows(localText,total,backupItems) : undefined);
+  const needsAmountReview = groupedPayable || !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,
-    merchantName: isPurchase(candidateName) ? null : candidateName,
+    merchantName: (registerName && product===registerName && candidateName===registerName) || isPurchase(candidateName) ? null : candidateName,
     billDate: localPreview.billDate ?? (
       backup.transaction_date && hasOnlyAmbiguousNumericDates(readReceiptOpticalLayout(localPreview.receiptText ?? ""))
         ? null : asReceiptDate(backup.transaction_date)
@@ -873,7 +953,7 @@ export const mergeReceiptBackup = (
     total,
     ...(reviewOnlyItems ? {reviewOnlyItems} : {}),
     ...(printedDiscount && useBackupItems ? {discountParts:printedDiscount.parts} : {}),
-    items: product ? [{ ...items[0], description: product }] : items,
+    items: retained ? [] : product ? [{ ...items[0], description: product }] : items,
     participants: localPreview.participants.length > 0 ? localPreview.participants : backupAllocations.map((allocation) => allocation.participantName),
     splitAllocations: localPreview.splitAllocations.length > 0 ? localPreview.splitAllocations : backupAllocations,
     confidence: needsAmountReview

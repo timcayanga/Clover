@@ -2145,3 +2145,62 @@ import { pricedCodeRegister } from "../lib/receipt-printed-table";
   for(const bad of [text.replace("Cash 22","Cash 21"),text.replace("15 000","14 000"),text.replace("10%","12%")])
     assert.equal(read(bad).total,null);
 }
+
+{
+  const text="Tea 15.000\nBread 5.000\nSubtotal 20.000\nTax 10% 2.000\nTotal 22.000";
+  const read=(receiptText:string)=>mergeReceiptBackup(
+    {...local,receiptText,currency:"IDR",currencyWarning:null,currencyMentions:[],total:null,subtotal:"200.00",
+      tax:null,serviceCharge:null,discount:null,tip:null,rounding:null,items:[]},
+    {currency:"IDR",subtotal:20000,tax:2000,total:22000,confidence_score:75,
+      line_items:[{description:"Tea",amount:15000},{description:"Bread",amount:5000}]},null,{schemaValidated:true});
+  assert.equal(read(text).total,"22000.00");
+  assert.equal(read(text).itemAmountsNeedReview,true);
+  for(const bad of [text.replace("Tea 15","Tea 14"),text+"\nTotal 23.000",text+"\nTax 12% 2400",text.replace("10%","12%")])
+    assert.equal(read(bad).total,null);
+}
+
+{
+  const text="HILL CAFE\nSALES INVOICE\nDate: 2026-10-01\nItem Amount\nTea 110.25\nToast 90.75\nSubtotal 201.00\nService Charge 20.10\nTOTAL PHP 221.10\nCard 221.10";
+  const read=(s:string)=>singleReadReceiptPreview(s,"PHP");
+  for(const method of ["Cash","Card","Debit Card"]) {
+    const result=read(text.replace("Card",method));
+    assert.equal(result.total,"221.10");
+    assert.equal(result.requiresReview,true);
+    assert.equal(result.itemAmountsNeedReview,true);
+  }
+  for(const bad of [text+"\nCash 221.10",text+"\nDeclined",text.replace("Card 221","Card 220"),
+    text.replace("Toast 90","Toast 91"),text+"\nUnpaid",text+"\nTotal PHP 222.00"])
+    assert.equal(read(bad).total,null);
+}
+
+{
+  const receiptText="Tea 1 10,000\nRoasted 1 20,000\nEggplant\nSubtotal 30,000\nTotal 30,000";
+  const read=(text:string,suffix="Eggplant")=>mergeReceiptBackup(
+    {...local,receiptText:text,currency:"IDR",currencyWarning:null,currencyMentions:[],total:"30000.00",subtotal:"30000.00",
+      tax:null,serviceCharge:null,discount:null,tip:null,rounding:null,items:[]},
+    {currency:"IDR",subtotal:30000,total:30000,confidence_score:95,
+      line_items:[{description:"Tea",quantity:1,amount:10000},{description:"Roasted",quantity:1,amount:20000},
+        {description:suffix,amount:null,confidence_score:90,parser_evidence:{source_text:suffix}}]},null,{schemaValidated:true});
+  assert.equal(read(receiptText).items[1].description,"Roasted Eggplant");
+  assert.equal(read(receiptText).itemAmountsNeedReview,true);
+  assert.equal(read(receiptText.replace("Eggplant","Payment"),"Payment").items[1].description,"Roasted");
+  assert.equal(read(receiptText,"Another").items[1].description,"Roasted");
+}
+
+{
+  // The visual reader fabricated a second purchase from the subtotal.
+  // Preserve the printed payable without assigning the difference.
+  const read=(quote:string)=>mergeReceiptBackup(
+    {...local,receiptText:"Juice 19.995\nSubtotal 20.000\nTax 10% 2.000\nTotal 22.000",
+      currency:"IDR",currencyWarning:null,currencyMentions:[],total:null,subtotal:"200.00",
+      tax:null,serviceCharge:null,discount:null,tip:null,rounding:null,items:[]},
+    {currency:"IDR",subtotal:20000,tax:2000,total:22000,confidence_score:90,
+      line_items:[{description:"Juice",amount:19995,quantity:1,unit_price:19995},
+        {description:"Juice",amount:5,confidence_score:40,parser_evidence:{source_text:quote}}]},null,{schemaValidated:true});
+  const result=read('"Subtotal 20.000"');
+  assert.equal(result.total,"22000.00");
+  assert.deepEqual(result.items,[]);
+  assert.deepEqual(result.reviewOnlyItems,[{description:"Juice",amount:"19995.00"}]);
+  assert.equal(result.itemAmountsNeedReview,true);
+  assert.equal(read("Juice 5").total,null);
+}

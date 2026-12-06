@@ -485,6 +485,15 @@ function corroborateWords(best, other, independent, printedElsewhere) {
   // agree on the complete phrase, including the printed punctuation.
   const preferred = best.text.trim();
   const agreed = other.text.trim();
+  // Faint marks above a menu word sometimes become accents. Only accept
+  // a known dish spelling when a separate reader supports the whole phrase.
+  // Never strip accents across arbitrary names (café, piña, etc.).
+  const menu = preferred.normalize("NFD").replace(/[\u0300-\u0308]/g, "");
+  if (menu !== preferred && independent.text.trim() === menu &&
+      (independent.confidence >= 0.97 || (independent.confidence >= 0.9 && other.confidence >= 0.9 && agreed === menu)) &&
+      /^(?:ube|pandan|adobo|sisig|calamansi) (?:latte|cake|rice|juice|tea|bowl|roll|ice cream)$/i.test(menu)) {
+    return independent;
+  }
   // A period and comma can look alike in a small item-name crop. Require
   // agreement on the full phrase and change only the separator between words.
   if (other.confidence >= 0.85 && independent.confidence >= 0.85 &&

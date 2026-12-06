@@ -251,3 +251,17 @@ assert.equal(fragmentedPage(regions(18,20),page),false);
 assert.equal(usableGrouping(regions(120,20),regions(20,150)),true);
 assert.equal(usableGrouping(regions(120,20),regions(20,150).slice(5)),false);
 assert.equal(usableGrouping(regions(120,20),regions(20,20)),false);
+
+for (const [input, expected] of [["Qty Item Amount < Egg Sandwich", "Egg Sandwich"],
+  ["Qty Item Amount 1Iced Tea", "Iced Tea"], ["Qty Item Amount 12 Eggs", "12 Eggs"], ["Qty Item Amount 1Liter Milk", "1Liter Milk"],
+  ["Item Amount Cake", "Item Amount Cake"]]) {
+  assert.equal(refineReceiptItemWords(input, [{description:input}])[0].description, expected);
+}
+for (const [input, alternate, confidence, expected] of [
+  ["Übe Latte", "Ube Latte", .99, "Ube Latte"],
+  ["Übe Latte", "Ube Latte", .72, "Übe Latte"],
+  ["Café Latte", "Cafe Latte", .99, "Café Latte"],
+] as const) {
+  const primary = { ...best, text:input };
+  assert.equal(corroborateWords(primary, primary, {text:alternate,confidence}, new Map()).text, expected);
+}

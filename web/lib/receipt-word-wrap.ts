@@ -125,3 +125,33 @@ export function printedRestaurantTax(label:string,amount:string|null,subtotal:st
       Number(subtotal)+Number(tax)!==Number(total)) return false;
   return Math.round(Number(subtotal)*Number(m[1].replace(",","."))/100)===Number(tax);
 }
+
+// A zero-price quantity printed above a named free purchase is metadata,
+// even if the visual reader emitted a separate row for it.
+export function collapseFreeCount(text:string, raw:Record<string,unknown>) {
+  if(!Array.isArray(raw.line_items))return raw;
+  const rows=text.split(/\r?\n/).map(s=>s.trim().replace(/\s+/g," ").toLowerCase());
+  let changed=false;
+  const items=raw.line_items.flatMap((item,index,all)=>{
+    const match=/^([1-9]\d?)[x×]$/i.exec(item?.description);
+    const next=all[index+1];
+    if(!match || item.amount!==0 || item.quantity!==Number(match[1]) || next?.amount!==0 ||
+       !/^free\s+\p{L}/iu.test(next.description) || (next.quantity!=null && next.quantity!==item.quantity))return [item];
+    const hits=rows.filter((row,i)=>row===match[1]+"x @0 0" && rows[i+1]===next.description.toLowerCase());
+    if(hits.length!==1)return [item];
+    changed=true;
+    return [];
+  });
+  return changed?{...raw,line_items:items}:raw;
+}
+
+// A single counted register row may be mistaken for a merchant heading.
+// Recover only a matching printed label followed by a stock reference,
+// unit price, zero discount and identical extension.
+export function registerProduct(text:string,name:string|null,items:readonly {description:string;amount:string|null}[]) {
+  if(!name || items.length!==1 || items[0].description!=="1")return null;
+  const match=/^([\p{L}0 .'-]+?)\s+\/\s+([a-z\d]{6,18})\r?\n(\d{1,3}(?:[.,]\d{3})+)\s+0[.,]00\s+\3$/imu.exec(text);
+  const key=(s:string)=>s.toLowerCase().replace(/0/g,"o");
+  return match && /[a-z]/i.test(match[2]) && /\d/.test(match[2]) &&
+    key(match[1])===key(name) && Number(match[3].replace(/[.,]/g,""))===Number(items[0].amount) ? name:null;
+}

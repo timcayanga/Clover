@@ -168,7 +168,7 @@ export function hasUncertainPhotoDate(source: string, evidence = readReceiptOpti
 }
 
 // A printed payable can be editable evidence even when the purchase table is incomplete.
-function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
+function editablePrintedTotal(text: string, lines: OpticalTextLine[], preview?: ReceiptPreviewResult) {
   const state = classifyUnsettledPurchaseDocument(text);
   // A sales invoice can show a final payable even if its damaged purchase
   // rows need review. Require an independent, exact payment-line match.
@@ -187,7 +187,24 @@ function editablePrintedTotal(text: string, lines: OpticalTextLine[]) {
       const match = /^(?:gcash(?:[_ ]ht)?|cash paid|payment received|visa|mastercard)\s*:?\s+(?:₱|PHP|P|#)?\s*(\d[\d,]*\.\d{2})$/i.exec(line);
       return match ? [match[1].replace(/,/g,"")] : [];
     });
-    if (tenders.length !== 1 || tenders[0] !== amount) return null;
+    // A bare Cash/Card label is weaker than a payment confirmation.
+    // Keep a corroborated sales invoice payable editable only. The caller
+    // retains review and never infers settlement from this amount.
+    const generic = text.split(/\r?\n/).filter(row => /^\s*(?:cash|(?:credit |debit )?card)\b(?! paid)/i.test(row));
+    if (!tenders.length && generic.length) {
+      const paid = /^\s*(?:cash|(?:credit |debit )?card)\s*:?\s*(?:PHP|₱)?\s*(\d{1,3}(?:,\d{3})+|\d+)\.([0-9]{2})\s*$/i.exec(generic[0]);
+      const cents = (value: string | null | undefined) => Math.round(Number(value ?? 0)*100);
+      if (!preview || !/^\s*sales invoice\b/im.test(text) || preview.currency !== "PHP" ||
+          !preview.currencyMentions.includes("PHP") || generic.length !== 1 ||
+          !paid || paid[1].replace(/,/g,"")+"."+paid[2] !== amount ||
+          (text.match(/^[ \t]*sub[ -]?total\b/gim) ?? []).length !== 1 ||
+          amounts.length !== 1 || cents(preview.total) !== cents(amount) ||
+          /\b(?:declined|failed|pending|deposit|partial|change|balance|outstanding|cancelled|reversed)\b/i.test(text) ||
+          [preview.tax,preview.tip,preview.discount,preview.rounding].some(Number) ||
+          !preview.items.length || preview.items.some(item => !(cents(item.amount)>0)) ||
+          preview.items.reduce((sum,item)=>sum+cents(item.amount),0) !== cents(preview.subtotal) ||
+          cents(preview.subtotal)+cents(preview.serviceCharge) !== cents(amount)) return null;
+    } else if (tenders.length !== 1 || tenders[0] !== amount) return null;
   }
   return amount;
 }
@@ -245,7 +262,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   const suggestedDate = menu && dateUncertain ? suggestedReviewedPurchaseDate(lines) : null;
   const paperDate = dateUncertain ? suggestedDate : preview.billDate;
   const printedSuggestion = !reconciled && preview.currency !== "MIXED" && !preview.currencyWarning
-    ? editablePrintedTotal(text, lines) : null;
+    ? editablePrintedTotal(text, lines, preview) : null;
   const damagedTable = preview.itemAmountsNeedReview;
   const timestampSuggestion = menu && damagedTable && dated.length === 1 && dated[0].timestampSuggestion
     ? parseBillDateFromText(dated[0].timestampSuggestion) : null;

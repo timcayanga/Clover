@@ -648,6 +648,21 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     assert.equal(saveBody(rows[0]).receipt.items.length,2);
     await queue.close();records.clear();
   }
+  {
+    let submitted;
+    const disputed={...preview,items:[],serviceCharge:null,reviewOnlyItems:[{description:"Coffee",amount:"79.00"}],
+      itemAmountsNeedReview:true,requiresReview:true};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"solo-review",receiptStorageKey:"source",preview:disputed}),
+      save:async(_,body)=>{submitted=body;return {...body,id:"review",items:[]};}});
+    await queue.add(seed,async()=>"photo",Promise.resolve({preview:{...preview,total:null,serviceCharge:null,
+      items:[{description:"Noise",amount:"1.00"}]},evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(submitted.receipt.needsReview,true);
+    assert.equal(submitted.receipt.items[0].description,"Coffee");
+    assert.ok(!submitted.reviewedItems?.length);
+    await queue.close();records.clear();
+  }
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),

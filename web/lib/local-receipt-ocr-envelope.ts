@@ -171,6 +171,13 @@ export function receiptWordReplacements(source: string) {
 
 export function refineReceiptItemWords<T extends { description: string }>(source: string, items: T[]) {
   if (!items.length) return items;
+  // A wrapped first purchase can absorb the column headings. Restrict
+  // cleanup to the leading row and a complete quantity/name/amount header.
+  const first = items[0].description;
+  const heading = /^(?:qty|quantity)\s+(?:item|description)\s+(?:amount|total)\s+(?:<\s+|1(?!\s*(?:l|liter|litre|kg|oz|lb|pc|pack|piece|dozen)\b)\s*(?=\p{L}{2}))?(?=[\p{L}\d])/iu;
+  if (heading.test(first)) {
+    items = [{ ...items[0], description: first.replace(heading, "") }, ...items.slice(1)];
+  }
   const replacements = receiptWordReplacements(source);
   if (!replacements.size) return items;
   const phrases = [...replacements.keys()].filter(phrase => replacements.get(phrase))

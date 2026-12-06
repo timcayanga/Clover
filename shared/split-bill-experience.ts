@@ -47,8 +47,37 @@ export function freeItemsMatchSource(items:readonly ReceiptPrice[], source:reado
   return true;
 }
 
-// A cropped receipt can start with an SKU or a priced purchase. Suppress
-// that OCR title only when a matching product independently identifies it.
+// A noisy product row can be selected as the merchant before the visual
+// read fixes its spelling. Reject only close labels with a matching price.
+// This never rewrites the product itself or a user-edited merchant.
+function resemblesPurchase(prefix:string,price:string,item:ReceiptPrice) {
+  const counted=/^[1-9]\d?(?:[.x×])?\s+/i.test(prefix);
+  const clean=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]/g,"");
+  const left=clean(prefix.replace(/^[1-9]\d?(?:[.x×])?\s+/i,""));
+  const right=clean(item.description);
+  if (!item.amount || left.length<4 || Math.max(left.length,right.length)>80) return false;
+  const digits=price.replace(/[.,]/g,"");
+  const due=String(Number(item.amount));
+  const exact=digits===due;
+  // A column of repeated OCR noise beside a verified item price
+  // supplies no usable merchant name.
+  if (exact && /^([a-z])\1{4,}$/.test(left)) return true;
+  if(right.length<4)return false;
+  if(!exact && !(counted && left.length>=12 && digits.length>=5 &&
+    digits.length===due.length && digits.slice(0,-1)===due.slice(0,-1)))return false;
+  const limit=Math.min(left.length,right.length)>=10?2:1;
+  if(Math.abs(left.length-right.length)>limit)return false;
+  let prev=Array.from({length:right.length+1},(_,i)=>i);
+  for(let i=1;i<=left.length;i++){
+    const next=[i];
+    for(let j=1;j<=right.length;j++)
+      next.push(Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+Number(left[i-1]!==right[j-1])));
+    if(Math.min(...next)>limit)return false;
+    prev=next;
+  }
+  return prev[right.length]<=limit;
+}
+
 export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
   if (!title) return false;
   const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
@@ -69,7 +98,8 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
   const price = /\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(name);
   return items.some(item => {
     const label = normalize(item.description);
-    return (/^\d{3,}[- ]/.test(name) && name === label) ||
+    return (!!price && resemblesPurchase(name.slice(0,price.index),price[1],item)) ||
+      (/^\d{3,}[- ]/.test(name) && name === label) ||
       (!!price && [name.slice(0,price.index),name.slice(0,price.index).replace(/^[1-9]\d?\s+/,"")].includes(label) && Number(price[1].replace(/[.,]/g,"")) === Number(item.amount));
   });
 }
@@ -235,7 +265,7 @@ export function suggestBillCategory(
   if (/\b(groceries|grocery|supermarket)\b/i.test(title))
     return {name:"Groceries",confidence:85,reason:"The merchant identifies a grocery store."};
   const dishes = descriptions.filter(line =>
-    /\b(soups?|noodles?|ramen|dumplings?|burgers?|sandwich(?:es)?|salads?|tacos?|risotto|curry|sushi|fried rice|latte|cappuccino)\b/i.test(line) &&
+    /\b(soups?|noodles?|ramen|dumplings?|burgers?|sandwich(?:es)?|salads?|tacos?|risotto|curry|sushi|fried rice|garlic rice|crispy tofu|sisig|adobo|(?:iced|milk|ginger|bubble) tea|calamansi juice|latte|cappuccino)\b/i.test(line) &&
     !/\b(bowls?|plates?|spoons?|makers?|cookware|appliances?|utensils?)\b/i.test(line));
   const service = descriptions.some(line => /\bservice (?:charge|fee)\b/i.test(line));
   if (dishes.length && (service || /\b(kitchen|grill|eatery|diner|brasserie|canteen|café)\b/i.test(title)))

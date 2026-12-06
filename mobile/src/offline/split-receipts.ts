@@ -319,7 +319,12 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           .map((i) => i.description)
           .join("\n"),
     ) && !/\b(?:USD|EUR|GBP|SGD|AUD|CAD|JPY|HKD)\b/i.test(text);
-  const retain = edited.items || !cleaned.length;
+  // When the server explicitly disputes the breakdown, sync a solo bill
+  // with its review evidence. Stale partial device rows must not block the
+  // payable or become allocations. Keep edits and balanced first reads.
+  const disputedSolo = row.participants.length === 1 && positive(p.total ?? "") &&
+    !p.items.length && !!p.reviewOnlyItems?.length && !edited.total;
+  const retain = edited.items || (!cleaned.length && !disputedSolo);
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
     lines.length > 0 &&
@@ -337,7 +342,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const fields = {
     title: edited.title ? old.title :
       (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
-        isPricedItemTitle(old.title,p.items) ? "Receipt" : old.title),
+        isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
       : printedDate ||
@@ -356,7 +361,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           ? old.currency
           : p.currency,
     total,
-    items: edited.items || !cleaned.length || keep ? old.items : cleaned,
+    items: retain || keep ? old.items : cleaned,
   };
   return {
     ...row,
