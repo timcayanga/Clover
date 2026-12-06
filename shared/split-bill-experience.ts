@@ -106,18 +106,24 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
 
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
-// Preserve an unambiguous printed rate only after the adjustment balances.
-// Keep accounting decisions independent of the display label.
+// Keep the standard Tax label for ordinary sales tax. A jurisdiction or
+// specifically priced service rate adds useful information when supported.
 function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
-  if (!text || (kind!=="Tax" && kind!=="Service Charge")) return kind;
-  const body=text.split("[[OCR_TEXT]]").pop()!;
+  if (!text || (kind!=="Tax" && kind!=="Service Charge") || !Number.isSafeInteger(base) || base<=0) return kind;
+  const marker="\n[[OCR_TEXT]]\n";
+  const offset=text.indexOf(marker);
+  if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
+  const body=offset<0 ? text : text.slice(offset+marker.length);
   const prefix=kind==="Tax" ? /^(?:[A-Z]{2} )?Sales Tax\b/i : /^(?:Suggested )?Service Charge\b/i;
   const lines=body.split(/\r?\n/).map(s=>s.trim()).filter(s=>prefix.test(s));
-  if (lines.length!==1) return kind;
-  const match=/^(.{3,32}? +(?:@ *)?(?:\(\d{1,2}(?:\.\d{1,3})?%\)|\d{1,2}(?:\.\d{1,3})?%)) +[$£€₱]? *(\d+\.\d\d)$/.exec(lines[0]);
-  if (!match || match[2]!==amount || !/^(?:@ *)?\(?\d/.test(match[1].replace(prefix,"").trim())) return kind;
-  const rate=Number(/(\d+(?:\.\d+)?)%/.exec(match[1])?.[1]);
-  return base>0 && Math.round(base*rate/100+1e-8)===Math.round(Number(amount)*100) ? match[1] : kind;
+  if (lines.length!==1 || (kind==="Tax" && !/^[A-Z]{2} Sales Tax\b/i.test(lines[0]))) return kind;
+  const suffix=lines[0].replace(prefix,"");
+  const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(suffix);
+  if (!match || !!match[1]!==!!match[3] || match[5]!==amount) return kind;
+  const milliPercent=Math.round(Number(match[2])*1000);
+  const numerator=base*milliPercent;
+  if (!Number.isSafeInteger(numerator) || Math.round(numerator/100000)!==Math.round(Number(amount)*100)) return kind;
+  return lines[0].slice(0,-match[4].length);
 }
 
 export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
@@ -131,13 +137,15 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
     ["Service Charge",p.serviceCharge,/service charge|gratuity/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
-    ["Tax",p.tax,/^(?:tax|vat|gst|sales tax|ppn|pb1)$/i],
+    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|vat|gst|ppn|pb1)$)/i],
   ] as const;
   const extra = charges.flatMap(([description,value,pattern]) =>
     cents(value)>0 && !items.some(item=>pattern.test(item.description))
       ? [{description,amount:(cents(value)/100).toFixed(2)}] : []);
   for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
-    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)===gap) return rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,cents(p.total)-gap-Math.abs(Math.round(Number(p.discount ?? 0)*100)),p.receiptText)}));
+    if (rows.reduce((sum,item)=>sum+cents(item.amount),0)!==gap) continue;
+    const base=cents(p.total)-gap-Math.abs(Math.round(Number(p.discount ?? 0)*100));
+    return rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
   }
   return [];
 }

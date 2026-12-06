@@ -4390,3 +4390,34 @@ import { recoverPricedProof } from "../lib/receipt-priced-proof";
   assert.equal(read(raw.replace("03/","o3/"))?.slice(0,10),"2020-04-03");
   for(const bad of [raw.replace("03/","05/"),raw.replace(".uk",".us"),raw+"\nExpiry 03/04/2021"]) assert.equal(read(bad),null);
 }
+{
+  const bill=(s:string)=>({...registerRead,billDate:null,receiptText:opticalText(s)});
+  const raw="Corner Cafe\nJul05'19 05:53PM\nDate: 7-5-19";
+  const read=(s:string)=>pairedHeader(bill(raw),bill(s),{}).billDate;
+  assert.equal(read(raw.replace("Jul","Ju1"))?.slice(0,10),"2019-07-05");
+  for(const bad of [raw.replace("7-5","5-7"),raw.replace("53PM","53AM"),raw+"\nExpiry 07/06/19"]) assert.equal(read(bad),null);
+  const stamp="Town OH 43040\n04/05/19 09:43:20\n04/05/19 09:43:21";
+  const repeated=(s:string)=>pairedHeader(bill(stamp),bill(s),{transaction_date:"2019-04-05"}).billDate;
+  assert.equal(repeated(stamp+"\nDEBIT TEND 3.4.50")?.slice(0,10),"2019-04-05");
+  for(const bad of [stamp.replace("04/05","05/04"),stamp.replace("OH","ON"),stamp+"\n04/06/19",stamp+"\nValid until 3.4.50"]) assert.equal(repeated(bad),null);
+}
+{
+  const tax=(receiptText:string)=>receiptAdjustmentItems([{description:"Bread",amount:"10.00"}],{total:"10.75",tax:"0.75",receiptText})[0].description;
+  assert.equal(tax("Sales Tax (7.5%) $0.75"),"Tax");
+  assert.equal(tax("WA Sales Tax (7.5%) $0.75"),"WA Sales Tax (7.5%)");
+  assert.equal(tax("WA Sales Tax (8%) $0.75"),"Tax");
+  assert.equal(tax("WA Sales Tax (7.5%) $0.75\nSales Tax (7.5%) $0.75"),"Tax");
+}
+import { pairedGstTable } from "../lib/receipt-paired-gst";
+{
+  const text="Oak Cafe\n2020-02-03 12:34:56\n2 Soup 12.00\n1 Tea 8.00\nSubtotal: 20.00\nGST (7% of 22.00): 1.54\nService Charge (10%): 2.00\nRounding adjustment: 0.01\nTotal: 23.55\nAmount Due: 23.55\nSingapore 123456";
+  const bill=(s:string)=>({...registerRead,merchantName:"Oak Cafe",currency:"SGD",billDate:"2020-02-03T00:00:00.000Z",subtotal:"20.00",tax:null,serviceCharge:"2.00",total:"23.55",receiptText:opticalText(s)});
+  const pair=(s:string)=>pairedGstTable(bill(text),bill(s));
+  const recovered=pair(text.replace("Tea 8.00","Tea B.00"));
+  assert.equal(recovered?.items[0].quantity,2);
+  assert.equal(recovered?.items[0].description,"2 × Soup");
+  assert.equal(recovered?.items[0].amount,"12.00");
+  assert.equal(recovered?.tax,"1.54");
+  assert.equal(recovered?.requiresReview,true);
+  for(const bad of [text.replace("Tea 8","Tea 9"),text.replace("2 Soup","1 Soup"),text.replace("7%","8%"),text.replace("22.00","23.00"),text.replace("Singapore","London"),text+"\nPaid 24.00"])assert.equal(pair(bad),null);
+}
