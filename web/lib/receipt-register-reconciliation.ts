@@ -582,9 +582,31 @@ export function recoverRegisterRecap(
     [p, phone].some((b) => b.total && cents(b.total) !== total)
   )
     return p;
-  const currency = String(v.currency ?? p.currency)
+  let currency = String(v.currency ?? p.currency)
     .toUpperCase()
     .replace(/^RM$/, "MYR");
+  // Resolve a provider country guess only when both local reads used the
+  // profile default and independently contain a Malaysian contact and locality.
+  const location = (s: string) => {
+    const city =
+      /^(\d{5}) +(Kuala Lumpur|Penang|Johor Bahru|Langkaw[i1t]|Malacca|Selangor|Petaling Jaya)$/im.exec(
+        s,
+      );
+    const tel = /^Tel: *\+?(6[0O]\d{8,10}) *$/im.exec(s);
+    return city && tel
+      ? city[1] +
+          city[2].toLowerCase().replace(/langkaw[1t]/, "langkawi") +
+          tel[1].replace(/O/i, "0").slice(0, 7)
+      : null;
+  };
+  const disputedLocation =
+    currency === "IDR" &&
+    [p, phone].every((b) => b.currencySource === "user_default") &&
+    !/\b(?:IDR|RP|Rupiah|USD|SGD|EUR)\b|[$€]/i.test(text + " " + device) &&
+    location(text) &&
+    location(text) === location(device) &&
+    /^PLEASE PAY /im.test(text);
+  if (disputedLocation) currency = "MYR";
   if (
     [p, phone].some(
       (b) => b.currency !== currency && b.currencySource !== "user_default",
@@ -632,6 +654,8 @@ export function recoverRegisterRecap(
     });
   }
   if (Number(p.rounding) || Number(phone.rounding)) return p;
+  const inclusive = inclusiveService(p, phone, v, text, device);
+  if (inclusive !== p) return inclusive;
   const shifted =
     /^(\d+\.\d\d)\nSubtotal\n(\d*\.\d\d)\nSales Tax\n(\d+\.\d\d)\nTotal$/im.exec(
       text,
@@ -727,7 +751,15 @@ export function recoverRegisterRecap(
     const label = String(item.description ?? "")
       .trim()
       .replace(/^\d+ +/, "");
-    if (!key(label).startsWith(key(m[2])) || key(m[2]).length < 3) return p;
+    // Faded uppercase V often reads as U. Require the same full label
+    // and price on the phone before accepting this narrow optical variant.
+    const fold = (s: string) => key(s).replace(/v/g, "u");
+    const variant =
+      bands &&
+      fold(label) === fold(m[2]) &&
+      device.split(/\r?\n/).some((l) => fold(l) === fold(m[1] + label + m[3]));
+    if ((!key(label).startsWith(key(m[2])) && !variant) || key(m[2]).length < 3)
+      return p;
     items.push({
       description: label,
       amount: m[3],
@@ -757,6 +789,9 @@ export function recoverRegisterRecap(
     tax: tax ? money(tax) : null,
     serviceCharge: fee ? money(fee) : null,
     merchantName: named ? name : p.merchantName,
+    currencyWarning: disputedLocation
+      ? "The printed location suggests MYR. Check the currency before splitting."
+      : p.currencyWarning,
     currency,
     currencySource:
       currency === p.currency ? p.currencySource : "receipt_location",
@@ -1031,6 +1066,46 @@ export function preservePrintedCharges(p: Bill, phone?: Bill | null): Bill {
   );
   const base = items.length === p.items.length ? p : { ...p, items };
   if (
+    phone &&
+    p.tax &&
+    p.serviceCharge &&
+    p.currency === phone.currency &&
+    p.total === phone.total
+  ) {
+    const split = (b: Bill) => {
+      const ledger = readLevies(b);
+      const raw = readLocalReceiptOcrText(b.receiptText);
+      if (
+        !ledger ||
+        ledger.tax !== p.tax ||
+        ledger.serviceCharge !== p.serviceCharge ||
+        !raw
+      )
+        return null;
+      const match =
+        /^SALES TAX [^\n]*? \d+\.\d\d (\d+\.\d\d) \d+\.\d\d\r?\n(RESORT|LOCAL|CITY|STATE) TAX[\d%Z/. ]* (\d+\.\d\d)$/im.exec(
+          raw,
+        );
+      if (!match || cents(match[1]) + cents(match[3]) !== cents(p.tax!))
+        return null;
+      return [
+        { description: "Sales Tax", amount: match[1] },
+        { description: match[2].toUpperCase() + " Tax", amount: match[3] },
+      ];
+    };
+    const parts = split(p);
+    if (parts && JSON.stringify(parts) === JSON.stringify(split(phone))) {
+      const expanded = review(base, {
+        items: [
+          ...items,
+          ...parts.map((i) => ({ ...i, quantity: 1, unitPrice: i.amount })),
+        ],
+        tax: null,
+      });
+      if (editableReceiptItems(expanded).length) return expanded;
+    }
+  }
+  if (
     !phone ||
     !p.tax ||
     !p.subtotal ||
@@ -1191,4 +1266,88 @@ export function recoverCodedBasket(
   return editableReceiptItems(recovered).length === items.length + 1
     ? recovered
     : p;
+}
+
+// A UK till may print two totals, with optional service between them and
+// included VAT below. Require the complete summary and every extension twice.
+function inclusiveService(
+  p: Bill,
+  phone: Bill,
+  v: Record<string, unknown>,
+  text: string,
+  device: string,
+): Bill {
+  if (
+    p.currency !== "GBP" ||
+    phone.currency !== "GBP" ||
+    v.currency !== "GBP" ||
+    !Array.isArray(v.line_items)
+  )
+    return p;
+  const recap =
+    /^Total (\d+\.\d\d)\nOptional Service (\d+(?:\.\d+)?)% (\d+\.\d\d)\nTotal (\d+\.\d\d)\nBalance Due £ *\4\n\d+(?:\.\d+)?% Net: (\d+\.\d\d) VAT: (\d+\.\d\d)$/im;
+  const normalize = (s: string) =>
+    s.replace(/\r/g, "").replace(/Opt +ional/gi, "Optional");
+  const a = recap.exec(normalize(text)),
+    b = recap.exec(normalize(device));
+  if (!a || !b || a[0] !== b[0] || a[0].length > 300) return p;
+  const [, sub, percent, fee, total, net, vat] = a;
+  if (
+    cents(net) + cents(vat) !== cents(sub) ||
+    cents(sub) + cents(fee) !== cents(total) ||
+    Math.round((cents(sub) * Math.round(Number(percent) * 100)) / 10000) !==
+      cents(fee) ||
+    Number(v.total) !== Number(total) ||
+    Number(v.subtotal) !== Number(sub) ||
+    Number(v.service_charge) !== Number(fee) ||
+    (v.tax != null && Number(v.tax) !== Number(vat))
+  )
+    return p;
+  const prices = (s: string, m: RegExpExecArray) =>
+    s
+      .slice(0, m.index)
+      .split("\n")
+      .filter((l) => /\d+\.\d\d\s*$/.test(l));
+  const lines = prices(normalize(text), a);
+  if (
+    lines.length !== v.line_items.length ||
+    JSON.stringify(lines) !== JSON.stringify(prices(normalize(device), b)) ||
+    [normalize(text), normalize(device)].some((s) =>
+      /^(?:total|balance due|subtotal|cash|payment|change)\b/im.test(
+        s.replace(recap, ""),
+      ),
+    )
+  )
+    return p;
+  const items: Bill["items"] = [];
+  for (const [i, line] of lines.entries()) {
+    const m = /^(.+?)(?: \((\d+) *@ *(\d+\.\d\d)\))? (\d+\.\d\d)$/.exec(line),
+      item = v.line_items[i];
+    if (
+      !m ||
+      !item ||
+      item.participant_allocations?.length ||
+      !key(m[1]) ||
+      key(m[1]) !== key(String(item.description ?? "")) ||
+      Number(item.amount) !== Number(m[4]) ||
+      !cents(m[4]) ||
+      Number(m[2] ?? 1) * cents(m[3] ?? m[4]) !== cents(m[4])
+    )
+      return p;
+    items.push({
+      description: m[1].replace(/\\n/g, " "),
+      quantity: Number(m[2] ?? 1),
+      unitPrice: m[3] ?? m[4],
+      amount: m[4],
+    });
+  }
+  if (items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(sub)) return p;
+  return review(p, {
+    items,
+    total,
+    subtotal: sub,
+    tax: null,
+    serviceCharge: fee,
+    deviceItemEvidence: phone.receiptText,
+  });
 }

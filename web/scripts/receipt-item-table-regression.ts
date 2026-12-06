@@ -3698,6 +3698,7 @@ assert.equal(readFood(foodPhone.replace("Soup\nBread\n5.00", "Soup $5.00\nBread"
 
 import { corroborateRegisterLabels } from "../lib/receipt-register-reconciliation";
 import {
+  preservePrintedCharges,
   matchingLevyReceipt,
   recoverRegisterRecap,
   reconcilePrintedExtensions,
@@ -3806,6 +3807,10 @@ import {
   };
   const paired = matchingLevyReceipt(levy, { ...levy });
   assert.equal(paired?.tax, "1.40");
+  const detailed = preservePrintedCharges(paired!, levy);
+  assert.equal(detailed.tax, null);
+  assert.deepEqual(detailed.items.slice(-2).map(i => i.amount), ["1.00", "0.40"]);
+  assert.equal(editableReceiptItems(detailed).length, 5);
   assert.equal(paired?.serviceCharge, "2.00");
   assert.equal(paired?.items[0].quantity, 2);
   assert.equal(matchingLevyReceipt(levy, levy), null);
@@ -3963,6 +3968,10 @@ import {
   };
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.currency, "EUR");
+  const faded = { ...pending, receiptText: opticalText(raw.replace("Lunch", "Uine")) };
+  const corrected = { ...visual, line_items: [visual.line_items[0], { description: "Vine", amount: 12 }] };
+  assert.equal(recoverRegisterRecap(faded, faded, corrected).items[1]?.description, "Vine");
+  assert.equal(recoverRegisterRecap(faded, pending, corrected), faded);
   assert.equal(bill.tax, null);
   assert.equal(bill.items.length, 2);
   assert.equal(bill.requiresReview, true);
@@ -4003,6 +4012,12 @@ import {
   };
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.total, "11.00");
+  const located = { ...pending, receiptText: opticalText(raw.replace("54000 Town", "54000 Kuala Lumpur")) };
+  const disputed = { ...visual, currency: "IDR" };
+  const review = recoverRegisterRecap(located, located, disputed);
+  assert.equal(review.currency, "MYR");
+  assert.ok(review.currencyWarning && review.requiresReview);
+  assert.equal(recoverRegisterRecap(located, pending, disputed), located);
   assert.equal(bill.serviceCharge, "1.00");
   assert.equal(bill.tax, null);
   assert.equal(
@@ -4063,7 +4078,7 @@ import {
   assert.equal(corroborateRegisterLabels(differentFee, differentFee, visual).serviceCharge, "0.75");
 }
 
-import { preservePrintedCharges } from "../lib/receipt-register-reconciliation";
+
 {
   const raw =
     "Cafe\nLunch 10.00\nSubtotal 10.00\nCity Tax 0.30\nState Sales Tax\n0.45\nTotal 10.75";
@@ -4153,4 +4168,19 @@ import { recoverCodedBasket } from "../lib/receipt-register-reconciliation";
   assert.equal(corroborateMerchant(survey, null, { merchant_raw: "River Kitchen 012345" }).merchantName, "River Kitchen");
   assert.equal(corroborateMerchant(survey, null, { merchant_raw: "River Kitchen 012346" }), survey);
   assert.equal(corroborateMerchant(survey, null, { merchant_raw: "Survey code 555555" }), survey);
+}
+{
+  const raw = "Cafe\nTea (2 @2.50) 5.00\nLunch 7.00\nTotal 12.00\nOptional Service 10% 1.20\nTotal 13.20\nBalance Due £ 13.20\n20.00% Net: 10.00 VAT: 2.00";
+  const pending = { ...registerRead, currency: "GBP", total: null, receiptText: opticalText(raw) };
+  const visual = { currency: "GBP", subtotal: 12, total: 13.2, service_charge: 1.2,
+    line_items: [{ description: "Tea", amount: 5 }, { description: "Lunch", amount: 7 }] };
+  const bill = recoverRegisterRecap(pending, pending, visual);
+  assert.equal(bill.total, "13.20");
+  assert.equal(bill.items[0].quantity, 2);
+  assert.equal(bill.tax, null);
+  assert.equal(editableReceiptItems(bill).length, 3);
+  for (const bad of [raw.replace("2.50", "3.50"), raw.replace("2.00 VAT", "3.00 VAT").replace("10.00 VAT","11.00 VAT"), raw+"\nTotal 20.00"]) {
+    const changed = { ...pending, receiptText: opticalText(bad) };
+    assert.equal(recoverRegisterRecap(changed, changed, visual), changed);
+  }
 }
