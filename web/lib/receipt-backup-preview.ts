@@ -1,3 +1,4 @@
+import { adjustedBasket, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
@@ -5,7 +6,7 @@ import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
 import { nameAboveExtension, repeatedRegisterCount, quotedStockLabel, joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax, collapseFreeCount, registerProduct } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
-import { singlePrintedPurchaseDate, hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
+import { suggestedUSPurchaseDate, singlePrintedPurchaseDate, hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
@@ -428,7 +429,7 @@ export function disputedPrintedRows(text:string,total:string,items:readonly {des
   return evidence;
 }
 
-export const mergeReceiptBackup = (
+const mergeBackupFields = (
   localPreview: ReceiptPreviewResult,
   backup: Record<string, unknown>,
   backupAccountMatch: unknown,
@@ -706,6 +707,339 @@ export const mergeReceiptBackup = (
     schemaValidated: typeof backupAudit.schemaValidated === "boolean" ? backupAudit.schemaValidated : null,
     reason: asText(backupAudit.reason),
   };
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 90 &&
+    currency === "USD" &&
+    (!reportedCurrency || reportedCurrency === currency) &&
+    !localPreview.currencyWarning &&
+    (!localPreview.total || localPreview.total === backupTotal) &&
+    !rounding &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    !backupItems.some((item) => isReceiptTenderLabel(item.description))
+  ) {
+    const adjusted = adjustedBasket(
+      discountText,
+      backupItems,
+      {
+        total: backupTotal,
+        subtotal: backupSubtotal,
+        tax: asAmount(backup.tax),
+        tip: asAmount(backup.tip),
+        serviceCharge: asAmount(backup.service_charge),
+        discount: asAmount(backup.discount),
+      },
+    );
+    if (
+      adjusted &&
+      (!localPreview.tax || localPreview.tax === adjusted.tax) &&
+      (!localPreview.tip || localPreview.tip === adjusted.tip) &&
+      (!localPreview.discount || localPreview.discount === adjusted.discount) &&
+      (!localPreview.serviceCharge ||
+        localPreview.serviceCharge === adjusted.serviceCharge)
+    ) {
+      return {
+        ...localPreview,
+        ...adjusted,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser,
+      };
+    }
+  }
+  // A single Italian payable with no separate charges can establish the
+  // basket. Treat the regional currency as a suggestion, never printed proof.
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 90 &&
+    reportedCurrency === "EUR" &&
+    localPreview.currencySource === "user_default" &&
+    !localPreview.currencyWarning &&
+    !localPreview.total &&
+    !serviceCharge &&
+    !tip &&
+    !discount &&
+    !rounding &&
+    !tax &&
+    backupTotal &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    Array.isArray(backup.line_items) &&
+    backupItems.length === backup.line_items.length &&
+    /\bristorante\b/i.test(discountText) &&
+    /\bcoperti\b/i.test(discountText) &&
+    !/\b(?:sconto|rimborso|acconto|annullato|subtotale)\b/i.test(discountText)
+  ) {
+    const totals = [...discountText.matchAll(/^totale +([\d]+\.\d\d)$/gim)];
+    const rows = [
+      ...discountText
+        .slice(0, totals[0]?.index)
+        .matchAll(/^(.+?) +(\d+\.\d\d)$/gm),
+    ];
+    const key = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/^\d+ +/, "")
+        .replace(/[^a-z0-9]/g, "");
+    if (
+      totals.length === 1 &&
+      totals[0][1] === backupTotal &&
+      rows.length === backupItems.length &&
+      backupItems.length > 1 &&
+      backupItems.every(
+        (v, i) =>
+          Number(v.amount) > 0 &&
+          rows[i][2] === v.amount &&
+          key(v.description).length > 2 &&
+          key(rows[i][1]) === key(v.description),
+      ) &&
+      backupItems.reduce((a, v) => a + Math.round(Number(v.amount) * 100), 0) ===
+        Math.round(Number(backupTotal) * 100)
+    ) {
+      const name = asText(backup.merchant_raw);
+      const header = discountText.split("\n").slice(0, 2).join(" ").trim();
+      return {
+        ...localPreview,
+        items: backupItems,
+        total: backupTotal,
+        subtotal: backupTotal,
+        merchantName:
+          name && key(name) === key(header) ? name : localPreview.merchantName,
+        billDate:
+          localPreview.billDate ??
+          (singlePrintedPurchaseDate(discountText) ===
+          asReceiptDate(backup.transaction_date)
+            ? asReceiptDate(backup.transaction_date)
+            : null),
+        currencyWarning:
+          localPreview.currency === "EUR"
+            ? null
+            : "This receipt appears to be in euros. Check the currency.",
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser,
+      };
+    }
+  }
+  // A card authorization may precede a handwritten tip and final charge.
+  // Never infer a tip from a difference or a suggested percentage.
+  const signed =
+    /^total +\$?(\d+\.\d\d)\ncredit card auth +\$?\1\n[^\n]{1,40}\n\$?(\d+\.\d\d)\ntip\ntotal +\$?(\d+\.\d\d)$/im.exec(
+      discountText,
+    );
+  if (
+    signed &&
+    backupAudit.schemaValidated &&
+    backupConfidence >= 90 &&
+    currency === "USD" &&
+    (!reportedCurrency || reportedCurrency === currency) &&
+    !localPreview.currencyWarning &&
+    !localPreview.total &&
+    !serviceCharge &&
+    !discount &&
+    !rounding &&
+    backupSubtotal &&
+    tax &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    backupTotal === signed[1] &&
+    asAmount(backup.tip) === signed[2] &&
+    Number(signed[2]) > 0 &&
+    Math.round(Number(signed[1]) * 100) + Math.round(Number(signed[2]) * 100) ===
+      Math.round(Number(signed[3]) * 100) &&
+    (discountText.match(/^total +/gim) ?? []).length === 2 &&
+    verifiedTaxBasket(
+      discountText.slice(0, signed.index) + "Total " + signed[1],
+      backupItems,
+      signed[1],
+      tax,
+      backupSubtotal,
+    )
+  ) {
+    const name = asText(backup.merchant_raw);
+    return {
+      ...localPreview,
+      merchantName:
+        name && discountText.split("\n").slice(0, 8).includes(name)
+          ? name
+          : localPreview.merchantName,
+      billDate:
+        localPreview.billDate ??
+        (singlePrintedPurchaseDate(discountText) ===
+        asReceiptDate(backup.transaction_date)
+          ? asReceiptDate(backup.transaction_date)
+          : null),
+      subtotal: backupSubtotal,
+      tax,
+      tip: signed[2],
+      total: signed[3],
+      items: backupItems,
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+      confidence: Math.min(45, localPreview.confidence),
+      backupParser,
+    };
+  }
+  const suggestedOnly =
+    !localPreview.tip &&
+    !!tip &&
+    /^(?:sugg|egg|eg)ested tip *\(\d+%\)/im.test(discountText) &&
+    discountText.split(/^(?:sugg|egg|eg)ested tip/im)[0].match(/^total\b/im) &&
+    !/^(?:tip|gratuity)\b/im.test(discountText);
+  // Some counters print only a time and an amount due, without tax.
+  // Require an exact ordered set of priced rows and no other money fields.
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 90 &&
+    currency === "USD" &&
+    (!reportedCurrency || reportedCurrency === currency) &&
+    !localPreview.currencyWarning &&
+    !localPreview.total &&
+    !tax &&
+    !tip &&
+    !serviceCharge &&
+    !discount &&
+    !rounding &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    backupTotal &&
+    (!backupSubtotal || backupSubtotal === backupTotal) &&
+    Array.isArray(backup.line_items) &&
+    backupItems.length === backup.line_items.length &&
+    !classifyUnsettledPurchaseDocument(discountText) &&
+    !/\b(?:refund|void|tax|discount|tip|deposit|change|balance|total|partial)\b/i.test(
+      discountText,
+    )
+  ) {
+    const rows = [...discountText.matchAll(/^(.+?) +\$?(\d+\.\d\d)$/gm)];
+    const due = rows.pop();
+    if (
+      due &&
+      /^(?:\d{1,2}:\d{2}[ap]m +)?amount due:?$/i.test(due[1]) &&
+      due[2] === backupTotal &&
+      rows.length === backupItems.length &&
+      rows.length >= 2 &&
+      rows.every(
+        (row, i) =>
+          row[2] === backupItems[i].amount &&
+          Number(row[2]) > 0 &&
+          !isReceiptTenderLabel(row[1]) &&
+          row[1].replace(/^1 +/, "").toLowerCase() ===
+            backupItems[i].description.toLowerCase(),
+      ) &&
+      rows.reduce((sum, row) => sum + Math.round(Number(row[2]) * 100), 0) ===
+        Math.round(Number(backupTotal) * 100)
+    ) {
+      return {
+        ...localPreview,
+        items: backupItems,
+        subtotal: backupTotal,
+        total: backupTotal,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser,
+      };
+    }
+  }
+  const printedTax = asAmount(backup.tax);
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 85 &&
+    currency === "USD" &&
+    (!reportedCurrency || reportedCurrency === currency) &&
+    !localPreview.currencyWarning &&
+    !serviceCharge &&
+    (!tip || suggestedOnly) &&
+    !rounding &&
+    !discount &&
+    backupTotal &&
+    printedTax &&
+    (!localPreview.total || localPreview.total === backupTotal) &&
+    (!localPreview.tax || localPreview.tax === printedTax) &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    Array.isArray(backup.line_items) &&
+    backupItems.length === backup.line_items.length &&
+    !backupItems.some((item) => isReceiptTenderLabel(item.description)) &&
+    (!localPreview.total ||
+      localPreview.items.reduce(
+        (a, i) => a + Math.round(Number(i.amount) * 100),
+        0,
+      ) !==
+        Math.round(Number(backupTotal) * 100) -
+          Math.round(Number(printedTax) * 100))
+  ) {
+    const base = verifiedTaxBasket(
+      discountText,
+      backupItems,
+      backupTotal,
+      printedTax,
+      backupSubtotal,
+    );
+    if (base)
+      return {
+        ...localPreview,
+        items: backupItems,
+        subtotal: base,
+        tip: null,
+        tax: printedTax,
+        total: backupTotal,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser,
+      };
+  }
+  // Food and beverage totals are separate summaries, not additional purchases.
+  // Require the nonzero department, tax, payable, tender and each item price.
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 90 &&
+    currency === "USD" &&
+    (!reportedCurrency || reportedCurrency === currency) &&
+    !localPreview.currencyWarning &&
+    !serviceCharge &&
+    !tip &&
+    !rounding &&
+    !discount &&
+    backupSubtotal &&
+    backupTotal &&
+    localPreview.total === backupTotal &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    Array.isArray(backup.line_items) &&
+    backup.line_items.length === backupItems.length &&
+    !classifyUnsettledPurchaseDocument(discountText) &&
+    !hasConflictingCashSettlement(discountText)
+  ) {
+    const levy = asAmount(backup.tax);
+    if (
+      levy &&
+      matchesDepartmentCheck(
+        discountText,
+        backupItems,
+        backupSubtotal,
+        levy,
+        backupTotal,
+      )
+    ) {
+      return {
+        ...localPreview,
+        items: backupItems,
+        subtotal: backupSubtotal,
+        tax: levy,
+        total: backupTotal,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser,
+      };
+    }
+  }
   if (backupAudit.schemaValidated && backupConfidence >= 85 && currency === "USD" &&
       (!reportedCurrency || reportedCurrency === currency) && !localPreview.currencyWarning &&
       !localPreview.total && !serviceCharge && !tip && !discount && !rounding &&
@@ -1228,4 +1562,165 @@ export function printedProductBelowCode(text: string, code: string, total: strin
     return null;
   const summary = /^(?:gross|net|grand|sub)?\s*total\s+(\d+(?:\.\d{2})?)$/i.exec(lines[next + 1] ?? "");
   return summary && Number(summary[1]) === Number(total) ? label : null;
+}
+
+// Some receipt layouts return early after reconciling totals. Apply the same
+// header checks to those paths, without replacing an existing purchase date.
+export const mergeReceiptBackup: typeof mergeBackupFields = (
+  local,
+  backup,
+  account,
+  audit,
+) => {
+  const p = mergeBackupFields(local, backup, account, audit);
+  if (
+    !audit.schemaValidated ||
+    (p.backupParser?.confidence ?? 0) < 85 ||
+    !p.total
+  )
+    return p;
+  const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
+  const header = text
+    .split(/\r?\n/)
+    .slice(0, 5)
+    .map((s) => s.trim());
+  const printed = asText(backup.merchant_raw);
+  const oldInBody =
+    p.merchantName &&
+    text
+      .split(/\r?\n/)
+      .slice(5)
+      .some((s) => s.trim() === p.merchantName);
+  const labelKey = (v: string) =>
+    v
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .replace(/1/g, "l");
+  const domain = /^(?:https?:\/\/)?(?:www\.)?([^./]+)\.[a-z]{2,}(?:\/|$)/i.exec(
+    p.merchantName ?? "",
+  );
+  const nameMatchesSite =
+    domain &&
+    printed &&
+    labelKey(domain[1]) === labelKey(printed) &&
+    header.some(
+      (line) =>
+        labelKey(line) === labelKey(printed) ||
+        line
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "")
+          .replace(/[1il]/g, "l") === labelKey(printed).replace(/[il]/g, "l"),
+    );
+  const nonMerchant =
+    /^(?:suggested gratuity|restaurant hours|copy of receipt|thank you)$/i.test(
+      p.merchantName ?? "",
+    );
+  const namedItem = p.items.some(
+    (i) => labelKey(i.description) === labelKey(p.merchantName ?? ""),
+  );
+  // A stacked logo can be read as just its last line, or place a short
+  // article after the brand. Require both reads to supply the entire name.
+  const stackedName =
+    printed &&
+    header.includes(p.merchantName ?? "") &&
+    (/^(?:el|la|le|the)$/i.test(header[1] ?? "") &&
+      labelKey(header[1] + header[0]) === labelKey(printed) ||
+      (/^[a-z ]+$/i.test(header[0] ?? "") &&
+        /^[a-z ]+$/i.test(header[1] ?? "") &&
+        /^(?:3|&) +[a-z ]+$/i.test(header[2] ?? "") &&
+        printed.includes("&") &&
+        labelKey(header.slice(0, 3).join("").replace(/3/, "&")) ===
+          labelKey(printed)));
+  const merchantName =
+    printed &&
+    (stackedName ||
+      (namedItem && header.includes(printed)) ||
+      nameMatchesSite ||
+      (nonMerchant &&
+        header.some(
+          (line) =>
+            line === printed ||
+            line.toLowerCase() === printed.toLowerCase() + " we deliver",
+        )) ||
+      (labelKey(header.slice(0, 2).join(" ")) === labelKey(printed) &&
+        header.includes(p.merchantName ?? "")))
+      ? printed
+      : printed &&
+          header.includes(printed) &&
+          oldInBody &&
+          !header.includes(p.merchantName ?? "") &&
+          /\b(?:restaurant|cafe|market|grill|bakery|store|hotel)\b/i.test(
+            printed,
+          )
+        ? printed
+        : p.merchantName;
+  const proposed = asReceiptDate(backup.transaction_date);
+  const billDate =
+    !p.billDate &&
+    !local.billDate &&
+    proposed &&
+    p.currency === "USD" &&
+    !p.currencyWarning &&
+    suggestedUSPurchaseDate(text, true) === proposed
+      ? proposed
+      : p.billDate;
+  if (merchantName === p.merchantName && billDate === p.billDate) return p;
+  return {
+    ...p,
+    merchantName,
+    billDate,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+};
+
+export function matchesDepartmentCheck(
+  text: string,
+  items: readonly { description: string; amount: string | null }[],
+  subtotal: string,
+  tax: string,
+  total: string,
+) {
+  if (
+    items.length < 2 ||
+    /\b(?:void|refund|discount|tip|partial|deposit|service charge)\b/i.test(
+      text,
+    )
+  )
+    return false;
+  const summary =
+    /^food +sub(?:total|toial):? +(\d+\.\d\d)\nbev +subtotal:? +0\.00\nfood +tax:? +(\d+\.\d\d)\nbe[vy] +tax:? +0\.00\ntotal:? +(\d+\.\d\d)\nreceived:? +(\d+\.\d\d)\nchang[ae]\.?:? +0\.00$/im.exec(
+      text,
+    );
+  if (!summary || (text.match(/^total\b/gim) ?? []).length !== 1) return false;
+  const cents = (s: string) => Math.round(Number(s) * 100);
+  if (
+    summary[1] !== subtotal ||
+    summary[2] !== tax ||
+    summary[3] !== total ||
+    summary[4] !== total ||
+    cents(subtotal) + cents(tax) !== cents(total)
+  )
+    return false;
+  const rows = [
+    ...text.slice(0, summary.index).matchAll(/^(.+?) +(\d+\.\d\d)$/gm),
+  ];
+  const prefix = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z]/g, "")
+      .slice(0, 5);
+  return (
+    rows.length === items.length &&
+    items.reduce((a, b) => a + cents(b.amount ?? ""), 0) === cents(subtotal) &&
+    items.every(
+      (item, i) =>
+        !!item.amount &&
+        cents(item.amount) > 0 &&
+        cents(item.amount) === cents(rows[i][2]) &&
+        !isReceiptTenderLabel(item.description) &&
+        prefix(item.description).length === 5 &&
+        prefix(item.description) === prefix(rows[i][1]),
+    )
+  );
 }

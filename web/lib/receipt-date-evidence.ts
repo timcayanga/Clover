@@ -246,15 +246,23 @@ export const repairReceiptDateFromEvidence = <T extends ReceiptDateDetails>(
 
 // A US merchant address can disambiguate a single month-first sale date.
 // The account currency alone is weak evidence, particularly for travelers.
-export function suggestedUSPurchaseDate(text: string) {
+export function suggestedUSPurchaseDate(text: string, corroborated = false) {
   const header = text.split(/\r?\n/).slice(0, 14).join("\n");
   const stateZip =
     /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY),?[ \t]+\d{5}(?:-\d{4})?\b/;
   const phone = /\b[2-9]\d{2}\)?[ .-]+\d{3}[ .-]+\d{4}\b/;
   const street =
     /\b\d{1,6}[ \t]+[^\n]{1,55}\b(?:st|street|ave|avenue|rd|road|blvd|drive|dr|hwy|lane|ln)\b/i;
-  if (!stateZip.test(header) || !(phone.test(header) || street.test(header)))
-    return null;
+  const address = street.test(header);
+  const phoneNumber = phone.test(header);
+  const strong = stateZip.test(header) && (phoneNumber || address);
+  // Weaker regional clues are usable only if a second reader agrees.
+  const supported = corroborated && (
+    (stateZip.test(header) && /\b\d{2,6} +[a-z]/i.test(header)) ||
+    (address && phoneNumber && /(?:^|\n)\d{5}(?:\n|$)/.test(header)) ||
+    (address && /, *[A-Z]{2}\.? *$/m.test(header) && /\b(?:table|guests?)\b/i.test(header))
+  );
+  if (!strong && !supported) return null;
   const dates = validNumericReceiptDates(text);
   if (dates.length !== 1 || !hasOnlyAmbiguousNumericDates(text, dates))
     return null;

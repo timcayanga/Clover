@@ -370,8 +370,8 @@ export function recoverDeviceItems(
   };
 }
 
-export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings) {
-  const source = await readLocalReceiptImage(await getBoundedImportImagePreview(bytes), timings);
+export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+  const source = await readLocalReceiptImage(oriented ?? await getBoundedImportImagePreview(bytes), timings);
   if (!source) return { source, preview: null };
   const text = readLocalReceiptOcrText(source) ?? source;
   const rejection = getClearLocalPhotoRejection({text, fileName:name, fileType:type});
@@ -460,4 +460,43 @@ export function corroboratedGuestCheck(
     itemAmountsNeedReview: true,
     confidence: Math.min(45, server.confidence),
   };
+}
+
+// A quarter-turned slip has tall word boxes and a horizontal band of
+// prices. Require the total label opposite that band before rotating.
+export function receiptQuarterTurn(
+  lines: ReturnType<typeof readReceiptOpticalEvidence>,
+) {
+  const vertical = lines.filter(
+    (l) => l.box[3] - l.box[1] > 2 * (l.box[2] - l.box[0]),
+  );
+  if (vertical.length < 8 || vertical.length < lines.length * 0.6) return 0;
+  const prices = vertical.filter((l) => /^\$?\d+[.,]\d\d$/.test(l.text.trim()));
+  const labels = vertical.filter((l) =>
+    /\b(?:subtotal|total|amount due)\b/i.test(l.text),
+  );
+  if (prices.length < 4 || !labels.length) return 0;
+  const y = (l: (typeof lines)[number]) => (l.box[1] + l.box[3]) / 2;
+  if (prices.every((l) => y(l) < 0.4) && labels.some((l) => y(l) > 0.55))
+    return 90;
+  if (prices.every((l) => y(l) > 0.6) && labels.some((l) => y(l) < 0.45))
+    return 270;
+  return 0;
+}
+export async function orientedReceiptImage(
+  bytes: Uint8Array,
+  phone?: ReceiptPreviewResult | null,
+) {
+  if (!phone) return undefined;
+  const angle = receiptQuarterTurn(
+    readReceiptOpticalEvidence(phone.receiptText),
+  );
+  if (!angle) return undefined;
+  const { data, width, height } = await getBoundedImportImagePreview(bytes);
+  const { default: sharp } = await import("sharp");
+  const pixels = await sharp(data, { raw: { width, height, channels: 3 } })
+    .rotate(angle)
+    .raw()
+    .toBuffer();
+  return { data: pixels, width: height, height: width };
 }

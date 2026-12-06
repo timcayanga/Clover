@@ -76,8 +76,17 @@ export function inspectBankingScreenshot(text: string): {
   const home = lines.some(line => HOME.test(line)) && lines.filter(line => HOME_ACTION.test(line)).length >= 2;
   // “Well done” can be a cooking instruction between priced restaurant
   // rows. Let normal document checks handle it when a priced summary follows.
-  const hasBillSummary = lines.some(line => /^sub[ -]?total\s*:?\s*[^\d]{0,5}\d/i.test(line)) &&
-    lines.some(line => /^(?:amount due|due|grand total|total)\s*:?\s*[^\d]{0,5}\d/i.test(line));
+  // Columns sometimes put the amount on the next optical line. Accept
+  // only an adjacent standalone price, including OCR's S for a dollar sign.
+  const pricedSummary = (pattern: RegExp) => lines.some((line,index) => {
+    const label = pattern.exec(line);
+    if (!label) return false;
+    const rest = line.slice(label[0].length).trim();
+    return rest ? /^[^\d]{0,5}\d/.test(rest)
+      : /^(?:[A-Z]{3} *|[$€£₱S] *)?\d[\d,.]*$/i.test(lines[index+1] ?? "");
+  });
+  const hasBillSummary = pricedSummary(/^sub[ -]?total\b\s*:?/i) &&
+    pricedSummary(/^(?:amount due|due|grand total|total)\b\s*:?/i);
   const banner = lines.some(line => BANNER.test(line) &&
     !(hasBillSummary && /^well done[.! ]*$/i.test(line))) || (lines.length <= 4 && lines.some(line => PAYMENT_BANNER.test(line)));
 

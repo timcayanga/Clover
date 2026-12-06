@@ -44,6 +44,9 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     // explicit currency declarations, totals and post-price units.
     if (cleaned === "CUP" && !allowBareMark && /\p{L}/u.test(before) &&
         !/\d[.,]\d+\s*$/.test(before) && /^\s+\d/.test(after)) continue;
+    // A free service modifier on a menu is not evidence of Salvadoran currency.
+    if (cleaned === "SVC" && !allowBareMark && /[a-z]/i.test(before) &&
+        /^\s+0[.,]00\s*$/.test(after)) continue;
     // SVC is also a currency code. A service percentage is not a currency declaration.
     if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an

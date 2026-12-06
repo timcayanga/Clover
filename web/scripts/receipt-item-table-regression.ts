@@ -2670,3 +2670,283 @@ assert.ok(!matchesCash(abbreviated+"\nTotal 3.00"));
 assert.equal(singlePrintedPurchaseDate("18:12 #5 MAR.19'17 REG1"),"2017-03-19T00:00:00.000Z");
 assert.equal(singlePrintedPurchaseDate("18:12 MAR.19'17 APR.19'17"),null);
 assert.equal(singlePrintedPurchaseDate("18:12 FEB.30'17"),null);
+
+import {
+  matchingPrintedBasket,
+  orderedSingleUnits,
+  restorePrintedDescriptions,
+  singleTakeout,
+  verifiedTaxBasket,
+  adjustedBasket,
+} from "../lib/receipt-ordered-lines";
+import { matchesDepartmentCheck } from "../lib/receipt-backup-preview";
+const twinText =
+  "Harbor Cafe\nJanuary 30, 2018\nTea 4.00\nCake 6.00\nSubtotal 10.00\nTax 0.80\nTotal 10.80";
+const twin = {
+  ...cross,
+  merchantName: "Harbor Cafe",
+  billDate: "2018-01-30T00:00:00.000Z",
+  subtotal: "10.00",
+  tax: "0.80",
+  total: "10.80",
+  items: feeItems.map((v, i) => ({
+    description: i ? "Cake" : "Tea",
+    amount: i ? "6.00" : "4.00",
+  })),
+  receiptText: encodeLocalReceiptOcr({ text: twinText, opticalLines: [] }),
+};
+assert.ok(matchingPrintedBasket(twin, { ...twin })?.requiresReview);
+assert.equal(matchingPrintedBasket(twin, twin), null);
+for (const patch of [
+  { tax: "0.90" },
+  { currency: "JPY" },
+  { merchantName: "Other" },
+  { billDate: null },
+  { items: [...twin.items].reverse() },
+  {
+    receiptText: encodeLocalReceiptOcr({
+      text: twinText + "\nTotal 14.00",
+      opticalLines: [],
+    }),
+  },
+])
+  assert.equal(matchingPrintedBasket(twin, { ...twin, ...patch }), null);
+const tilted = [
+  "1 Tea",
+  "1 Cake",
+  "1 Coffee",
+  "Subtotal",
+  "Tax",
+  "Total",
+].flatMap((text, i) => {
+  const y = 0.2 + i * 0.07;
+  return [
+    {
+      text,
+      box: [0.1, y, 0.45, y + 0.03] as [number, number, number, number],
+      confidence: 0.95,
+    },
+    {
+      text: ["4.00", "6.00", "3.00", "13.00", "1.30", "14.30"][i],
+      box: [0.8, y - 0.05, 0.9, y - 0.02] as [number, number, number, number],
+      confidence: 0.95,
+    },
+  ];
+});
+assert.deepEqual(
+  orderedSingleUnits(tilted)?.items.map((i) => i.amount),
+  ["4.00", "6.00", "3.00"],
+);
+assert.equal(orderedSingleUnits(tilted.slice(1)), null);
+assert.equal(
+  orderedSingleUnits(
+    tilted.map((v, i) => (i === 1 ? { ...v, text: "4.01" } : v)),
+  ),
+  null,
+);
+const wrappedCheck = {
+  ...twin,
+  receiptText: "1 Tea 4.00\nNo sugar\n1 Cake 6.00\nSubtotal 10.00",
+};
+assert.equal(
+  restorePrintedDescriptions(wrappedCheck).items[0].description,
+  "Tea No sugar",
+);
+assert.equal(
+  restorePrintedDescriptions({
+    ...wrappedCheck,
+    receiptText: wrappedCheck.receiptText.replace("No sugar", "Card payment"),
+  }).items[0].description,
+  "Tea",
+);
+const sizePrice = {
+  ...twin,
+  receiptText: "1 Tea 0.00\nMD 4.00\nCake 6.00\nSubtotal 10.00",
+  items: [
+    { description: "Tea", amount: "0.00" },
+    { description: "MD", amount: "4.00" },
+    twin.items[1],
+  ],
+};
+assert.deepEqual(
+  restorePrintedDescriptions(sizePrice).items.map((i) => [
+    i.description,
+    i.amount,
+  ]),
+  [
+    ["Tea", "4.00"],
+    ["Cake", "6.00"],
+  ],
+);
+const takeout = {
+  ...twin,
+  total: null,
+  receiptText:
+    "Burger 4.00\nNO CHEESE\nCounter-Take Out\n4.00\nTax 8%\n32\nAmount Due\n$4.32",
+};
+assert.equal(singleTakeout(takeout).total, "4.32");
+assert.equal(
+  singleTakeout({
+    ...takeout,
+    receiptText: takeout.receiptText.replace("8%", "9%"),
+  }).total,
+  null,
+);
+const drive =
+  "Tea 4.00\nCake 6.00\nTax 0.80\nDrive Thru 10.80\nETender Credit 10.80\nChange 0.00";
+const verifyDrive = (s: string) =>
+  verifiedTaxBasket(s, twin.items, "10.80", "0.80", null);
+assert.equal(verifyDrive(drive), "10.00");
+for (const damaged of [
+  drive.replace("Tea", "Cola"),
+  drive.replace("6.00", "4.00"),
+  drive + "\nTotal 11.00",
+  drive.replace("0.80\nDrive", "0.70\nDrive"),
+  drive.replace("Change 0.00", "Change 2.00"),
+])
+  assert.equal(verifyDrive(damaged), null);
+const dept =
+  "Coffee 4.00\nPastry 6.00\nFood Subtotal: 10.00\nBev Subtotal: 0.00\nFood Tax: 0.80\nBev Tax: 0.00\nTotal: 10.80\nReceived: 10.80\nChange: 0.00";
+const verifyDept = (s: string) =>
+  matchesDepartmentCheck(
+    s,
+    [
+      { description: "Coffee", amount: "4.00" },
+      { description: "Pastry", amount: "6.00" },
+    ],
+    "10.00",
+    "0.80",
+    "10.80",
+  );
+assert.ok(verifyDept(dept));
+assert.ok(!verifyDept(dept.replace("Received: 10.80", "Received: 9.80")));
+console.log(
+  "PASS independent reads, tilted columns, wrapped labels, sizes, department tax and takeout checks",
+);
+import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
+const cooking =
+  "Steak $28.00\nWell done\nTea $3.00\nSubtotal\n$31.00\nSale Tax\n$2.75\nTotal\nS33.75";
+assert.notEqual(inspectBankingScreenshot(cooking).kind, "screen_only");
+assert.equal(
+  inspectBankingScreenshot("Well done!\nSubtotal\nHome\nTotal\nDone").kind,
+  "screen_only",
+);
+assert.equal(inspectBankingScreenshot("Well done!").kind, "screen_only");
+const signedText =
+  "Garden Cafe\nTea 4.00\nCake 6.00\nSubtotal 10.00\nTax 0.80\nTotal 10.80\nCredit Card Auth 10.80\nVisa\n2.00\nTip\nTotal 12.80";
+const signedResult = (text: string) =>
+  mergeReceiptBackup(
+    { ...twin, total: null, receiptText: text },
+    {
+      ...guestRead,
+      subtotal: 10,
+      tax: 0.8,
+      total: 10.8,
+      tip: 2,
+      line_items: twin.items.map((i) => ({ ...i, amount: Number(i.amount) })),
+    },
+    null,
+    { schemaValidated: true },
+  );
+assert.equal(signedResult(signedText).total, "12.80");
+assert.ok(signedResult(signedText).requiresReview);
+assert.notEqual(
+  signedResult(signedText.replace("12.80", "14.80")).total,
+  "12.80",
+);
+assert.equal(verifyDrive(drive.replace("Credit 10.80", "Credit 10.70")), null);
+assert.equal(
+  verifyDrive(drive.replace("Drive Thru", "Extra 3.00\nDrive Thru")),
+  null,
+);
+import { receiptQuarterTurn } from "../lib/receipt-progressive.server";
+const sideways = Array.from({ length: 9 }, (_, i) => ({
+  text: i === 8 ? "Total" : "4.00",
+  confidence: 0.98,
+  box: [
+    i * 0.09,
+    i === 8 ? 0.65 : 0.1,
+    i * 0.09 + 0.025,
+    i === 8 ? 0.85 : 0.29,
+  ] as [number, number, number, number],
+}));
+assert.equal(receiptQuarterTurn(sideways), 90);
+assert.equal(
+  receiptQuarterTurn(
+    sideways.map((v) => ({
+      ...v,
+      box: [v.box[0], 1 - v.box[3], v.box[2], 1 - v.box[1]],
+    })),
+  ),
+  270,
+);
+assert.equal(receiptQuarterTurn(sideways.slice(0, 8)), 0);
+assert.equal(receiptQuarterTurn(tilted), 0);
+assert.equal(
+  verifiedTaxBasket(
+    cooking,
+    [
+      { description: "Steak Well Done", amount: "28.00" },
+      { description: "Tea", amount: "3.00" },
+    ],
+    "33.75",
+    "2.75",
+    "31.00",
+  ),
+  "31.00",
+);
+
+const adjustedText =
+  "Cafe\nSoup 8.00\nTea 2.00\nGratuity. 1.00\nSub Total 11.00\nSales Tax 0.55\nCheck Total $ 11.55\nAdditional Tip\n20% tip is 2.00";
+const readAdjusted = (text: string) =>
+  adjustedBasket(
+    text,
+    [
+      { description: "Soup", amount: "8.00" },
+      { description: "Tea", amount: "2.00" },
+    ],
+    {
+      total: "11.55",
+      subtotal: "11.00",
+      tax: "0.55",
+      tip: "1.00",
+      discount: null,
+      serviceCharge: null,
+    },
+  );
+assert.equal(readAdjusted(adjustedText)?.subtotal, "10.00");
+for (const disputed of [
+  adjustedText + "\nTotal 12.55",
+  adjustedText.replace("0.55", "0.56"),
+  adjustedText.replace("Gratuity.", "Suggested tip"),
+  adjustedText.replace("Tea", "Other"),
+])
+  assert.equal(readAdjusted(disputed), null);
+const promoText =
+  "Soup 10.00\nCoupon (2.00)\nSubtotal 8.00\nTax 0.80\nOrder Total 8.80\nTip 1.00\nTotal 9.80";
+const readPromo = (text: string) =>
+  adjustedBasket(text, [{ description: "Soup", amount: "10.00" }], {
+    total: "9.80",
+    subtotal: "8.00",
+    tax: "0.80",
+    tip: "1.00",
+    discount: "2.00",
+    serviceCharge: null,
+  });
+assert.equal(readPromo(promoText)?.total, "9.80");
+assert.equal(readPromo(promoText.replace("8.80", "9.80")), null);
+assert.equal(readPromo(promoText.replace("Tip 1", "Tip 2")), null);
+
+const stackedCheck = (name: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      merchantName: "3 Kitchen",
+      receiptText: guestCheck.replace("Garden Cafe", "Garden\nCafe\n3 Kitchen"),
+    },
+    { ...guestRead, merchant_raw: name },
+    null,
+    { schemaValidated: true },
+  );
+assert.equal(stackedCheck("Garden Cafe & Kitchen").merchantName, "Garden Cafe & Kitchen");
+assert.notEqual(stackedCheck("Garden Cafe & Bar").merchantName, "Garden Cafe & Bar");

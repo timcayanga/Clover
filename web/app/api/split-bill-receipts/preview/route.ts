@@ -1,3 +1,4 @@
+import { matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
@@ -22,7 +23,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -42,8 +43,8 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-async function receiptPhotoPage(bytes: Uint8Array) {
-  const {data,width,height} = await getBoundedImportImagePreview(bytes);
+async function receiptPhotoPage(bytes: Uint8Array, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+  const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
   const jpeg = await sharp(data,{raw:{width,height,channels:3}})
     .resize({width:1800,height:1800,fit:"inside",withoutEnlargement:true}).jpeg({quality:90}).toBuffer();
@@ -58,6 +59,7 @@ const tryReceiptBackup = async (params: {
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
   onRoute?: (reason: string) => void;
+  oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
 
 }) => {
   const keepLocal = (reason: string) => {
@@ -85,7 +87,7 @@ const tryReceiptBackup = async (params: {
     const [pageImages, { parseImportTextWithOpenAIFallback }] = await Promise.all([
       pdf
         ? import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
-        : receiptPhotoPage(bytes),
+        : receiptPhotoPage(bytes,params.oriented),
       import("@/lib/openai-import-parser"),
     ]);
     if (pageImages.length === 0) {
@@ -297,10 +299,14 @@ export async function POST(request: Request) {
           }
           const devicePreview = deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
+          // The original bytes remain the storage and retry identity.
+          const oriented = !devicePreview && deviceRead
+            ? await orientedReceiptImage(validationInput.bytes,deviceRead.suggestion ?? deviceRead.spelling).catch(()=>undefined)
+            : undefined;
           let preview: ReceiptPreviewResult | null = devicePreview;
           if (!preview) {
             try {
-              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical)).preview;
+              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented)).preview;
             } catch (error) {
               if (!offlineSync || error instanceof NonFinancialUploadError) throw error;
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
@@ -309,7 +315,7 @@ export async function POST(request: Request) {
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
           const agreed = offlineSync && !devicePreview && preview
-            ? corroboratedGuestCheck(preview, deviceRead?.suggestion)
+            ? corroboratedGuestCheck(preview, deviceRead?.suggestion) ?? matchingPrintedBasket(preview, deviceRead?.suggestion)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";
@@ -320,7 +326,7 @@ export async function POST(request: Request) {
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
-            preview: initial, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+            preview: initial, oriented, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.
@@ -344,6 +350,7 @@ export async function POST(request: Request) {
           if (recognition.status === "rejected") throw recognition.reason;
           preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
           if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
+          preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
