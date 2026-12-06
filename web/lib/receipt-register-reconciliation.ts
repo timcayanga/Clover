@@ -1005,3 +1005,190 @@ export function corroborateRegisterLabels(
   }
   return changed ? { ...p, items, serviceCharge, requiresReview: true } : p;
 }
+
+// Some tills print separate local and sales taxes. Expand an already included
+// adjustment only when both optical tables independently give the same split.
+export function preservePrintedCharges(p: Bill, phone?: Bill | null): Bill {
+  if (
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length ||
+    !p.total ||
+    !editableReceiptItems(p).length
+  )
+    return p;
+  // Keep the original receipt text, including ordering instructions. A free
+  // product is still a product. Exclude only explicit zero-cost instructions.
+  const items = p.items.filter(
+    (i) =>
+      !(
+        i.amount &&
+        /^0(?:\.0+)?$/.test(i.amount) &&
+        /^(?:here|for here|to go|dine in|take out|no (?:cheese|sour cream|onions?|ice|salt|sugar|sauce))$/i.test(
+          i.description.trim(),
+        )
+      ),
+  );
+  const base = items.length === p.items.length ? p : { ...p, items };
+  if (
+    !phone ||
+    !p.tax ||
+    !p.subtotal ||
+    p.currency !== phone.currency ||
+    p.currencyWarning ||
+    phone.currencyWarning ||
+    (phone.total && phone.total !== p.total) ||
+    cents(p.subtotal) + cents(p.tax) !== cents(p.total) ||
+    items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0) !==
+      cents(p.subtotal) ||
+    !editableReceiptItems(p).some(
+      (i) => i.description === "Tax" && i.amount === p.tax,
+    )
+  )
+    return base;
+  const read = (b: Bill) => {
+    const text = readLocalReceiptOcrText(b.receiptText);
+    if (!text || /\b(?:included|inclusive|exempt|refund|void)\b/i.test(text))
+      return [];
+    return Array.from(
+      text.matchAll(
+        /^ *([a-z]+(?: +[a-z]+){0,4} +tax) *:? *(?:\r?\n *)?\$?(\d+\.\d\d) *$/gim,
+      ),
+      ([, description, amount]) => ({
+        description,
+        amount,
+        quantity: 1,
+        unitPrice: amount,
+      }),
+    );
+  };
+  const taxes = read(p);
+  if (
+    taxes.length < 2 ||
+    taxes.some(
+      (i) =>
+        cents(i.amount) <= 0 ||
+        /\b(?:total|net|before|after)\b/i.test(i.description),
+    ) ||
+    new Set(taxes.map((i) => key(i.description))).size !== taxes.length ||
+    taxes.reduce((s, i) => s + cents(i.amount), 0) !== cents(p.tax) ||
+    JSON.stringify(taxes).toLowerCase() !==
+      JSON.stringify(read(phone)).toLowerCase()
+  )
+    return base;
+  const expanded = review(base, { items: [...items, ...taxes], tax: null });
+  return editableReceiptItems(expanded).length ? expanded : base;
+}
+
+// Warehouse registers print a product code and a tax band on each extension.
+// A membership multiplier is not a purchase quantity. Count units only from
+// adjacent quantity × unit price rows and verify the register's unit count.
+export function recoverCodedBasket(
+  p: Bill,
+  visual: Record<string, unknown>,
+): Bill {
+  if (
+    p.items.length ||
+    p.reviewOnlyItems?.length ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !p.total ||
+    !p.tax ||
+    !p.subtotal ||
+    p.currencyWarning ||
+    p.currency === "MIXED" ||
+    p.currency !== visual.currency ||
+    p.discount ||
+    p.serviceCharge ||
+    p.tip ||
+    p.rounding ||
+    !Array.isArray(visual.line_items) ||
+    !visual.line_items.length ||
+    visual.line_items.length > 150 ||
+    Number(p.total) !== Number(visual.total) ||
+    Number(p.tax) !== Number(visual.tax) ||
+    Number(p.subtotal) !== Number(visual.subtotal) ||
+    cents(p.tax) + cents(p.subtotal) !== cents(p.total)
+  )
+    return p;
+  const raw = readLocalReceiptOcrText(p.receiptText);
+  if (
+    !raw ||
+    classifyUnsettledPurchaseDocument(raw) ||
+    /\b(?:refund|void|return|discount|coupon|deposit|tip)\b/i.test(raw)
+  )
+    return p;
+  const rows = raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const count = rows.filter((s) =>
+    /^total number of items sold\s*[:=-]?\s*\d+$/i.test(s),
+  );
+  const sub = rows.indexOf("SUBTOTAL " + p.subtotal);
+  if (
+    count.length !== 1 ||
+    rows.filter((s) => /^\**\s*TOTAL\s+[\d$]/i.test(s)).length !== 1 ||
+    sub < 1 ||
+    rows[sub + 1] !== "TAX " + p.tax ||
+    !/^\**\s*TOTAL\s+/i.test(rows[sub + 2] ?? "") ||
+    !/^(?:check(?:\/member prntd)?|debit|credit|visa|mastercard|cash) \d+\.\d\d$/i.test(
+      rows[sub + 3] ?? "",
+    ) ||
+    rows[sub + 3].split(" ").pop() !== p.total ||
+    rows[sub + 4] !== "CHANGE 0.00"
+  )
+    return p;
+  const printed = rows[sub + 2].match(/(\d+\.\d\d)\s*$/);
+  if (printed && printed[1] !== p.total) return p;
+  const product = /^(?:[A-Z] )?\d{4,13} (.+?) (\d+\.\d\d) [A-Z]$/;
+  const first = rows.findIndex((s) => product.test(s));
+  if (first < 0 || first >= sub) return p;
+  let units = 0,
+    sum = 0;
+  const items: Bill["items"] = [];
+  for (let j = first - Number(/@/.test(rows[first - 1] ?? "")); j < sub; j++) {
+    const multi = rows[j].match(/^(\d{1,3}) @ (\d+\.\d\d)$/);
+    if (multi) j++;
+    const row = product.exec(rows[j] ?? "");
+    const v = visual.line_items[items.length];
+    if (
+      !row ||
+      !v ||
+      typeof v.description !== "string" ||
+      !key(v.description) ||
+      !row[1]
+        .split(/\s+/)
+        .some(
+          (_, index, words) =>
+            key(words.slice(index).join(" ")) === key(v.description),
+        ) ||
+      Number(row[2]) !== Number(v.amount)
+    )
+      return p;
+    const quantity = Number(multi?.[1] ?? 1),
+      unitPrice = multi?.[2] ?? row[2];
+    if (
+      !quantity ||
+      cents(unitPrice) <= 0 ||
+      quantity * cents(unitPrice) !== cents(row[2]) ||
+      (v.unit_price != null && Number(v.unit_price) !== Number(unitPrice))
+    )
+      return p;
+    units += quantity;
+    sum += cents(row[2]);
+    items.push({ description: row[1], quantity, unitPrice, amount: row[2] });
+  }
+  if (
+    items.length !== visual.line_items.length ||
+    units !== Number(count[0].match(/\d+$/)?.[0]) ||
+    sum !== cents(p.subtotal)
+  )
+    return p;
+  const recovered = review(p, { items });
+  return editableReceiptItems(recovered).length === items.length + 1
+    ? recovered
+    : p;
+}

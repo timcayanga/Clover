@@ -4062,3 +4062,95 @@ import {
   const differentFee = { ...fee, receiptText: opticalText(feeText.replace("0.75", "10.75")) };
   assert.equal(corroborateRegisterLabels(differentFee, differentFee, visual).serviceCharge, "0.75");
 }
+
+import { preservePrintedCharges } from "../lib/receipt-register-reconciliation";
+{
+  const raw =
+    "Cafe\nLunch 10.00\nSubtotal 10.00\nCity Tax 0.30\nState Sales Tax\n0.45\nTotal 10.75";
+  const bill = {
+    ...echoed,
+    receiptText: opticalText(raw),
+    subtotal: "10.00",
+    total: "10.75",
+    tax: "0.75",
+    serviceCharge: null,
+    items: [
+      { description: "Lunch", amount: "10.00" },
+      { description: "To Go", amount: "0.00" },
+      { description: "Free Cookie", amount: "0.00" },
+    ],
+  };
+  const split = preservePrintedCharges(bill, bill);
+  assert.deepEqual(
+    split.items.map((i) => i.description),
+    ["Lunch", "Free Cookie", "City Tax", "State Sales Tax"],
+  );
+  assert.equal(split.tax, null);
+  assert.equal(split.total, bill.total);
+  assert.equal(split.requiresReview, true);
+  assert.equal(editableReceiptItems(split).length, 3);
+  for (const other of [
+    undefined,
+    { ...bill, receiptText: opticalText(raw.replace("0.30", "0.31")) },
+    { ...bill, total: "11.00" },
+  ])
+    assert.equal(preservePrintedCharges(bill, other).tax, "0.75");
+}
+
+import { recoverCodedBasket } from "../lib/receipt-register-reconciliation";
+{
+  const raw =
+    "Market\n2X Member 12345\n12345 Oats 4.00 A\n2 @ 3.00\nE 67890 6CT Eggs 6.00 E\nSUBTOTAL 10.00\nTAX 0.75\n**** TOTAL 10.7X\nDebit 10.75\nCHANGE 0.00\nTOTAL NUMBER OF ITEMS SOLD = 3";
+  const bill = {
+    ...echoed,
+    currency: "USD",
+    receiptText: opticalText(raw),
+    subtotal: "10.00",
+    total: "10.75",
+    tax: "0.75",
+    serviceCharge: null,
+    items: [],
+  };
+  const visual = {
+    currency: "USD",
+    subtotal: 10,
+    total: 10.75,
+    tax: 0.75,
+    line_items: [
+      { description: "Oats", amount: 4, quantity: 2 },
+      { description: "Eggs", amount: 6 },
+    ],
+  };
+  const restored = recoverCodedBasket(bill, visual);
+  assert.deepEqual(
+    restored.items.map((i) => [i.description, i.quantity]),
+    [
+      ["Oats", 1],
+      ["6CT Eggs", 2],
+    ],
+  );
+  assert.equal(restored.requiresReview, true);
+  for (const [from, to] of [
+    ["= 3", "= 4"],
+    ["10.7X", "11.75"],
+    ["2 @", "3 @"],
+    ["Debit 10.75", "Debit 10.74"],
+    ["Eggs", "Milk"],
+  ]) {
+    const conflict = {
+      ...bill,
+      receiptText: opticalText(raw.replace(from, to)),
+    };
+    assert.equal(recoverCodedBasket(conflict, visual), conflict);
+  }
+}
+{
+  const survey = {
+    ...echoed,
+    merchantName: "Enter to win",
+    receiptText: opticalText("Enter to win\nSurvey code 555555\nRiver Kitchen 012345\nLunch 10.00"),
+  };
+  assert.equal(corroborateMerchant(survey, null, { merchant_raw: "River Kitchen 012345" }).merchantName, "River Kitchen");
+  assert.equal(corroborateMerchant(survey, null, { merchant_raw: "River Kitchen 012346" }), survey);
+  assert.equal(corroborateMerchant(survey, null, { merchant_raw: "Survey code 555555" }), survey);
+}

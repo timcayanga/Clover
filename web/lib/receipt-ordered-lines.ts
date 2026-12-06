@@ -1598,6 +1598,20 @@ export function corroborateMerchant(
 ): Bill {
   const name =
     typeof visual?.merchant_raw === "string" ? visual.merchant_raw.trim() : "";
+  // Promotional survey banners can precede the actual store header.
+  // Require the visual store and its branch number verbatim in that header.
+  const branch = /^([a-z][a-z '&.-]{2,65}) +#?\d{5,8}$/i.exec(name);
+  if (
+    branch &&
+    /\b(?:chance to win|take our survey|survey code|enter to win)\b/i.test(p.merchantName ?? "") &&
+    p.backupParser?.schemaValidated &&
+    (p.backupParser.confidence ?? 0) >= 90 &&
+    !/\b(?:code|survey|order|phone|receipt|ticket|invoice|cashier|member|register)\b/i.test(name) &&
+    (readLocalReceiptOcrText(p.receiptText) ?? "").split(/\r?\n/).slice(0, 14)
+      .some((line) => line.trim().toLowerCase() === name.toLowerCase())
+  ) {
+    return { ...p, merchantName: branch[1].trim(), requiresReview: true, confidence: Math.min(45, p.confidence) };
+  }
   if (
     !phone ||
     !p.backupParser?.schemaValidated ||

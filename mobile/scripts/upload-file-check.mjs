@@ -387,7 +387,10 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     keys: async prefix => [...records.keys()].filter(key=>key.startsWith(prefix)),
   };
   const preview = {merchantName:'Cafe',currency:'PHP',billDate:'2026-11-19',total:'88.00',
-    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',receiptText:'source',confidence:80};
+    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',
+    // A rejected OCR alternative with the same month and day must never
+    // replace the final year. The original envelope still goes to storage.
+    receiptText:'[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\n{"alternatives":[{"text":"11/19/20"}]}\n[[OCR_TEXT]]\nCafe',confidence:80};
   const seed = {file:{id:'scan',workspaceId:'qa',name:'receipt.jpg',size:4,mimeType:'image/jpeg'},
     participants:[{name:'Alex'}],currency:'PHP',date:'2026-12-04'};
   let rows=[], reads=0, uploads=0, attempts=0, saved=0, persisted;
@@ -402,6 +405,7 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
       attempts++;
       assert.equal(body.title,'Edited offline');
       assert.equal(body.billDate,'2026-11-19');
+      assert.equal(body.receipt.text,preview.receiptText);
       assert.equal(body.reviewedItems.length,2);
       assert.equal(body.reviewedItems[0].description,'Iced coffee');
       assert.equal(body.reviewedItems[1].amount,'8.00');

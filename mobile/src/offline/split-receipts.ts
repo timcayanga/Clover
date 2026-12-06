@@ -249,6 +249,15 @@ export function needsApproval(row: PendingBill) {
       !!row.remote.preview.itemAmountsNeedReview)
   );
 }
+// The OCR envelope also contains rejected alternatives. Only the reading-order
+// text can supply dates, tender hints or item repairs. Save the envelope intact.
+function printedText(source?: string | null) {
+  if (!source?.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\n")) return source;
+  const marker = "\n[[OCR_TEXT]]\n";
+  const offset = source.indexOf(marker);
+  return offset < 0 ? "" : source.slice(offset + marker.length);
+}
+
 function merge(row: PendingBill, p: Preview): PendingBill {
   // Shared bills need the disputed breakdown in the editor before anyone
   // can approve a split. Solo bills can sync the payable with review evidence.
@@ -274,11 +283,11 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const text = [
     row.evidence?.primary?.text,
     row.evidence?.witness?.text,
-    row.devicePreview?.receiptText,
+    printedText(row.devicePreview?.receiptText),
     ...(row.devicePreview?.items ?? [])
       .filter((i) => cents(i.amount ?? "") === cents(total))
       .map((i) => i.description),
-    p.receiptText,
+    printedText(p.receiptText),
   ].join("\n");
   const fixed = evidence ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
@@ -486,7 +495,7 @@ export class SplitReceiptQueue {
           [
             row.evidence?.primary?.text,
             row.evidence?.witness?.text,
-            row.remote?.preview.receiptText,
+            printedText(row.remote?.preview.receiptText),
           ].join("\n"),
         );
         const original = row.fields;
