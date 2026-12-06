@@ -4442,3 +4442,23 @@ import { pairedInclusiveGst } from "../lib/receipt-inclusive-gst";
   assert.equal(read("Bakers Salad").items[2].description,"Bekers Soup");
   assert.equal(read("Bakers Soup\nBekers Soup").items[2].description,"Bekers Soup");
 }
+import {pairedCardRecap,reviewCurrencyRecap} from "../lib/receipt-paired-recap";
+{
+  const text="Oak Cafe\nTown CA 94010\n1 x Soup 10.00\nSUBTOTAL 10.00\nTAX 2 0.75\nSUBTOTAL\n10.75\nCredit Card 10.75\nBILL 111\nRegister 04/21/2020 02:30 PM";
+  const bill=(s:string)=>({...registerRead,merchantName:"Oak Cafe",total:null,subtotal:"10.00",tax:"0.75",billDate:null,receiptText:opticalText(s)});
+  const pair=(s:string)=>pairedCardRecap(bill(text),bill(s));
+  assert.equal(pair(text.replace("04/21","0421"))?.total,"10.75");
+  assert.equal(pair(text)?.items.length,2);
+  assert.equal(pair(text)?.items[1].description,"TAX 2");
+  assert.equal(pair(text)?.requiresReview,true);
+  for(const bad of [text.replace("Soup 10","Soup 11"),text.replace("Card 10","Card 11"),text.replace("111","112"),text+"\nTOTAL 20.00",text.replace("04/21","04/22")])assert.equal(pair(bad),null);
+  const net="Cafe\n2 Tea 10.00\nNET TOTAL 10.00\nS.CHRG 10% 1.00\nSub-Total 11.00\nROUNDING ADJ 0.00\nPLEASE PAY 11.00";
+  const service=(s:string)=>({...bill(s),tax:null,billDate:"2020-04-21T00:00:00.000Z"});
+  const p=service(net);
+  const read=(s:string)=>reviewCurrencyRecap(p,service(s));
+  assert.equal(read(net).total,"11.00");
+  assert.equal(read(net).items[0].amount,"10.00");
+  assert.ok(read(net).currencyWarning);
+  assert.equal(read(net).requiresReview,true);
+  for(const bad of [net.replace("2 Tea","3 Tea"),net.replace("10%","15%"),net+"\nPaid USD 11.00"])assert.equal(read(bad),p);
+}

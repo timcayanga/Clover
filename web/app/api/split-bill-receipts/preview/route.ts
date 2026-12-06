@@ -1,5 +1,6 @@
 import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
 import { pairedGstTable } from "@/lib/receipt-paired-gst";
+import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { pairedHeader } from "@/lib/receipt-paired-header";
 import { recoverPricedProof } from "@/lib/receipt-priced-proof";
@@ -140,7 +141,7 @@ const tryReceiptBackup = async (params: {
     // A text-only phone read can corroborate labels after reconciliation.
     // Keep it out of routing, date selection and monetary recovery.
     const labeled = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
-    const final = pairedHeader(labeled, params.phone, visual);
+    const final = reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -345,6 +346,7 @@ export async function POST(request: Request) {
               ?? pairedNetSale(preview, phone)
               ?? pairedDiningOrder(preview, phone)
               ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
+              ?? pairedCardRecap(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
             : null;
