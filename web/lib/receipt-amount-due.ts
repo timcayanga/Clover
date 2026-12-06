@@ -1,0 +1,206 @@
+import type { ReceiptPreviewResult as Bill } from "./split-bill";
+import {
+  readLocalReceiptOcrText,
+  readReceiptOpticalEvidence,
+  hasConflictingReceiptTotalReading,
+} from "./local-receipt-ocr-envelope";
+import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
+import { hasConflictingCashSettlement } from "./receipt-item-table";
+const cents = (n: unknown) =>
+  /^\d{1,8}(?:\.\d{1,2})?$/.test(String(n)) ? Math.round(Number(n) * 100) : NaN;
+const format = (n: number) => (n / 100).toFixed(2);
+const key = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/1/g, "l")
+    .replace(/[^a-z0-9]/g, "");
+
+// Numbered tax registers can end with a zero-rate bucket. Never take the
+// last tax as the entire tax. Require complete price sequences, a visual
+// reading and independently printed totals before restoring editable rows.
+export function recoverAmountDue(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  const total = cents(v.total),
+    tax = cents(v.tax),
+    sub = cents(v.subtotal);
+  if (
+    !h ||
+    (p.items.length > 0 &&
+      p.items.reduce((sum, row) => sum + cents(row.amount), 0) === sub) ||
+    p === h ||
+    v.currency !== "USD" ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !(tax > 0 && sub > 0 && sub + tax === total) ||
+    v.tip ||
+    v.discount ||
+    v.rounding ||
+    v.service_charge ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length > 100 ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "USD" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.tip) ||
+        Number(x.discount) ||
+        Number(x.rounding) ||
+        Number(x.serviceCharge) ||
+        (x.total && cents(x.total) !== total) ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ),
+    )
+  )
+    return p;
+  const items: Bill["items"] = [];
+  for (const i of v.line_items) {
+    if (
+      !i ||
+      i.participant_allocations?.length ||
+      typeof i.description !== "string"
+    )
+      return p;
+    if (i.amount == null) {
+      if (i.quantity || i.unit_price || /\d+\.\d\d/.test(i.description))
+        return p;
+      continue;
+    }
+    const amount = cents(i.amount),
+      q = Number(i.quantity ?? 1);
+    if (
+      !(amount > 0) ||
+      !Number.isInteger(q) ||
+      q < 1 ||
+      q > 999 ||
+      (i.unit_price != null && q * cents(i.unit_price) !== amount) ||
+      !i.description.trim() ||
+      /\b(?:cash|tax|total|subtotal|change|tip|payment|tender|gratuity)\b/i.test(
+        i.description,
+      )
+    )
+      return p;
+    items.push({
+      description: i.description.trim(),
+      amount: format(amount),
+      quantity: q,
+    });
+  }
+  if (!items.length || items.reduce((s, i) => s + cents(i.amount), 0) !== sub)
+    return p;
+  function read(x: Bill) {
+    const t = readLocalReceiptOcrText(x.receiptText)
+      ?.trim()
+      .replace(/(\d)[.,] *(\d\d)\b/g, "$1.$2");
+    if (
+      !t ||
+      classifyUnsettledPurchaseDocument(t) ||
+      hasConflictingCashSettlement(t) ||
+      /\b(?:EUR|GBP|PHP|CAD|AUD|fee|refund|void|discount|deposit|partial|unpaid|cash|change|paid|tender|balance|reversal)\b|[€£₱−]|[-(] *\$?\d+\.\d\d/i.test(
+        t,
+      )
+    )
+      return null;
+    const m =
+      /^(?:sub *total:?|counter[- ](?:eat in|take out)) +\$?(\d+\.\d\d)\n((?:tax[^\n]*\n)+(?:\d\n)?)(?:amount|ancount) due:? *\$([I\d]\d*\.\d\d)$/im.exec(
+        t,
+      );
+    if (
+      !m ||
+      cents(m[1]) !== sub ||
+      t.match(/\bdue\b/gi)?.length !== 1 ||
+      /\d+\.\d\d|\$|\b(?:charge|amount)\b/i.test(t.slice(m.index + m[0].length))
+    )
+      return null;
+    if (
+      m[3] !== format(total) &&
+      !(m[3].startsWith("I") && m[3].slice(1) === format(total).slice(1))
+    )
+      return null;
+    const numbered = [...m[2].matchAll(/^Tax (\d+): (\d+\.\d\d)$/gim)];
+    let exactTax = false;
+    if (numbered.length) {
+      if (
+        numbered.length !== m[2].trim().split("\n").length ||
+        new Set(numbered.map((r) => r[1])).size !== numbered.length ||
+        numbered.filter((r) => cents(r[2]) > 0).length !== 1 ||
+        numbered.reduce((s, r) => s + cents(r[2]), 0) !== tax
+      )
+        return null;
+      exactTax = true;
+    } else {
+      const pct = /^tax (\d+\.\d\d)% (?:(\d+\.\d\d)|\. *(\d\d)\n(\d))$/i.exec(
+        m[2].trim(),
+      );
+      if (
+        !pct ||
+        Math.round((sub * Number(pct[1])) / 100) !== tax ||
+        cents(pct[2] ?? pct[4] + "." + pct[3]) !== tax
+      )
+        return null;
+      exactTax = !!pct[2];
+    }
+    const body = t.slice(0, m.index);
+    if (/\b(?:total|subtotal|tax|charge|payment)\b/i.test(body)) return null;
+    const prices = body.match(/\d+\.\d\d/g) ?? [];
+    if (
+      prices.length !== items.length ||
+      prices.some((n, i) => n !== items[i].amount)
+    )
+      return null;
+    return {
+      rows: body.split("\n").filter((line) => /\d+\.\d\d/.test(line)),
+      exactTax,
+      exactTotal: m[3] === format(total),
+    };
+  }
+  const a = read(p),
+    b = read(h);
+  if (
+    !a ||
+    !b ||
+    !(a.exactTax || b.exactTax) ||
+    !(a.exactTotal || b.exactTotal)
+  )
+    return p;
+  // A label must occur beside its own price, never just somewhere on the slip.
+  for (const [index, item] of items.entries()) {
+    const label = key(item.description.replace(/^\d+ +/, ""));
+    const adjacent =
+      label &&
+      [a, b].some(({ rows }) => {
+        const line = rows[index] ?? "";
+        const match = /^(.+?) +\$?(\d+\.\d\d),?$/.exec(line);
+        if (!match || match[2] !== item.amount) return false;
+        const prefix = /^(\d+) +/.exec(match[1]);
+        if (prefix ? Number(prefix[1]) !== item.quantity : item.quantity !== 1)
+          return false;
+        const printed = key(match[1].replace(/^\d+ +/, ""));
+        return (
+          printed === label ||
+          (label.length >= 10 &&
+            printed.length === label.length &&
+            label.replace(/[^0-9]/g, "") === printed.replace(/[^0-9]/g, "") &&
+            [...label].filter((c, i) => c !== printed[i]).length === 1)
+        );
+      });
+    if (!adjacent) return p;
+  }
+  return {
+    ...p,
+    items,
+    subtotal: format(sub),
+    tax: format(tax),
+    total: format(total),
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}

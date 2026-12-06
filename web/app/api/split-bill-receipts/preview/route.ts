@@ -1,5 +1,8 @@
 import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
 import { pairedGstTable } from "@/lib/receipt-paired-gst";
+import { recoverAmountDue } from "@/lib/receipt-amount-due";
+import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
+import { pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { pairedHeader } from "@/lib/receipt-paired-header";
@@ -140,7 +143,9 @@ const tryReceiptBackup = async (params: {
     const recap = recoverPricedProof(witnessed, params.phone, visual);
     // A text-only phone read can corroborate labels after reconciliation.
     // Keep it out of routing, date selection and monetary recovery.
-    const labeled = corroborateRegisterLabels(recap, params.phone ?? params.spelling, visual);
+    const priced = recoverExtendedCheck(recap, params.phone, visual);
+    const checked = recoverAmountDue(priced, params.phone, visual);
+    const labeled = corroborateRegisterLabels(checked, params.phone ?? params.spelling, visual);
     const final = reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
@@ -346,6 +351,7 @@ export async function POST(request: Request) {
               ?? pairedNetSale(preview, phone)
               ?? pairedDiningOrder(preview, phone)
               ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
+              ?? pairedMenuCheck(preview, phone)
               ?? pairedCardRecap(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
@@ -386,6 +392,7 @@ export async function POST(request: Request) {
           preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
           preview = recoverSingleRegisterTotal(preview, deviceRead?.suggestion);
           preview = preservePrintedCharges(preview, deviceRead?.suggestion);
+          preview = retainMenuModifiers(preview, deviceRead?.suggestion);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

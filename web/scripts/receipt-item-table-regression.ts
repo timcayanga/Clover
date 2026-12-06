@@ -4462,3 +4462,62 @@ import {pairedCardRecap,reviewCurrencyRecap} from "../lib/receipt-paired-recap";
   assert.equal(read(net).requiresReview,true);
   for(const bad of [net.replace("2 Tea","3 Tea"),net.replace("10%","15%"),net+"\nPaid USD 11.00"])assert.equal(read(bad),p);
 }
+import {recoverExtendedCheck} from "../lib/receipt-extended-check";
+import {pairedMenuCheck,retainMenuModifiers,menuSpelling} from "../lib/receipt-menu-check";
+{
+ const a="Oak Cafe\nTea (2 @3.00) 6.00\n(2)Lemon\nJuice (2 @2.00) 4.00\nSubtotal\n10.00\nTax\n0.75\nTotal\n10.75\nBalance Due\n10.75";
+ const b="Oak Cafe\n6.00\nTea (2 @3.00)\n(2)Lemon 4.00\nJuice (2 @2.00)\n10.00\nSubtotal\n0.75\nTax\n10.75\nTotal\n10.75\nBalance Due";
+ const bill=(s:string)=>({...registerRead,merchantName:"Oak Cafe",billDate:"2020-04-12T00:00:00.000Z",subtotal:"10.00",tax:"0.75",receiptText:opticalText(s)});
+ const p=bill(a),read=(s:string)=>recoverExtendedCheck(p,bill(s),{merchant_raw:"Oak Cafe",total:10.75,subtotal:10,tax:0.75});
+ assert.equal(read(b).items[1].description,"Juice");
+ assert.equal(read(b).items[1].amount,"4.00");
+ assert.equal(read(b).requiresReview,true);
+ for(const bad of [b.replace("Juice","Water"),b.replace("@2.00","@3.00"),b.replace("4.00","5.00"),b+"\nPaid 12.00"])assert.equal(read(bad),p);
+}
+{
+ const a="Oak Cafe\n1 × Soup £7.00\n1 × Tea £3.00\nItems Total £10.00\nSuggested Service Charge (10%) £1.00\nTotal to Pay £11.00\n20/04/2020 12:34:56 Bill No. 123";
+ const b=a.replace("1 × Soup £7.00\n1 × Tea £3.00","1x Soup\n1x Tea £7.00\n£3.00");
+ const bill=(s:string)=>({...registerRead,merchantName:"Oak Cafe",currency:"GBP",total:null,billDate:"2020-04-20T00:00:00.000Z",tax:null,serviceCharge:"1.00",receiptText:opticalText(s)});
+ const read=(s:string)=>pairedMenuCheck(bill(a),bill(s));
+ assert.equal(read(b)?.total,"11.00");
+ assert.equal(read(b)?.items.length,3);
+ assert.equal(read(b)?.requiresReview,true);
+ for(const bad of [b.replace("Tea","Wine"),b.replace("£7","£8"),b.replace("123","124"),b+"\nPayment £11.00"])assert.equal(read(bad),null);
+ assert.equal(menuSpelling("Quesadi11a"),"Quesadilla");
+ assert.equal(menuSpelling("Soda 12345"),"Soda 12345");
+}
+{
+ const text="Soup 6.00\nWith noodles\nTea 4.00";
+ const bill=(s:string)=>({...registerRead,items:[{description:"Soup",amount:"6.00"},{description:"Tea",amount:"4.00"}],receiptText:opticalText(s)});
+ const p=bill(text),read=(s:string)=>retainMenuModifiers(p,bill(s));
+ assert.equal(read(text).items[0].description,"Soup · With noodles");
+ assert.equal(read("6.00\nSoup\nWith noodles\n4.00\nTea").items[0].amount,"6.00");
+ for(const bad of [text.replace("noodles","rice"),text.replace("Tea 4","Tea 5"),text+"\nWith noodles"])assert.equal(read(bad),p);
+}
+
+import { recoverAmountDue } from "../lib/receipt-amount-due";
+{
+  const raw = "Cafe\nSoup 6.00\nTea 4.00\nSUB TOTAL: 10.00\nTax 1: 0.75\nTax 2: 0.00\nAMOUNT DUE: $10.75";
+  const bill = (s: string) => ({ ...registerRead, merchantName: "Cafe", total: null, subtotal: null, tax: null, receiptText: opticalText(s) });
+  const visual = { currency: "USD", total: 10.75, subtotal: 10, tax: 0.75, line_items: [{ description: "Soup", amount: 6 }, { description: "Tea", amount: 4 }] };
+  const p = bill(raw);
+  const result = recoverAmountDue(p, bill(raw), visual);
+  assert.equal(result.total, "10.75");
+  assert.equal(result.tax, "0.75");
+  assert.equal(result.requiresReview, true);
+  assert.equal(result.receiptText, p.receiptText);
+  for (const bad of [raw.replace("0.00\nAMOUNT", "0.10\nAMOUNT"), raw.replace("$10", "$11"), raw+"\nTip 1.00", raw.replace("Soup", "Refund")])
+    assert.equal(recoverAmountDue(p, bill(bad), visual), p);
+  const equal = bill(raw.replace("6.00", "5.00").replace("4.00", "5.00"));
+  assert.equal(recoverAmountDue(equal, {...equal}, {...visual, line_items: Array(2).fill({description:"Soup",amount:5})}),equal);
+  const balanced = {...p, items:result.items};
+  assert.equal(recoverAmountDue(balanced,bill(raw),visual),balanced);
+}
+{
+  const raw = "Cafe\n2 Soup 6.00\nTea 4.00\nSUB TOTAL: 10.00\nTax 1: 0.75\nAMOUNT DUE: $10.75";
+  const p = {...registerRead, receiptText:opticalText(raw)};
+  const read = (quantity:number, unit_price:number) => recoverAmountDue(p,{...p},{currency:"USD",total:10.75,subtotal:10,tax:0.75,line_items:[{description:"Soup",quantity,unit_price,amount:6},{description:"Tea",amount:4}]});
+  assert.equal(read(2,3).items.length,2);
+  assert.equal(read(2,6),p);
+  assert.equal(read(1,6),p);
+}
