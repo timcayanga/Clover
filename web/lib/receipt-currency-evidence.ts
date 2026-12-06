@@ -107,6 +107,25 @@ export function receiptLocationCandidates(text: string) {
     const match = source.match(pattern);
     return match ? [{ currency, evidence: match[0] }] : [];
   });
+  // A UK postcode beside a domestic London phone number and VAT ID
+  // supports GBP even when OCR turns a zero in the postcode into O.
+  const header = source.split(/\r?\n/).slice(0,14).join("\n");
+  // A checksummed Australian Business Number and GST together distinguish
+  // Australian register receipts from other dollar regions.
+  const abn = header.match(/^ *A\.?B\.?N\.? *:? *((?:\d[ -]*){10}\d) *$/im);
+  if (abn && /\bGST\b/i.test(source) && !matches.some(m => m.currency === "AUD")) {
+    const digits = abn[1].replace(/\D/g, "");
+    const weights = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
+    const sum = weights.reduce((n, weight, i) =>
+      n + weight * (Number(digits[i]) - (i === 0 ? 1 : 0)), 0);
+    if (sum % 89 === 0) matches.push({ currency: "AUD", evidence: abn[0] });
+  }
+  const post = header.match(/\b[A-Z]{1,2}[0-9O][A-Z0-9]? +\d[A-Z]{2}\b/i);
+  if (post && /\b020(?:[ -]*\d){8}\b/.test(header) &&
+      /\bVAT *(?:number|no\.?) *:? *(?:\d[ -]*){9}(?!\d)/i.test(source) &&
+      !matches.some(m=>m.currency==="GBP")) matches.push({currency:"GBP",evidence:post[0]});
+  const malaysia = header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i);
+  if (malaysia && !matches.some(m=>m.currency==="MYR")) matches.push({currency:"MYR",evidence:malaysia[0]});
   return matches;
 }
 
@@ -156,6 +175,17 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
         lines.slice(Math.max(0,index-5),index).some(s=>/^sub\s*(?:total|ttl)\b/i.test(s)) &&
         lines.slice(index+1,index+6).some(s=>saleTotal.test(s))) continue;
     for (const [currency, evidence] of currencyMarks(line, false, region)) amounts.set(currency, evidence);
+  }
+  // A payment or rewards balance is secondary. A labeled balance due
+  // can supply a missing currency when it repeats the final printed total.
+  if (!primary.size && !amounts.size) {
+    const totals = lines.flatMap(line => /^(?:grand +)?total(?: +due)? *:? *(\d+[.,]\d\d)$/i.exec(line)?.slice(1) ?? []);
+    const final = totals[totals.length - 1];
+    for (const line of lines) {
+      const due = /^balance +due *:? *([£€₱]|[A-Z]{3}) *(\d+[.,]\d\d)$/i.exec(line);
+      if (!due || due[2] !== final) continue;
+      for (const [currency, evidence] of currencyMarks(line, false, region)) amounts.set(currency, evidence);
+    }
   }
   const candidates = primary.size ? primary : amounts;
   if (candidates.size > 1) return { kind: "conflict" as const, currencies: [...candidates.keys()].sort() };

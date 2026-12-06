@@ -1,3 +1,4 @@
+import { classifyUnsettledPurchaseDocument as invoiceStatus } from "../lib/purchase-document-payment";
 import { witnessedPriceColumn } from "../lib/receipt-ordered-lines";
 import { suggestedUSPurchaseDate } from "../lib/receipt-date-evidence";
 import {
@@ -3548,3 +3549,149 @@ for (const conflict of [
   cashSlip.replace("CG", "Other"),
 ])
   assert.equal(readCashSlip(conflict, true), null);
+
+import { corroboratePurchaseTimestamp } from "../lib/receipt-ordered-lines";
+const joinedStamp = {
+  ...registerRead,
+  billDate: null,
+  receiptText: opticalText("0217/2022 08:20 PM"),
+};
+const readStamp = (text: string) =>
+  corroboratePurchaseTimestamp(
+    joinedStamp,
+    { ...joinedStamp, receiptText: opticalText(text) },
+    { transaction_date: "2022-02-17" },
+  );
+assert.equal(
+  readStamp("02/17/2022 08:20 PM").billDate,
+  "2022-02-17T00:00:00.000Z",
+);
+assert.equal(readStamp("02/17/2021 08:20 PM").billDate, null);
+assert.equal(readStamp("Expires 02/17/2022 08:20 PM").billDate, null);
+assert.equal(readStamp("02/17/2022 08:20 PM\n03/01/22").billDate, null);
+const foodSummary = {
+  ...registerRead,
+  tax: "0.75",
+  receiptText: opticalText(
+    "Vegetabie Soup 5.00\nBread 5.00\nFood 10.00\nTax 0.75\nTotal 10.75",
+  ),
+};
+const readFood = (text: string) =>
+  reconcileDetachedRegister(
+    foodSummary,
+    { ...foodSummary, receiptText: opticalText(text) },
+    {
+      ...visualColumn,
+      line_items: [
+        { description: "Vegetable Soup", amount: 5 },
+        { description: "Bread", amount: 5 },
+      ],
+    },
+  );
+const foodPhone = "Vegetable Soup\nBread\n5.00\n5.00\n10.00\n0.75\n10.75";
+assert.equal(readFood(foodPhone).items.length, 2);
+assert.equal(readFood(foodPhone.replace("Bread", "Milk")), foodSummary);
+assert.equal(readFood(foodPhone.replace("0.75\n", "0.76\n")), foodSummary);
+assert.equal(
+  printedHeading(
+    "Thank you for choosing Birch Cafe\nSoup",
+    "Soup",
+    "Birch Cafe",
+  ),
+  "Birch Cafe",
+);
+const cardRecap =
+  "Soup 5.00\nSubtotal 5.00\nTax 1 0.50\nSubtotal\n5.50\nCredit Card 5.50";
+const readCard = (text: string) =>
+  witnessedPriceColumn(
+    text,
+    [{ description: "Soup", amount: "5.00" }],
+    "5.00",
+    "0.50",
+    "5.50",
+  );
+assert.equal(readCard(cardRecap)?.total, "5.50");
+assert.equal(readCard(cardRecap.replace("Card 5.50", "Card 5.40")), null);
+
+import { inferReceiptLocationCurrency as locationHint } from "../lib/receipt-currency-evidence";
+assert.deepEqual(readSaleCurrency("Total 20.00\nBalance Due £ 20.00"), {
+  kind: "printed",
+  currency: "GBP",
+  evidence: "£",
+});
+assert.equal(readSaleCurrency("Total 20.00\nBalance Due £ 10.00"), null);
+assert.equal(
+  readSaleCurrency("Total USD 20.00\nBalance Due £ 20.00")?.kind,
+  "printed",
+);
+assert.equal(
+  locationHint("E2 7JE\nTel: 0207 420 1234\nVAT Number 123456789")?.currency,
+  "GBP",
+);
+assert.equal(locationHint("E2 7JE\nVAT Number 123456789"), null);
+assert.equal(locationHint("53000 Kuala Lumpur")?.currency, "MYR");
+assert.equal(locationHint("53000 Kuala Lumpur\nPhilippines"), null);
+
+import { taxIncludedBasket } from "../lib/receipt-ordered-lines";
+const vatSlip =
+  "Tea 5.00\nSoup 7.00\n2 Item(s) £12.00\nService Charge £1.50\nAmount Due £13.50\nRate Net Tax Gross\n20% £10.00 £2.00 £12.00";
+const vatRead = (text: string) =>
+  taxIncludedBasket(
+    text,
+    [
+      { description: "Tea", amount: "5.00" },
+      { description: "Soup", amount: "7.00" },
+    ],
+    "12.00",
+    "2.00",
+    "13.50",
+    "1.50",
+  );
+assert.equal(vatRead(vatSlip)?.tax, null);
+assert.equal(vatRead(vatSlip)?.serviceCharge, "1.50");
+for (const bad of [
+  vatSlip.replace("£2.00", "£1.90"),
+  vatSlip + "\nGrand Total 15.50",
+  vatSlip.replace("Tea", "Bread"),
+  vatSlip.replace("£1.50", "£1.60"),
+  vatSlip + "\nRounding 0.01",
+])
+  assert.equal(vatRead(bad), null);
+
+const ukStamp = { ...joinedStamp, currency: "GBP", receiptText: opticalText("London E2 7JE\nOpen 02/09/2018 21:18") };
+const stampFor = (date: string) => corroboratePurchaseTimestamp(ukStamp, { ...ukStamp }, { transaction_date: date });
+assert.equal(stampFor("2018-09-02").billDate, "2018-09-02T00:00:00.000Z");
+assert.equal(stampFor("2018-02-09").billDate, null);
+assert.equal(stampFor("2018-09-02").requiresReview, true);
+assert.equal(readFood(foodPhone.replace("Soup\nBread\n5.00", "Soup $5.00\nBread")).items.length, 2);
+
+{
+  const card = "Tax Invoice\nSubtotal 11.00\nTotal (incl GST) 11.00\nEFTPOS 11.00\nTotal includes GST of 1.00";
+  const cash = "Tax Invoice\nTotal RM Including GST 6% 10.60\nRounding Adj. 0.00\nTotal Rounded 10.60\nCash -10.60\nGST SR 6% 10.60 0.60\nAmt. Excl. GST 10.00\nNo. of Items 2";
+  for (const paid of [card, cash]) {
+    assert.equal(invoiceStatus(paid), null);
+    for (const extra of ["Unpaid", "Card declined", "Cash 1.00", "Refund", "Grand Total 15.00"])
+      assert.ok(invoiceStatus(paid + "\n" + extra));
+  }
+  assert.ok(invoiceStatus(card.replace("EFTPOS 11", "EFTPOS 10")));
+  assert.ok(invoiceStatus(cash.replace("GST 10.00", "GST 9.00")));
+}
+
+{
+  // A service-inclusive payable can be shown for review even without tax.
+  const summary = "Items Total £40.00\nSuggested Service Charge (10%) £4.00\nTotal to Pay £44.00";
+  const read = (s: string) => printedPayableForReview(s, "40.00", null, "44.00", null, "4.00");
+  assert.equal(read(summary), "44.00");
+  assert.equal(read(summary + "\nTotal 40.00"), null);
+  assert.equal(read(summary + "\nGST 1.00"), null);
+  assert.equal(read(summary.replace("4.00", "5.00")), null);
+  assert.equal(read(summary + "\nRefund"), null);
+}
+
+{
+  const register = "ABN: 51 824 753 556\nTax Invoice\nTotal (incl GST) 11.00";
+  assert.equal(locationHint(register)?.currency, "AUD");
+  assert.equal(locationHint(register.replace("556", "557")), null);
+  assert.equal(locationHint(register.replace("GST", "tax")), null);
+  assert.equal(locationHint(register + "\nNew Zealand"), null);
+}

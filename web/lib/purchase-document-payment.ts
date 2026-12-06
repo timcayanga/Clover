@@ -33,6 +33,22 @@ function invoiceMoneyKey(raw: string) {
   return (prefix ?? suffix ?? "") + (amount.includes(".") ? amount : amount + ".00");
 }
 
+// Some tax invoices are completed register sales. Only recognize a single
+// adjacent tender with a corroborating subtotal or an exact net + GST recap.
+function matchedRegisterTender(text: string) {
+  const rows = text.replace(/[ \t]+/g, " ");
+  if (!/^tax invoice$/im.test(rows) || /\b(?:refund|void|reversal|declined|failed|pending|deposit|outstanding|balance|due|unpaid|cancelled|change|voucher|credit|debit|visa|mastercard|paid|tendered|payment|card)\b/i.test(rows) ||
+      readPrintedReceiptCurrency(rows)?.kind === "conflict") return false;
+  const cents = (s: string) => Number(s.replace(".", ""));
+  const terminal = /^subtotal (\d{1,9}\.\d\d)\n(?:take-out )?total \(incl GST\) \1\nEFTPOS \1\ntotal includes GST of (\d{1,9}\.\d\d)$/im.exec(rows);
+  const otherPayment = (match: RegExpExecArray) =>
+    /^(?:eftpos|cash|grand total|sub ?total|tot[a4][li]|take-out total|net total|pay|amount payable)\b/im.test(rows.replace(match[0], ""));
+  if (terminal) return !otherPayment(terminal) && cents(terminal[1]) > cents(terminal[2]);
+  // Negative cash is a balancing credit only in this closed register layout.
+  const cash = /^tota[li] RM including GST \d+% (\d{1,9}\.\d\d)\nrounding adj\.? 0\.00\ntotal rounded \1\ncash -\1\nGST SR \d+% \1 (\d{1,9}\.\d\d)\namt\.? excl\.? GST (\d{1,9}\.\d\d)\nno\. of items [1-9]\d*$/im.exec(rows);
+  return !!cash && !otherPayment(cash) && cents(cash[3]) > 0 && cents(cash[1]) === cents(cash[2]) + cents(cash[3]);
+}
+
 export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurchaseDocument | null {
   if (!statementHeading.test(source) &&
       /\b(?:prepay chit|pre[- ]?authori[sz]ation)\b/i.test(source) &&
@@ -77,6 +93,7 @@ export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurc
     if (expected && !outstanding && [...settled, ...billed].every(row => invoiceMoneyKey(row[1]) === expected)) return null;
     return amountPaid && outstanding ? "unpaid_invoice" : "unverified_invoice";
   }
+  if (!settled.length && !billed.length && matchedRegisterTender(text)) return null;
   // A ringgit register can label change as “Cash Change”. Bind the final
   // total to its own payment rows before accepting this invoice as settled.
   const cashRegister = /^(?:rounded total[ \t]*\(RM\)[ \t]*:[ \t]*\d+\.\d{2}\ncash[ \t]+\d+\.\d{2}\ncash change[ \t]+\d+\.\d{2}|total incl gst[ \t]+\d+\.\d{2}\npay cash[ \t]+\d+\.\d{2}\nchange[ \t]+\d+\.\d{2})$/im.test(text);

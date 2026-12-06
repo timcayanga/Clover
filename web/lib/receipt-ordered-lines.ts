@@ -1168,6 +1168,23 @@ export function witnessedPriceColumn(
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+  // Some tills label both the net and the tax-inclusive amount
+  // “subtotal”. Only reinterpret the latter when the card payment repeats
+  // it immediately and both summary amounts reconcile with the items.
+  const subs = rows.flatMap((v, i) =>
+    /^sub *total *:? *\d+\.\d\d$/i.test(v) ? [i] : [],
+  );
+  if (
+    subs.length === 2 &&
+    subs[1] === subs[0] + 2 &&
+    rows[subs[0]].endsWith(" " + subtotal) &&
+    /^tax(?: +\d+)? *:? *(\d+\.\d\d)$/i.exec(rows[subs[0] + 1])?.[1] === tax &&
+    rows[subs[1]].endsWith(" " + total) &&
+    /^(?:credit|debit) card *:? *(\d+\.\d\d)$/i.exec(
+      rows[subs[1] + 1] ?? "",
+    )?.[1] === total
+  )
+    rows[subs[1]] = "Total " + total;
   const due =
     /^(?:grand +total|order +total|check +total|total(?: due)?|amount due|t[o0]tl|tl\.?) *:? *(\d+\.\d\d)$/i;
   const end = rows.findIndex((s) => due.test(s));
@@ -1348,6 +1365,76 @@ export function reconcileDetachedRegister(
     cents(subtotal) + cents(tax) !== cents(p.total)
   )
     return p;
+  // A lone department summary can be the subtotal. Require every
+  // priced row in both reads and a separate tax and payable. Permit a
+  // one-letter server typo only with an exact phone and visual label.
+  if (
+    /^food +\$?\d+\.\d\d\s*\ntax +\$?\d+\.\d\d\s*\ntotal +\$?\d+\.\d\d\s*$/im.test(
+      server,
+    ) &&
+    (!p.tax || p.tax === tax) &&
+    !(
+      Array.isArray(visual.split_allocations) && visual.split_allocations.length
+    ) &&
+    p.items.reduce((sum, v) => sum + cents(v.amount ?? "0"), 0) +
+      cents(p.tax ?? "0") !==
+      cents(p.total)
+  ) {
+    const labels = raw.split(/\r?\n/).map(row=>key(row.replace(/ +\$?\d+\.\d\d *$/,"")));
+    const printed = server.split(/\r?\n/).flatMap((row) => {
+      const m = /^(.+?) +\$?(\d+\.\d\d)$/.exec(row.trim());
+      return m ? [[key(m[1]), m[2]]] : [];
+    });
+    const items: Bill["items"] = [];
+    for (const [i, v] of visual.line_items.entries()) {
+      const name = typeof v?.description === "string" ? v.description.trim() : "";
+      const label = key(name),
+        seen = printed[i]?.[0],
+        amount = price(v?.amount);
+      if (
+        !label ||
+        !seen ||
+        !amount ||
+        amount !== printed[i][1] ||
+        !labels.includes(label) ||
+        (seen !== label &&
+          (label.length < 8 ||
+            seen.length !== label.length ||
+            [...seen].filter((c, j) => c !== label[j]).length !== 1)) ||
+        Number(v.quantity ?? 1) !== 1 ||
+        (v.unit_price != null && price(v.unit_price) !== amount) ||
+        v.participant_allocations?.length ||
+        /^(?:tax|total|tip|cash|payment|change|balance|tender)\b/i.test(name)
+      )
+        return p;
+      items.push({
+        description: name,
+        amount,
+        quantity: v.quantity ?? null,
+        unitPrice: price(v.unit_price),
+      });
+    }
+    const values = [...raw.matchAll(/(?:^| )\$?(\d+\.\d\d) *$/gm)].map(
+      (m) => m[1],
+    );
+    if (
+      JSON.stringify(printed.slice(items.length)) ===
+        JSON.stringify([
+          ["food", subtotal],
+          ["tax", tax],
+          ["total", p.total],
+        ]) &&
+      JSON.stringify(values) ===
+        JSON.stringify([...items.map((v) => v.amount), subtotal, tax, p.total]) &&
+      items.reduce((sum, v) => sum + cents(v.amount!), 0) === cents(subtotal)
+    )
+      return review(p, {
+        items,
+        subtotal,
+        tax,
+        deviceItemEvidence: phone.receiptText,
+      });
+  }
   const count = [...server.matchAll(/\bitems sold\s*:?\s*(\d+)\b/gi)];
   const totals = [...server.matchAll(/^ *total *:? *\$?(\d+\.\d\d) *$/gim)];
   if (
@@ -1423,9 +1510,9 @@ export function printedPayableForReview(
 ) {
   if (
     !subtotal ||
-    !tax ||
+    (!tax && (!service || cents(service) <= 0)) ||
     !total ||
-    [subtotal, tax, total].some((v) => cents(v) <= 0) ||
+    [subtotal, ...(tax ? [tax] : []), total].some((v) => cents(v) <= 0) ||
     classifyUnsettledPurchaseDocument(text) ||
     hasConflictingCashSettlement(text) ||
     /\b(?:refund|void|partial|deposit|unpaid|balance forward|discount|change due|coupon)\b/i.test(
@@ -1446,20 +1533,20 @@ export function printedPayableForReview(
   };
   if (
     !matches(
-      /^(?:\d{1,2}:\d\d\s*[ap]m +)?(?:(?:grand|order|check) +total|total(?: due)?|amount due|payment due|balance due|authorized amount) *:? *(\d+\.\d\d)$/i,
+      /^(?:\d{1,2}:\d\d\s*[ap]m +)?(?:(?:grand|order|check) +total|total(?: due| to pay)?|amount due|payment due|balance due|authorized amount) *:? *(\d+\.\d\d)$/i,
       total,
     ) ||
-    !matches(/^(?:sub[ -]?total|net total) *:? *(\d+\.\d\d)$/i, subtotal) ||
-    !matches(/^(?:sales )?tax(?: +\d+(?:\.\d+)?%)? *:? *(\d+\.\d\d)$/i, tax) ||
+    !matches(/^(?:sub[ -]?total|net total|items total) *:? *(\d+\.\d\d)$/i, subtotal) ||
+    !matches(/^(?:(?:sales )?tax|gst|vat)(?: +\d+(?:\.\d+)?%)? *:? *(\d+\.\d\d)$/i, tax) ||
     !matches(/^(?:tip|gratuity) *:? *(\d+\.\d\d)$/i, tip) ||
     !matches(
-      /^serv(?:ice|\.)? *charge(?: *\(\d+(?:\.\d+)?%\))? *:? *(\d+\.\d\d)$/i,
+      /^(?:suggested )?serv(?:ice|\.)? *charge(?: *\(\d+(?:\.\d+)?%\))? *:? *(\d+\.\d\d)$/i,
       service,
     )
   )
     return null;
   return cents(subtotal) +
-    cents(tax) +
+    cents(tax ?? "0") +
     cents(tip ?? "0") +
     cents(service ?? "0") ===
     cents(total)
@@ -1497,12 +1584,18 @@ export function corroborateMerchant(
       .map(key);
   if (!header(phone).includes(key(name))) return p;
   const current = p.merchantName ?? "";
+  const near =
+    key(name).length >= 8 &&
+    header(p).includes(key(current)) &&
+    key(name).length === key(current).length &&
+    [...key(current)].filter((c, i) => c !== key(name)[i]).length === 1;
   const secondary =
     !current ||
     /\b(?:airport|cuisine|phone|tel|street|road|avenue)\b|www\.|\.com\b/i.test(
       current,
     );
   if (
+    !near &&
     key(phone.merchantName ?? "") !== key(name) &&
     !(
       header(p).includes(key(name)) &&
@@ -1518,7 +1611,6 @@ export function corroborateMerchant(
     confidence: Math.min(45, p.confidence),
   };
 }
-
 // A cash and card menu prints two possible totals. A cash tender and
 // change must select the same one as the tax arithmetic and visual read.
 export function cashMenuPurchase(
@@ -1735,4 +1827,229 @@ export function includedVatRecap(
   return gross === cents(total) && net + vat === gross && vat === cents(tax)
     ? { items, subtotal: total, total, tax: null }
     : null;
+}
+
+// Recover only an absent date. Both optical reads and the visual date
+// must agree. A US register may drop the month separator. Day-first
+// order additionally needs UK location evidence when ambiguous.
+export function corroboratePurchaseTimestamp(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown>,
+): Bill {
+  const iso = visual.transaction_date;
+  if (
+    !phone ||
+    p.billDate ||
+    p.currencyWarning ||
+    phone.currencyWarning ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    typeof iso !== "string" ||
+    !/^20\d\d-\d\d-\d\d$/.test(iso)
+  )
+    return p;
+  const date = new Date(iso + "T00:00:00.000Z");
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== iso ||
+    (phone.billDate && phone.billDate.slice(0, 10) !== iso)
+  )
+    return p;
+  const [year, month, day] = iso.split("-");
+  const uk = p.currency === "GBP";
+  const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (uk) {
+    if (
+      !/\b[A-Z]{1,2}\d[A-Z0-9]? +\d[A-Z]{2}\b/i.test(text) ||
+      !/\+44|\.co\.uk\b|\bLondon\b/i.test(text)
+    )
+      return p;
+  } else if (p.currency !== "USD" || Number(day) <= 12) return p;
+  for (const b of [p, phone]) {
+    const raw = readLocalReceiptOcrText(b.receiptText) ?? "";
+    const tokens = [
+      ...raw.matchAll(/\b(\d{2}\/?\d{2}\/20\d\d) +\d{1,2}:\d\d\b/g),
+    ];
+    const expected = uk
+      ? day + "/" + month + "/" + year
+      : month + (b === phone ? "/" : "") + day + "/" + year;
+    if (
+      tokens.length !== 1 ||
+      tokens[0][1] !== expected ||
+      /\b(?:expiry|expires?|valid until|birth|reprint|due date)\b/i.test(raw) ||
+      receiptDateDisagreements(readReceiptOpticalEvidence(b.receiptText))
+        .length ||
+      /\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b/.test(raw.replace(tokens[0][0], ""))
+    )
+      return p;
+  }
+  return {
+    ...p,
+    billDate: date.toISOString(),
+    deviceItemEvidence: phone.receiptText,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// Retail GST and restaurant VAT summaries often disclose a tax already
+// included in every extension. Treat it as disclosure only when the net,
+// tax, full item column, any separate service and payable all agree.
+export function taxIncludedBasket(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+  service: string | null,
+) {
+  if (
+    !subtotal ||
+    !tax ||
+    !total ||
+    !items.length ||
+    cents(tax) <= 0 ||
+    classifyUnsettledPurchaseDocument(text) ||
+    /\b(?:refund|void|discount|deposit|coupon|tip|gratuity|partial|unpaid)\b|[-−] *[£$€]?\d+\.\d\d/i.test(
+      text,
+    )
+  )
+    return null;
+  const gross = items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0);
+  const net = gross - cents(tax);
+  if (
+    net <= 0 ||
+    ![gross, net].includes(cents(subtotal)) ||
+    gross + cents(service ?? "0") !== cents(total)
+  )
+    return null;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/[£€$] */g, ""))
+    .filter(Boolean);
+  const end = rows.findIndex(
+    (s) =>
+      /^(?:sub *total|gross amount|total(?: +qty)?)\b/i.test(s) ||
+      /^\d+ +item\(s\) /i.test(s),
+  );
+  if (end < items.length) return null;
+  const summary = rows.slice(end);
+  const amounts = (s: string) =>
+    [...s.matchAll(/\b(\d+\.\d\d)\b(?!%)/g)].map((m) => cents(m[1]));
+  const due = summary.filter((s) =>
+    /^(?:total\b(?! *(?:qty|gst|ite[mn]s? sold|\(excluding))|a[mn]ount due|balance due)/i.test(
+      s,
+    ),
+  );
+  if (
+    !due.length ||
+    amounts(due[due.length - 1]).at(-1) !== cents(total) ||
+    due.some((s) => ![gross, cents(total)].includes(amounts(s).at(-1) ?? -1))
+  )
+    return null;
+  if (
+    summary.some((s) => {
+      const value = amounts(s).at(-1);
+      if (/^amount paid\b/i.test(s)) return value !== cents(total);
+      if (/^amount change\b/i.test(s)) return value !== 0;
+      if (/^(?:sub *total|\d+ +item\(s\))/i.test(s)) return value !== gross;
+      if (/^(?:total gst|gst payable|sales tax)\b/i.test(s))
+        return value !== cents(tax);
+      if (/^(?:grand total|total due)\b/i.test(s))
+        return value !== cents(total);
+      return false;
+    })
+  )
+    return null;
+  const paid = summary.filter((s) => /^cash *:? *\d/i.test(s));
+  const change = summary.filter((s) => /^change\b/i.test(s));
+  if (
+    (paid.length || change.length) &&
+    (paid.length !== 1 ||
+      change.length !== 1 ||
+      amounts(paid[0])[0] - amounts(change[0])[0] !== cents(total))
+  )
+    return null;
+  if (
+    summary.some((s) => /^rounding/i.test(s) && amounts(s).some((v) => v !== 0))
+  )
+    return null;
+  const fees = summary.filter((s) =>
+    /^(?:optional +)?service(?: charge)?\b/i.test(s),
+  );
+  if (
+    service
+      ? fees.length !== 1 || amounts(fees[0]).at(-1) !== cents(service)
+      : fees.length
+  )
+    return null;
+  if (!/\b(?:gst|vat|net tax gross)\b/i.test(summary.join(" "))) return null;
+  const rowsWithTax = summary.filter((s) =>
+    /\b(?:tax|gst|vat)\b|%|^\d+\.\d\d +\d+\.\d\d/.test(s.toLowerCase()),
+  );
+  if (
+    !rowsWithTax.some((s) => {
+      const a = amounts(s);
+      return (
+        a[0] === net &&
+        a[1] === cents(tax) &&
+        (a.length === 2 || (a.length === 3 && a[2] === gross))
+      );
+    })
+  )
+    return null;
+  const body = rows.slice(0, end);
+  const priced = body.flatMap((s, i) => {
+    const m = /(?:^| +)(\d+\.\d\d) *(?:SR|S)?$/i.exec(s);
+    return m ? [{ i, amount: m[1], prefix: s.slice(0, m.index).trim() }] : [];
+  });
+  if (priced.length !== items.length) return null;
+  for (const [i, item] of items.entries()) {
+    const row = priced[i],
+      label = key(item.description);
+    if (
+      !label ||
+      row.amount !== item.amount ||
+      cents(row.amount) <= 0 ||
+      /\b(?:payment|total|balance|tax|tender|change|cash)\b/i.test(
+        item.description,
+      )
+    )
+      return null;
+    const qty = item.quantity ?? 1;
+    if (!Number.isInteger(qty) || qty < 1) return null;
+    if (
+      item.unitPrice &&
+      Math.round(Number(item.unitPrice) * 100) * qty !== cents(row.amount)
+    )
+      return null;
+    const unit = /^(\d+) *(?:[x×] *)?(\d+\.\d{2,4})$/i.exec(row.prefix);
+    if (unit) {
+      if (
+        !row.i ||
+        key(body[row.i - 1]) !== label ||
+        Number(unit[1]) !== qty ||
+        Math.round(Number(unit[2]) * qty * 100) !== cents(row.amount)
+      )
+        return null;
+    } else {
+      const multi = unitExtension(row.prefix, row.amount);
+      if (multi) {
+        if (multi.quantity !== qty || key(multi.description) !== label)
+          return null;
+      } else if (
+        qty !== 1 ||
+        ![key(row.prefix), key(row.prefix.replace(/ +1$/, ""))].includes(label)
+      )
+        return null;
+    }
+  }
+  return {
+    items,
+    subtotal: money(gross),
+    tax: null,
+    serviceCharge: service,
+    total,
+  };
 }

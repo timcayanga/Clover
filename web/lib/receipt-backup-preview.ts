@@ -1,4 +1,4 @@
-import { singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
+import { taxIncludedBasket, singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
@@ -1652,13 +1652,16 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
     p.items.reduce(
       (sum, item) => sum + Math.round(Number(item.amount) * 100),
       0,
-    ) + Math.round(Number(p.tax) * 100);
+    ) +
+    Math.round(Number(p.tax) * 100) +
+    Math.round(Number(p.serviceCharge) * 100);
   if (
     (!p.total ||
       !p.items.length ||
       settledSum !== Math.round(Number(p.total) * 100)) &&
     !p.currencyWarning &&
-    backup.currency === p.currency &&
+    (backup.currency === p.currency ||
+      (backup.currency === "RM" && p.currency === "MYR")) &&
     (!p.total || p.total === visualTotal) &&
     (!local.total || local.total === visualTotal) &&
     !p.reviewOnlyItems?.length &&
@@ -1668,11 +1671,10 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
       Array.isArray(backup.split_allocations) && backup.split_allocations.length
     ) &&
     !p.tip &&
-    !p.serviceCharge &&
+    (!p.serviceCharge || p.serviceCharge === asAmount(backup.service_charge)) &&
     !p.discount &&
     !p.rounding &&
     !(Number(backup.rounding) || Number(backup.tip)) &&
-    !Number(backup.service_charge) &&
     !Number(backup.discount) &&
     Array.isArray(backup.line_items) &&
     backup.line_items.length <= 120 &&
@@ -1743,16 +1745,25 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
       asAmount(backup.tax),
       visualTotal,
     ] as const;
-    const column = complete
-      ? (witnessedPriceColumn(text, candidates, ...amounts, true) ??
-        singleGuestRecap(text, candidates, ...amounts) ??
-        (p.currency === "EUR" && !p.tax
-          ? includedVatRecap(text, candidates, ...amounts)
-          : null) ??
-        (p.tax === amounts[1]
-          ? cashMenuPurchase(text, candidates, ...amounts)
-          : null))
+    const service = Number(backup.service_charge)
+      ? asAmount(backup.service_charge)
       : null;
+    const ordinary =
+      complete && !Number(backup.service_charge)
+        ? (witnessedPriceColumn(text, candidates, ...amounts, true) ??
+          singleGuestRecap(text, candidates, ...amounts) ??
+          (p.currency === "EUR" && !p.tax
+            ? includedVatRecap(text, candidates, ...amounts)
+            : null) ??
+          (p.tax === amounts[1]
+            ? cashMenuPurchase(text, candidates, ...amounts)
+            : null))
+        : null;
+    const column =
+      ordinary ??
+      (complete && (!Number(backup.service_charge) || service)
+        ? taxIncludedBasket(text, candidates, ...amounts, service)
+        : null);
     if (column)
       p = {
         ...p,
@@ -1824,7 +1835,7 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
         );
     const thanks = text
       .split(/\r?\n/)
-      .slice(-8)
+      .filter((_, i, lines) => i < 4 || i >= lines.length - 8)
       .some((row) => {
         const match =
           /^thank you for (?:choosing|visiting|dining at) +(.+?)[!.]*$/i.exec(
@@ -2080,6 +2091,33 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   const inventory = new Set(codes.flatMap((m) => (m ? [m[1]] : []))).size >= 3;
   let changed = false;
   const renamed = p.items.map((item, index) => {
+    // Some readers append the unit and count columns to the title.
+    // Strip them only under the matching header, with a complete printed
+    // row and exact extension. Keep pack sizes inside the product name.
+    const columns = /^(.+?) +([$£€])(\d+\.\d\d) +(\d{1,4})$/.exec(item.description);
+    if (
+      columns &&
+      item.amount &&
+      /^ *(?:product +)?price +qty +total *$/im.test(text) &&
+      Number(columns[4]) > 0 &&
+      Number(columns[4]) * Math.round(Number(columns[3]) * 100) ===
+        Math.round(Number(item.amount) * 100) &&
+      (item.quantity == null || item.quantity === Number(columns[4])) &&
+      (item.unitPrice == null || Number(item.unitPrice) === Number(columns[3])) &&
+      text
+        .split(/\r?\n/)
+        .some(
+          (row) => row.trim() === item.description + " " + columns[2] + item.amount,
+        )
+    ) {
+      changed = true;
+      return {
+        ...item,
+        description: columns[1],
+        quantity: Number(columns[4]),
+        unitPrice: columns[3],
+      };
+    }
     const code = codes[index];
     const quantity = item.quantity;
     const prefix = /^(\d+) +([a-z].*)$/i.exec(item.description);
