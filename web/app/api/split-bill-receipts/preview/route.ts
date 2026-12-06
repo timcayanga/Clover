@@ -22,7 +22,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -306,12 +306,18 @@ export async function POST(request: Request) {
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
             }
           }
+          // Compare independent reads before falling back to the phone suggestion.
+          // Otherwise a failed server OCR could let the phone corroborate itself.
+          const agreed = offlineSync && !devicePreview && preview
+            ? corroboratedGuestCheck(preview, deviceRead?.suggestion)
+            : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
-          const initial = preview ?? parseReceiptPhotoText("", currency);
+          if (agreed) backupRoute = "cross_checked";
+          const initial = agreed ?? preview ?? parseReceiptPhotoText("", currency);
           // Only persist after local file validation and non-financial rejection.
           // Backup reads the same immutable bytes. Join both before publishing a draft.
           const recognitionStarted = performance.now();
-          const recognitionTask = !devicePreview ? tryReceiptBackup({
+          const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
             preview: initial, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },

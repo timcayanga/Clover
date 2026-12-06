@@ -231,27 +231,34 @@ export function corroboratesTaxTable(
   subtotal: string,
   tax: string,
   total: string,
+  includedFee?: string | null,
 ) {
   if (
     !items.length ||
-    /\b(?:void|refund|unpaid|deposit|discount|change|gratuity|service charge|partial payment)\b/i.test(
+    /\b(?:void|refund|unpaid|deposit|discount|change|service charge|partial payment)\b/i.test(
       text,
     )
   )
     return false;
   // Ignore an explicitly empty department, but never discard a paid subtotal.
-  const normalized = text.replace(
-    /^(?:bar|food) subtotal:\s*\$?0\.00[ \t]*$/gim,
-    "",
-  );
+  // A takeaway amount can serve as the payable only with a matching
+  // card tender immediately below it. Keep unrelated tender values disputed.
+  const normalized = text
+    .replace(
+      /^Sub[ /-]?Tt[1l]\s+(\d+\.\d\d)\nTax[ \t]+(?:\d+(?:\.\d+)?%[ \t]+)?(\d+\.\d\d)\n(?:to-go|take out|dine in) +(\d+\.\d\d)\n(?:visa|mastercard|amex) +\3$/im,
+      "Subtotal $1\nTax $2\nTotal $3",
+    )
+    .replace(/^(?:bar|food) subtotal:\s*\$?0\.00[ \t]*$/gim, "");
   const summaries = [
     ...normalized.matchAll(
       /^(?:(?:(?:food|bar) )?sub[ -]?total|subtot|amount(?=\s*:))\b/gim,
     ),
   ];
+  if (!summaries.length)
+    summaries.push(...normalized.matchAll(/^food(?=\s+\$?\d)/gim));
   if (
     summaries.length !== 1 ||
-    (text.match(/^(?:grand )?total\b/gim) ?? []).length !== 1
+    (normalized.match(/^(?:grand )?total\b/gim) ?? []).length !== 1
   )
     return false;
   const body = normalized.slice(0, summaries[0].index);
@@ -309,7 +316,7 @@ export function corroboratesTaxTable(
         found = true;
       } else if (
         above &&
-        /^\d+ +\$\d+\.\d{2}$/.test(above) &&
+        /^(?:\d+ +)?\$\d+\.\d{2}$/.test(above) &&
         values(above)[0] === amount
       ) {
         found = true;
@@ -319,5 +326,311 @@ export function corroboratesTaxTable(
     if (!found) return false;
     sum += amount;
   }
-  return sum === printed[0];
+  if (!includedFee || !Number(includedFee))
+    return !/\bgratuity\b/i.test(body) && sum === printed[0];
+  // The printed subtotal already includes gratuity. Require its own line
+  // and a matching rate before separating it from the food subtotal.
+  const fees = [
+    ...body.matchAll(
+      /^(\d{1,2}(?:\.\d+)?)% +gratuity(?: +[a-z]+)* +\$?(\d+\.\d\d)$/gim,
+    ),
+  ];
+  return (
+    fees.length === 1 &&
+    cents(fees[0][2]) === cents(includedFee) &&
+    Math.round((sum * Number(fees[0][1])) / 100) === cents(includedFee) &&
+    sum + cents(includedFee) === printed[0]
+  );
+}
+
+// Guest checks often put each price on its own line. Only accept a complete
+// basket followed by a single ordered subtotal, tax, optional gratuity and total.
+export function readGuestCheck(text: string) {
+  if (
+    !/sub[ -]?total/i.test(text) ||
+    /\b(?:void|refund|discount|change|deposit|unpaid|partial|suggested|tip|service charge)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean);
+  const start = rows.findIndex((row) => /^sub[ -]?total\b/i.test(row));
+  if (
+    start < 1 ||
+    rows.filter((row) => /^sub[ -]?total\b/i.test(row)).length !== 1
+  )
+    return null;
+  const footer = rows.slice(start, start + 8).join(" ");
+  const match =
+    /^sub[ -]?total\s*:?\s*\$?(\d+\.\d\d) (?:sales )?tax\s*:?\s*\$?(\d+\.\d\d) (?:grat(?:uity)?\s+(?:\d{1,2}%?\s+)?\$?(\d+\.\d\d) )?(?:\d{1,2}\/\d{1,2} \d{1,2}:\d\d[ap]m?\s*)?(?:grand )?total\s*:?\s*\$?(\d+\.\d\d)(?= |$)/i.exec(
+      footer,
+    );
+  if (!match) return null;
+  const remaining = footer.slice(match[0].length);
+  if (
+    /\d+\.\d\d|\b(?:total|balance|cash|paid)\b/i.test(remaining) ||
+    rows
+      .slice(start + 8)
+      .some((row) => /\b(?:total|balance|cash|paid)\b/i.test(row)) ||
+    rows.slice(0, start).some((row) => /^(?:grand )?total\b/i.test(row))
+  )
+    return null;
+  const cents = (v: string) => Math.round(Number(v) * 100);
+  const [, subtotal, tax, gratuity, total] = match;
+  if (
+    !(cents(subtotal) > 0) ||
+    cents(tax) > cents(subtotal) ||
+    cents(subtotal) + cents(tax) + cents(gratuity ?? "0") !== cents(total)
+  )
+    return null;
+  const items = [];
+  let sum = 0;
+  for (let i = start - 1; i >= 0 && sum < cents(subtotal); i--) {
+    let row = rows[i];
+    if (/^guest\s*\d+$/i.test(row)) continue;
+    if (
+      !items.length &&
+      /^food\s+\$?\d+\.\d\d$/i.test(row) &&
+      row.endsWith(subtotal)
+    )
+      continue;
+    if (/^\$?\d+\.\d\d$/.test(row) && i > 0) row = rows[--i] + " " + row;
+    const item = /^(?:1\s+)?(.+?)\s+\$?(\d{1,6}\.\d\d)$/.exec(row);
+    if (
+      !item ||
+      !/[a-z]/i.test(item[1]) ||
+      /^\d+\s|\b(?:tax|total|subtotal|paid|cash|balance|change|check|server|table|card|visa|payment|guests?)\b/i.test(
+        item[1],
+      ) ||
+      /\d\.\d\d\b/.test(item[1])
+    )
+      return null;
+    items.push({ description: item[1], amount: item[2] });
+    sum += cents(item[2]);
+  }
+  if (sum !== cents(subtotal)) return null;
+  return {
+    subtotal,
+    tax,
+    serviceCharge: gratuity ?? null,
+    total,
+    items: items.reverse(),
+  };
+}
+
+// Some registers print tax-inclusive extensions alongside tax-exclusive
+// unit prices. Keep the unit basis only when both columns and tax balance.
+export function readInclusiveExtensions(text: string) {
+  if (
+    !/item +price +qty +value/i.test(text) ||
+    /\b(?:discount|refund|void|gratuity|tip|service charge)\b/i.test(text)
+  )
+    return null;
+  const lines = text
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((row) =>
+    /^item +price +qty +value$/i.test(row),
+  );
+  const end = lines.findIndex((row) => /^items? count\s*:/i.test(row));
+  if (start < 0 || end <= start + 1) return null;
+  const count = /^items? count:\s*(\d+)$/i.exec(lines[end]);
+  const footer =
+    /^subtotal: ?\$?(\d+\.\d\d) (?:[A-Z]{2} |sales )?tax (\d+(?:\.\d+)?)%: ?\$?(\d+\.\d\d) total:? ?\$?(\d+\.\d\d)(?: |$)/i.exec(
+      lines.slice(end + 1).join(" "),
+    );
+  if (!count || !footer) return null;
+  const [, subtotal, rate, tax, total] = footer;
+  const cents = (s: string) => Math.round(Number(s) * 100);
+  let base = 0,
+    charged = 0,
+    units = 0;
+  const items = [];
+  for (const row of lines.slice(start + 1, end)) {
+    const match =
+      /^(.+?) +\$?(\d+\.\d\d) +[x×] *(\d{1,3}) +\$?(\d+\.\d\d)$/i.exec(row);
+    if (!match) return null;
+    const [, description, unitPrice, qty, extension] = match;
+    const quantity = Number(qty),
+      amount = cents(unitPrice) * quantity;
+    if (
+      !quantity ||
+      !amount ||
+      !/[a-z]/i.test(description) ||
+      Math.abs(
+        amount + Math.round((amount * Number(rate)) / 100) - cents(extension),
+      ) > 1
+    )
+      return null;
+    base += amount;
+    charged += cents(extension);
+    units += quantity;
+    items.push({ description, unitPrice, quantity, amount: money(amount) });
+  }
+  if (
+    units !== Number(count[1]) ||
+    base !== cents(subtotal) ||
+    charged !== cents(total) ||
+    base + cents(tax) !== charged ||
+    Math.round((base * Number(rate)) / 100) !== cents(tax)
+  )
+    return null;
+  return { subtotal, tax, total, items };
+}
+
+// A seat total belongs to one diner. Require each seat, the combined
+// receipt and the final balance to agree before suggesting the whole bill.
+export function readSeatTotals(text: string) {
+  if (
+    !/^seat +\d+ *$/im.test(text) ||
+    /\b(?:refund|void|discount|deposit|partial|paid|service charge)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const sections = text.split(/^seat +(\d+) *$/im);
+  if (sections.length < 5 || !/^guests?:? +(\d+) *$/im.test(sections[0]))
+    return null;
+  const guests = Number(/^guests?:? +(\d+) *$/im.exec(sections[0])?.[1]);
+  if (guests !== (sections.length - 1) / 2) return null;
+  const cents = (s: string) => Math.round(Number(s) * 100);
+  const items = [];
+  let base = 0,
+    taxes = 0;
+  const summary =
+    /^sub[ -]?total:? +\$?(\d+\.\d\d)\ntax:? +\$?(\d+\.\d\d)\nt[oc]tal:? +\$?(\d+\.\d\d)$/im;
+  for (let i = 1; i < sections.length; i += 2) {
+    if (Number(sections[i]) !== (i + 1) / 2) return null;
+    const section = sections[i + 1].trim();
+    const match = summary.exec(section);
+    if (!match) return null;
+    let sum = 0;
+    for (const row of section.slice(0, match.index).split("\n")) {
+      if (!row.trim() || /^[* =-]+$/.test(row.trim())) continue;
+      const item = /^(.+?) +\$?(\d+\.\d\d)$/.exec(row.trim());
+      if (
+        !item ||
+        !/[a-z]/i.test(item[1]) ||
+        /\b(?:tax|total|cash|change|tip|payment)\b/i.test(item[1])
+      )
+        return null;
+      sum += cents(item[2]);
+      items.push({ description: item[1], amount: item[2] });
+    }
+    if (
+      !sum ||
+      sum !== cents(match[1]) ||
+      sum + cents(match[2]) !== cents(match[3])
+    )
+      return null;
+    base += sum;
+    taxes += cents(match[2]);
+    const rest = section.slice(match.index + match[0].length).trim();
+    if (i + 2 < sections.length) {
+      if (rest) return null;
+      continue;
+    }
+    const combined = summary.exec(rest);
+    if (
+      !combined ||
+      combined.index !== 0 ||
+      cents(combined[1]) !== base ||
+      cents(combined[2]) !== taxes ||
+      cents(combined[3]) !== base + taxes
+    )
+      return null;
+    const balance = /^balance due:? +\$?(\d+\.\d\d)(?:\n|$)/i.exec(
+      rest.slice(combined[0].length).trim(),
+    );
+    if (!balance || cents(balance[1]) !== base + taxes) return null;
+  }
+  return {
+    items,
+    subtotal: money(base),
+    tax: money(taxes),
+    total: money(base + taxes),
+  };
+}
+
+// Some cash registers omit the leading zero on cents and abbreviate the
+// footer. Verify every priced row in order, including repeated purchases.
+export function corroboratesCashFooter(
+  text: string,
+  items: readonly { description: string; amount: string | null }[],
+  subtotal: string,
+  tax: string,
+  total: string,
+) {
+  if (
+    items.length < 2 ||
+    /\b(?:void|refund|discount|deposit|tip|change due|balance|subtotal|service charge)\b/i.test(
+      text,
+    )
+  )
+    return false;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = rows.findIndex((s) =>
+    /^(?:tax|txtl|totl|total|cash|chng|change)\b/i.test(s),
+  );
+  if (start < 0) return false;
+  const footer = rows.slice(start, start + 4);
+  const cents = (v: string) => Math.round(Number(v) * 100);
+  const labels = [
+    /^(?:tax|txtl)$/,
+    /^(?:totl|total)$/,
+    /^cash$/,
+    /^(?:chng|change)$/,
+  ];
+  const amounts = footer.map((s, i) => {
+    const m = /^(\w+):? +\$?(\d{0,7}\.\d\d)$/.exec(s);
+    return m && labels[i].test(m[1].toLowerCase()) ? cents(m[2]) : -1;
+  });
+  const [fee, due, paid, change] = amounts;
+  if (
+    fee <= 0 ||
+    fee !== cents(tax) ||
+    due !== cents(total) ||
+    cents(subtotal) + fee !== due ||
+    change < 0 ||
+    paid - change !== due
+  )
+    return false;
+  if (
+    rows
+      .slice(start + 4)
+      .some((s) =>
+        /(?:^|\s)\$?\d*\.\d\d\b|^(?:tax|txtl|totl|total|cash|chng|change)\b/i.test(s),
+      )
+  )
+    return false;
+  const priced = rows
+    .slice(0, start)
+    .map((s) => /^(.+?) +\$?(\d{0,7}\.\d\d)$/.exec(s))
+    .filter(Boolean);
+  const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return (
+    priced.length === items.length &&
+    items.reduce((sum, i) => sum + cents(i.amount ?? ""), 0) ===
+      cents(subtotal) &&
+    items.every((item, i) => {
+      const row = priced[i];
+      return (
+        !!row &&
+        !!item.amount &&
+        cents(item.amount) > 0 &&
+        cents(row[2]) === cents(item.amount) &&
+        key(item.description).length >= 3 &&
+        [row[1], row[1].replace(/^T?\d+ +/i, "")].some(
+          (label) => key(label) === key(item.description),
+        )
+      );
+    })
+  );
 }

@@ -1,9 +1,10 @@
-import { shiftedRegisterSummary, corroboratesTaxTable } from "../lib/receipt-tax-columns";
+import { singlePrintedPurchaseDate } from "../lib/receipt-date-evidence";
+import { corroboratesCashFooter, readSeatTotals, shiftedRegisterSummary, corroboratesTaxTable } from "../lib/receipt-tax-columns";
 import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
 import { netPromotionalTable, clippedCashTable, matchesCountedTaxTable, countedTaxTable, countedCashTable, discountedRegisterTable, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
 import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
 import {createHash} from "node:crypto";
-import {completeChargedReceipt, recoverDeviceItems, deviceBillRead, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
+import {corroboratedGuestCheck, completeChargedReceipt, recoverDeviceItems, deviceBillRead, reconciledDeviceBill, singleReadReceiptPreview} from "../lib/receipt-progressive.server";
 import {editableReceiptItems} from "../../shared/split-bill-experience";
 import { splitBillDraftFromReceiptPreview } from "../lib/split-bill";
 import { mergeReceiptBackup } from "../lib/receipt-backup-preview";
@@ -2545,3 +2546,127 @@ const datedGuestCheck = mergeReceiptBackup(
   null, {schemaValidated:true},
 );
 assert.equal(datedGuestCheck.billDate,"2018-02-17T00:00:00.000Z");
+
+const usCheck =
+  "Harbour Cafe\n15 Water Street\nAlbany, NY 12207\nDate: 4/10/16 9:08 AM\nTea 4.00\nCake 6.00\nSubtotal 10.00\nTax 0.80\nTotal 10.80";
+const readCheck = (text: string) =>
+  singleReadReceiptPreview(
+    encodeLocalReceiptOcr({ text, opticalLines: [] }),
+    "USD",
+  );
+assert.equal(readCheck(usCheck).billDate, "2016-04-10T00:00:00.000Z");
+assert.ok(readCheck(usCheck).requiresReview);
+assert.equal(
+  readCheck(usCheck.replace("Albany, NY 12207", "Harbour Mall")).billDate,
+  null,
+);
+assert.equal(readCheck(usCheck.replace("Date:", "Expiry:")).billDate, null);
+const cupCheck =
+  "Harbour Cafe\n1 CUP SOUP 6.00\nSub Total: 6.00\nTax 0.40\nGRAT 18 1.15\n06/10 1:39pTOTAL : 7.55";
+assert.equal(readCheck(cupCheck).currency, "USD");
+assert.equal(readCheck(cupCheck).serviceCharge, "1.15");
+assert.equal(readCheck(cupCheck).total, "7.55");
+assert.equal(readCheck("Cafe\nSoup 60.00\nTotal CUP 60.00").currency, "CUP");
+
+const taxIncluded = readCheck(
+  "Garden Cafe\nItem Price Qty Value\nTea $5.00 x2 $11.00\nCake $3.00 x1 $3.30\nItems count: 3\nSubtotal: $13.00\nSales Tax 10%: $1.30\nTotal $14.30",
+);
+assert.equal(taxIncluded.total, "14.30");
+assert.deepEqual(
+  taxIncluded.items.map((i) => i.amount),
+  ["10.00", "3.00"],
+);
+assert.equal(readCheck("Market\n8:48RM\nTea 2.00\nTotal 2.00").currency, "USD");
+assert.equal(readCheck("Market\nTea RM2.00\nTotal RM2.00").currency, "MYR");
+const withFee =
+  "Toast × 2 $10.00\n$5.00\nCoffee\n10% Gratuity $1.50\nSubtotal $16.50\nSales Tax $1.65\nTotal $18.15";
+const feeItems = [
+  { description: "Toast", amount: "10.00" },
+  { description: "Coffee", amount: "5.00" },
+];
+assert.ok(
+  corroboratesTaxTable(withFee, feeItems, "16.50", "1.65", "18.15", "1.50"),
+);
+assert.ok(
+  !corroboratesTaxTable(
+    withFee.replace("10%", "20%"),
+    feeItems,
+    "16.50",
+    "1.65",
+    "18.15",
+    "1.50",
+  ),
+);
+const takeaway =
+  "Toast 10.00\nCoffee 5.00\nSub/Tt1 15.00\nTax 10% 1.50\nTO-GO 16.50\nVISA 16.50";
+assert.ok(corroboratesTaxTable(takeaway, feeItems, "15.00", "1.50", "16.50"));
+assert.ok(
+  !corroboratesTaxTable(
+    takeaway.replace("VISA 16.50", "VISA 10.50"),
+    feeItems,
+    "15.00",
+    "1.50",
+    "16.50",
+  ),
+);
+const crossText =
+  "Garden Cafe\nJanuary 30,2018\n1 Tea 4.00\n1 Cake 6.00\nSubtotal 10.00\nTax 0.80\nTotal 10.80";
+const cross = {
+  ...readCheck(crossText),
+  merchantName: "Garden Cafe",
+  receiptText: encodeLocalReceiptOcr({ text: crossText, opticalLines: [] }),
+};
+assert.equal(corroboratedGuestCheck(cross, cross)?.total, "10.80");
+assert.ok(corroboratedGuestCheck(cross, cross)?.requiresReview);
+for (const mismatch of [
+  { merchantName: "Other" },
+  { currency: "PHP" },
+  { billDate: "2019-01-30T00:00:00.000Z" },
+  {
+    receiptText: encodeLocalReceiptOcr({
+      text: crossText.replace("Tea 4", "Tea 3"),
+      opticalLines: [],
+    }),
+  },
+]) {
+  assert.equal(corroboratedGuestCheck({ ...cross, ...mismatch }, cross), null);
+}
+const seats =
+  "Guests 2\nSeat 1\n*** ***\nTea 4.00\nSubtotal 4.00\nTax 0.32\nTotal 4.32\nSeat 2\nCake 6.00\nSubtotal 6.00\nTax 0.48\nTotal 6.48\nSubtotal 10.00\nTax 0.80\nTotal 10.80\nBalance Due 10.80";
+assert.equal(readSeatTotals(seats)?.total, "10.80");
+assert.equal(readSeatTotals(seats.replace("Due 10.80", "Due 4.32")), null);
+const groupedDefault = mergeReceiptBackup(
+  {
+    ...partialCheck,
+    total: null,
+    subtotal: null,
+    currency: "USD",
+    currencySource: "user_default",
+    currencyMentions: [],
+    receiptText: "Tea 175,000\nTOTAL 175, 000",
+  },
+  {
+    currency: "IDR",
+    currency_source_text: "Rp",
+    confidence_score: 93,
+    total: 175000,
+    subtotal: 175000,
+    line_items: [{ description: "Tea", amount: 175000 }],
+  },
+  null,
+  { schemaValidated: true },
+);
+assert.match(groupedDefault.currencyWarning ?? "", /IDR/);
+assert.ok(groupedDefault.requiresReview && groupedDefault.confidence <= 45);
+const abbreviated = "Tea 1.19\nTea 1.19\nTXTL .20\nTOTL 2.58\nCASH 3.00\nCHNG .42\nMAR.19'17";
+const matchesCash = (text: string) => corroboratesCashFooter(
+  text, Array(2).fill({description:"Tea",amount:"1.19"}), "2.38","0.20","2.58",
+);
+assert.ok(matchesCash(abbreviated));
+assert.ok(!matchesCash(abbreviated.replace(".42",".41")));
+assert.ok(!matchesCash(abbreviated.replace("Tea","Coffee")));
+assert.ok(!matchesCash(abbreviated.replace("Tea 1.19\n","")));
+assert.ok(!matchesCash(abbreviated+"\nTotal 3.00"));
+assert.equal(singlePrintedPurchaseDate("18:12 #5 MAR.19'17 REG1"),"2017-03-19T00:00:00.000Z");
+assert.equal(singlePrintedPurchaseDate("18:12 MAR.19'17 APR.19'17"),null);
+assert.equal(singlePrintedPurchaseDate("18:12 FEB.30'17"),null);

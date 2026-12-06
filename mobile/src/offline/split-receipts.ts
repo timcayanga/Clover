@@ -239,7 +239,8 @@ export function needsApproval(row: PendingBill) {
     !!row.remote &&
     !row.deferred &&
     !row.approved &&
-    (row.participants.length > 1 || !!row.inferredFee) &&
+    (row.participants.length > 1 || !!row.inferredFee ||
+      (!!row.remote.preview.currencyWarning && !row.edited.currency)) &&
     (row.fields.items.some(i=>i.amount.startsWith("-")) || row.peopleEdited ||
       row.retainedBreakdown || row.inferredFee ||
       !row.remote.reliableForScopedSplit ||

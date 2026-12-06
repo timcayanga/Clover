@@ -1,10 +1,11 @@
+import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
 import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
 import { nameAboveExtension, repeatedRegisterCount, quotedStockLabel, joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax, collapseFreeCount, registerProduct } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
-import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
+import { singlePrintedPurchaseDate, hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
@@ -705,6 +706,24 @@ export const mergeReceiptBackup = (
     schemaValidated: typeof backupAudit.schemaValidated === "boolean" ? backupAudit.schemaValidated : null,
     reason: asText(backupAudit.reason),
   };
+  if (backupAudit.schemaValidated && backupConfidence >= 85 && currency === "USD" &&
+      (!reportedCurrency || reportedCurrency === currency) && !localPreview.currencyWarning &&
+      !localPreview.total && !serviceCharge && !tip && !discount && !rounding &&
+      backupSubtotal && backupTotal && tax && asAmount(backup.tax) === tax &&
+      Array.isArray(backup.line_items) && backupItems.length === backup.line_items.length &&
+      !backupItems.some(item => isReceiptTenderLabel(item.description)) &&
+      !classifyUnsettledPurchaseDocument(discountText) &&
+      corroboratesCashFooter(discountText, backupItems, backupSubtotal, tax, backupTotal)) {
+    // OCR can fold telephone and register numbers into the inferred subtotal.
+    // Use the independently balanced basket for review only.
+    return {
+      ...localPreview, subtotal: backupSubtotal, tax, total: backupTotal, items: backupItems,
+      billDate: localPreview.billDate ?? (singlePrintedPurchaseDate(discountText) === asReceiptDate(backup.transaction_date)
+        ? asReceiptDate(backup.transaction_date) : null),
+      requiresReview: true, itemAmountsNeedReview: true, backupParser,
+      confidence: Math.min(45, localPreview.confidence),
+    };
+  }
   if (
     backupAudit.schemaValidated &&
     backupConfidence >= 85 &&
@@ -716,7 +735,8 @@ export const mergeReceiptBackup = (
     Array.isArray(backup.line_items) &&
     backupItems.length === backup.line_items.length &&
     !backupAllocations.length &&
-    ![serviceCharge, tip, discount, rounding].some(Number) &&
+    ![tip, discount, rounding].some(Number) &&
+    (!Number(serviceCharge) || serviceCharge === asAmount(backup.service_charge)) &&
     (!localTotal ||
       localTotal === backupTotal ||
       localTotal === asAmount(backup.tax)) &&
@@ -748,6 +768,7 @@ export const mergeReceiptBackup = (
         backupSubtotal,
         printedTax,
         backupTotal,
+        serviceCharge,
       )
     ) {
       const name = asText(backup.merchant_raw);
@@ -764,7 +785,8 @@ export const mergeReceiptBackup = (
         paymentMethod: localPreview.paymentMethod ?? backupPaymentMethod,
         receiptAccountMatch: localPreview.receiptAccountMatch ?? normalizedAccountMatch,
         receiptPayerName: localPreview.receiptPayerName ?? asText(backup.buyer_name),
-        subtotal: backupSubtotal,
+        subtotal: Number(serviceCharge) ? (Number(backupSubtotal)-Number(serviceCharge)).toFixed(2) : backupSubtotal,
+        serviceCharge,
         tax: printedTax,
         total: backupTotal,
         items: backupItems,
@@ -1025,8 +1047,12 @@ export const mergeReceiptBackup = (
       }));
   };
   const localName = isPurchase(localPreview.merchantName) ? null : localPreview.merchantName;
-  const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
-    ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
+  const headerName = asText(backup.merchant_raw);
+  const printedInsteadOfUrl = localName && /^(?:https?:\/\/|www\.)/i.test(localName) &&
+    headerName && !/^(?:https?:\/\/|www\.)/i.test(headerName) &&
+    localText.split(/\r?\n/).slice(0,5).find(line=>line.trim().toLowerCase()===headerName.toLowerCase())?.trim();
+  const candidateName = printedInsteadOfUrl || (localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
+    ? localName : asText(backup.merchant_clean) ?? headerName ?? localName);
   // Preserve disputed visual rows as evidence for the owner's editor only.
   // Require ordered optical labels and a separately printed payable. Never
   // allocate the difference or include the candidates in reconciled items.
@@ -1038,6 +1064,14 @@ export const mergeReceiptBackup = (
     !classifyUnsettledPurchaseDocument(localText) && !hasConflictingCashSettlement(localText)
     ? disputedPrintedRows(localText,total,backupItems) : undefined);
   const needsAmountReview = rejectedReference || rejectedSizes || !!checked || groupedPayable || !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  // Grouped prices can be mistaken for decimals in the default currency.
+  // Keep the editable suggestion, but require review before posting it.
+  const disputedDefault = localPreview.currencySource === "user_default" &&
+    !backupCurrency && reportedCurrency === "IDR" && currency !== reportedCurrency &&
+    backupConfidence >= 85 &&
+    /\btotal\s*:?\s*\d{1,3}(?:[,.] *\d{3})+\b/i.test(
+      readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText,
+    );
   return {
     ...localPreview,
     receiptType,
@@ -1048,7 +1082,9 @@ export const mergeReceiptBackup = (
     bookingReference: localPreview.bookingReference ?? asText(backup.booking_reference),
     currency,
     currencySource: backupCurrency && !localPreview.currencyMentions.length ? undefined : localPreview.currencySource,
-    currencyWarning: backupCurrency && !localPreview.currencyMentions.length ? null : localPreview.currencyWarning,
+    currencyWarning: disputedDefault
+      ? `Check the currency. The receipt may use IDR instead of ${currency}.`
+      : backupCurrency && !localPreview.currencyMentions.length ? null : localPreview.currencyWarning,
     currencyMentions: localPreview.currencyMentions.length > 0
       ? localPreview.currencyMentions
       : backupCurrency
@@ -1069,7 +1105,7 @@ export const mergeReceiptBackup = (
     items: retained ? [] : product ? [{ ...items[0], description: product }] : items,
     participants: localPreview.participants.length > 0 ? localPreview.participants : backupAllocations.map((allocation) => allocation.participantName),
     splitAllocations: localPreview.splitAllocations.length > 0 ? localPreview.splitAllocations : backupAllocations,
-    confidence: needsAmountReview
+    confidence: needsAmountReview || disputedDefault
       ? Math.min(45, localPreview.confidence)
       : Math.min(89, Math.max(localPreview.confidence, Math.round(backupConfidence))),
     ...(needsAmountReview ? {itemAmountsNeedReview:true} : {}),

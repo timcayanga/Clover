@@ -1,3 +1,5 @@
+import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
+import { corroboratesTaxTable, readGuestCheck } from "./receipt-tax-columns";
 import { corroboratedMenuSpelling } from "./receipt-word-wrap";
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
@@ -375,4 +377,87 @@ export async function firstReceiptRead(bytes: Uint8Array, name: string, type: st
   const rejection = getClearLocalPhotoRejection({text, fileName:name, fileType:type});
   if (rejection) throw rejection;
   return { source, preview: singleReadReceiptPreview(source, currency) };
+}
+
+// A displaced server tax line can still be independently verified against
+// the ordered phone table. Preserve both readings and keep allocation gated.
+export function corroboratedGuestCheck(
+  server: ReceiptPreviewResult,
+  phone?: ReceiptPreviewResult | null,
+) {
+  if (
+    !phone ||
+    !server.merchantName ||
+    server.merchantName !== phone.merchantName
+  )
+    return null;
+  for (const read of [server, phone]) {
+    if (
+      read.currency !== "USD" ||
+      read.currencyWarning ||
+      read.tip ||
+      read.discount ||
+      read.rounding ||
+      read.serviceCharge ||
+      read.participants.length ||
+      read.splitAllocations.length ||
+      hasUncertainPhotoDate(read.receiptText)
+    )
+      return null;
+  }
+  const local = readLocalReceiptOcrText(phone.receiptText);
+  const remote = readLocalReceiptOcrText(server.receiptText);
+  if (
+    !local ||
+    !remote ||
+    hasConflictingCashSettlement(local) ||
+    hasConflictingCashSettlement(remote) ||
+    classifyUnsettledPurchaseDocument(local) ||
+    classifyUnsettledPurchaseDocument(remote)
+  )
+    return null;
+  const check = readGuestCheck(local);
+  if (
+    !check ||
+    check.serviceCharge ||
+    check.items.length < 2 ||
+    (phone.total && phone.total !== check.total) ||
+    (server.total &&
+      server.total !== check.total &&
+      server.total !== check.tax) ||
+    !corroboratesTaxTable(
+      remote,
+      check.items,
+      check.subtotal,
+      check.tax,
+      check.total,
+    )
+  )
+    return null;
+  const billDate = singlePrintedPurchaseDate(local);
+  if (
+    !billDate ||
+    singlePrintedPurchaseDate(remote) !== billDate ||
+    (server.billDate && server.billDate !== billDate) ||
+    (phone.billDate && phone.billDate !== billDate)
+  )
+    return null;
+  if (
+    ![local, remote].every((text) =>
+      text
+        .split(/\r?\n/)
+        .slice(0, 5)
+        .some((line) => line.trim() === server.merchantName),
+    )
+  )
+    return null;
+  return {
+    ...server,
+    ...check,
+    billDate,
+    deviceItemEvidence: phone.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, server.confidence),
+  };
 }

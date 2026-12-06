@@ -1,8 +1,8 @@
-import { readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
+import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
 import { trailingCountCardTable, ungroupedCashExtension, pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
-import { getExplicitEvidenceDates } from "./receipt-date-evidence";
+import { getExplicitEvidenceDates, suggestedUSPurchaseDate, singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
 import { decimalReceiptSuggestion } from "./decimal-receipt";
@@ -300,6 +300,16 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  if (!result.billDate && !dateUncertain && !documentState && result.currency === "USD" && !result.currencyWarning) {
+    const suggested = suggestedUSPurchaseDate(text) ??
+      (/\b(?:[a-z]{3,9} ?\d{1,2}['’/]|\d{1,2}-[a-z]{3,9}-)\d{2}\b/i.test(text)
+        ? singlePrintedPurchaseDate(text) : null);
+    if (suggested) {
+      result.billDate = suggested;
+      result.requiresReview = true;
+      result.confidence = Math.min(result.confidence, 45);
+    }
+  }
   if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.tip &&
       !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
     const register = trailingCountCardTable(text) ?? ungroupedCashExtension(text);
@@ -360,9 +370,22 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     // A second locale reader must never restore a disputed card payment.
     return suggestion.total && contradictsLocalizedTotal(text,suggestion.total) ? result : suggestion;
   }
+  if (!documentState && result.currency === "USD" && !result.currencyWarning && !result.total &&
+      !result.serviceCharge && !result.discount && !result.tip && !result.rounding) {
+    const seats = readSeatTotals(text);
+    if (seats) return {...result,...seats,requiresReview:true,itemAmountsNeedReview:true,
+      confidence:Math.min(45,result.confidence)};
+  }
   if (!documentState && result.currency === "USD" && result.requiresReview && !result.currencyWarning &&
       !result.serviceCharge && !result.tip && !result.discount && !result.rounding &&
       /sub[ -]*tota/i.test(text) && !hasConflictingReceiptTotalReading(lines)) {
+    const check = readInclusiveExtensions(text) ?? readGuestCheck(text);
+    if (check && (!result.total || !result.items.length || result.itemAmountsNeedReview) &&
+        (!result.tax || result.tax === check.tax) && (!result.total || result.total === check.total) &&
+        (!result.subtotal || result.subtotal === check.subtotal) && !hasConflictingCashSettlement(text)) {
+      return {...result,...check,requiresReview:true,itemAmountsNeedReview:true,
+        confidence:Math.min(45,result.confidence)};
+    }
     const correction = shiftedRegisterSummary(text, result.total) ??
       (hasConflictingCashSettlement(text) ? null : readTaxColumns(lines, result));
     if (correction) {
@@ -520,7 +543,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     if (!candidate.complete || candidate.pagesRead !== 1 || candidate.totalPages !== 1) return false;
     const rows = candidate.opticalLines ?? [];
     const raw = candidate === primary ? text : rows.length ? orderReceiptOpticalLines(rows) : candidate.text;
-    if (receiptDateDisagreements(rows).length || classifyUnsettledPurchaseDocument(raw) || hasConflictingCashSettlement(raw) ||
+    if (suggestedUSPurchaseDate(raw) || receiptDateDisagreements(rows).length || classifyUnsettledPurchaseDocument(raw) || hasConflictingCashSettlement(raw) ||
         hasConflictingReceiptTotalReading(rows) || /\b(?:refund|void|discount)\b/i.test(raw)) return false;
     const other = candidate === primary ? preview : singleReadReceiptPreview(
       encodeLocalReceiptOcr({engine:candidate.source,text:raw,opticalLines:rows}),currency);

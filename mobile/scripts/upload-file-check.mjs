@@ -550,6 +550,10 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(issue(assigned),"");
   assert.equal(issue({...assigned,participants:seed.participants,fields:{...assigned.fields,total:"",items:[]}}),"Enter the receipt amount");
   assert.equal(needsApproval(assigned),true);
+  const disputedCurrency={...assigned,participants:[{name:"A"}],edited:{},inferredFee:false,remote:{...assigned.remote,preview:{...assigned.remote.preview,currencyWarning:"Check the currency"}}};
+  assert.equal(needsApproval(disputedCurrency),true);
+  assert.equal(needsApproval({...disputedCurrency,approved:true}),false);
+  assert.equal(needsApproval({...disputedCurrency,edited:{currency:true}}),false);
   assert.deepEqual(structuredClone(saveBody(assigned).reviewedItems[0]),{description:expected[0],amount:"595.00",participantIndexes:[1],splitMethod:"exact",allocations:[{participantIndex:1,value:"595"}]});
   assert.equal(saveBody(assigned).receipt.items.length,8);
   assert.ok(issue({...assigned,participants:seed.participants}));

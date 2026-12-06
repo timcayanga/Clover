@@ -475,6 +475,8 @@ export function BillDetails({
             void edit(reviewingLines ? {reviewItems:rows} : {items:rows},450).catch(report);
           }}
       />
+      {local?.row.remote?.preview.currencyWarning && !local.row.edited.currency && !local.row.approved
+        ? <Notice>{local.row.remote.preview.currencyWarning}</Notice> : null}
       {amountsPending ? <Notice>{local ? issue(local.row) : "Check the amount and line items before splitting this receipt."}</Notice> : null}
       {local?.row.inferredFee && !local.row.approved && <Notice>Check the service charge. Clover estimated it from the difference.</Notice>}
       {error ? <Notice>{error}</Notice> : null}
@@ -571,7 +573,7 @@ export function BillDetails({
         {local.row.error && !local.row.conflict && session.offlineStatus.online &&
           <PlanAction title="Retry sync" onPress={()=>void local.queue.run(bill.id,true)}/>}
         {(!local.row.remote || local.row.error || local.row.deferred) && <Body>{syncStatus(local.row,session.offlineStatus.online)}</Body>}
-        {needsApproval(local.row) && <PlanAction title={people.length>1 ? "Confirm split" : "Confirm items"} tone="primary"
+        {needsApproval(local.row) && <PlanAction title={people.length>1 ? "Confirm split" : local.row.remote?.preview.currencyWarning && !local.row.edited.currency ? "Confirm currency and items" : "Confirm items"} tone="primary"
           disabled={!!local.row.posting || !!issue(local.row)}
           onPress={()=>void local.queue.update(bill.id,{},true).then(local.close).catch(report)}/>}
       </> : <>

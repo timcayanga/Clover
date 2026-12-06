@@ -30,10 +30,16 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
+    // OCR may read the PM suffix of a clock as RM (for example 8:48RM).
+    if (cleaned === "RM" && !allowBareMark && /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*$/.test(before) &&
+        !/^\s*\d/.test(after)) continue;
     // Slash-delimited, zero-padded catalogue references can look like
     // Malaysian prices. Keep genuine RM amounts, including RM0.50.
     if (cleaned === "RM" && !allowBareMark && /[/(#-]\s*$/.test(before) &&
         /^00\d{2,}(?=$|[)\s/-])/.test(after)) continue;
+    // A counted serving such as "1 CUP SOUP" uses CUP as a unit.
+    if (cleaned === "CUP" && !allowBareMark && /^\s*\d{1,2}\s+$/.test(before) &&
+        /^\s+\p{L}/u.test(after)) continue;
     // A menu label ending in CUP before a price is ambiguous. Keep
     // explicit currency declarations, totals and post-price units.
     if (cleaned === "CUP" && !allowBareMark && /\p{L}/u.test(before) &&
