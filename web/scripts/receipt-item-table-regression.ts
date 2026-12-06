@@ -4421,3 +4421,24 @@ import { pairedGstTable } from "../lib/receipt-paired-gst";
   assert.equal(recovered?.requiresReview,true);
   for(const bad of [text.replace("Tea 8","Tea 9"),text.replace("2 Soup","1 Soup"),text.replace("7%","8%"),text.replace("22.00","23.00"),text.replace("Singapore","London"),text+"\nPaid 24.00"])assert.equal(pair(bad),null);
 }
+import { pairedInclusiveGst } from "../lib/receipt-inclusive-gst";
+{
+  const head="Welcome to Oak Grill\nABN: 10 000 000 032\nTAX INVOICE\nOrder 7 15/05/2021 19:40:23\n";
+  const a=head+"QTY ITEM TOTAL\n1 Soup 7.00\n1 Tea 4.00\nSubtotal 11.00\nDine-In Total (incl GST) 11.00\nEFTPOS 11.00\nTOTAL INCLUDES GST OF 1.00";
+  const b=a.replace("QTY ITEM TOTAL","TOTAL\nQTY ITEM");
+  const bill=(s:string)=>({...registerRead,merchantName:null,currency:"AUD",total:null,subtotal:null,tax:null,billDate:null,receiptText:opticalText(s)});
+  const read=(s:string)=>pairedInclusiveGst(bill(a),bill(s));
+  assert.equal(read(b)?.total,"11.00");
+  assert.equal(read(b)?.tax,null);
+  assert.equal(read(b)?.items.length,2);
+  assert.equal(read(b)?.requiresReview,true);
+  for(const bad of [b.replace("032","033"),b.replace("7.00","8.00"),b.replace("Tea","Coffee"),b+"\nExtra 1.00",b.replace("15/05","16/05")])assert.equal(read(bad),null);
+  assert.equal(pairedInclusiveGst(bill(a.replace("Soup 7.00","Soup")),bill(b)),null);
+}
+{
+  const p={...registerRead,merchantName:"Baker's",items:[{description:"Bakers Pie",amount:"3.00"},{description:"Bakers Tea",amount:"2.00"},{description:"Bekers Soup",amount:"4.00"}]};
+  const read=(s:string)=>pairedHeader(p,{...p,receiptText:opticalText(s)},{merchant_raw:"Baker's"});
+  assert.equal(read("Bakers Soup").items[2].description,"Bakers Soup");
+  assert.equal(read("Bakers Salad").items[2].description,"Bekers Soup");
+  assert.equal(read("Bakers Soup\nBekers Soup").items[2].description,"Bekers Soup");
+}

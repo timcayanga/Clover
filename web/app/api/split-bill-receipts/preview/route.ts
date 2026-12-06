@@ -1,5 +1,6 @@
 import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
 import { pairedGstTable } from "@/lib/receipt-paired-gst";
+import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { pairedHeader } from "@/lib/receipt-paired-header";
 import { recoverPricedProof } from "@/lib/receipt-priced-proof";
 import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
@@ -343,6 +344,7 @@ export async function POST(request: Request) {
               ?? pairedRegisterPreview(preview, phone)
               ?? pairedNetSale(preview, phone)
               ?? pairedDiningOrder(preview, phone)
+              ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
               ?? pairedGstTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
             : null;

@@ -267,6 +267,47 @@ function repeatedRegisterDate(
     : null;
 }
 
+// A possessive house name is often repeated on a menu item. Correct a
+// one-letter OCR error only if the phone prints the complete corrected
+// line and the merchant independently contains that same possessive.
+function houseLabels(
+  p: Bill,
+  merchant: string,
+  phone: string,
+  visual: unknown,
+) {
+  if (typeof visual !== "string" || key(merchant) !== key(visual))
+    return p.items;
+  const lines = new Set(phone.split("\n").map((l) => l.trim().toLowerCase()));
+  const names = merchant.match(/\b[a-z]{4,}['’]s\b/gi) ?? [];
+  let changed = false;
+  const items = p.items.map((item) => {
+    for (const name of names) {
+      const word = name.replace(/['’]/g, ""),
+        old = item.description.split(" ")[0];
+      if (
+        !/^[a-z]+$/i.test(old) ||
+        old.length !== word.length ||
+        old[0].toLowerCase() !== word[0].toLowerCase() ||
+        [...old.toLowerCase()].filter((c, i) => c !== word[i].toLowerCase())
+          .length !== 1
+      )
+        continue;
+      const description = word + item.description.slice(old.length);
+      if (
+        !lines.has(description.toLowerCase()) ||
+        lines.has(item.description.toLowerCase()) ||
+        p.items.some((i) => key(i.description) === key(description))
+      )
+        continue;
+      changed = true;
+      return { ...item, description };
+    }
+    return item;
+  });
+  return changed ? items : p.items;
+}
+
 // Only adjust a newly extracted preview. Preserve the original transcripts and
 // require review when a stronger header or timestamp replaces the visual guess.
 export function pairedHeader(
@@ -344,10 +385,25 @@ export function pairedHeader(
       old === "20" + x.iso.slice(8) + "-" + x.iso.slice(5, 7) + "-01";
     if (transposed || shifted) billDate = x.iso + "T00:00:00.000Z";
   }
-  if (merchantName === p.merchantName && billDate === p.billDate) return p;
+  const primaryLines = readReceiptOpticalEvidence(h.receiptText)
+    .map((line) => line.text)
+    .join("\n");
+  const items = houseLabels(
+    p,
+    merchantName ?? "",
+    b + "\n" + primaryLines,
+    v.merchant_raw,
+  );
+  if (
+    merchantName === p.merchantName &&
+    billDate === p.billDate &&
+    items === p.items
+  )
+    return p;
   return {
     ...p,
     merchantName,
+    items,
     billDate,
     deviceItemEvidence: h.receiptText,
     requiresReview: true,

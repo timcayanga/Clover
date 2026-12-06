@@ -36,13 +36,23 @@ function invoiceMoneyKey(raw: string) {
 // Some tax invoices are completed register sales. Only recognize a single
 // adjacent tender with a corroborating subtotal or an exact net + GST recap.
 function matchedRegisterTender(text: string) {
-  const rows = text.replace(/[ \t]+/g, " ");
+  // A right-aligned TOTAL column heading may sort immediately above QTY ITEM.
+  // Only rejoin it before a complete priced table. A second payable still vetoes.
+  const normalized = text.replace(/[ \t]+/g, " ");
+  const rows = normalized.replace(
+    /^TOTAL\nQTY ITEM\n(?=((?:[1-9]\d? [^\n]{1,90} \d{1,9}\.\d\d\n){1,100})Subtotal (\d{1,9}\.\d\d)\n(?:Take-Out|Dine-In) Total \(incl GST\) \2\nEFTPOS \2\nTotal includes GST of (\d{1,9}\.\d\d)$)/im,
+    (header, table:string, subtotal:string, tax:string) => {
+      const sum = table.trim().split("\n").reduce((n,row)=>n+Number(row.split(" ").pop()!.replace(".","")),0);
+      return sum===Number(subtotal.replace(".","")) && Math.round(sum/11)===Number(tax.replace(".",""))
+        ? "QTY ITEM TOTAL\n" : header;
+    },
+  );
   if (!/^tax invoice$/im.test(rows) || /\b(?:refund|void|reversal|declined|failed|pending|deposit|outstanding|balance|due|unpaid|cancelled|change|voucher|credit|debit|visa|mastercard|paid|tendered|payment|card)\b/i.test(rows) ||
       readPrintedReceiptCurrency(rows)?.kind === "conflict") return false;
   const cents = (s: string) => Number(s.replace(".", ""));
-  const terminal = /^subtotal (\d{1,9}\.\d\d)\n(?:take-out )?total \(incl GST\) \1\nEFTPOS \1\ntotal includes GST of (\d{1,9}\.\d\d)$/im.exec(rows);
+  const terminal = /^subtotal (\d{1,9}\.\d\d)\n(?:(?:take-out|dine-in) )?total \(incl GST\) \1\nEFTPOS \1\ntotal includes GST of (\d{1,9}\.\d\d)$/im.exec(rows);
   const otherPayment = (match: RegExpExecArray) =>
-    /^(?:eftpos|cash|grand total|sub ?total|tot[a4][li]|take-out total|net total|pay|amount payable)\b/im.test(rows.replace(match[0], ""));
+    /^(?:eftpos|cash|grand total|sub ?total|tot[a4][li]|take-out total|dine-in total|net total|pay|amount payable)\b/im.test(rows.replace(match[0], ""));
   if (terminal) return !otherPayment(terminal) && cents(terminal[1]) > cents(terminal[2]);
   // Negative cash is a balancing credit only in this closed register layout.
   const cash = /^tota[li] RM including GST \d+% (\d{1,9}\.\d\d)\nrounding adj\.? 0\.00\ntotal rounded \1\ncash -\1\nGST SR \d+% \1 (\d{1,9}\.\d\d)\namt\.? excl\.? GST (\d{1,9}\.\d\d)\nno\. of items [1-9]\d*$/im.exec(rows);
