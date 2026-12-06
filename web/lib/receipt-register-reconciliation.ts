@@ -224,7 +224,10 @@ export function reconcilePrintedExtensions(
     // Require the quoted source row and optical label to agree verbatim.
     // The entire printed subtotal, charges and payable must still reconcile.
     const quote = String(v.parser_evidence?.source_text ?? "").trim();
-    const doubled = q > 1 && printed === unit && extended === unit * q &&
+    const doubled =
+      q > 1 &&
+      printed === unit &&
+      extended === unit * q &&
       quote === q + " " + label + " " + rows[i][1] &&
       (segment === q + " " + label || segment.endsWith(" " + q + " " + label));
     const value = doubled ? printed : extended;
@@ -621,7 +624,7 @@ export function recoverRegisterRecap(
       : null;
   };
   const disputedLocation =
-    currency === "IDR" &&
+    (currency === "IDR" || !v.currency) &&
     [p, phone].every((b) => b.currencySource === "user_default") &&
     !/\b(?:IDR|RP|Rupiah|USD|SGD|EUR)\b|[$€]/i.test(text + " " + device) &&
     location(text) &&
@@ -820,6 +823,11 @@ export function recoverRegisterRecap(
     tax: tax ? money(tax) : null,
     serviceCharge: fee ? money(fee) : null,
     merchantName: named ? name : p.merchantName,
+    // Keep the suggested denomination attached to this single payable in
+    // the offline editor. The warning still requires confirmation.
+    localizedTotalNeedsReview: disputedLocation
+      ? true
+      : p.localizedTotalNeedsReview,
     currencyWarning: disputedLocation
       ? "The printed location suggests MYR. Check the currency before splitting."
       : p.currencyWarning,
@@ -1945,6 +1953,195 @@ function barcodeCash(
     items,
     subtotal: p.total,
     tax: null,
+    deviceItemEvidence: h.receiptText,
+  });
+}
+
+// Dine-in registers sometimes extract the entire price column one line ahead
+// of the product column. Compare both sequences independently, in full, and
+// use only the read with an explicit line-to-price association for display.
+export function pairedDiningOrder(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.merchantName ||
+    !p.total ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    (h.total && h.total !== p.total) ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "USD" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.discount) ||
+        Number(x.tip) ||
+        Number(x.rounding) ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ) ||
+        receiptDateDisagreements(readReceiptOpticalEvidence(x.receiptText))
+          .length,
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    ![a, b].every(
+      (t) =>
+        /^Ordered:$/m.test(t) &&
+        !classifyUnsettledPurchaseDocument(t) &&
+        !hasConflictingCashSettlement(t) &&
+        !/\b(?:void|refund|unpaid|deposit|partial|discount|reversal|coupon|amount due|balance due)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const [year, month, day] = p.billDate.slice(0, 10).split("-");
+  if (
+    ![a, b].every((t) => {
+      const dates = [
+        ...t.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{2}|20\d\d)\b/g),
+      ];
+      return (
+        dates.length === 1 &&
+        Number(dates[0][1]) === Number(month) &&
+        Number(dates[0][2]) === Number(day) &&
+        Number(day) > 12 &&
+        (dates[0][3] === year || "20" + dates[0][3] === year)
+      );
+    })
+  )
+    return null;
+  const domain = (t: string) =>
+    /^www\.([a-z0-9]+)\.com$/im.exec(t)?.[1]?.toLowerCase();
+  if (
+    !domain(a) ||
+    domain(a) !== domain(b) ||
+    key(p.merchantName) !== domain(a) ||
+    !a.split("\n").includes(p.merchantName) ||
+    (h.merchantName &&
+      key(h.merchantName) !== domain(a) &&
+      key(h.merchantName) !== "www" + domain(a) + "com")
+  )
+    return null;
+  const recap =
+    /^Dine In Charge \((\d{1,2}\.\d\d)%\)\n\$(\d+\.\d\d)\nSubtotal \$(\d+\.\d\d)\nTax \$(\d+\.\d\d)\nTotal \$(\d+\.\d\d)$/im.exec(
+      a,
+    );
+  if (
+    !recap ||
+    recap[5] !== p.total ||
+    cents(recap[3]) + cents(recap[4]) !== cents(p.total) ||
+    [p, h].some(
+      (x) =>
+        (x.tax && x.tax !== recap[4]) ||
+        (x.serviceCharge && x.serviceCharge !== recap[2]),
+    )
+  )
+    return null;
+  const clean = b
+    .replace(/(\d)\. +(\d\d)\b/g, "$1.$2")
+    .replace(/(\$\d+\.\d\d)0\b/g, "$1");
+  const prices = (t: string) => t.match(/\$\d+\.\d\d\b/g) ?? [];
+  if (
+    JSON.stringify(prices(a)) !== JSON.stringify(prices(clean)) ||
+    !clean.includes("Dine In Charge") ||
+    !clean.replace(/ +/g, "").includes("DineInCharge(" + recap[1] + "%)") ||
+    /(?:^|\n)(?:paid|balance|tip|payment|cash|change)\b/i.test(clean) ||
+    /\d+\.\d\d\b/.test(
+      clean.replace(/\$\d+\.\d\d\b/g, "").replace(/\d+\.\d\d%/g, ""),
+    ) ||
+    !/\bSubtotal\b/i.test(clean) ||
+    !/\bTax\b/i.test(clean) ||
+    [a, clean].some((t) => t.replace(/\$\d+\.\d\d\b/g, "").includes("$")) ||
+    /\$|\d+\.\d\d|^(?:subtotal|tax|total|cash|paid|payment|tip|balance)\b/im.test(
+      a.slice(recap.index + recap[0].length),
+    )
+  )
+    return null;
+  const body = a.slice(0, recap.index).split("\nOrdered:\n");
+  const other = clean.split("\nOrdered:\n");
+  if (body.length !== 2 || other.length !== 2) return null;
+  const labels = other[1]
+    .split("Dine In Charge")[0]
+    .replace(/\$\d+\.\d\d/g, "")
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const lines = body[1]
+    .trim()
+    .split("\n")
+    .map((x) => x.trim());
+  const items: Bill["items"] = [];
+  const similar = (left: string, right: string) => {
+    const norm = (t: string) => key(t.normalize("NFKD"));
+    const x = norm(left),
+      y = norm(right);
+    if (x === y) return true;
+    if (
+      Math.min(x.length, y.length) < 9 ||
+      x.replace(/\D/g, "") !== y.replace(/\D/g, "")
+    )
+      return false;
+    let i = 0;
+    while (i < x.length && x[i] === y[i]) i++;
+    return (
+      x.slice(i + 1) === y.slice(i + 1) ||
+      x.slice(i + 1) === y.slice(i) ||
+      x.slice(i) === y.slice(i + 1)
+    );
+  };
+  while (lines.length) {
+    let line = lines.shift()!;
+    if (/^\d{1,2}$/.test(line) && lines.length) line += " " + lines.shift();
+    if (!line.includes("$") && lines[0]?.startsWith("$"))
+      line += " " + lines.shift();
+    const m = /^(.+?) \$(\d+\.\d\d)$/.exec(line);
+    if (
+      !m ||
+      !cents(m[2]) ||
+      !/[a-z]/i.test(m[1]) ||
+      /\b(?:cash|tax|subtotal|total|tip|charge|change|payment|balance)\b/i.test(
+        m[1],
+      )
+    )
+      return null;
+    let description = m[1].replace(/ +/g, " ");
+    let witness = labels.shift();
+    if (!witness) return null;
+    // A standalone year immediately after a price belongs to the preceding
+    // label only when the second transcript also puts that year there.
+    if (/^(19|20)\d\d$/.test(lines[0] ?? "") && lines[0] === labels[0]) {
+      description += " " + lines.shift();
+      witness += " " + labels.shift();
+    }
+    const full = /^\d+ /.test(description) ? description : "1 " + description;
+    if (!similar(full, witness)) return null;
+    const q = Number(full.split(" ")[0]);
+    if (!Number.isInteger(q) || q < 1 || q > 99) return null;
+    items.push({ description: full, amount: m[2], quantity: q });
+  }
+  const sum = items.reduce((s, i) => s + cents(i.amount!), 0);
+  if (
+    labels.length ||
+    !items.length ||
+    items.length > 120 ||
+    prices(a).length !== items.length + 4 ||
+    sum + cents(recap[2]) !== cents(recap[3]) ||
+    Math.round((sum * cents(recap[1])) / 10000) !== cents(recap[2])
+  )
+    return null;
+  return review(p, {
+    items,
+    subtotal: money(sum),
+    serviceCharge: recap[2],
+    tax: recap[4],
     deviceItemEvidence: h.receiptText,
   });
 }

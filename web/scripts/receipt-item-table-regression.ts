@@ -4031,6 +4031,12 @@ import {
   const conflicting = { ...pending, receiptText: opticalText(raw.replace("10% 1.00", "10% 1.01")) };
   assert.equal(recoverRegisterRecap(pending, conflicting, misplaced), pending);
   const located = { ...pending, receiptText: opticalText(raw.replace("54000 Town", "54000 Kuala Lumpur")) };
+  const unknownCurrency = { ...visual, currency: null };
+  const inferred = recoverRegisterRecap(located, located, unknownCurrency);
+  assert.equal(inferred.currency, "MYR");
+  assert.ok(inferred.currencyWarning && inferred.requiresReview);
+  assert.equal(inferred.localizedTotalNeedsReview,true);
+  assert.equal(recoverRegisterRecap(located, pending, unknownCurrency), located);
   const disputed = { ...visual, currency: "IDR" };
   const review = recoverRegisterRecap(located, located, disputed);
   assert.equal(review.currency, "MYR");
@@ -4298,5 +4304,17 @@ import { pairedNetSale } from "../lib/receipt-register-reconciliation";
   assert.equal(check(raw).items[0].description,"ITEM # 1234567890123 Orange Juice");
   for(const bad of [raw.replace("1234567890123","1234567890124"),raw.replace("Juice 5.30","Juice 4.30"),raw+"\nTotal 6.00"]){
     assert.equal(check(bad),p);
+  }
+}
+import { pairedDiningOrder } from "../lib/receipt-register-reconciliation";
+{
+  const raw="Cafe\nwww.cafe.com\n04/16/21\nOrdered:\n1 Apple Juice $4.00\n2 Tomato Soup $8.00\nDine In Charge (10.00%)\n$1.20\nSubtotal $13.20\nTax $0.80\nTotal $14.00";
+  const bill=(s:string)=>({...echoed,billDate:"2021-04-16T00:00:00.000Z",items:[],currency:"USD",total:"14.00",tax:"0.80",receiptText:opticalText(s)});
+  const paired=(s:string)=>pairedDiningOrder(bill(raw),bill(s));
+  const shifted=raw.replace("1 Apple Juice $4.00\n2 Tomato Soup $8.00","$4.00\n1 Apple Juice $8.00\n2 Tomato Soup");
+  assert.equal(paired(shifted)?.items[1].amount,"8.00");
+  assert.equal(paired(shifted)?.requiresReview,true);
+  for(const bad of [shifted.replace("8.00","9.00"),shifted.replace("Tomato","Potato"),shifted.replace("04/16","05/16"),shifted+"\nPaid 16.00"]){
+    assert.equal(paired(bad),null);
   }
 }
