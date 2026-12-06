@@ -2204,3 +2204,196 @@ import { pricedCodeRegister } from "../lib/receipt-printed-table";
   assert.equal(result.itemAmountsNeedReview,true);
   assert.equal(read("Juice 5").total,null);
 }
+
+import {
+  trailingCountCardTable,
+  ungroupedCashExtension,
+  pairedCashEvidence,
+} from "../lib/receipt-printed-table";
+import { corroboratedMenuSpelling } from "../lib/receipt-word-wrap";
+{
+  const card =
+    "Tea 2 20.000\nToast 1 10.000\nSubtotal 30.000\nPPN 10% (10%) 3.000\nTotal 33.000\nKartu 33.000\nKembali 0";
+  assert.deepEqual(
+    trailingCountCardTable(card)?.items.map((i) => [i.description, i.quantity]),
+    [
+      ["Tea", 2],
+      ["Toast", 1],
+    ],
+  );
+  for (const bad of [
+    card.replace("(10%)", "(11%)"),
+    card.replace("Tea 2", "Tea 3"),
+    card + "\nRefund",
+    card.replace("Kartu 33", "Kartu 32"),
+  ])
+    assert.equal(trailingCountCardTable(bad), null);
+  const cash = "Tea 2 15000 30000\nSub Total 30000\nTunai 30000\nKembalian";
+  assert.equal(ungroupedCashExtension(cash)?.total, "30000.00");
+  assert.equal(ungroupedCashExtension(cash + " 100"), null);
+  assert.equal(ungroupedCashExtension(cash.replace("15000", "16000")), null);
+  const phone = "Cake\n18,000 8,000\nTea\n19,000 9,000\nTOTAL 17,000\nCASH 20,000\nCHANGE 3,000";
+  const server = "Cake\n8,000 8,000\nTea\n9,000 9,000\nCASH 20,000\nCHANGE 3,000";
+  assert.equal(pairedCashEvidence(phone, server)?.items.length, 2);
+  for (const bad of [
+    server.replace("Cake", "Bread"),
+    server + "\nTotal 18,000",
+    server + "\nChange 4,000",
+    server.replace("8,000", "7,000"),
+  ])
+    assert.equal(pairedCashEvidence(phone, bad), null);
+  const lines = [
+    { text: "Tea Small", confidence: 0.95, box: [0, 0, 1, 1] as [number, number, number, number] },
+  ];
+  assert.equal(corroboratedMenuSpelling("Tea Smal1", "12000.00", "Tea Small\n12.000", lines), "Tea Small");
+  assert.equal(corroboratedMenuSpelling("Tea Smal1", "12000.00", "Tea Small 12.000", lines), "Tea Small");
+  assert.equal(corroboratedMenuSpelling("Tea Smal1", "12000.00", "Tea Small 13.000", lines), null);
+  assert.equal(corroboratedMenuSpelling("Tea Smal1", "13000.00", "Tea Small\n12.000", lines), null);
+  assert.equal(corroboratedMenuSpelling("Tea Smal1", "12000.00", "Tea Small\n12.000", []), null);
+}
+
+import { crossCheckRegister } from "../lib/receipt-register-crosscheck";
+{
+  const cash =
+    "Onion Soup\n12345678 2.000x 15000 30,000\nIced Tea\n22345678 2.000x 10000 20,000\nTotal 5.0,000\nCash 60,000\nChange 10,000";
+  const visual = {
+    total: 50000,
+    confidence_score: 80,
+    merchant_raw: "Onion Soup",
+    line_items: [
+      { description: "12345678 2.000x", amount: 30000, unit_price: 15000, quantity: 2 },
+      { description: "Iced Tea", amount: 19800, unit_price: 9900, quantity: 2 },
+    ],
+  };
+  const result = crossCheckRegister(cash, visual);
+  assert.equal(result?.merchant_raw, null);
+  assert.equal((result?.line_items as { amount: number }[])[1].amount, 20000);
+  assert.equal(visual.line_items[1].amount, 19800);
+  for (const bad of [cash.replace("10,000", "11,000"), cash.replace("15000", "14900"), cash + "\nRefund"])
+    assert.equal(crossCheckRegister(bad, visual), null);
+  const card =
+    "1 Toast 40,000\n1 Coffee 60,000\nSubtotal 100.000\nDisc 10% 10,000\nSC 5% 4,500\nPB1 10% 10,450\nTotal 04950\nBank Card 104,950";
+  const bill = {
+    total: 104950,
+    subtotal: 100000,
+    tax: 10405,
+    discount: 10000,
+    service_charge: 4500,
+    confidence_score: 92,
+    line_items: [
+      { description: "Toast", amount: 40000, quantity: 1 },
+      { description: "Coffee", amount: 60000, quantity: 1 },
+    ],
+  };
+  assert.equal(crossCheckRegister(card, bill)?.tax, 10450);
+  for (const bad of [
+    card.replace("104,950", "103,950"),
+    card.replace("5%", "6%"),
+    card.replace("10,450", "10,440"),
+    card + "\nVoid",
+  ])
+    assert.equal(crossCheckRegister(bad, bill), null);
+}
+
+import { quotedStockLabel, repeatedRegisterCount } from "../lib/receipt-word-wrap";
+const countedDrink = { description: "3 Lime Tea", quantity: 3, amount: "45000.00" };
+const drinkRows = [{ description: "Lime Tea", amount: "45000.00" }];
+const countProof = "3 Lime Tea 45,000\nTotal Item 1\nTotal Qty 3";
+assert.equal(repeatedRegisterCount(countProof, countedDrink, drinkRows), "Lime Tea");
+assert.equal(repeatedRegisterCount(countProof.replace("Qty 3", "Qty 1"), countedDrink, drinkRows), null);
+assert.equal(quotedStockLabel("12345O Tea", "12000.00", "Tea", "123450 Tea 12,000"), "Tea");
+assert.equal(quotedStockLabel("12345O Tea", "12000.00", "Tea", "123451 Tea 12,000"), null);
+assert.equal(quotedStockLabel("12345O Tea", "12000.00", "Tea", "123450 Tea 15,000"), null);
+
+const departmentsText =
+  "1 Tea 20,000\n** Drinks 20,000\n1 Sandwich 30,000\n1 Rye\n** Food 30,000\nSubtotal 50,000\nService Charge 5,000\nTax\n5,500\nTotal 60,500";
+const departmentsRead = {
+  confidence_score: 90,
+  subtotal: 50000,
+  service_charge: 5000,
+  tax: 5550,
+  total: 60500,
+  line_items: [
+    { description: "Tea", amount: 20000, confidence_score: 91 },
+    { description: "Sandwich", amount: 30000, confidence_score: 95 },
+    { description: "Rye", amount: null },
+  ],
+};
+assert.equal(crossCheckRegister(departmentsText, departmentsRead)?.tax, 5500);
+assert.deepEqual(
+  crossCheckRegister(departmentsText, departmentsRead)?.line_items,
+  departmentsRead.line_items.slice(0, 2),
+);
+assert.equal(crossCheckRegister(departmentsText.replace("Food 30", "Food 31"), departmentsRead), null);
+assert.equal(crossCheckRegister(departmentsText.replace("1 Rye", "1 Rye 2,000"), departmentsRead), null);
+
+import { changeReferenceSubtotal } from "../lib/receipt-register-crosscheck";
+const changeText = "Green Tea 15,000\nBlack Tea 25,000\nTax 4,000\nCard 44,000\nChange:0\n123456";
+const teaRead = {
+  currency: "IDR",
+  confidence_score: 91,
+  total: 44000,
+  subtotal: 40000,
+  tax: 4000,
+  line_items: [
+    { description: "Green Tea", amount: 15000, confidence_score: 94 },
+    { description: "Black Tea", amount: 25000, confidence_score: 95 },
+  ],
+};
+assert.ok(changeReferenceSubtotal(changeText, "Change:0", "1234.56", teaRead));
+assert.ok(!changeReferenceSubtotal(changeText, "Change:0", "40000.00", teaRead));
+assert.ok(!changeReferenceSubtotal(changeText.replace("44,000", "43,000"), "Change:0", "1234.56", teaRead));
+
+const taxText =
+  "Green Tea 15,000\nBlack Tea 25,000\nSub Total 40,000\nP.Rest 10 % 4,000\n44,000\nTotal\nCash 44,000";
+const mislabeledTax = { ...teaRead, tax: null, discount: 4000 };
+assert.equal(crossCheckRegister(taxText, mislabeledTax)?.tax, 4000);
+assert.equal(crossCheckRegister(taxText, mislabeledTax)?.discount, null);
+assert.equal(crossCheckRegister(taxText.replace("10 %", "12 %"), mislabeledTax), null);
+assert.equal(crossCheckRegister(taxText.replace("P.Rest", "Discount"), mislabeledTax), null);
+
+import { nameAboveExtension } from "../lib/receipt-word-wrap";
+import { printedRupiahDiscounts as checkWrappedDiscount } from "../lib/receipt-printed-discounts";
+const priceAsLabel = { description: "20,000", quantity: 2, unitPrice: "10000.00", amount: "20000.00" };
+const pricedStock = "123456 Green Notebook\n2 10,000 20,000";
+assert.equal(nameAboveExtension(pricedStock, priceAsLabel), "Green Notebook");
+assert.equal(nameAboveExtension(pricedStock + "\n" + pricedStock, priceAsLabel), null);
+assert.equal(nameAboveExtension(pricedStock.replace("10,000", "11,000"), priceAsLabel), null);
+const wrappedSale =
+  "4X\n09500\nSoup\n38,000\nDISC ITEM -30.000%\nAMOUNT -11,400\nSUBTOTAL 26,600\nTOTAL 26,600";
+const saleRead = {
+  confidence_score: 90,
+  total: 26600,
+  subtotal: 26600,
+  line_items: [{ description: "Soup", quantity: 4, unit_price: 9500, amount: 38000 }],
+};
+assert.deepEqual(checkWrappedDiscount(wrappedSale, saleRead)?.parts, ["11400.00"]);
+assert.equal(checkWrappedDiscount(wrappedSale.replace("09500", "09501"), saleRead), null);
+
+import { packageSizesAsPrices } from "../lib/receipt-register-crosscheck";
+const bottleText = "Tea 350 m! 10,000\nITEMS :1 10,000\nTotal 10,000\nCash 12,000 Change 2,000";
+const bottleRead = {
+  currency: "IDR",
+  confidence_score: 90,
+  subtotal: 10000,
+  total: 10000,
+  line_items: [{ description: "Tea 350 ml", amount: 10000 }],
+};
+assert.ok(packageSizesAsPrices(bottleText, [{ amount: "350.00" }], "350.00", bottleRead));
+assert.ok(
+  !packageSizesAsPrices(bottleText.replace("12,000", "13,000"), [{ amount: "350.00" }], "350.00", bottleRead),
+);
+assert.ok(!packageSizesAsPrices(bottleText, [{ amount: "300.00" }], "300.00", bottleRead));
+
+const postalReceipt=singleReadReceiptPreview("Lunch Cafe\nLong Beach, CA 90804\nHialeah. FL 33010\nTbl 127/1 Chk 3885\n1 Coffee 3.00\n1 Long Beach, CA 5.00\nSubtotal 8.00\nTotal 8.00","USD");
+assert.deepEqual(postalReceipt.items.map(i=>i.amount),["3.00","5.00"]);
+
+const reversedSummary="Cafe Sample\nTea 10.00\n12.00\nSubtotal\n1.20\nTax\n13.20\nTotal";
+const reversedRead=singleReadReceiptPreview(reversedSummary,"USD");
+assert.equal(reversedRead.total,"13.20");
+assert.equal(reversedRead.requiresReview,true);
+assert.equal(singleReadReceiptPreview(reversedSummary.replace("1.20\nTax","1.21\nTax"),"USD").total,null);
+assert.equal(singleReadReceiptPreview(reversedSummary+"\nAmount Due 30.00","USD").total,null);
+const spacedDue="Cafe Sample\nTea 10.00\nTotal Tax $1.25\nAmt Due $11. 25";
+assert.equal(singleReadReceiptPreview(spacedDue,"USD").total,"11.25");
+assert.equal(singleReadReceiptPreview(spacedDue+"\nGrand Total $12.00","USD").total,null);

@@ -238,3 +238,6 @@ assert.equal(suggestBillCategory("Harbor Grill", ["Milk Tea", "Soda"]).name, "Fo
 assert.equal(suggestBillCategory("Harbor Grocery", ["Milk Tea", "Soda"]).name, "Groceries");
 assert.equal(pricedTitle("aaaaa 12,500", [{description:"Tea",amount:"12500.00"}]),true);
 assert.equal(pricedTitle("aaaaa 12,500", [{description:"Tea",amount:"500.00"}]),false);
+assert.equal(suggestBillCategory("Receipt", ["Soup", "Mineral Water"])?.name, "Food & Dining");
+assert.equal(suggestBillCategory("Receipt", ["Bottled Water"]), null);
+assert.equal(suggestBillCategory("City Water", ["Monthly bill"])?.name, "Utilities");

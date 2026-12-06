@@ -67,11 +67,37 @@ export async function uploadSelectedFile<T>(
       (new URLSearchParams(path.split("?")[1]).get("deviceFirst") === "1" ||
        new URLSearchParams(path.split("?")[1]).get("scope") === JSON.stringify(["","",""])) && size <= 10 * 1024 * 1024 &&
       isUploadPhoto(file.name, file.mimeType);
-  if (!prepared && size <= receiptMultipartLimit && !(parallelReceipt && size >= 1024 * 1024 && CloverLocalAI?.readSplitReceipt)) {
+  // Small queued photos already have their optical evidence. Send both in
+  // one request instead of opening, populating and cleaning a part session.
+  // Keep overlapping transfers and large evidence on the existing path.
+  const inline =
+    prepared &&
+    typeof prepared !== "function" &&
+    progress &&
+    Platform.OS !== "web" &&
+    size < 1024 * 1024 &&
+    isUploadPhoto(file.name, file.mimeType) &&
+    path.split("?")[0] === "split-bill-receipts/preview" &&
+    new URLSearchParams(path.split("?")[1]).get("deviceFirst") === "1"
+      ? JSON.stringify(prepared)
+      : null;
+  const compact = inline && inline.length <= 256 * 1024 ? inline : null;
+  if ((!prepared || compact) && size <= receiptMultipartLimit && !(parallelReceipt && size >= 1024 * 1024 && CloverLocalAI?.readSplitReceipt)) {
+    // Android can close a URI stream before a pooled connection is reused.
+    // The existing File form lets fetch buffer this bounded request once.
+    // Keep streaming progress for iOS and larger uploads.
+    if (compact && Platform.OS === "android") {
+      const body = await receiptPhotoForm(file);
+      body.append("opticalEvidence", compact);
+      const result = await request<T>(path, { method: "POST", body });
+      progress?.(1);
+      return result;
+    }
     const useNativeXhr = progress && Platform.OS !== "web";
     const body = useNativeXhr ? new FormData() : await receiptPhotoForm(file, blob);
     // RN XMLHttpRequest resolves URI parts through its native networking module.
     if (useNativeXhr) body.append("file", {uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream"} as unknown as Blob);
+    if (compact) body.append("opticalEvidence", compact);
     return request<T>(path, { method: "POST", body, onUploadProgress: progress });
   }
   // Start the optical read before initiating the network request.

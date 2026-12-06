@@ -270,7 +270,11 @@ export function suggestBillCategory(
   const service = descriptions.some(line => /\bservice (?:charge|fee)\b/i.test(line));
   if (dishes.length && (service || /\b(kitchen|grill|eatery|diner|brasserie|canteen|café)\b/i.test(title)))
     return {name:"Food & Dining",confidence:80,reason:"Menu items match the venue or a dining service charge."};
-  const text = [title, ...descriptions].join(" ").toLowerCase();
+  const beverage = descriptions.some(line => /\b(?:mineral|bottled|sparkling|still) water\b/i.test(line));
+  if (dishes.length && beverage)
+    return {name:"Food & Dining",confidence:75,reason:"A prepared dish and a bottled drink appear together."};
+  const text = [title, ...descriptions].join(" ").toLowerCase()
+    .replace(/\b(?:mineral|bottled|sparkling|still) water\b/g,"");
   const rules = [
     [
       /\b(food|dining|lunch|dinner|breakfast|restaurant|coffee|cafe|pasta|pizza|falafel|mezze platter|tombik|chicken|drinks|spirits library|velveteen house|cocktail bar|bistro|tavern|pub|mocktails?|cocktails?)\b/,

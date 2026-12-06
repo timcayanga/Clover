@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { FormData, exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -251,7 +251,8 @@ for (const platform of ['ios', 'android']) {
       options.onProgress({bytesSent:bytes.length,totalBytes:bytes.length});
       return {status:200,headers:{ETag:etag}};
     }
-    get size() { return bytes.length; }
+    constructor(uri) { this.uri=uri; }
+    get size() { return this.uri?.endsWith("small.jpg") ? 500000 : bytes.length; }
     open(mode) {
       assert.equal(mode, 'read');
       openHandles++;
@@ -282,6 +283,25 @@ for (const platform of ['ios', 'android']) {
       '../../shared/import-format-policies': load('../../shared/import-format-policies.ts', {}),
     }),
   });
+  {
+    const evidence={sha256:"a".repeat(64),primary:{text:"Coffee"}};
+    const path="split-bill-receipts/preview?deviceFirst=1&progressive=1";
+    const file={uri:"file:///cache/small.jpg",name:"small.jpg",mimeType:"image/jpeg",size:bytes.length};
+    let calls=0;
+    await native.uploadSelectedFile(path,async (url,options)=>{
+      calls++;
+      assert.equal(url,path);
+      assert.equal(typeof options.onUploadProgress, platform === "android" ? "undefined" : "function");
+      assert.deepEqual(JSON.parse(options.body.get("opticalEvidence")),evidence);
+      assert.ok(options.body.has("file"));
+    },file,()=>{},undefined,evidence);
+    assert.equal(calls,1);
+    // An oversized transcript must use the part protocol without truncation.
+    await assert.rejects(native.uploadSelectedFile(path,async url=>{
+      assert.match(url,/action=start/);
+      throw Error("part protocol");
+    },file,()=>{},undefined,{primary:{text:"x".repeat(270000)}}),/part protocol/);
+  }
   for (const binaryPartsPerRequest of [undefined, 2]) {
     const received = [];
     const result = await native.uploadSelectedFile('/preview?scope=main', async (path, options) => {

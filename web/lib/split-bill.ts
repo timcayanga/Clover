@@ -643,7 +643,16 @@ const isReceiptDateLine = (line: string) =>
 // OCR may turn SERIAL NO / MIN NO into SERTA! Nn / MTN Nn.
 const registerNumberLine = /^(?:ser[it1]a[l1!]|m[it1]n)\.?\s+n[on0]\.?\s*[:#]?\s*\d{7,}\s*$/i;
 
+// ZIP codes look like prices once the OCR amount parser inserts cents.
+// Require a city, state abbreviation and a complete postal row.
+// A printed decimal price after the name still belongs to a purchase.
+const postalAddressLine = /^[\p{L}][\p{L} .'-]{1,55}(?:[,.]\s*|\s+)(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\s+(?=[0-9OSIl]*\d{3})[0-9OSIl]{5}(?:-\d{4})?$/iu;
+const tableCheckLine = /^(?:tbl|table)\s*[:#]?\s*\d+(?:\/\d+)?\s+(?:chk|check)\s*[:#]?\s*\d+\b/i;
+
 const isReceiptAdministrativeLine = (line: string) =>
+  postalAddressLine.test(line) ||
+  tableCheckLine.test(line) ||
+  /^(?:check\s*#\s*:?\s*\d+\s+guests?\s*:|your guest number is\b|(?:sales tax|sbtl w\/tax)\s*[:$]|(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\s+(?:happy hour|to\s+\w+day)\b)/i.test(line) ||
   registerNumberLine.test(line) ||
   /^ref(?:erence)?\s*[:：#]\s*(?=[\w/-]*\d)[\w/-]+\s*$/i.test(line) ||
   /\b(?:trans(?:action)?\s*no|trans\s*no|ref(?:erence)?\s*no|permit\s*no|serial\s*n[bo0]|or\s*no|invoice\s*no|guest\s*count|cust(?:omer)?\s*count|cashier|server|tin\b|bir\b|accred?\.?\s*no|date\s+issued|ptu\s*no|min\s*[:#]|s\/n\s*[:#]|table\s*no|print\s*cnt|terminal|branch|poblacion|makati city|quezon city|this serves as an official receipt|not valid for payment)\b/i.test(

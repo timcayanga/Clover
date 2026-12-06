@@ -41,6 +41,22 @@ export function printedRupiahDiscounts(
       );
       continue;
     }
+    // A wrapped extension is usable only with the same printed quantity,
+    // unit price, product and extended price in the independent read.
+    const count = /^([1-9]\d?)\s*[x×]$/i.exec(row);
+    if (count && /^\d{3,9}$/.test(rows[i+1] ?? "") &&
+        /^\d{1,3}(?:[.,]\d{3})+$/.test(rows[i+3] ?? "")) {
+      const quantity = Number(count[1]);
+      const unit = Number(rows[i+1]);
+      const amount = money(rows[i+3]);
+      const matching = raw.line_items.filter(item =>
+        item?.description === rows[i+2] && Number(item.quantity) === quantity &&
+        Number(item.unit_price) === unit && Number(item.amount) === amount);
+      if (matching.length !== 1 || quantity * unit !== amount) return null;
+      printedPrices.push(amount);
+      i += 3;
+      continue;
+    }
     if (/^disc ite[mh]\b/i.test(row)) {
       const amount = /^(?:a[mh]ount\s+)?-(\d{1,3}(?:[.,]\d{3})+|\d+)$/i.exec(
         rows[++i] ?? "",
@@ -146,6 +162,17 @@ export function printedRupiahDiscounts(
         index = near[0];
         item.description = remaining[index];
       }
+    }
+    // A free item may differ by one letter between readers. Preserve
+    // the visual spelling only with a unique zero row and verified rates.
+    if (index < 0 && verifiedRates === purchases.length &&
+        Number(item.confidence_score) >= 90 && Number(item.confidence_score) <= 100 &&
+        /^[a-z]{4,} [a-z]{4,}$/i.test(item.description)) {
+      const name = item.description.toLowerCase();
+      const near = remaining.flatMap((label, j) =>
+        label.length === name.length && label.split(" ")[0].toLowerCase() === name.split(" ")[0] &&
+        [...label.toLowerCase()].filter((letter,k) => letter !== name[k]).length === 1 ? [j] : []);
+      if (near.length === 1) index = near[0];
     }
     if (index < 0) return null;
     remaining.splice(index, 1);

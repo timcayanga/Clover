@@ -155,3 +155,169 @@ export function registerProduct(text:string,name:string|null,items:readonly {des
   return match && /[a-z]/i.test(match[2]) && /\d/.test(match[2]) &&
     key(match[1])===key(name) && Number(match[3].replace(/[.,]/g,""))===Number(items[0].amount) ? name:null;
 }
+
+// Two OCR engines can disagree even when the phone could not assemble a
+// complete bill. Use its spelling only with a unique matching printed price,
+// a near-identical label and an independently recognized ordinary food word.
+// Never use this evidence to change a price, quantity or settlement.
+export function corroboratedMenuSpelling(
+  description: string,
+  amount: string | null,
+  phoneText: string,
+  lines: OpticalTextLine[],
+) {
+  if (
+    !amount ||
+    !Number.isSafeInteger(Number(amount)) ||
+    Number(amount) <= 0 ||
+    description.length > 100 ||
+    lines.length > 350
+  )
+    return null;
+  const words = description.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const known =
+    /^(?:small|large|medium|milk|coffee|chicken|water|ayam|bakwan|tahu|teh|nasi|rice|bread|tea|juice|salad|soup)$/;
+  const rows = phoneText
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = (s: string) => (/^\d{1,3}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN);
+  const matches: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const next = rows[i + 1] ?? "";
+    const extension = /^(\d{1,2})\s*[x×]\s+([\d.,]+)\s+([\d.,]+)$/i.exec(next);
+    const inline = /^(.+?) +(\d{1,3}(?:[.,]\d{3})+)$/.exec(rows[i]);
+    const price = inline
+      ? money(inline[2])
+      : extension && Number(extension[1]) * money(extension[2]) === money(extension[3])
+        ? money(extension[3])
+        : money(next);
+    if (price !== Number(amount)) continue;
+    const name = (inline?.[1] ?? rows[i]).replace(/^1\s+/, "");
+    const printed = name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    if (
+      printed.length !== words.length ||
+      printed.length < 2 ||
+      name.length > 100 ||
+      !lines.some((l) => l.text.trim() === name && (l.confidence ?? 0) >= 0.75)
+    )
+      continue;
+    const changes = printed.flatMap((word, j) => (word === words[j] ? [] : [j]));
+    if (changes.length !== 1) continue;
+    const j = changes[0],
+      before = words[j],
+      after = printed[j];
+    if (
+      !known.test(after) ||
+      known.test(before) ||
+      before.length !== after.length ||
+      [...before].filter((c, k) => c !== after[k]).length !== 1
+    )
+      continue;
+    // Preserve the server's punctuation, including variant parentheses.
+    let k = 0;
+    matches.push(
+      description.replace(/[a-z0-9]+/gi, (word) =>
+        k++ === j
+          ? word === word.toUpperCase()
+            ? after.toUpperCase()
+            : word[0] === word[0].toUpperCase()
+              ? after[0].toUpperCase() + after.slice(1)
+              : after
+          : word,
+      ),
+    );
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// Keep numeric brand names unless the register explicitly counts one product
+// and both readers agree on its quantity, price and unprefixed name.
+export function repeatedRegisterCount(
+  text: string,
+  item: { description: string; amount: string | null; quantity?: number | null },
+  local: readonly { description: string; amount: string | null }[],
+) {
+  const count = item.quantity;
+  if (
+    !count ||
+    count < 2 ||
+    !Number.isInteger(count) ||
+    local.length !== 1 ||
+    local[0].amount !== item.amount ||
+    item.description !== count + " " + local[0].description ||
+    !/^\p{L}/u.test(local[0].description)
+  )
+    return null;
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim());
+  if (
+    lines.filter((s) => /^total +(item|qty)\b/i.test(s)).length !== 2 ||
+    !lines.some((s) => /^total +item +1$/i.test(s)) ||
+    !lines.some((s) => Number(/^total +qty +(\d+)$/i.exec(s)?.[1]) === count)
+  )
+    return null;
+  const priced = lines.filter((s) => s.startsWith(item.description + " "));
+  const amount = priced[0]?.slice(item.description.length + 1);
+  return priced.length === 1 &&
+    /^\d{1,3}(?:[.,]\d{3})+$/.test(amount) &&
+    Number(amount.replace(/[.,]/g, "")) === Number(item.amount)
+    ? local[0].description
+    : null;
+}
+
+// OCR sometimes reads zero as O in a stock code. Only remove the code
+// when the visual reader quotes the same code, product and price separately.
+export function quotedStockLabel(description: string, amount: string | null, visual: string, quote: string) {
+  const prefix = /^([0-9O]{6,14}) +(.+)$/.exec(description);
+  const source = /^(\d{6,14}) +(.+) +(\d{1,3}(?:[.,]\d{3})+)$/.exec(quote.trim());
+  if (
+    !prefix ||
+    !source ||
+    !prefix[1].includes("O") ||
+    prefix[1].replace(/O/g, "0") !== source[1] ||
+    prefix[2] !== visual ||
+    source[2] !== visual ||
+    !/\p{L}/u.test(visual) ||
+    Number(source[3].replace(/[.,]/g, "")) !== Number(amount)
+  )
+    return null;
+  return visual;
+}
+
+// A reader can copy the price into the name field. Recover the preceding
+// stock label only when exactly one quantity × unit row supports that price.
+export function nameAboveExtension(
+  text: string,
+  item: { description: string; amount: string | null; quantity?: number | null; unitPrice?: string | null },
+) {
+  const printed = /^\d{1,3}(?:[.,]\d{3})+$/;
+  const value = (s: string) => Number(s.replace(/[.,]/g, ""));
+  if (
+    !printed.test(item.description) ||
+    value(item.description) !== Number(item.amount) ||
+    !item.quantity ||
+    Number(item.unitPrice) * item.quantity !== Number(item.amount)
+  )
+    return null;
+  const rows = text.split(/\r?\n/).map((s) => s.trim());
+  const hits = rows.flatMap((line, i) => {
+    const m = /^(\d+) +([\d.,]+) +([\d.,]+)$/.exec(line);
+    return m &&
+      printed.test(m[2]) &&
+      printed.test(m[3]) &&
+      Number(m[1]) === item.quantity &&
+      value(m[2]) === Number(item.unitPrice) &&
+      value(m[3]) === Number(item.amount)
+      ? [i]
+      : [];
+  });
+  if (hits.length !== 1) return null;
+  const label = /^\d{4,14} +([\p{L}][\p{L}\d .&'/-]{2,80})$/u.exec(rows[hits[0] - 1] ?? "")?.[1];
+  return label &&
+    !/\b(?:total|subtotal|payment|change|cash|card|tax|discount|refund|balance|reference)\b/i.test(label)
+    ? label
+    : null;
+}

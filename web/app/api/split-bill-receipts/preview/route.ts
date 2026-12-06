@@ -220,9 +220,10 @@ export async function POST(request: Request) {
       return NextResponse.json({...cached, receiptStorageKey:attachmentFor(refineId), attemptId:billAttemptForReceipt(refineId,scope)});
     }
     const readStarted = performance.now();
+    const form = uploadId && workspace ? null : await request.formData();
     const file = uploadId && workspace
       ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepare,params.get("directETag"))
-      : (await request.formData()).get("file");
+      : form?.get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
     }
@@ -282,6 +283,15 @@ export async function POST(request: Request) {
             const input = await request.json().catch(() => null);
             deviceRead = deviceBillRead(input?.opticalEvidence, currency, validationInput.bytes);
           }
+          if (offlineSync && !uploadId) {
+            const encoded = form?.get("opticalEvidence");
+            if (typeof encoded === "string" && encoded.length <= 256 * 1024) {
+              let evidence: unknown;
+              try { evidence = JSON.parse(encoded); } catch { /* Read the photo normally. */ }
+              // Same byte hash, document checks and trust rules as a part upload.
+              deviceRead = deviceBillRead(evidence, currency, validationInput.bytes);
+            }
+          }
           const devicePreview = deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           let preview: ReceiptPreviewResult | null = devicePreview;
@@ -324,7 +334,7 @@ export async function POST(request: Request) {
           if (original.status === "rejected") throw original.reason;
           if (recognition.status === "rejected") throw recognition.reason;
           preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
-          if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion);
+          if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

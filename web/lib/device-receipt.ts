@@ -1,6 +1,6 @@
 import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { trailingCountCardTable, ungroupedCashExtension, pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -168,17 +168,44 @@ export function hasUncertainPhotoDate(source: string, evidence = readReceiptOpti
 }
 
 // A printed payable can be editable evidence even when the purchase table is incomplete.
+// OCR can read right-aligned amounts just before their labels. Require
+// the entire subtotal + tax = payable sequence, with no competing total.
+function reversedTaxSummary(text: string) {
+  const rows = text.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+  const index = rows.findIndex(row => /^total:?$/i.test(row));
+  if (index < 4 || !/^tax:?$/i.test(rows[index - 2])) return null;
+  const inline = /^sub[ -]?total:? +(.+)$/i.exec(rows[index - 4]);
+  if (!inline && !/^sub[ -]?total:?$/i.test(rows[index - 4])) return null;
+  const cents = (row: string) => {
+    const m = /^\$? *(\d{1,7})\.(\d{2})$/.exec(row);
+    return m ? Number(m[1] + m[2]) : NaN;
+  };
+  const base = cents(inline?.[1] ?? rows[index - 5]);
+  const tax = cents(rows[index - 3]);
+  const due = cents(rows[index - 1]);
+  if (!(base > 0 && tax >= 0 && base + tax === due)) return null;
+  if (rows.some(row => /^(?:balance due|total paid|cash tendered)\b/i.test(row) &&
+      cents(row.replace(/^(?:balance due|total paid|cash tendered)\s*:?\s*/i,"")) !== due)) return null;
+  return (due / 100).toFixed(2);
+}
+
 function editablePrintedTotal(text: string, lines: OpticalTextLine[], preview?: ReceiptPreviewResult) {
   const state = classifyUnsettledPurchaseDocument(text);
   // A sales invoice can show a final payable even if its damaged purchase
   // rows need review. Require an independent, exact payment-line match.
   if ((state && state !== "unverified_invoice") || hasConflictingReceiptTotalReading(lines) ||
       hasConflictingCashSettlement(text) || /\b(?:refund|void)\b/i.test(text)) return null;
+  // Total Tax and item counts describe the basket. Only final payable
+  // labels compete here. Keep disagreement between actual payables visible.
   const labels = text.split(/\r?\n/).filter(line =>
-    /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\b/i.test(line) &&
-    !/^\s*total (?:items|quantity|qty)\b/i.test(line));
+    /^\s*(?:grand total|bill total|(?:amount|amt\.?) due|total(?: amount| due| paid)?)\b/i.test(line) &&
+    !/^\s*total\s+(?:tax|items?|quantity|qty|\d+\s+items?)\b/i.test(line));
+  if (!state && labels.length === 1 && /^total:?$/i.test(labels[0].trim())) {
+    const printed = reversedTaxSummary(text);
+    return preview?.total && preview.total !== printed ? null : printed;
+  }
   const amounts = labels.map(line => line.match(
-    /^\s*(?:grand total|bill total|amount due|total(?: amount| due| paid)?)\s*[:：]?\s*(?:[A-Z]{3}\s*|[₱$€£¥])?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\s*$/i
+    /^\s*(?:grand total|bill total|(?:amount|amt\.?) due|total(?: amount| due| paid)?)\s*[:：]?\s*(?:[A-Z]{3}|[₱$€£¥])?\s*(\d{1,3}(?:,\d{3})+|\d+)\.[ \t]*(\d{2})\s*$/i
   )).map(match => match && match[1].replace(/,/g, "") + "." + match[2]);
   const amount = amounts[0];
   if (!amount || Number(amount) <= 0 || !amounts.every(value => value === amount)) return null;
@@ -277,6 +304,13 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     receiptText:source };
   if (!documentState && result.currency === "IDR" && !result.currencyWarning && !result.tip &&
       !result.rounding && !result.discount && !hasConflictingReceiptTotalReading(lines)) {
+    const register = trailingCountCardTable(text) ?? ungroupedCashExtension(text);
+    if (register && !result.serviceCharge && (!result.total || result.total === register.total) &&
+        (!result.subtotal || result.subtotal === register.subtotal || Number(result.subtotal)*100 === Number(register.subtotal)) &&
+        (!result.tax || result.tax === register.tax)) {
+      return {...result,...register,merchantName:null,requiresReview:true,itemAmountsNeedReview:true,
+        confidence:Math.min(45,result.confidence)};
+    }
     // The cash-only check excludes vouchers. Require explicit proof of both
     // tenders, change, quantities, tax and the printed payable instead.
     const wrapped = wrappedCashForReview(text);

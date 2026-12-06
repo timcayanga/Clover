@@ -1405,3 +1405,147 @@ export function pricedCodeRegister(text: string) {
   if (!Number.isSafeInteger(cents) || cents !== Number(net[1].replace(".", ""))) return null;
   return { codes, table: { items, total: net[1], subtotal: net[1] } };
 }
+
+// On some registers the quantity follows the description. Require multiple
+// rows, different counts, an exact tax calculation and full card settlement
+// before separating those digits from the names. Keep the result reviewable.
+export function trailingCountCardTable(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  while (/^[-□ ]+0?$/.test(rows[0] ?? "")) rows.shift();
+  if (rows.length < 7 || rows.length > 105) return null;
+  const footer = rows.slice(-5).join("\n");
+  const match =
+    /^sub *total +([\d.,]+)\n(?:ppn|tax|vat) +(\d{1,2})%(?: +\(\2%\))? +([\d.,]+)\ntotal +([\d.,]+)\n(?:kartu|card) +([\d.,]+)\n(?:kembali|change) +0$/i.exec(
+      footer,
+    );
+  if (!match) return null;
+  const money = (s: string) => (/^\d{1,3}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN);
+  const base = money(match[1]),
+    tax = money(match[3]),
+    due = money(match[4]);
+  if (
+    !Number.isSafeInteger(due) ||
+    due !== money(match[5]) ||
+    base + tax !== due ||
+    Math.round((base * Number(match[2])) / 100) !== tax
+  )
+    return null;
+  const items = [];
+  for (const line of rows.slice(0, -5)) {
+    const row = /^(.+?) +([1-9]\d?) +([\d.,]+)$/.exec(line);
+    if (
+      !row ||
+      !/\p{L}/u.test(row[1]) ||
+      /\b(?:void|refund|cancelled|unpaid|discount|service|tax|total|subtotal|cash|card|change|payment)\b/i.test(
+        row[1],
+      )
+    )
+      return null;
+    const amount = money(row[3]),
+      quantity = Number(row[2]);
+    if (!(amount > 0) || amount % quantity !== 0) return null;
+    items.push({ description: row[1], quantity, amount: amount.toFixed(2), unitPrice: null });
+  }
+  if (
+    new Set(items.map((i) => i.quantity)).size < 2 ||
+    items.reduce((sum, i) => sum + Number(i.amount), 0) !== base
+  )
+    return null;
+  return { items, subtotal: base.toFixed(2), tax: tax.toFixed(2), total: due.toFixed(2) };
+}
+
+// A single ungrouped extension, subtotal and exact cash tender. A blank
+// change label is allowed only when the cashier received the exact amount.
+export function ungroupedCashExtension(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .join("\n");
+  const m =
+    /^([\p{L}][\p{L} .'&-]{2,70}) +([1-9]\d?) +(\d{4,9}) +(\d{4,9})\nsub *total +\4\ntunai +\4(?:\nkembalian(?: +0)?)?$/iu.exec(
+      rows,
+    );
+  if (
+    !m ||
+    /\b(?:void|refund|cancelled|unpaid|discount|service|tax|total|subtotal|cash|payment)\b/i.test(m[1]) ||
+    !(Number(m[4]) > 0) ||
+    Number(m[2]) * Number(m[3]) !== Number(m[4])
+  )
+    return null;
+  const total = Number(m[4]).toFixed(2);
+  return {
+    total,
+    subtotal: total,
+    tax: null,
+    items: [{ description: m[1], quantity: Number(m[2]), unitPrice: Number(m[3]).toFixed(2), amount: total }],
+  };
+}
+
+// On narrow receipts the phone may join a single-unit quantity to its
+// price. Require the other reader to see the same label and both prices,
+// and the phone's independent tender minus change to match the entire table.
+export function pairedCashEvidence(phone: string, server: string) {
+  if (
+    [phone, server].some(
+      (text) =>
+        text.length > 20000 ||
+        /\b(?:void|refund|cancelled|unpaid|discount|service|tax|deposit|tip|balance due)\b/i.test(text),
+    )
+  )
+    return null;
+  const rows = (text: string) =>
+    text
+      .trim()
+      .toLowerCase()
+      .split(/\r?\n/)
+      .map((s) => s.trim().replace(/\s+/g, " "))
+      .filter(Boolean);
+  const source = rows(phone),
+    other = rows(server);
+  if (source.length < 7 || source.length > 103 || source.length % 2 === 0) return null;
+  const value = (s: string) => (/^\d{1,3}(?:,\d{3})+$/.test(s) ? Number(s.replace(/,/g, "")) : NaN);
+  const end = source.length - 3;
+  const summary = /^total (\S+)\ncash (\S+)\nchange (\S+)$/.exec(source.slice(end).join("\n"));
+  if (!summary) return null;
+  const due = value(summary[1]);
+  if (
+    !Number.isSafeInteger(due) ||
+    value(summary[2]) - value(summary[3]) !== due ||
+    other.filter((s) => /^(?:cash|change)\b/.test(s)).length !== 2 ||
+    other.filter((s) => s === "cash " + summary[2]).length !== 1 ||
+    other.filter((s) => s === "change " + summary[3]).length !== 1 ||
+    other.some((s) => /^(?:grand )?total\b/.test(s) && s !== "total " + summary[1])
+  )
+    return null;
+  const names = phone
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const items = [];
+  let last = -1;
+  for (let i = 0; i < end; i += 2) {
+    const label = source[i],
+      m = /^1\s*(\d{1,3}(?:,\d{3})+) (\1)$/.exec(source[i + 1]);
+    const index = other.indexOf(label);
+    if (
+      !m ||
+      !/\p{L}/u.test(label) ||
+      /\b(?:total|cash|change|paid|card|payment)\b/.test(label) ||
+      index <= last ||
+      index !== other.lastIndexOf(label) ||
+      other[index + 1] !== m[1] + " " + m[1]
+    )
+      return null;
+    last = index;
+    items.push({ description: names[i], amount: value(m[1]).toFixed(2), quantity: 1 });
+  }
+  return items.reduce((sum, i) => sum + Number(i.amount), 0) === due
+    ? { total: due.toFixed(2), items }
+    : null;
+}

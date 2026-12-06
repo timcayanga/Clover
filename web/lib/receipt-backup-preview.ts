@@ -1,6 +1,7 @@
+import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
 import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
-import { joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax, collapseFreeCount, registerProduct } from "./receipt-word-wrap";
+import { nameAboveExtension, repeatedRegisterCount, quotedStockLabel, joinedReceiptWord, printedExtensionLabel, quantityOnlyLabel, printedVariantLabel, printedCountSuffix, printedRestaurantTax, collapseFreeCount, registerProduct } from "./receipt-word-wrap";
 import { isPricedItemTitle, isReceiptTenderLabel } from "../../shared/split-bill-experience";
 import { hasOnlyAmbiguousNumericDates } from "./receipt-date-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
@@ -431,8 +432,30 @@ export const mergeReceiptBackup = (
   backupAccountMatch: unknown,
   backupAudit: { model?: string | null; promptVersion?: string | null; confidence?: number | null; schemaValidated?: boolean | null; reason?: string | null }
 ): ReceiptPreviewResult => {
+  const originalPreview = localPreview;
   const originalTotal = localPreview.total;
   const discountText = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
+  const canCrossCheck = backupAudit.schemaValidated && localPreview.currency === "IDR" &&
+    !localPreview.currencyWarning && !localPreview.total && (!backup.currency || backup.currency === "IDR") &&
+    !classifyUnsettledPurchaseDocument(discountText) && !hasConflictingCashSettlement(discountText);
+  const footer = localPreview.items[0];
+  const rejectedReference = canCrossCheck && localPreview.items.length === 1 &&
+    footer.amount === localPreview.subtotal &&
+    changeReferenceSubtotal(discountText, footer.description, localPreview.subtotal, backup);
+  const rejectedSizes = canCrossCheck &&
+    packageSizesAsPrices(discountText, localPreview.items, localPreview.subtotal, backup);
+  if (rejectedReference || rejectedSizes) {
+    const title = localPreview.merchantName;
+    const printedPurchase =
+      title &&
+      discountText
+        .split(/\r?\n/)
+        .some((row) => row.replace(/\s/g, "") === title.replace(/\s/g, "") && /\d[.,]\d{3}$/.test(row));
+    localPreview = { ...localPreview, items: [], subtotal: null, merchantName: printedPurchase ? null : title };
+  }
+  const checked = canCrossCheck && !localPreview.items.length
+    ? crossCheckRegister(discountText, backup) : null;
+  if (checked) backup = checked;
   const printedDiscount = backupAudit.schemaValidated && localPreview.currency==="IDR" &&
     !localPreview.currencyWarning && (!backup.currency || /^(?:IDR|Rp\.?)$/i.test(String(backup.currency))) &&
     !classifyUnsettledPurchaseDocument(discountText) && !hasConflictingCashSettlement(discountText)
@@ -731,7 +754,8 @@ export const mergeReceiptBackup = (
     }
   }
   if (!backupAudit.schemaValidated || conflictingCurrency || conflictingAmounts || !receiptSummaryReconciles(summary)) {
-    return { ...localPreview, requiresReview: true, backupParser };
+    const fallback = rejectedReference || rejectedSizes ? originalPreview : localPreview;
+    return { ...fallback, requiresReview: true, backupParser };
   }
   const localText = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
   // A nonempty array can consist entirely of unpriced OCR fragments.
@@ -788,7 +812,7 @@ export const mergeReceiptBackup = (
   const verifiedStock = checkedStock && checkedStock.total === localPreview.total &&
     checkedStock.items.length === localPreview.items.length && checkedStock.items.every((item,i) =>
       item.description === localPreview.items[i].description && item.amount === localPreview.items[i].amount);
-  const useBackupItems = !verifiedStock && !matchesExactCashExtension(localText, localPreview) && !matchesExtendedRegister(localText,localPreview) && !matchesCountedTaxTable(localText,localPreview) && completeItems && needsItems && (backupConfidence >= 75 || strongRows || (backupConfidence>=60 && (purchaseWitness || summaryWitness))) &&
+  const useBackupItems = !verifiedStock && !matchesExactCashExtension(localText, localPreview) && !matchesExtendedRegister(localText,localPreview) && !matchesCountedTaxTable(localText,localPreview) && completeItems && needsItems && (backupConfidence >= 75 || strongRows || (backupConfidence>=60 && (purchaseWitness || summaryWitness || (!!checked && matchesPayable)))) &&
     backupItems.length > 0 && (subtotal !== null || matchesPayable) &&
     !receiptReconciliationIssues(summary, candidateItems).length;
 
@@ -833,7 +857,8 @@ export const mergeReceiptBackup = (
             localText.split(/\r?\n/).some(row=>row.trim().startsWith(item.description+" ") &&
               Number(row.trim().slice(item.description.length).replace(/[.,]/g,""))===Number(tax)))
           return {...item,description:"Tax"};
-        const description = printedCountSuffix(localText,item,localPreview.items) ??
+        const description = nameAboveExtension(localText,item) ?? (selectedItems.length === 1 ? repeatedRegisterCount(localText,item,localPreview.items) : null) ??
+          printedCountSuffix(localText,item,localPreview.items) ??
           printedExtensionLabel(localText, item) ?? quantityOnlyLabel(localText,item) ??
           printedVariantLabel(localText,item,localPreview.items);
         return description ? {...item, description} : item;
@@ -888,6 +913,18 @@ export const mergeReceiptBackup = (
       }
     }
   }
+  if (currency === "IDR" && !useBackupItems && total && total === backupTotal &&
+      Array.isArray(visualRows) && visualRows.length === items.length && items.length >= 2) {
+    const rows = visualRows;
+    items = items.map((item, index) => {
+      const row = rows[index];
+      if (!row || Number(row.amount) !== Number(item.amount) ||
+          !(Number(row.confidence_score) >= 85 && Number(row.confidence_score) <= 100)) return item;
+      const label = quotedStockLabel(item.description, item.amount,
+        asText(row.description) ?? "", asText(row.parser_evidence?.source_text) ?? "");
+      return label ? {...item, description: label} : item;
+    });
+  }
   const labelRepaired = items.some((item, index) => item !== selectedItems[index]);
   const registerName = currency==="IDR" ? registerProduct(localText,asText(backup.merchant_raw),items) : null;
   const product = items.length === 1 && items[0].amount === total
@@ -921,7 +958,7 @@ export const mergeReceiptBackup = (
     !matchesPayable && !conflictingCurrency && !localPreview.currencyWarning && currency==="IDR" &&
     !classifyUnsettledPurchaseDocument(localText) && !hasConflictingCashSettlement(localText)
     ? disputedPrintedRows(localText,total,backupItems) : undefined);
-  const needsAmountReview = groupedPayable || !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  const needsAmountReview = rejectedReference || rejectedSizes || !!checked || groupedPayable || !!reviewOnlyItems || !!printedDiscount || swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,

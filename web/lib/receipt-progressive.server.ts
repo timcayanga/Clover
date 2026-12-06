@@ -1,6 +1,7 @@
+import { corroboratedMenuSpelling } from "./receipt-word-wrap";
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
-import { matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
+import { pairedCashEvidence, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
 import { needsReceiptPhotoBackup } from "./device-receipt";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
@@ -149,7 +150,10 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   }
   // Preserve partial optical evidence during an OCR outage. It must never
   // qualify for fast acceptance or suppress the ordinary consent checks.
-  if (!preview.total && !preview.items.length) return null;
+  // Names can still be corroborated after the server reads the prices.
+  // Never promote a text-only reading to a financial fallback.
+  if (!preview.total && !preview.items.length)
+    return primary.opticalLines?.length ? {verified:null,suggestion:null,spelling:preview} : null;
   return {
     verified: null,
     suggestion: {
@@ -167,7 +171,102 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
 export function recoverDeviceItems(
   server: ReceiptPreviewResult,
   phone?: ReceiptPreviewResult | null,
+  spelling?: ReceiptPreviewResult | null,
 ): ReceiptPreviewResult {
+  if (
+    phone?.total &&
+    !server.total &&
+    !server.items.length &&
+    !server.reviewOnlyItems?.length &&
+    !phone.items.length &&
+    server.currency === "IDR" &&
+    phone.currency === "IDR" &&
+    (!phone.billDate || !server.billDate || phone.billDate === server.billDate) &&
+    !server.currencyWarning &&
+    !phone.currencyWarning &&
+    ![server, phone].some(
+      (p) =>
+        p.tax || p.serviceCharge || p.discount || p.tip || p.rounding || p.receiptType === "wallet_transfer",
+    )
+  ) {
+    const a = readLocalReceiptOcrText(phone.receiptText),
+      b = readLocalReceiptOcrText(server.receiptText);
+    const table =
+      a && b && !classifyUnsettledPurchaseDocument(a) && !classifyUnsettledPurchaseDocument(b)
+        ? pairedCashEvidence(a, b)
+        : null;
+    if (
+      table &&
+      table.total === phone.total &&
+      (!server.subtotal || table.total === server.subtotal) &&
+      (!phone.subtotal || table.total === phone.subtotal)
+    ) {
+      const merchantName = table.items.some(
+        (i) => i.description.toLowerCase() === server.merchantName?.toLowerCase(),
+      )
+        ? null
+        : server.merchantName;
+      return {
+        ...server,
+        ...table,
+        merchantName,
+        subtotal: table.total,
+        deviceItemEvidence: phone.receiptText,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, server.confidence, phone.confidence),
+      };
+    }
+  }
+  const witness = phone ?? spelling;
+  if (
+    witness &&
+    server.currency === "IDR" &&
+    witness.currency === server.currency &&
+    !server.currencyWarning &&
+    !witness.currencyWarning &&
+    server.receiptType !== "wallet_transfer" &&
+    witness.receiptType !== "wallet_transfer" &&
+    server.items.length &&
+    server.items.length <= 80 &&
+    (!server.billDate || !witness.billDate || server.billDate === witness.billDate)
+  ) {
+    const text = readLocalReceiptOcrText(witness.receiptText);
+    const lines = readReceiptOpticalEvidence(witness.receiptText);
+    const sameTotal =
+      !witness.total ||
+      witness.total === server.total ||
+      (Number(witness.total) * 1000 === Number(server.total) &&
+        !!text &&
+        text
+          .split(/\r?\n/)
+          .some(
+            (row) =>
+              /^\d{1,3}(?:[.,]\d{3})+$/.test(row) && Number(row.replace(/[.,]/g, "")) === Number(server.total),
+          ));
+    if (
+      sameTotal &&
+      text &&
+      text.length <= 20000 &&
+      !classifyUnsettledPurchaseDocument(text) &&
+      !/\b(?:void|refund|cancelled)\b/i.test(text)
+    ) {
+      const items = server.items.map((item) => {
+        const name = corroboratedMenuSpelling(item.description, item.amount, text, lines);
+        return name ? { ...item, description: name } : item;
+      });
+      if (items.some((item, i) => item !== server.items[i])) {
+        server = {
+          ...server,
+          items,
+          deviceItemEvidence: witness.receiptText,
+          requiresReview: true,
+          itemAmountsNeedReview: true,
+          confidence: Math.min(45, server.confidence),
+        };
+      }
+    }
+  }
   if (
     !phone ||
     !phone.items.length ||
