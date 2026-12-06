@@ -3723,6 +3723,14 @@ import {
     itemAmountsNeedReview: true,
     receiptText: opticalText(text),
   };
+  const multiplied = (quote:string) => ({...visual,line_items:[
+    {...visual.line_items[0],unit_price:14,amount:28,parser_evidence:{source_text:quote}},
+    visual.line_items[1]
+  ]});
+  const quoted = multiplied("2 Mushroom soup 14.00");
+  assert.equal(reconcilePrintedExtensions(bill,{...bill},quoted).items[0].amount,"14.00");
+  assert.equal(reconcilePrintedExtensions(bill,{...bill},multiplied("2 Mushroom soup 28.00")),bill);
+  assert.equal(reconcilePrintedExtensions(bill,{...bill},{...quoted,subtotal:32}),bill);
   const fixed = reconcilePrintedExtensions(bill, { ...bill }, visual);
   assert.deepEqual(
     fixed.items.map((i) => i.amount),

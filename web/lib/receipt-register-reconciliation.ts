@@ -220,7 +220,14 @@ export function reconcilePrintedExtensions(
       return p;
     if (v.unit_price != null && (!unit || ![unit, unit * q].includes(extended)))
       return p;
-    const value = extended;
+    // Some visual reads multiply an already extended price by quantity.
+    // Require the quoted source row and optical label to agree verbatim.
+    // The entire printed subtotal, charges and payable must still reconcile.
+    const quote = String(v.parser_evidence?.source_text ?? "").trim();
+    const doubled = q > 1 && printed === unit && extended === unit * q &&
+      quote === q + " " + label + " " + rows[i][1] &&
+      (segment === q + " " + label || segment.endsWith(" " + q + " " + label));
+    const value = doubled ? printed : extended;
     if (
       printed !== value ||
       (!unit && q > 1 && !sale) ||
