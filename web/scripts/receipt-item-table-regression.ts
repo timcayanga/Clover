@@ -1569,6 +1569,15 @@ assert.equal(mergeReceiptBackup({...local,merchantName:null},{...model,merchant_
   assert.equal(fallback.deviceItemEvidence, phone.receiptText);
   assert.equal(fallback.requiresReview, true);
   assert.equal(recoverDeviceItems({ ...empty, receiptText: "VOID" }, phone).total, null);
+  const partial = {...server,items:phone.items.slice(0,1)};
+  const recovered = recoverDeviceItems(partial,phone);
+  assert.deepEqual(recovered.items,phone.items);
+  assert.equal(recovered.itemAmountsNeedReview,true);
+  const unrelated = {...partial,items:[{...phone.items[0],description:"Other drink"}]};
+  assert.equal(recoverDeviceItems(unrelated,phone),unrelated);
+  const duplicate = {...partial,items:[phone.items[0],phone.items[0]]};
+  const longer = {...phone,items:[...phone.items,{...phone.items[1],description:"Juice"}]};
+  assert.equal(recoverDeviceItems(duplicate,longer),duplicate);
   const result = recoverDeviceItems(server, phone);
   assert.equal(result.items.length, 2);
   assert.equal(result.requiresReview, true);
@@ -2073,4 +2082,19 @@ import { pricedCodeRegister } from "../lib/receipt-printed-table";
   assert.equal(read(55).itemAmountsNeedReview,true);
   assert.equal(read(54).items.length,1);
   assert.equal(read(55,"GCASH_HT").items.length,1);
+}
+
+{
+  const read = (text:string, validated=true) => mergeReceiptBackup(
+    {...local,receiptText:text,currency:"PHP",currencyMentions:["PHP"],currencyWarning:null,
+      total:null,subtotal:"990.00",serviceCharge:null,tax:null,tip:null,discount:null,rounding:null,items:[]},
+    {currency:"PHP",total:1120.25,subtotal:1000,confidence_score:90},null,{schemaValidated:validated});
+  const due="TOTAL AMOUNT ₱1,120.25";
+  assert.equal(read(due).total,"1120.25");
+  assert.equal(read(due).itemAmountsNeedReview,true);
+  assert.equal(read(due).requiresReview,true);
+  assert.equal(read(due).subtotal,"990.00");
+  for (const other of [due+"\nTOTAL PHP 99.00",due+"\nVOID",due+"\nUSD 19",due.replace(".25",".26"),"GCASH ₱1,120.25"])
+    assert.equal(read(other).total,null);
+  assert.equal(read(due,false).total,null);
 }

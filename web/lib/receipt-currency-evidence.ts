@@ -66,10 +66,24 @@ const regions: [string, RegExp][] = [
   ["USD", /\bUnited States(?: of America)?\b/i],
 ];
 
+// A product origin is not the shop location. Require both an inventory
+// identifier and a separate price, leaving ordinary address lines intact.
+export function stockLabelIndexes(lines: string[]) {
+  const labels = new Set<number>();
+  for (let i=0;i+2<lines.length;i++) {
+    if (/^\s*\d{7,14}\s*$/.test(lines[i+1]) &&
+        /^\s*\d+(?:[.,]\d+)*(?:\s+\d+(?:[.,]\d+)*)?\s*$/.test(lines[i+2]) &&
+        !/\b(?:address|street|road|city|tel|phone|postal|zip)\b/i.test(lines[i])) labels.add(i);
+  }
+  return labels;
+}
+
 /** Strong printed location clues suggest a currency, never rewrite source text.
  * Conflicting regions deliberately fall back to the user's preference. */
 export function receiptLocationCandidates(text: string) {
-  const source = text.normalize("NFKC");
+  const lines = text.normalize("NFKC").split(/\r?\n/);
+  const products = stockLabelIndexes(lines);
+  const source = lines.filter((_,i)=>!products.has(i)).join("\n");
   const matches = regions.flatMap(([currency, pattern]) => {
     const match = source.match(pattern);
     return match ? [{ currency, evidence: match[0] }] : [];

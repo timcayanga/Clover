@@ -60,6 +60,7 @@ export type PendingBill = ReceiptSeed & {
   deferred?: Preview;
   devicePreview?: Preview;
   inferredFee?: boolean;
+  retainedBreakdown?: boolean;
   peopleEdited?: boolean;
   approved?: boolean;
   posting?: boolean;
@@ -233,7 +234,7 @@ export function needsApproval(row: PendingBill) {
     !row.approved &&
     (row.participants.length > 1 || !!row.inferredFee) &&
     (row.peopleEdited ||
-      row.inferredFee ||
+      row.retainedBreakdown || row.inferredFee ||
       !row.remote.reliableForScopedSplit ||
       Object.keys(row.edited).length > 0 ||
       !!row.remote.preview.currencyWarning ||
@@ -314,10 +315,14 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     lines.every((i) => positive(i.amount) || printedFreeItem(i)) &&
     lines.reduce((n, i) => n + cents(i.amount), 0) === cents(amount);
   // A later partial read must not erase a balanced first read.
+  // A summary placeholder can balance to the cent while losing every purchase.
+  // Keep a supported device breakdown for review in the same denomination.
+  const summaryOnly = cleaned.length === 1 &&
+    /^(?:unitemized amount|bill total|grand total|total amount|amount paid|payment|gcash(?:_ht)?)$/i.test(cleaned[0].description.trim());
   const keep =
     cents(old.total) === cents(total) &&
     balances(old.items, old.total) &&
-    !balances(cleaned, total);
+    (!balances(cleaned, total) || (summaryOnly && old.items.length > 1 && old.currency === p.currency));
   const fields = {
     title: edited.title ? old.title :
       (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
@@ -345,6 +350,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   return {
     ...row,
     fields,
+    retainedBreakdown: keep || row.retainedBreakdown,
     inferredFee: retain || keep ? row.inferredFee : fixed.inferredFee,
   };
 }
@@ -385,7 +391,7 @@ export function saveBody(row: PendingBill) {
       needsReview:
         !row.approved &&
         !!(
-          row.inferredFee ||
+          row.retainedBreakdown || row.inferredFee ||
           p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||

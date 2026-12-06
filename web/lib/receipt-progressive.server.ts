@@ -162,8 +162,8 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
 }
 
 // Keep an independently balanced device breakdown if the server only
-// found the same payable. Never mix conflicting charges or replace a
-// populated item list. Retain both readings for review.
+// found the same payable and possibly a strict subset of the purchases.
+// Never combine conflicting tables. Retain both readings for review.
 export function recoverDeviceItems(
   server: ReceiptPreviewResult,
   phone?: ReceiptPreviewResult | null,
@@ -210,7 +210,20 @@ export function recoverDeviceItems(
       itemAmountsNeedReview: true,
     };
   }
-  if (server.items.length) {
+  if (server.items.length && server.items.length < phone.items.length) {
+    // Every observed row must occur in the phone basket at least as often.
+    // Repeated prices alone cannot identify products.
+    if (editableReceiptItems(server).length) return server;
+    const key = (item: ReceiptPreviewResult["items"][number]) =>
+      JSON.stringify([item.description.trim().toLowerCase(), item.amount]);
+    const remaining = new Map<string,number>();
+    for (const item of phone.items) remaining.set(key(item),(remaining.get(key(item)) ?? 0)+1);
+    for (const item of server.items) {
+      const count = remaining.get(key(item));
+      if (!count) return server;
+      remaining.set(key(item),count-1);
+    }
+  } else if (server.items.length) {
     if (
       server.items.length !== phone.items.length ||
       server.items.some((item, i) => item.amount !== phone.items[i].amount)

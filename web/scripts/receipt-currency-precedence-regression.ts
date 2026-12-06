@@ -1,5 +1,5 @@
 import { parseReceiptPhotoText } from "../lib/split-bill";
-import { readPrintedReceiptCurrency } from "../lib/receipt-currency-evidence";
+import { readPrintedReceiptCurrency, inferReceiptLocationCurrency } from "../lib/receipt-currency-evidence";
 import assert from "node:assert/strict";
 import { captureReceiptLocation } from "../../shared/receipt-capture-location";
 import { applyReceiptDefaultCurrency } from "../lib/receipt-intake";
@@ -89,3 +89,8 @@ assert.equal(parseReceiptPhotoText("Sample Cafe\nChocolate 36.00\nTotal CUP 36.0
 assert.equal(parseReceiptPhotoText("Sample Cafe\nCurrency: CUP\nTea 36.00\nTotal 36.00", "PHP").currency, "CUP");
 assert.equal(parseReceiptPhotoText("Store\nBlue /RM0003) 1000600098\n53,000\nTotal 53,000", "IDR").currency, "IDR");
 assert.equal(parseReceiptPhotoText("Store\nTea RM0.50\nTotal RM0.50", "PHP").currency, "MYR");
+
+const importedProduct = "Green Tea (Taiwan)\n123456789\n125,000";
+assert.equal(inferReceiptLocationCurrency(importedProduct),null);
+assert.equal(inferReceiptLocationCurrency("Taiwan\n"+importedProduct)?.currency,"TWD");
+assert.equal(inferReceiptLocationCurrency("Taiwan City\n123456789\n125,000")?.currency,"TWD");

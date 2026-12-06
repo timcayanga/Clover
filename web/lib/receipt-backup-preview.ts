@@ -5,7 +5,7 @@ import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
 import { readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
-import { readPrintedReceiptCurrency } from "./receipt-currency-evidence";
+import { readPrintedReceiptCurrency, stockLabelIndexes } from "./receipt-currency-evidence";
 import { receiptReconciliationIssues, receiptSummaryReconciles } from "./receipt-reconciliation";
 import { assessReceiptPreviewQuality, normalizeCurrencyCode, parseAmountValue, type ReceiptPreviewResult } from "./split-bill";
 
@@ -531,6 +531,27 @@ export const mergeReceiptBackup = (
     schemaValidated: typeof backupAudit.schemaValidated === "boolean" ? backupAudit.schemaValidated : null,
     reason: asText(backupAudit.reason),
   };
+  // A disputed subtotal blocks allocation, but need not erase an independently
+  // printed peso payable. Require a unique labelled line, explicit peso evidence,
+  // agreement to the cent and no conflicting settlement or currency.
+  if (backupAudit.schemaValidated && !conflictingCurrency && currency === "PHP" &&
+      (!reportedCurrency || reportedCurrency === currency) && !localPreview.currencyWarning &&
+      !localPreview.total && backupTotal && Number(backupTotal)>0 && backupConfidence>=75 &&
+      (conflictingAmounts || !receiptSummaryReconciles(summary))) {
+    const text = readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText;
+    const labelled = text.split(/\r?\n/).map(line=>line.trim()).filter(line=>
+      /^(?:grand\s*total|total|amount due|net payable)\b/i.test(line));
+    const payable = labelled.length===1 &&
+      /^(?:grand\s*total|total(?: amount)?|amount due|net payable)\s*:?\s*(?:PHP|₱)\s*(\d+|\d{1,3}(?:,\d{3})+)\.([0-9]{2})$/i.exec(labelled[0]);
+    if (payable && Number(payable[1].replace(/,/g,"")+"."+payable[2])===Number(backupTotal) &&
+        !localPreview.currencyMentions.some(code=>code!=="PHP") &&
+        !classifyUnsettledPurchaseDocument(text) && !hasConflictingCashSettlement(text) &&
+        !/\b(?:void|refund|cancelled|unpaid|balance due|USD|EUR|SGD|HKD)\b/i.test(text)) {
+      return {...localPreview,total:backupTotal,confidence:Math.min(45,localPreview.confidence),
+        itemAmountsNeedReview:true,requiresReview:true,backupParser:{...backupParser,
+          reason:"Printed payable agrees with the visual read. Review the conflicting breakdown before splitting."}};
+    }
+  }
   // Keep a separately corroborated payable editable even when the
   // provider misreads a fee. Never promote the disputed breakdown.
   if (backupAudit.schemaValidated && !conflictingCurrency && !conflictingAmounts &&
@@ -663,6 +684,10 @@ export const mergeReceiptBackup = (
     : null;
   const isPurchase = (name: string | null) => {
     if (isPricedItemTitle(name,items)) return true;
+    if (name && items.some(item=>item.description.trim().toLowerCase()===name.trim().toLowerCase())) {
+      const lines=localText.split(/\r?\n/);
+      if ([...stockLabelIndexes(lines)].some(i=>lines[i].trim().toLowerCase()===name.trim().toLowerCase())) return true;
+    }
     if (!name || !taxBase) return false;
     const label = name.trim().toLowerCase();
     return items.some(item => label === (item.quantity ?? 1) + " " + item.description.toLowerCase() &&

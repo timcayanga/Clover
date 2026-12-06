@@ -599,6 +599,22 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(records.size,0);
   await queue.close();
   console.log("PASS eight detected rows reconcile to six, retained edits, weaker sync and restart");
+  // A single payment/placeholder can balance while erasing the basket.
+  for (const label of ["Unitemized amount","GCASH_HT","Replacement meal"]) {
+    let body;
+    const first={...preview,merchantName:"Cafe",currency:"PHP",total:"90.00",serviceCharge:null,
+      items:[{description:"Tea",amount:"30.00"},{description:"Toast",amount:"60.00"}]};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"summary",receiptStorageKey:"source",reliableForScopedSplit:true,
+        preview:{...first,items:[{description:label,amount:"90.00"}]}}),
+      save:async(_,value)=>{body=value;return {...value,id:"one",items:value.reviewedItems}}});
+    await queue.add({...seed,currency:"PHP",participants:[{name:"Me"}]},async()=>"photo",
+      Promise.resolve({preview:first,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.deepEqual(Array.from(body.reviewedItems,i=>i.description),label==="Replacement meal"?[label]:["Tea","Toast"]);
+    if(label!=="Replacement meal")assert.equal(body.receipt.needsReview,true);
+    await queue.close();records.clear();
+  }
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),
