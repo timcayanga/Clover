@@ -2096,6 +2096,8 @@ export function taxIncludedBasket(
     return m ? [{ i, amount: m[1], prefix: s.slice(0, m.index).trim() }] : [];
   });
   if (priced.length !== items.length) return null;
+  const normalized = [...items];
+  const printedCount = /^(\d+) +item\(s\) /i.exec(rows[end]);
   for (const [i, item] of items.entries()) {
     const row = priced[i],
       label = key(item.description);
@@ -2130,6 +2132,15 @@ export function taxIncludedBasket(
         if (multi.quantity !== qty || key(multi.description) !== label)
           return null;
       } else if (
+        qty > 1 &&
+        Number(printedCount?.[1]) === items.length &&
+        key(row.prefix) === label &&
+        Number(/ +[x×] *(\d+)$/i.exec(row.prefix)?.[1]) === qty
+      ) {
+        // The register counts this as one priced pack. Preserve its printed
+        // size in the label without inventing a separate per-piece price.
+        normalized[i] = { ...item, quantity: 1, unitPrice: row.amount };
+      } else if (
         qty !== 1 ||
         ![key(row.prefix), key(row.prefix.replace(/ +1$/, ""))].includes(label)
       )
@@ -2137,7 +2148,7 @@ export function taxIncludedBasket(
     }
   }
   return {
-    items,
+    items: normalized,
     subtotal: money(gross),
     tax: null,
     serviceCharge: service,

@@ -3771,6 +3771,10 @@ import {
     line_items: [{ description: "Sandwich", amount: 9 }],
   };
   assert.equal(reconcilePrintedExtensions(deal, deal, read).discount, null);
+  const net = reconcilePrintedExtensions(deal, deal, { ...read, discount: 1 });
+  assert.equal(net.discount, null);
+  assert.equal(net.total, "9.90");
+  assert.equal(reconcilePrintedExtensions(deal, deal, { ...read, discount: 2 }), deal);
   for (const invalid of [
     sale.replace("0.10", "0.11"),
     sale.replace("10%", "20%"),
@@ -4189,4 +4193,27 @@ import { recoverCodedBasket } from "../lib/receipt-register-reconciliation";
     const changed = { ...pending, receiptText: opticalText(bad) };
     assert.equal(recoverRegisterRecap(changed, changed, visual), changed);
   }
+}
+import { recoverSingleRegisterTotal } from "../lib/receipt-register-reconciliation";
+{
+  const raw = "Cafe\n1 Soup 5.00\nNo onion\n5.00\nSubtotal\n.45\nSales Tax\n5.45\nTotal\nSuggested Tips\n15%=0.75";
+  const bill = { ...echoed, total: null, tax: null, serviceCharge: null, items: [], receiptText: opticalText(raw) };
+  const phone = { ...bill, receiptText: opticalText(raw.replace("1 Soup 5.00", "5.00\n1 Soup")) };
+  const result = recoverSingleRegisterTotal(bill, phone);
+  assert.equal(result.total, "5.45");
+  assert.equal(result.items[0].description, "Soup");
+  assert.equal(result.requiresReview, true);
+  for (const bad of [raw.replace(".45", ".46"), raw.replace("Soup", "Salad"), raw+"\nPaid 7.00", "Tea 2.00\n"+raw, "Refund\n"+raw]) {
+    assert.equal(recoverSingleRegisterTotal(bill, { ...phone, receiptText: opticalText(bad) }), bill);
+  }
+}
+{
+  const packed = vatSlip.replace("Tea", "Tea x2");
+  const read = (text: string) => taxIncludedBasket(text, [
+    {description: "Tea x2", quantity: 2, unitPrice: "2.50", amount: "5.00"},
+    {description: "Soup", amount: "7.00"},
+  ], "12.00", "2.00", "13.50", "1.50");
+  assert.equal(read(packed)?.items[0].quantity, 1);
+  assert.equal(read(packed)?.items[0].unitPrice, "5.00");
+  assert.equal(read(packed.replace("2 Item(s)", "3 Item(s)")), null);
 }

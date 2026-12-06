@@ -69,7 +69,6 @@ export function reconcilePrintedExtensions(
         ),
     ) ||
     visual.tip ||
-    visual.discount ||
     !Array.isArray(visual.line_items) ||
     !visual.line_items.length ||
     visual.line_items.length > 120
@@ -77,7 +76,11 @@ export function reconcilePrintedExtensions(
     return p;
   const source = readLocalReceiptOcrText(p.receiptText),
     device = readLocalReceiptOcrText(phone.receiptText);
-  const levy = readLevies(p);
+  const raw = source && netPriceEvidence(source, visual.discount);
+  // An aggregate discount is descriptive only if every printed reduction
+  // was already applied to its corresponding net price and their sum agrees.
+  if (visual.discount && (!raw || /discount/i.test(raw))) return p;
+  const levy = visual.discount ? null : readLevies(p);
   if (
     levy &&
     (!visual.currency || visual.currency === p.currency) &&
@@ -103,7 +106,7 @@ export function reconcilePrintedExtensions(
     })
   )
     return review(p, { ...levy, deviceItemEvidence: phone.receiptText });
-  const raw = source && netPriceEvidence(source);
+
   if (
     source &&
     device &&
@@ -299,11 +302,12 @@ export function reconcilePrintedExtensions(
 
 // Remove comparison prices only after every discounted line proves its net
 // amount. An "each" annotation also has to extend to that same amount.
-function netPriceEvidence(raw: string): string | null {
-  if (!/original price/i.test(raw)) return raw;
+function netPriceEvidence(raw: string, discount?: unknown): string | null {
+  if (!/original price/i.test(raw)) return discount ? null : raw;
   const lines = raw.split(/\r?\n/),
     out: string[] = [];
-  let groups = 0;
+  let groups = 0,
+    reductions = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     const original = /^Original Price +\$(\d+\.\d\d)$/i.exec(line);
@@ -343,8 +347,10 @@ function netPriceEvidence(raw: string): string | null {
         return null;
       i++;
     }
+    reductions += off;
     groups++;
   }
+  if (discount && Number(discount) !== reductions / 100) return null;
   if (!groups || out.filter((l) => /\$\d+\.\d\d$/.test(l)).length < groups)
     return null;
   return out.join("\n");
@@ -1359,5 +1365,106 @@ function inclusiveService(
     tax: null,
     serviceCharge: fee,
     deviceItemEvidence: phone.receiptText,
+  });
+}
+
+// When the visual route returns no payable, two optical reads may still
+// independently prove a single purchase and a vertically displaced tax recap.
+export function recoverSingleRegisterTotal(p: Bill, h?: Bill | null): Bill {
+  if (
+    !h ||
+    p === h ||
+    p.currency !== h.currency ||
+    [p, h].some(
+      (b) =>
+        b.total ||
+        b.currency === "MIXED" ||
+        b.currencyWarning ||
+        b.tip ||
+        b.serviceCharge ||
+        b.discount ||
+        b.rounding ||
+        b.participants.length ||
+        b.splitAllocations.length ||
+        b.reviewOnlyItems?.length ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(b.receiptText),
+        ),
+    )
+  )
+    return p;
+  const read = (b: Bill) => {
+    const raw = readLocalReceiptOcrText(b.receiptText);
+    if (
+      !raw ||
+      classifyUnsettledPurchaseDocument(raw) ||
+      hasConflictingCashSettlement(raw) ||
+      /\b(?:void|refund|deposit|discount|change|unpaid|partial|gratuity|tip paid)\b/i.test(
+        raw,
+      )
+    )
+      return null;
+    const tail = raw
+      .split(/\r?\nSuggested Tips\b/i)
+      .slice(1)
+      .join("\n");
+    if (/\b(?:total|due|balance|paid|tender|payment|cash)\b/i.test(tail))
+      return null;
+    const text = raw
+      .split(/\r?\nSuggested Tips\b/i)[0]
+      .trim()
+      .replace(/\s+/g, " ");
+    const m =
+      /(\d+\.\d\d) Subtotal (\d*\.\d\d) Sales Tax (\d+\.\d\d) Total$/i.exec(
+        text,
+      );
+    if (
+      !m ||
+      !cents(m[1]) ||
+      !cents(m[2]) ||
+      cents(m[1]) + cents(m[2]) !== cents(m[3]) ||
+      (b.tax && cents(b.tax) !== cents(m[2]))
+    )
+      return null;
+    const head = text.slice(0, m.index);
+    if (
+      /\b(?:total|tax|subtotal|payment|balance)\b|[-−] *\d/i.test(head) ||
+      head.match(/\d+\.\d\d/g)?.length !== 1
+    )
+      return null;
+    const lines = raw.split(/\r?\n/).map((l) => l.trim());
+    const labels = lines.flatMap((line, i) => {
+      const label = /^1 +([a-z][a-z '&.-]{1,60}?) +(\d+\.\d\d)$/i.exec(line);
+      if (label && label[2] === m[1]) return [label[1]];
+      if (
+        line === m[1] &&
+        /^1 +[a-z][a-z '&.-]{1,60}$/i.test(lines[i + 1] ?? "")
+      )
+        return [lines[i + 1].replace(/^1 +/, "")];
+      return [];
+    });
+    if (labels.length !== 1) return null;
+    return {
+      description: labels[0],
+      subtotal: m[1],
+      tax: money(cents(m[2])),
+      total: m[3],
+    };
+  };
+  const a = read(p);
+  if (!a || JSON.stringify(a) !== JSON.stringify(read(h))) return p;
+  return review(p, {
+    subtotal: a.subtotal,
+    tax: a.tax,
+    total: a.total,
+    deviceItemEvidence: h.receiptText,
+    items: [
+      {
+        description: a.description,
+        amount: a.subtotal,
+        unitPrice: a.subtotal,
+        quantity: 1,
+      },
+    ],
   });
 }
