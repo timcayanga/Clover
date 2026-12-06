@@ -10,7 +10,7 @@ import { suggestedUSPurchaseDate, singlePrintedPurchaseDate, hasOnlyAmbiguousNum
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
-import { readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
+import { hasConflictingReceiptTotalReading, readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
 import { readPrintedReceiptCurrency, stockLabelIndexes } from "./receipt-currency-evidence";
 import { receiptReconciliationIssues, receiptSummaryReconciles } from "./receipt-reconciliation";
 import { assessReceiptPreviewQuality, normalizeCurrencyCode, parseAmountValue, type ReceiptPreviewResult } from "./split-bill";
@@ -1696,6 +1696,64 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
         merchantName: printed,
         requiresReview: true,
         confidence: Math.min(45, p.confidence),
+      };
+    }
+  }
+  // A disputed basket need not erase an independently printed payable.
+  // Keep all candidate lines untouched and require review before sharing.
+  if (
+    p.receiptType === "restaurant_receipt" &&
+    !hasConflictingCashSettlement(text) &&
+    !p.total &&
+    !local.total &&
+    local.subtotal &&
+    local.tax &&
+    p.subtotal === local.subtotal &&
+    p.tax === local.tax &&
+    asAmount(backup.subtotal) === local.subtotal &&
+    asAmount(backup.tax) === local.tax &&
+    backup.currency === p.currency &&
+    !p.currencyWarning &&
+    !p.tip &&
+    !p.serviceCharge &&
+    !p.rounding &&
+    !p.participants.length &&
+    !p.splitAllocations.length &&
+    !/\b(?:refund|void|partial|deposit|unpaid|balance forward|gratuity|tip)\b/i.test(
+      text,
+    ) &&
+    !classifyUnsettledPurchaseDocument(text)
+  ) {
+    const due = asAmount(backup.total);
+    const readings = [
+      ...text.matchAll(
+        /^\s*(?:\d{1,2}:\d\d\s*[ap]m\s+)?\** *(?:grand +)?total(?: +due)? *:? *\$? *(\d+\.\d\d) *$/gim,
+      ),
+    ];
+    if (
+      due &&
+      readings.length === 1 &&
+      readings[0][1] === due &&
+      Number(due) > 0 &&
+      Math.round(Number(local.subtotal) * 100) +
+        Math.round(Number(local.tax) * 100) ===
+        Math.round(Number(due) * 100) &&
+      !hasConflictingReceiptTotalReading(
+        readReceiptOpticalEvidence(local.receiptText),
+      ) &&
+      p.backupParser
+    ) {
+      p = {
+        ...p,
+        total: due,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, p.confidence),
+        backupParser: {
+          ...p.backupParser,
+          reason:
+            "Printed total, subtotal and tax agree across reads. Check the item breakdown before splitting.",
+        },
       };
     }
   }

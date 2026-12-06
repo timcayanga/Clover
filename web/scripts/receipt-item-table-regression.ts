@@ -3089,3 +3089,42 @@ assert.equal(
   }),
   dispute,
 );
+
+const disputedPrinted = (footer: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      receiptType: "restaurant_receipt",
+      currency: "USD",
+      merchantName: "Garden Cafe",
+      total: null,
+      subtotal: "17.77",
+      tax: "1.42",
+      receiptText:
+        "Garden Cafe\nPie 19.98\nDrink 2.79\nClub 5.00-\nSubtotal 17.77\nTax 1.42\n" +
+        footer,
+      items: [{ description: "Pie", amount: "19.98" }],
+    },
+    {
+      ...guestRead,
+      subtotal: 17.77,
+      tax: 1.42,
+      total: 19.19,
+      discount: 5,
+      line_items: [
+        { description: "Pie", amount: 19.98 },
+        { description: "Drink", amount: 2.79 },
+        { description: "Club", amount: -5 },
+      ],
+    },
+    null,
+    { schemaValidated: true },
+  );
+const keptPrinted = disputedPrinted("07:10PM Total 19.19");
+assert.equal(keptPrinted.total, "19.19");
+assert.equal(keptPrinted.requiresReview, true);
+assert.ok(keptPrinted.itemAmountsNeedReview);
+assert.notEqual(
+  disputedPrinted("Total 19.19\nTotal 20.19").backupParser?.reason,
+  keptPrinted.backupParser?.reason,
+);
