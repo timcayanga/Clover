@@ -1,3 +1,4 @@
+import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
 import { printedRupiahDiscounts } from "./receipt-printed-discounts";
 import { rupiahCashConflict } from "./receipt-cash-crosscheck";
@@ -693,6 +694,10 @@ export const mergeReceiptBackup = (
   const conflictingAmounts = Boolean((localTotal && backupTotal && localTotal !== backupTotal) ||
     (localSubtotal && backupSubtotal && localSubtotal !== backupSubtotal));
   const conflictingCurrency = Boolean(reportedCurrency && localPreview.currencyMentions.length && reportedCurrency !== currency);
+  const mergedDate = () => localPreview.billDate ?? (
+    backup.transaction_date && hasOnlyAmbiguousNumericDates(readReceiptOpticalLayout(localPreview.receiptText ?? ""))
+      ? null : asReceiptDate(backup.transaction_date)
+  );
   const backupParser = {
     model: asText(backupAudit.model),
     promptVersion: asText(backupAudit.promptVersion),
@@ -700,6 +705,80 @@ export const mergeReceiptBackup = (
     schemaValidated: typeof backupAudit.schemaValidated === "boolean" ? backupAudit.schemaValidated : null,
     reason: asText(backupAudit.reason),
   };
+  if (
+    backupAudit.schemaValidated &&
+    backupConfidence >= 85 &&
+    localPreview.currency === "USD" &&
+    reportedCurrency === "USD" &&
+    !localPreview.currencyWarning &&
+    backupTotal &&
+    backupSubtotal &&
+    Array.isArray(backup.line_items) &&
+    backupItems.length === backup.line_items.length &&
+    !backupAllocations.length &&
+    ![serviceCharge, tip, discount, rounding].some(Number) &&
+    (!localTotal ||
+      localTotal === backupTotal ||
+      localTotal === asAmount(backup.tax)) &&
+    (!localTotal ||
+      localTotal !== backupTotal ||
+      localPreview.itemAmountsNeedReview ||
+      !localPreview.items.length)
+  ) {
+    const text =
+      readLocalReceiptOcrText(localPreview.receiptText) ??
+      localPreview.receiptText;
+    const printedTax = asAmount(backup.tax);
+    if (
+      printedTax &&
+      !classifyUnsettledPurchaseDocument(text) &&
+      !hasConflictingCashSettlement(text) &&
+      backupItems.every(
+        (item) =>
+          !isReceiptTenderLabel(item.description) &&
+          (item.quantity == null || item.quantity > 0) &&
+          (!item.unitPrice ||
+            item.quantity == null ||
+            Math.round(item.quantity * Number(item.unitPrice) * 100) ===
+              Math.round(Number(item.amount) * 100)),
+      ) &&
+      corroboratesTaxTable(
+        text,
+        backupItems,
+        backupSubtotal,
+        printedTax,
+        backupTotal,
+      )
+    ) {
+      const name = asText(backup.merchant_raw);
+      const printedName =
+        name &&
+        text
+          .split(/\r?\n/)
+          .slice(0, 8)
+          .some((line) => line.trim().toLowerCase() === name.toLowerCase());
+      return {
+        ...localPreview,
+        merchantName: printedName ? name : localPreview.merchantName,
+        billDate: mergedDate(),
+        paymentMethod: localPreview.paymentMethod ?? backupPaymentMethod,
+        receiptAccountMatch: localPreview.receiptAccountMatch ?? normalizedAccountMatch,
+        receiptPayerName: localPreview.receiptPayerName ?? asText(backup.buyer_name),
+        subtotal: backupSubtotal,
+        tax: printedTax,
+        total: backupTotal,
+        items: backupItems,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser: {
+          ...backupParser,
+          reason:
+            "Printed prices, items, subtotal and tax agree. Review the receipt before splitting.",
+        },
+      };
+    }
+  }
   const settlement = backupAudit.schemaValidated && !conflictingCurrency &&
     ![localPreview.tax,localPreview.serviceCharge,localPreview.discount,localPreview.tip,localPreview.rounding].some(Number) &&
     localPreview.currency==="IDR" && !localPreview.currencyWarning &&
@@ -963,10 +1042,7 @@ export const mergeReceiptBackup = (
     ...localPreview,
     receiptType,
     merchantName: (registerName && product===registerName && candidateName===registerName) || isPurchase(candidateName) ? null : candidateName,
-    billDate: localPreview.billDate ?? (
-      backup.transaction_date && hasOnlyAmbiguousNumericDates(readReceiptOpticalLayout(localPreview.receiptText ?? ""))
-        ? null : asReceiptDate(backup.transaction_date)
-    ),
+    billDate: mergedDate(),
     documentNumber: localPreview.documentNumber ?? asText(backup.document_number),
     invoiceNumber: localPreview.invoiceNumber ?? asText(backup.invoice_number),
     bookingReference: localPreview.bookingReference ?? asText(backup.booking_reference),

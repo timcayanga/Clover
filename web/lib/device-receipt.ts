@@ -1,3 +1,4 @@
+import { readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
 import { trailingCountCardTable, ungroupedCashExtension, pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
@@ -122,12 +123,9 @@ function pairedMenuPreview(primary: OpticalTextLine[], witness: OpticalTextLine[
 
 // A complete printed purchase table may replace server OCR for an editable
 // personal bill. Incomplete or contradictory evidence falls back to the photo.
-function parseDevicePair(evidence: unknown, currency: string) {
-  if (!evidence || typeof evidence !== "object" || !("primary" in evidence) ||
-      !("sha256" in evidence)) return null;
-  const read = normalizeDeviceTextEvidence(evidence.primary);
-  if (!read?.complete || read.pagesRead !== 1 || !read.opticalLines?.length) return null;
-  const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
+type DeviceRead = NonNullable<ReturnType<typeof normalizeDeviceTextEvidence>>;
+function parseDevicePair(read: DeviceRead, witness: DeviceRead | null, currency: string) {
+  if (!read.complete || read.pagesRead !== 1 || !read.opticalLines?.length) return null;
   if (read.source === "apple_vision" && witness?.source === read.source && witness.complete &&
       witness.opticalLines?.length) {
     const state = classifyUnsettledPurchaseDocument(read.text + "\n" + witness.text);
@@ -362,6 +360,21 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     // A second locale reader must never restore a disputed card payment.
     return suggestion.total && contradictsLocalizedTotal(text,suggestion.total) ? result : suggestion;
   }
+  if (!documentState && result.currency === "USD" && result.requiresReview && !result.currencyWarning &&
+      !result.serviceCharge && !result.tip && !result.discount && !result.rounding &&
+      /sub[ -]*tota/i.test(text) && !hasConflictingReceiptTotalReading(lines)) {
+    const correction = shiftedRegisterSummary(text, result.total) ??
+      (hasConflictingCashSettlement(text) ? null : readTaxColumns(lines, result));
+    if (correction) {
+      return {
+        ...result,
+        ...correction,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, result.confidence),
+      };
+    }
+  }
   if (result.currency !== "MYR" && result.currency !== "IDR") return result;
   // A register tax invoice may show an editable payable without proving settlement.
   const registerSuggestion = documentState === "unverified_invoice" && /tax invoice/i.test(text) &&
@@ -493,7 +506,9 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
   if (!primary?.text) return null;
-  const paired = parseDevicePair(evidence, currency);
+  const witness = primary.source === "apple_vision" && "witness" in evidence
+    ? normalizeDeviceTextEvidence(evidence.witness) : null;
+  const paired = witness && "sha256" in evidence ? parseDevicePair(primary, witness, currency) : null;
   if (paired) return {preview:paired, reliable:Boolean((paired.billDate || !primary.opticalLines?.some(line=>singleReceiptDate(line.text))) && !paired.itemAmountsNeedReview &&
     !paired.currencyWarning && editableReceiptItems(paired).length)};
   const lines = primary.opticalLines ?? [];
@@ -504,7 +519,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const matching = (candidate:typeof primary) => {
     if (!candidate.complete || candidate.pagesRead !== 1 || candidate.totalPages !== 1) return false;
     const rows = candidate.opticalLines ?? [];
-    const raw = rows.length ? orderReceiptOpticalLines(rows) : candidate.text;
+    const raw = candidate === primary ? text : rows.length ? orderReceiptOpticalLines(rows) : candidate.text;
     if (receiptDateDisagreements(rows).length || classifyUnsettledPurchaseDocument(raw) || hasConflictingCashSettlement(raw) ||
         hasConflictingReceiptTotalReading(rows) || /\b(?:refund|void|discount)\b/i.test(raw)) return false;
     const other = candidate === primary ? preview : singleReadReceiptPreview(
@@ -522,7 +537,6 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
       other.currency===preview.currency && other.total===preview.total &&
       JSON.stringify(items)===JSON.stringify(editableReceiptItems(preview));
   };
-  const witness = "witness" in evidence ? normalizeDeviceTextEvidence(evidence.witness) : null;
   const reliable = Boolean(preview === original && matching(primary) && (primary.source==="google_mlkit" ||
     (witness && witness.source===primary.source && matching(witness))));
   // Suggest an OCR-damaged month only on the editable local screen. Never

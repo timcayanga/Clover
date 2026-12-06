@@ -81,13 +81,16 @@ const tryReceiptBackup = async (params: {
   try {
     if (!(await mayUseImportCloudAi(params.consentUserId))) return keepLocal("allowance");
     const { bytes } = params;
-    const pageImages = pdf
-      ? await (await import("@/lib/import-file-text.server")).renderReceiptPdfPagesForVision(bytes)
-      : await receiptPhotoPage(bytes);
+    // Load the provider while preparing the image, after routing and consent.
+    const [pageImages, { parseImportTextWithOpenAIFallback }] = await Promise.all([
+      pdf
+        ? import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
+        : receiptPhotoPage(bytes),
+      import("@/lib/openai-import-parser"),
+    ]);
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
-    const { parseImportTextWithOpenAIFallback } = await import("@/lib/openai-import-parser");
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,

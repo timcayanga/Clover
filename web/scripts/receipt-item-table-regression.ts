@@ -1,3 +1,4 @@
+import { shiftedRegisterSummary, corroboratesTaxTable } from "../lib/receipt-tax-columns";
 import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
 import { netPromotionalTable, clippedCashTable, matchesCountedTaxTable, countedTaxTable, countedCashTable, discountedRegisterTable, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "../lib/receipt-printed-table";
 import {parseDeviceReceipt, needsReceiptPhotoBackup} from "../lib/device-receipt";
@@ -2397,3 +2398,150 @@ assert.equal(singleReadReceiptPreview(reversedSummary+"\nAmount Due 30.00","USD"
 const spacedDue="Cafe Sample\nTea 10.00\nTotal Tax $1.25\nAmt Due $11. 25";
 assert.equal(singleReadReceiptPreview(spacedDue,"USD").total,"11.25");
 assert.equal(singleReadReceiptPreview(spacedDue+"\nGrand Total $12.00","USD").total,null);
+
+// An angled register can place the price above its label. Recover a clipped
+// leading digit only when the purchase column and the tax summary agree.
+function angledCheck(total: string, secondPrice = "27.00", extra = "") {
+  const rows = [
+    ["Harbour Cafe", ""],
+    ["2 Garden Plate", "22.50"],
+    ["1 Pasta", secondPrice],
+    ["Sub-Total", "49.50"],
+    ["Sales Tax", "2.97"],
+    ["Total", total],
+    ["Card", extra],
+  ];
+  const opticalLines: OpticalTextLine[] = [];
+  for (const [index, row] of rows.entries()) {
+    for (const [column, text] of row.entries()) {
+      if (!text) continue;
+      const x = column ? 0.75 : 0.1;
+      const y = 0.1 + index * 0.09 - column * 0.025;
+      opticalLines.push({
+        text,
+        box: [x, y, x + 0.2, y + 0.04],
+        confidence: 0.95,
+      });
+    }
+  }
+  const text = rows.flat().filter(Boolean).join("\n");
+  return singleReadReceiptPreview(
+    encodeLocalReceiptOcr({ text, opticalLines }),
+    "USD",
+  );
+}
+const clippedCheck = angledCheck("2.47");
+assert.equal(clippedCheck.total, "52.47");
+assert.equal(clippedCheck.requiresReview, true);
+assert.equal(clippedCheck.itemAmountsNeedReview, true);
+assert.deepEqual(
+  clippedCheck.items.map((item) => [item.description, item.amount]),
+  [
+    ["Garden Plate", "22.50"],
+    ["Pasta", "27.00"],
+  ],
+);
+assert.notEqual(angledCheck("2.47", "28.00").total, "52.47");
+assert.notEqual(angledCheck("2.47", "27.00", "12.47").total, "52.47");
+assert.notEqual(angledCheck("22.47").total, "52.47");
+
+const guestCheck = [
+  "Garden Cafe",
+  "Guest 1",
+  "Tea 4.00",
+  "Guest 2",
+  "Tea 4.00",
+  "Subtotal",
+  "Tax 8.00",
+  "Total 0.80",
+  "8.80",
+].join("\n");
+const partialCheck = {
+  ...clippedCheck,
+  receiptText: guestCheck,
+  merchantName: "Guest 1",
+  subtotal: "8.00",
+  tax: null,
+  total: "0.80",
+  items: [],
+};
+const guestRead = {
+  merchant_raw: "Garden Cafe",
+  currency: "USD",
+  confidence_score: 95,
+  subtotal: 8,
+  tax: 0.8,
+  total: 8.8,
+  line_items: [
+    { description: "Tea", amount: 4 },
+    { description: "Tea", amount: 4 },
+  ],
+};
+const verifiedCheck = mergeReceiptBackup(partialCheck, guestRead, null, {
+  schemaValidated: true,
+});
+assert.equal(verifiedCheck.total, "8.80");
+assert.equal(verifiedCheck.merchantName, "Garden Cafe");
+assert.equal(verifiedCheck.items.length, 2);
+assert.equal(verifiedCheck.requiresReview, true);
+for (const receiptText of [
+  guestCheck.replace("Guest 2\nTea 4.00", "Guest 2"),
+  guestCheck.replace("8.80", "9.80"),
+  guestCheck + "\nTotal 18.80",
+]) {
+  assert.equal(
+    mergeReceiptBackup({ ...partialCheck, receiptText }, guestRead, null, {
+      schemaValidated: true,
+    }).total,
+    "0.80",
+  );
+}
+const displacedCash =
+  "Corner Market\nBread 5.50\nRice 11.50\n$17.00\nSubtotal $17.00\nTotal $20.00\nCash $3.00\nChange";
+assert.equal(singleReadReceiptPreview(displacedCash, "USD").total, "17.00");
+console.log(
+  "PASS tilted columns, clipped totals, repeated purchases and displaced tender",
+);
+const shiftedTax =
+  "Garden Cafe\nLunch 20.00\nAmount Due 21.40\nSubtotal\n20.00\nTax\nAmount Due 1.40\n$21 . 40";
+assert.equal(
+  shiftedRegisterSummary(shiftedTax.replace("Amount Due", "AmountD"), "1.40")
+    ?.total,
+  "21.40",
+);
+assert.equal(shiftedRegisterSummary(shiftedTax, "1.40"), null);
+assert.equal(
+  shiftedRegisterSummary(displacedCash.replace("3.00", "2.99"), "20.00"),
+  null,
+);
+const lunchRows = [
+  { description: "Roll", amount: "0.00" },
+  { description: "Lunch", amount: "10.00" },
+];
+const lunchText =
+  "Roll 0.00\nLunch 10.00\nBar Subtotal: 0.00\nFood Subtotal: 10.00\nTax 1: 0.80\nTotal 10.80";
+assert.ok(corroboratesTaxTable(lunchText, lunchRows, "10.00", "0.80", "10.80"));
+assert.ok(
+  !corroboratesTaxTable(
+    lunchText.replace("Bar Subtotal: 0", "Bar Subtotal: 5"),
+    lunchRows,
+    "10.00",
+    "0.80",
+    "10.80",
+  ),
+);
+assert.ok(
+  !corroboratesTaxTable(
+    lunchText.replace("Lunch 10.00", "Lunch 7.00\nOther 10.00"),
+    lunchRows,
+    "10.00",
+    "0.80",
+    "10.80",
+  ),
+);
+const datedGuestCheck = mergeReceiptBackup(
+  {...partialCheck, billDate:null, receiptText:"17-Feb-2018\n"+guestCheck},
+  {...guestRead, transaction_date:"2018-02-17"},
+  null, {schemaValidated:true},
+);
+assert.equal(datedGuestCheck.billDate,"2018-02-17T00:00:00.000Z");
