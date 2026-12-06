@@ -2678,6 +2678,9 @@ import {
   singleTakeout,
   verifiedTaxBasket,
   adjustedBasket,
+  combinedRegisterTax,
+  corroboratedTaxCorrection,
+  repeatedPayable,
 } from "../lib/receipt-ordered-lines";
 import { matchesDepartmentCheck } from "../lib/receipt-backup-preview";
 const twinText =
@@ -2948,5 +2951,141 @@ const stackedCheck = (name: string) =>
     null,
     { schemaValidated: true },
   );
-assert.equal(stackedCheck("Garden Cafe & Kitchen").merchantName, "Garden Cafe & Kitchen");
-assert.notEqual(stackedCheck("Garden Cafe & Bar").merchantName, "Garden Cafe & Bar");
+assert.equal(
+  stackedCheck("Garden Cafe & Kitchen").merchantName,
+  "Garden Cafe & Kitchen",
+);
+assert.notEqual(
+  stackedCheck("Garden Cafe & Bar").merchantName,
+  "Garden Cafe & Bar",
+);
+
+const repeatedText =
+  "Cafe\n1 Soup 4.00\n1 Roll 2.00\n0.60 Total Due: 6.60\nTax\nSubtotal: 6.00\n0.60\nTax\n08:30PM Total Due: 6.60\nYou Saved... 1.00";
+const checkRepeated = (s: string) =>
+  repeatedPayable(
+    s,
+    [
+      { description: "Soup", amount: "4.00" },
+      { description: "Roll", amount: "2.00" },
+    ],
+    "6.00",
+    "0.60",
+    "6.60",
+    "1.00",
+  );
+assert.equal(checkRepeated(repeatedText)?.total, "6.60");
+for (const conflict of [
+  repeatedText.replace("6.60", "6.50"),
+  repeatedText.replace("You Saved", "Coupon"),
+  repeatedText.replace("Soup", "Cash"),
+  repeatedText.replace("0.60", "0.70"),
+  repeatedText + "\nTip 1.00",
+])
+  assert.equal(checkRepeated(conflict), null);
+
+const staffCheck = (name: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      merchantName: "Manager Alex",
+      receiptText: guestCheck.replace(
+        "Garden Cafe",
+        "Garden Cafe\nManager Alex",
+      ),
+    },
+    { ...guestRead, merchant_raw: name },
+    null,
+    { schemaValidated: true },
+  );
+assert.equal(staffCheck("Garden Cafe").merchantName, "Garden Cafe");
+assert.notEqual(
+  staffCheck("Unprinted Bakery").merchantName,
+  "Unprinted Bakery",
+);
+
+const branchCheck = (name: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      merchantName: "Main Street #16",
+      receiptText: guestCheck.replace(
+        "Garden Cafe",
+        "ARDEN\nMARKET\nMain Street #16",
+      ),
+    },
+    { ...guestRead, merchant_raw: name },
+    null,
+    { schemaValidated: true },
+  );
+assert.equal(branchCheck("Garden Market").merchantName, "Garden Market");
+assert.equal(branchCheck("Garden Market").requiresReview, true);
+assert.notEqual(branchCheck("Garden Kitchen").merchantName, "Garden Kitchen");
+
+const multiTax =
+  "Market\nMilk 123456789012 2.00 P\nRice 123456789013 8.00 X\nSubtotal 10.00\nTax 1 5.000 % 0.50\nTax4 2.500 % 0.20\nTotal 10.70";
+const checkTaxes = (s: string) =>
+  combinedRegisterTax(
+    s,
+    [
+      { description: "Milk", amount: "2.00" },
+      { description: "Rice", amount: "8.00" },
+    ],
+    "10.00",
+    "0.70",
+    "10.70",
+    "0.20",
+  );
+assert.equal(checkTaxes(multiTax)?.tax, "0.70");
+for (const conflict of [
+  multiTax.replace("0.50", "0.51"),
+  multiTax.replace("Rice", "Tea"),
+  multiTax + "\nTotal 10.80",
+  multiTax.replace("Tax4", "Tip"),
+])
+  assert.equal(checkTaxes(conflict), null);
+
+const dispute = {
+  ...verifiedCheck,
+  subtotal: "8.00",
+  tax: "0.60",
+  total: "8.60",
+  currency: "USD",
+  tenders: [],
+};
+const independent = {
+  ...dispute,
+  total: "8.68",
+  tax: "0.68",
+  receiptText: "Cafe\nSubtotal\n8.00\nTax\n0.68\nTotal 8.68",
+};
+const visualTax = {
+  currency: "USD",
+  subtotal: 8,
+  tax: 0.68,
+  total: 8.68,
+  line_items: dispute.items,
+};
+const resolvedTax = corroboratedTaxCorrection(dispute, independent, visualTax);
+assert.equal(resolvedTax.total, "8.68");
+assert.equal(resolvedTax.requiresReview, true);
+assert.equal(corroboratedTaxCorrection(dispute, null, visualTax), dispute);
+assert.equal(
+  corroboratedTaxCorrection(dispute, independent, { ...visualTax, tax: 0.67 }),
+  dispute,
+);
+assert.equal(
+  corroboratedTaxCorrection(
+    dispute,
+    { ...independent, receiptText: "Total 8.68" },
+    visualTax,
+  ),
+  dispute,
+);
+assert.equal(
+  corroboratedTaxCorrection(dispute, independent, {
+    ...visualTax,
+    line_items: [],
+  }),
+  dispute,
+);

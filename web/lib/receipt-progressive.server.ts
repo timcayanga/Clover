@@ -487,12 +487,13 @@ export async function orientedReceiptImage(
   bytes: Uint8Array,
   phone?: ReceiptPreviewResult | null,
 ) {
-  if (!phone) return undefined;
-  const angle = receiptQuarterTurn(
-    readReceiptOpticalEvidence(phone.receiptText),
-  );
-  if (!angle) return undefined;
-  const { data, width, height } = await getBoundedImportImagePreview(bytes);
+  // Keep this bounded RGB buffer within the request. OCR posts a copy to
+  // its worker, so the consent-gated image fallback can reuse the pixels.
+  const image = await getBoundedImportImagePreview(bytes);
+  if (!phone) return image;
+  const angle = receiptQuarterTurn(readReceiptOpticalEvidence(phone.receiptText));
+  if (!angle) return image;
+  const { data, width, height } = image;
   const { default: sharp } = await import("sharp");
   const pixels = await sharp(data, { raw: { width, height, channels: 3 } })
     .rotate(angle)

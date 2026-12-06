@@ -703,7 +703,10 @@ async function run(preview, timings) {
   const witnesses = language === "latin" ? korean : latin;
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
   const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
-  const alternativeImages = lineImages.filter(line => !agreedBoxes.has(line.box));
+  // Only first-pass boxes are emitted below. An empty primary crop has
+  // no candidate to compare against, so a second inference is discarded.
+  const primaryBoxes = new Set(first.map(line => line.box));
+  const alternativeImages = lineImages.filter(line => primaryBoxes.has(line.box) && !agreedBoxes.has(line.box));
   // Small register photos lose strokes in the cents and year. Use the
   // existing alternate recognition batch to enhance those cells only.
   const enhanceFigures = Math.max(image.width, image.height) <= 2048 &&

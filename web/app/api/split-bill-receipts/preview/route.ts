@@ -1,4 +1,4 @@
-import { matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
+import { corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
@@ -59,6 +59,7 @@ const tryReceiptBackup = async (params: {
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
   onRoute?: (reason: string) => void;
+  phone?: ReceiptPreviewResult | null;
   oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
 
 }) => {
@@ -121,7 +122,7 @@ const tryReceiptBackup = async (params: {
     );
     params.onRoute?.(merged.items !== params.preview.items ? "items_recovered" :
       merged.total !== params.preview.total ? "total_recovered" : "review");
-    return merged;
+    return corroboratedTaxCorrection(merged, params.phone, result.receiptDetails as unknown as Record<string, unknown>);
   } catch (error) {
     console.warn("Receipt backup parser failed; keeping local preview", error instanceof Error ? error.name : "unknown");
     return keepLocal("failed");
@@ -300,8 +301,8 @@ export async function POST(request: Request) {
           const devicePreview = deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
-          const oriented = !devicePreview && deviceRead
-            ? await orientedReceiptImage(validationInput.bytes,deviceRead.suggestion ?? deviceRead.spelling).catch(()=>undefined)
+          const oriented = !devicePreview
+            ? await orientedReceiptImage(validationInput.bytes, deviceRead?.suggestion ?? deviceRead?.spelling).catch(() => undefined)
             : undefined;
           let preview: ReceiptPreviewResult | null = devicePreview;
           if (!preview) {
@@ -326,7 +327,7 @@ export async function POST(request: Request) {
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
-            preview: initial, oriented, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+            preview: initial, oriented, phone: deviceRead?.suggestion, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.

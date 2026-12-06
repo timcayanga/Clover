@@ -1,4 +1,4 @@
-import { adjustedBasket, verifiedTaxBasket } from "./receipt-ordered-lines";
+import { adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
@@ -709,6 +709,48 @@ const mergeBackupFields = (
   };
   if (
     backupAudit.schemaValidated &&
+    backupConfidence >= 75 &&
+    reportedCurrency === currency &&
+    !localPreview.currencyWarning &&
+    !localPreview.total &&
+    localPreview.subtotal === backupSubtotal &&
+    !localPreview.discount &&
+    !localPreview.tip &&
+    !localPreview.serviceCharge &&
+    !rounding &&
+    !asAmount(backup.tip) &&
+    !asAmount(backup.service_charge) &&
+    !localPreview.participants.length &&
+    !localPreview.splitAllocations.length &&
+    !backupAllocations.length &&
+    !backupItems.some((i) => isReceiptTenderLabel(i.description))
+  ) {
+    const repeated = repeatedPayable(
+      discountText,
+      backupItems,
+      backupSubtotal,
+      asAmount(backup.tax),
+      backupTotal,
+      asAmount(backup.discount),
+    );
+    if (repeated && (!localPreview.tax || localPreview.tax === repeated.tax)) {
+      return {
+        ...localPreview,
+        ...repeated,
+        billDate: mergedDate(),
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, localPreview.confidence),
+        backupParser: {
+          ...backupParser,
+          reason:
+            "Two printed amounts due agree with the priced rows, subtotal and tax. Review the savings footer.",
+        },
+      };
+    }
+  }
+  if (
+    backupAudit.schemaValidated &&
     backupConfidence >= 90 &&
     currency === "USD" &&
     (!reportedCurrency || reportedCurrency === currency) &&
@@ -719,18 +761,44 @@ const mergeBackupFields = (
     !localPreview.splitAllocations.length &&
     !backupItems.some((item) => isReceiptTenderLabel(item.description))
   ) {
-    const adjusted = adjustedBasket(
-      discountText,
-      backupItems,
-      {
-        total: backupTotal,
-        subtotal: backupSubtotal,
-        tax: asAmount(backup.tax),
-        tip: asAmount(backup.tip),
-        serviceCharge: asAmount(backup.service_charge),
-        discount: asAmount(backup.discount),
-      },
-    );
+    if (
+      !conflictingAmounts &&
+      !discount &&
+      !tip &&
+      !serviceCharge &&
+      !backupAllocations.length &&
+      !localPreview.reviewOnlyItems?.length
+    ) {
+      const register = combinedRegisterTax(
+        discountText,
+        backupItems,
+        backupSubtotal,
+        asAmount(backup.tax),
+        backupTotal,
+        localPreview.tax,
+      );
+      if (register)
+        return {
+          ...localPreview,
+          ...register,
+          requiresReview: true,
+          itemAmountsNeedReview: true,
+          confidence: Math.min(45, localPreview.confidence),
+          backupParser: {
+            ...backupParser,
+            reason:
+              "Printed tax rows sum to the combined tax. The product codes, prices and total reconcile.",
+          },
+        };
+    }
+    const adjusted = adjustedBasket(discountText, backupItems, {
+      total: backupTotal,
+      subtotal: backupSubtotal,
+      tax: asAmount(backup.tax),
+      tip: asAmount(backup.tip),
+      serviceCharge: asAmount(backup.service_charge),
+      discount: asAmount(backup.discount),
+    });
     if (
       adjusted &&
       (!localPreview.tax || localPreview.tax === adjusted.tax) &&
@@ -749,6 +817,7 @@ const mergeBackupFields = (
       };
     }
   }
+
   // A single Italian payable with no separate charges can establish the
   // basket. Treat the regional currency as a suggestion, never printed proof.
   if (
@@ -1572,19 +1641,69 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   account,
   audit,
 ) => {
-  const p = mergeBackupFields(local, backup, account, audit);
-  if (
-    !audit.schemaValidated ||
-    (p.backupParser?.confidence ?? 0) < 85 ||
-    !p.total
-  )
+  let p = mergeBackupFields(local, backup, account, audit);
+  if (!audit.schemaValidated || (p.backupParser?.confidence ?? 0) < 85)
     return p;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
+  const printed = asText(backup.merchant_raw);
+  // Receipts often start with a survey invitation, or a stacked logo
+  // followed by a branch number. Do not promote staff or terminal metadata.
+  const metadata =
+    /^(?:(?:manager|cashier|served by|your server)\s*[:#-]?\s+\S|register\s+#?\d|give us feedback\b|see back of rece[i1l]pt\b|approved\s*[-:]\s*purchase\b)/i;
+  const current = p.merchantName?.trim() ?? "";
+  if (printed && /[a-z]{3}/i.test(printed) && !metadata.test(printed)) {
+    const heading = text
+      .split(/\r?\n/)
+      .slice(0, 24)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const candidate = printed.toLowerCase();
+    const at = heading.indexOf(current.toLowerCase());
+    const exact = heading.indexOf(candidate);
+    const looksLikeItem =
+      !!current &&
+      Array.isArray(backup.line_items) &&
+      backup.line_items.some(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          asText(
+            (item as Record<string, unknown>).description,
+          )?.toLowerCase() === current.toLowerCase(),
+      );
+    const isBranch = /#[li\d]*\d\b/i.test(current);
+    const words = candidate.split(/\s+/);
+    const stacked =
+      words.length === 2 &&
+      words.every((w) => /^[a-z]{5,}$/.test(w)) &&
+      ((heading[0] === words[0] &&
+        (heading[1]?.slice(1) === words[1] ||
+          heading.slice(1, 3).includes(words[1]))) ||
+        (isBranch &&
+          heading[0] === words[0].slice(1) &&
+          heading[1] === words[1]));
+    if (
+      (exact >= 0 &&
+        ((metadata.test(current) && at >= 0) ||
+          (looksLikeItem && exact < 5))) ||
+      (stacked &&
+        (metadata.test(current) ||
+          isBranch ||
+          current.toLowerCase() === heading[1]))
+    ) {
+      p = {
+        ...p,
+        merchantName: printed,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+    }
+  }
+  if (!p.total) return p;
   const header = text
     .split(/\r?\n/)
     .slice(0, 5)
     .map((s) => s.trim());
-  const printed = asText(backup.merchant_raw);
   const oldInBody =
     p.merchantName &&
     text
@@ -1623,8 +1742,8 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   const stackedName =
     printed &&
     header.includes(p.merchantName ?? "") &&
-    (/^(?:el|la|le|the)$/i.test(header[1] ?? "") &&
-      labelKey(header[1] + header[0]) === labelKey(printed) ||
+    ((/^(?:el|la|le|the)$/i.test(header[1] ?? "") &&
+      labelKey(header[1] + header[0]) === labelKey(printed)) ||
       (/^[a-z ]+$/i.test(header[0] ?? "") &&
         /^[a-z ]+$/i.test(header[1] ?? "") &&
         /^(?:3|&) +[a-z ]+$/i.test(header[2] ?? "") &&

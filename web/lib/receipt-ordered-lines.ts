@@ -759,3 +759,264 @@ export function adjustedBasket(
   }
   return { ...summary, subtotal: money(gross), items };
 }
+
+// Some registers repeat the payable on either side of the subtotal, and
+// print "You saved" below it. Only treat savings as informational when every
+// priced row, the printed tax and both payable readings reconcile exactly.
+export function repeatedPayable(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+  discount: string | null,
+) {
+  if (
+    !subtotal ||
+    !tax ||
+    !total ||
+    !items.length ||
+    items.length > 100 ||
+    classifyUnsettledPurchaseDocument(text) ||
+    /\b(?:refund|void|gratuity|tip|deposit|coupon|discount|partial|balance|service charge)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .replace(/\r/g, "")
+    .replace(/\$ *(?=\d)/g, "")
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const dues = rows.flatMap((s, i) => {
+    const m =
+      /^(?:(?:\d{1,2}:\d\d *(?:am|pm)|\d+\.\d\d) +)?tota[l1] due *:? *(\d+\.\d\d)$/i.exec(
+        s,
+      );
+    return m ? [{ i, value: m[1] }] : [];
+  });
+  if (
+    dues.length !== 2 ||
+    dues.some((d) => d.value !== total) ||
+    rows.filter((s) => /\btota[l1]\b/i.test(s)).length !== 2
+  )
+    return null;
+  const middle = rows.slice(dues[0].i + 1, dues[1].i);
+  const amounts = middle.join(" ").match(/\d+\.\d\d/g) ?? [];
+  if (
+    amounts.length !== 2 ||
+    amounts[0] !== subtotal ||
+    amounts[1] !== tax ||
+    !middle.some((s) => /^sub *total *:? *\d+\.\d\d$/i.test(s)) ||
+    !middle.some((s) => /^tax\b/i.test(s)) ||
+    cents(subtotal) + cents(tax) !== cents(total)
+  )
+    return null;
+  const leading = /^(\d+\.\d\d) /.exec(rows[dues[0].i]);
+  if (leading && leading[1] !== tax) return null;
+  const footer = rows.slice(dues[1].i + 1);
+  const savings = footer.filter((s) => /\d+\.\d\d/.test(s));
+  if (
+    discount
+      ? savings.length !== 1 ||
+        !/^you saved[. :]+\d+\.\d\d$/i.test(savings[0]) ||
+        !savings[0].endsWith(" " + discount)
+      : savings.length !== 0
+  )
+    return null;
+  const priced = rows.slice(0, dues[0].i).filter((s) => /\d+\.\d\d/.test(s));
+  if (
+    priced.length !== items.length ||
+    items.reduce((sum, i) => sum + cents(i.amount ?? "NaN"), 0) !==
+      cents(subtotal)
+  )
+    return null;
+  for (let i = 0; i < items.length; i++) {
+    const m = /^(?:1 +)?(.+?) +(\d+\.\d\d)$/.exec(priced[i]);
+    if (
+      !m ||
+      m[2] !== items[i].amount ||
+      cents(m[2]) <= 0 ||
+      !key(m[1]) ||
+      key(m[1]) !== key(items[i].description) ||
+      /\b(?:cash|credit|debit|change|tender|payment|tax)\b/i.test(m[1])
+    )
+      return null;
+  }
+  return { items, subtotal, tax, total, discount: null };
+}
+
+// A register can print several tax jurisdictions. A single optical tax
+// reading is only a component if every intervening tax row is accounted for.
+export function combinedRegisterTax(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+  localTax: string | null,
+) {
+  if (
+    !subtotal ||
+    !tax ||
+    !total ||
+    !items.length ||
+    items.length > 150 ||
+    classifyUnsettledPurchaseDocument(text) ||
+    /\b(?:void|refund|coupon|discount|deposit|gratuity|partial)\b/i.test(text)
+  )
+    return null;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/\$ *(?=\d)/g, ""))
+    .filter(Boolean);
+  const start = rows.findIndex((s) => /^subtotal *:? */i.test(s));
+  const ends = rows.filter((s) => /^total *:? *\d+\.\d\d$/i.test(s));
+  if (
+    start < items.length ||
+    ends.length !== 1 ||
+    rows[start].replace(/^subtotal *:? */i, "") !== subtotal ||
+    ends[0].replace(/^total *:? */i, "") !== total
+  )
+    return null;
+  const taxes = rows
+    .slice(start + 1, rows.indexOf(ends[0]))
+    .map((s) => /^tax\s*\d* +\d+(?:\.\d+)? *% +(\d+\.\d\d)$/i.exec(s)?.[1]);
+  if (
+    taxes.length < 2 ||
+    taxes.some((v) => !v) ||
+    taxes.reduce((sum, v) => sum + cents(v!), 0) !== cents(tax) ||
+    cents(subtotal) + cents(tax) !== cents(total) ||
+    (localTax && localTax !== tax && !taxes.includes(localTax))
+  )
+    return null;
+  const body = rows.slice(0, start);
+  const coded = /^(.+?) +\d{8,14}[a-z]* +(?:[a-z] +)?(\d+\.\d\d)(?: +[a-z])?$/i;
+  if (body.filter((s) => coded.test(s)).length !== items.length) return null;
+  for (let i = 0; i < items.length; i++) {
+    const m = coded.exec(body[start - items.length + i]);
+    if (
+      !m ||
+      m[2] !== items[i].amount ||
+      cents(m[2]) <= 0 ||
+      !key(m[1]) ||
+      key(m[1]) !== key(items[i].description)
+    )
+      return null;
+  }
+  if (items.reduce((sum, v) => sum + cents(v.amount!), 0) !== cents(subtotal))
+    return null;
+  return { items, subtotal, tax, total };
+}
+
+// Two internally balanced readings can disagree by one faint tax digit.
+// Keep the printed candidates in the audit reason. Only prefer the other
+// pair when phone evidence independently contains the entire footer and
+// the visual reader agrees on every purchased line. Never auto-split it.
+export function corroboratedTaxCorrection(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown>,
+): Bill {
+  const moneyValue = (v: unknown) => {
+    if (typeof v !== "string" && typeof v !== "number") return null;
+    if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(String(v))) return null;
+    return Number(v).toFixed(2);
+  };
+  const total = moneyValue(visual.total),
+    tax = moneyValue(visual.tax);
+  if (
+    !phone ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !total ||
+    !tax ||
+    !p.total ||
+    !p.tax ||
+    !p.subtotal ||
+    total === p.total ||
+    total !== phone.total ||
+    visual.currency !== p.currency ||
+    phone.currency !== p.currency ||
+    moneyValue(visual.subtotal) !== p.subtotal ||
+    !p.items.length ||
+    !Array.isArray(visual.line_items) ||
+    visual.line_items.length !== p.items.length ||
+    [visual.discount, visual.tip, visual.service_charge, visual.rounding].some(
+      (v) => v != null && Number(v) !== 0,
+    ) ||
+    [p, phone].some(
+      (b) =>
+        b.currencyWarning ||
+        b.tip ||
+        b.discount ||
+        b.rounding ||
+        b.serviceCharge ||
+        b.participants.length ||
+        b.splitAllocations.length ||
+        b.reviewOnlyItems?.length ||
+        b.tenders?.length,
+    )
+  )
+    return p;
+  if (
+    cents(p.subtotal) + cents(p.tax) !== cents(p.total) ||
+    cents(p.subtotal) + cents(tax) !== cents(total) ||
+    cents(tax) <= 0 ||
+    cents(p.tax) <= 0 ||
+    Math.abs(cents(total) - cents(p.total)) >= 100 ||
+    p.items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0) !==
+      cents(p.subtotal)
+  )
+    return p;
+  for (let i = 0; i < p.items.length; i++) {
+    const v = visual.line_items[i],
+      item = p.items[i];
+    if (
+      !v ||
+      typeof v.description !== "string" ||
+      !key(item.description) ||
+      key(v.description) !== key(item.description) ||
+      !item.amount ||
+      cents(item.amount) <= 0 ||
+      moneyValue(v.amount) !== item.amount
+    )
+      return p;
+  }
+  const text = readLocalReceiptOcrText(phone.receiptText) ?? phone.receiptText;
+  const values: string[] = text.match(/\b\d+\.\d\d\b/g) ?? [];
+  const footer = /^sub *total *:?\s*\$?(\d+\.\d\d)\s+tax(?: +\d+)? *:?\s*\$?(\d+\.\d\d)\s+total *:?\s*\$?(\d+\.\d\d) *$/im.exec(text);
+  if (
+    !footer ||
+    footer[1] !== p.subtotal ||
+    footer[2] !== tax ||
+    footer[3] !== total ||
+    values.includes(p.total) ||
+    /\b(?:tip|refund|void|gratuity|change|deposit|partial|service charge|discount)\b/i.test(
+      text,
+    ) ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingReceiptTotalReading(
+      readReceiptOpticalEvidence(phone.receiptText),
+    )
+  )
+    return p;
+  return review(p, {
+    total,
+    tax,
+    backupParser: {
+      ...p.backupParser,
+      reason:
+        "Phone and visual reads agree on tax " +
+        tax +
+        " and total " +
+        total +
+        ". Server OCR read " +
+        p.tax +
+        " and " +
+        p.total +
+        ". Confirm before splitting.",
+    },
+  });
+}
