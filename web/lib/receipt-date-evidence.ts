@@ -249,34 +249,51 @@ export const repairReceiptDateFromEvidence = <T extends ReceiptDateDetails>(
 export function suggestedUSPurchaseDate(text: string, corroborated = false) {
   const header = text.split(/\r?\n/).slice(0, 14).join("\n");
   const stateZip =
-    /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY),?[ \t]+\d{5}(?:-\d{4})?\b/;
+    /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY),?[ \t]+\d{5}(?:-\d{4})?\b/i;
+  const hasState = header.split(/\r?\n/).some((line) => {
+    const match = stateZip.exec(line);
+    return (
+      match &&
+      (/^[A-Z]{2}/.test(match[0]) || /, *$/.test(line.slice(0, match.index)))
+    );
+  });
   const phone = /\b[2-9]\d{2}\)?[ .-]+\d{3}[ .-]+\d{4}\b/;
   const street =
     /\b\d{1,6}[ \t]+[^\n]{1,55}\b(?:st|street|ave|avenue|rd|road|blvd|drive|dr|hwy|lane|ln)\b/i;
   const address = street.test(header);
   const phoneNumber = phone.test(header);
-  const strong = stateZip.test(header) && (phoneNumber || address);
+  const strong = hasState && (phoneNumber || address);
   // Weaker regional clues are usable only if a second reader agrees.
-  const supported = corroborated && (
-    (stateZip.test(header) && /\b\d{2,6} +[a-z]/i.test(header)) ||
-    (address && phoneNumber && /(?:^|\n)\d{5}(?:\n|$)/.test(header)) ||
-    (address && /, *[A-Z]{2}\.? *$/m.test(header) && /\b(?:table|guests?)\b/i.test(header))
-  );
+  const supported =
+    corroborated &&
+    ((hasState && /\b\d{2,6} +[a-z]/i.test(header)) ||
+      (address && phoneNumber && /(?:^|\n)\d{5}(?:\n|$)/.test(header)) ||
+      (address &&
+        /, *[A-Z]{2}\.? *$/m.test(header) &&
+        /\b(?:table|guests?)\b/i.test(header)));
   if (!strong && !supported) return null;
   const dates = validNumericReceiptDates(text);
-  if (dates.length !== 1 || !hasOnlyAmbiguousNumericDates(text, dates))
+  if (
+    !dates.length ||
+    !hasOnlyAmbiguousNumericDates(text, dates) ||
+    dates.some((match) => match[0] !== dates[0][0]) ||
+    (dates.length > 1 && (!corroborated || !hasState))
+  )
     return null;
   const [token, month, separator, day, year] = dates[0];
   if (!["/", "-"].includes(separator) || /\bdd[/-]mm\b/i.test(text))
     return null;
-  const row = text.split(/\r?\n/).find((line) => line.includes(token));
+  const row = text
+    .split(/\r?\n/)
+    .filter((line) => line.includes(token))
+    .join("\n");
   if (
     !row ||
     otherDateLabel.test(row) ||
     /\b(?:expiry|expires|valid until|birth|reprint|due date)\b/i.test(row)
   )
     return null;
-  if (getExplicitEvidenceDates(text.replace(token, "")).length) return null;
+  if (getExplicitEvidenceDates(text.split(token).join(" ")).length) return null;
   const iso = toIsoDate(
     Number(year) + (year.length === 2 ? 2000 : 0),
     Number(month),
@@ -284,7 +301,6 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
   );
   return iso ? iso + "T00:00:00.000Z" : null;
 }
-
 // POS printers often omit the space after a comma or use hyphens
 // between a day and a spelled-out month.
 export function singlePrintedPurchaseDate(text: string) {

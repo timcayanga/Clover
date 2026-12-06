@@ -1,4 +1,4 @@
-import { adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
+import { singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
 import { packageSizesAsPrices, changeReferenceSubtotal, crossCheckRegister } from "./receipt-register-crosscheck";
@@ -13,7 +13,7 @@ import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, group
 import { hasConflictingReceiptTotalReading, readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
 import { readPrintedReceiptCurrency, stockLabelIndexes } from "./receipt-currency-evidence";
 import { receiptReconciliationIssues, receiptSummaryReconciles } from "./receipt-reconciliation";
-import { assessReceiptPreviewQuality, normalizeCurrencyCode, parseAmountValue, type ReceiptPreviewResult } from "./split-bill";
+import { isReceiptPromotionOrHeading, assessReceiptPreviewQuality, normalizeCurrencyCode, parseAmountValue, type ReceiptPreviewResult } from "./split-bill";
 
 const asText = (value: unknown) => {
   const text = typeof value === "string" ? value.trim() : "";
@@ -1646,18 +1646,297 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
     return p;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
   const printed = asText(backup.merchant_raw);
+  // Only repair an incomplete basket. Preserve any already balanced interpretation.
+  const visualTotal = asAmount(backup.total);
+  const settledSum =
+    p.items.reduce(
+      (sum, item) => sum + Math.round(Number(item.amount) * 100),
+      0,
+    ) + Math.round(Number(p.tax) * 100);
+  if (
+    (!p.total ||
+      !p.items.length ||
+      settledSum !== Math.round(Number(p.total) * 100)) &&
+    !p.currencyWarning &&
+    backup.currency === p.currency &&
+    (!p.total || p.total === visualTotal) &&
+    (!local.total || local.total === visualTotal) &&
+    !p.reviewOnlyItems?.length &&
+    !p.participants.length &&
+    !p.splitAllocations.length &&
+    !(
+      Array.isArray(backup.split_allocations) && backup.split_allocations.length
+    ) &&
+    !p.tip &&
+    !p.serviceCharge &&
+    !p.discount &&
+    !p.rounding &&
+    !(Number(backup.rounding) || Number(backup.tip)) &&
+    !Number(backup.service_charge) &&
+    !Number(backup.discount) &&
+    Array.isArray(backup.line_items) &&
+    backup.line_items.length <= 120 &&
+    p.backupParser &&
+    !hasConflictingReceiptTotalReading(
+      readReceiptOpticalEvidence(local.receiptText),
+    )
+  ) {
+    // Unpriced options are safe to skip only with an explicit modifier
+    // marker. A missing purchase amount invalidates the entire recovery.
+    const modifiers = new Set(
+      text
+        .split(/\r?\n/)
+        .filter((row) => /^\d+ +>/.test(row))
+        .map((row) =>
+          row
+            .replace(/^\d+ +>/, "")
+            .trim()
+            .toLowerCase()
+            .replace(/0/g, "o"),
+        ),
+    );
+    const candidates = [];
+    let complete = true;
+    for (const item of backup.line_items) {
+      if (!item || typeof item !== "object") {
+        complete = false;
+        break;
+      }
+      const v = item as Record<string, unknown>;
+      const description = asText(v.description);
+      if (
+        description &&
+        v.amount == null &&
+        modifiers.has(description.toLowerCase().replace(/0/g, "o"))
+      )
+        continue;
+      const amount = asAmount(v.amount);
+      if (
+        !description ||
+        !amount ||
+        Number(amount) < 0 ||
+        isReceiptTenderLabel(description) ||
+        (Array.isArray(v.participant_allocations) &&
+          v.participant_allocations.length)
+      ) {
+        complete = false;
+        break;
+      }
+      const quantity = asNumber(v.quantity);
+      const unitPrice = asAmount(v.unit_price);
+      // Keep a witnessed extension even when the visual reader also
+      // copied it into the unit column. The raw read stays in the audit.
+      const inconsistent =
+        quantity != null &&
+        unitPrice != null &&
+        Math.round(quantity * Number(unitPrice) * 100) !==
+          Math.round(Number(amount) * 100);
+      candidates.push({
+        description,
+        amount,
+        quantity,
+        unitPrice: inconsistent ? null : unitPrice,
+      });
+    }
+    const amounts = [
+      asAmount(backup.subtotal),
+      asAmount(backup.tax),
+      visualTotal,
+    ] as const;
+    const column = complete
+      ? (witnessedPriceColumn(text, candidates, ...amounts, true) ??
+        singleGuestRecap(text, candidates, ...amounts) ??
+        (p.currency === "EUR" && !p.tax
+          ? includedVatRecap(text, candidates, ...amounts)
+          : null) ??
+        (p.tax === amounts[1]
+          ? cashMenuPurchase(text, candidates, ...amounts)
+          : null))
+      : null;
+    if (column)
+      p = {
+        ...p,
+        ...column,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, p.confidence),
+        backupParser: {
+          ...p.backupParser,
+          reason:
+            "The printed prices, tax and total agree with the visual read. Check the item descriptions.",
+        },
+      };
+  }
   // Receipts often start with a survey invitation, or a stacked logo
   // followed by a branch number. Do not promote staff or terminal metadata.
-  const metadata =
-    /^(?:(?:manager|cashier|served by|your server)\s*[:#-]?\s+\S|register\s+#?\d|give us feedback\b|see back of rece[i1l]pt\b|approved\s*[-:]\s*purchase\b)/i;
+  const metadata = (name: string) =>
+    isReceiptPromotionOrHeading(name) ||
+    /^(?:(?:manager|cashier|served by|your server)\s*[:#-]?\s+\S|register\s+#?\d|receipt no\b|get free\b|approved\s*[-:]\s*purchase\b)/i.test(
+      name,
+    );
   const current = p.merchantName?.trim() ?? "";
-  if (printed && /[a-z]{3}/i.test(printed) && !metadata.test(printed)) {
+  if (printed && /[a-z]{3}/i.test(printed) && !metadata(printed)) {
     const heading = text
       .split(/\r?\n/)
       .slice(0, 24)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+    // A survey or heading can outrank a two-line logo. Require the
+    // entire proposed name in the header, allowing common OCR glyph swaps.
+    const glyph = (v: string) =>
+      v
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "")
+        .replace(/[1il]/g, "l")
+        .replace(/0/g, "o");
+    // Require a complete name in the first few printed rows. Some logos
+    // are stacked or their two lines arrive in reverse reading order.
+    const top = heading.slice(0, 5);
+    const full = glyph(printed);
+    const sameHeader =
+      full.length >= 5 &&
+      top.some((line, i) => {
+        const next = top[i + 1] ?? "";
+        const after = top[i + 2] ?? "";
+        return (
+          [line, line + next, next + line, line + next + after].some(
+            (v) => glyph(v) === full,
+          ) ||
+          (/^\d$/.test(next) && glyph(line + after) === full)
+        );
+      });
+    const fragment = glyph(current).length >= 4 && full.includes(glyph(current));
+    const bodyOnly =
+      text.toLowerCase().includes(current.toLowerCase()) &&
+      !top.includes(current.toLowerCase());
     const candidate = printed.toLowerCase();
+    const footerName =
+      !current &&
+      /^complete sub total\b/im.test(text) &&
+      text
+        .split(/\r?\n/)
+        .some(
+          (row, i, rows) =>
+            row.trim().toLowerCase() === candidate &&
+            /^thank you[!.]*$/i.test(rows[i - 2]?.trim() ?? "") &&
+            /^amount due\b/im.test(text) &&
+            candidate.split(/ +/).length >= 2,
+        );
+    const thanks = text
+      .split(/\r?\n/)
+      .slice(-8)
+      .some((row) => {
+        const match =
+          /^thank you for (?:choosing|visiting|dining at) +(.+?)[!.]*$/i.exec(
+            row.trim(),
+          );
+        return match && glyph(match[1]) === glyph(printed);
+      });
+    const loyalty =
+      current.toLowerCase() === candidate + " loyalty program" &&
+      text.toLowerCase().includes(current.toLowerCase());
+    const slogan = top.some((line, i) => {
+      const next = heading[i + 1] ?? "";
+      return (
+        line === candidate &&
+        /^(?:save (?:money|more)|live better|everyday low prices|thank you for shopping)\b/.test(
+          next,
+        ) &&
+        glyph(line + next) === glyph(current)
+      );
+    });
+    // Keep a branch explicitly read by the phone when the visual read
+    // stopped at the first line of a two-line branch heading.
+    const branch = local.merchantName?.trim();
+    if (
+      branch &&
+      current.toLowerCase() === candidate &&
+      top.some((line, i) => {
+        const next = heading[i + 1] ?? "";
+        return (
+          line === candidate &&
+          /^[a-z ]{3,45}\b(?:station|branch|mall|plaza|airport|campus)$/.test(
+            next,
+          ) &&
+          glyph(line + next) === glyph(branch)
+        );
+      })
+    ) {
+      p = {
+        ...p,
+        merchantName: branch,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+    }
+    // At airports the venue may precede the outlet or follow a noisy
+    // first reading. Require a repeated outlet name in the printed header.
+    const repeatedOutlet =
+      /\bairport\b/i.test(current) &&
+      full.length >= 7 &&
+      heading.slice(5, 14).includes(candidate) &&
+      top.some((line) => {
+        const v = glyph(line);
+        return (
+          v.length === full.length &&
+          [...v].filter((ch, i) => ch !== full[i]).length <= 1
+        );
+      });
+    // A trading name may be printed twice, once with its branch suffix.
+    const brand = candidate.split(/ +[-–] +/)[0];
+    const namedBranch =
+      brand !== candidate &&
+      glyph(brand).length >= 4 &&
+      top.includes(brand) &&
+      top.includes(candidate) &&
+      top.some((line) => glyph(line) === glyph(current)) &&
+      !candidate.includes(current.toLowerCase());
+    // A closing staff signature can outrank a slightly damaged logo.
+    // Require the same printed store number in both independent headers.
+    const visualQuote = (backup.parser_evidence as { source_text?: unknown } | null)
+      ?.source_text;
+    const quotedBranch =
+      typeof visualQuote === "string" &&
+      /^(.+?) +#(\d{3,})$/i.exec(visualQuote.split(/\r?\n/)[0].trim());
+    const numberedOutlet =
+      bodyOnly &&
+      full.length >= 8 &&
+      quotedBranch &&
+      glyph(quotedBranch[1]) === full &&
+      top.some((line) => {
+        const m = /^(.+?) +#(\d+)$/.exec(line);
+        if (!m || m[2] !== quotedBranch[2]) return false;
+        const word = glyph(m[1]);
+        return (
+          word.length === full.length &&
+          [...word].filter((c, i) => c !== full[i]).length <= 1
+        );
+      });
+    const proposedName = heading.includes(candidate)
+      ? printed
+      : printed.replace(/ +#\d+$/, "");
+    const cleanName = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (
+      cleanName(proposedName) !== cleanName(current) &&
+      !/[a-z][01](?:[a-z]|\b)/i.test(proposedName) &&
+      (footerName ||
+        thanks ||
+        loyalty ||
+        slogan ||
+        repeatedOutlet ||
+        namedBranch ||
+        numberedOutlet ||
+        (candidate !== current.toLowerCase() &&
+          sameHeader &&
+          (metadata(current) || fragment || bodyOnly || !current)))
+    ) {
+      p = {
+        ...p,
+        merchantName: proposedName,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+    }
     const at = heading.indexOf(current.toLowerCase());
     const exact = heading.indexOf(candidate);
     const looksLikeItem =
@@ -1667,9 +1946,8 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
         (item) =>
           item &&
           typeof item === "object" &&
-          asText(
-            (item as Record<string, unknown>).description,
-          )?.toLowerCase() === current.toLowerCase(),
+          asText((item as Record<string, unknown>).description)?.toLowerCase() ===
+            current.toLowerCase(),
       );
     const isBranch = /#[li\d]*\d\b/i.test(current);
     const words = candidate.split(/\s+/);
@@ -1684,12 +1962,10 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
           heading[1] === words[1]));
     if (
       (exact >= 0 &&
-        ((metadata.test(current) && at >= 0) ||
+        ((metadata(current) && (at >= 0 || exact < 5)) ||
           (looksLikeItem && exact < 5))) ||
       (stacked &&
-        (metadata.test(current) ||
-          isBranch ||
-          current.toLowerCase() === heading[1]))
+        (metadata(current) || isBranch || current.toLowerCase() === heading[1]))
     ) {
       p = {
         ...p,
@@ -1757,7 +2033,90 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
       };
     }
   }
+  if (
+    !p.total &&
+    !local.total &&
+    !p.currencyWarning &&
+    p.currency === backup.currency &&
+    p.backupParser &&
+    !p.participants.length &&
+    !p.splitAllocations.length &&
+    !p.discount &&
+    !p.rounding &&
+    !Number(backup.discount) &&
+    !Number(backup.rounding) &&
+    !hasConflictingReceiptTotalReading(
+      readReceiptOpticalEvidence(local.receiptText),
+    )
+  ) {
+    const total = printedPayableForReview(
+      text,
+      asAmount(backup.subtotal),
+      asAmount(backup.tax),
+      visualTotal,
+      asAmount(backup.tip),
+      asAmount(backup.service_charge),
+    );
+    if (total)
+      p = {
+        ...p,
+        total,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, p.confidence),
+        backupParser: {
+          ...p.backupParser,
+          reason:
+            "The printed payable agrees with the receipt summary. Review the items before splitting.",
+        },
+      };
+  }
   if (!p.total) return p;
+  // Separate register inventory IDs from names only for a repeated
+  // column of distinct long numeric codes. Keep the original OCR untouched.
+  const codes = p.items.map((i) =>
+    /^(\d{6,14}) +([a-z0-9].*)$/i.exec(i.description),
+  );
+  const inventory = new Set(codes.flatMap((m) => (m ? [m[1]] : []))).size >= 3;
+  let changed = false;
+  const renamed = p.items.map((item, index) => {
+    const code = codes[index];
+    const quantity = item.quantity;
+    const prefix = /^(\d+) +([a-z].*)$/i.exec(item.description);
+    const product = item.description
+      .replace(/^\*+\s*(?:to go|dine in)\s*\*+\s*/i, "")
+      .replace(/\s*\*+\s*(?:to go|dine in)\s*\*+$/i, "")
+      .trim();
+    const description =
+      product && product !== item.description
+        ? product
+        : inventory && code && text.includes(code[1])
+          ? code[2]
+          : prefix &&
+              quantity &&
+              quantity > 1 &&
+              Number(prefix[1]) === quantity &&
+              item.unitPrice &&
+              item.amount &&
+              Math.round(Number(item.unitPrice) * 100) * quantity ===
+                Math.round(Number(item.amount) * 100) &&
+              !/^(?:oz|ml|kg|g|lb|pack|pcs?|piece|inch|liter|up)\b/i.test(
+                prefix[2],
+              ) &&
+              text.split(/\r?\n/).some((row) => row.trim() === item.description)
+            ? prefix[2]
+            : item.description;
+    if (description === item.description) return item;
+    changed = true;
+    return { ...item, description };
+  });
+  if (changed)
+    p = {
+      ...p,
+      items: renamed,
+      requiresReview: true,
+      confidence: Math.min(45, p.confidence),
+    };
   const header = text
     .split(/\r?\n/)
     .slice(0, 5)
@@ -1773,9 +2132,23 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "")
       .replace(/1/g, "l");
-  const domain = /^(?:https?:\/\/)?(?:www\.)?([^./]+)\.[a-z]{2,}(?:\/|$)/i.exec(
+  const domain = /^(?:https?:\/\/)?(?:ww[wo]?\.)?([^./]+)\.[a-z]{2,}(?:\/|$)/i.exec(
     p.merchantName ?? "",
   );
+  // Accept a brand in place of a URL only when the visual transcription
+  // independently starts with that exact name and the domain adds only
+  // a generic business type. Keep the suggestion under review.
+  const quote = (backup.parser_evidence as { source_text?: unknown } | null)
+    ?.source_text;
+  const siteBrand =
+    domain &&
+    printed &&
+    labelKey(printed).length >= 5 &&
+    typeof quote === "string" &&
+    labelKey(quote.trim().split(/\r?\n/)[0]) === labelKey(printed) &&
+    ["restaurant", "cafe", "bakery", "hotel"].some(
+      (kind) => labelKey(domain[1]) === labelKey(printed) + kind,
+    );
   const nameMatchesSite =
     domain &&
     printed &&
@@ -1813,6 +2186,7 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
     (stackedName ||
       (namedItem && header.includes(printed)) ||
       nameMatchesSite ||
+      siteBrand ||
       (nonMerchant &&
         header.some(
           (line) =>

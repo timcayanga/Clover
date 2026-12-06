@@ -649,7 +649,13 @@ const registerNumberLine = /^(?:ser[it1]a[l1!]|m[it1]n)\.?\s+n[on0]\.?\s*[:#]?\s
 const postalAddressLine = /^[\p{L}][\p{L} .'-]{1,55}(?:[,.]\s*|\s+)(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\s+(?=[0-9OSIl]*\d{3})[0-9OSIl]{5}(?:-\d{4})?$/iu;
 const tableCheckLine = /^(?:tbl|table)\s*[:#]?\s*\d+(?:\/\d+)?\s+(?:chk|check)\s*[:#]?\s*\d+\b/i;
 
+// These are common survey invitations and table headings. They often
+// outscore short trading names on both phone and server OCR.
+export const isReceiptPromotionOrHeading = (line: string) =>
+  /^(?:visit\s+\S*(?:feedback|survey)\S*|please help us serve you better\b|get free\s+.+!$|suggested (?:gratuity|tips?)\b|quan(?:tity)? +descr(?:iption|ipt) +cost\b|give us feedback\b|see back of rece[i1l]pt\b)/i.test(line.trim());
+
 const isReceiptAdministrativeLine = (line: string) =>
+  isReceiptPromotionOrHeading(line) ||
   postalAddressLine.test(line) ||
   tableCheckLine.test(line) ||
   /^(?:check\s*#\s*:?\s*\d+\s+guests?\s*:|your guest number is\b|(?:sales tax|sbtl w\/tax)\s*[:$]|(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\s+(?:happy hour|to\s+\w+day)\b)/i.test(line) ||
@@ -2046,7 +2052,7 @@ export const isSuspiciousReceiptMerchantName = (value: string | null | undefined
   if (!normalized) {
     return true;
   }
-  if (isSettlementFormHeading(normalized)) return true;
+  if (isSettlementFormHeading(normalized) || isReceiptPromotionOrHeading(normalized)) return true;
   if (/\b(?:reta[i1l]n?\s+this\s+copy|copy\s+(?:for|fon)\s+your\s+rec[o0]rds|customer\s+copy|merchant\s+copy)\b/i.test(normalized)) return true;
 
   if (
@@ -2600,9 +2606,107 @@ export function receiptOptics(source: string) {
   return { evidence, lines, ordered: readReceiptOpticalLayout(source, lines) };
 }
 
+// Some tills put each calculation below its description. Without the
+// extension, a generic row reader can mistake the final balance for an item.
+function recoverExtendedRows(
+  p: ReceiptPreviewResult,
+  text: string,
+): ReceiptPreviewResult {
+  if (
+    !/\d +[x×] +\$?\d+\.\d\d +=/i.test(text) ||
+    p.items.some((i) => !/^balance(?: due)?$/i.test(i.description.trim())) ||
+    p.reviewOnlyItems?.length ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.tax ||
+    p.serviceCharge ||
+    p.tip ||
+    p.discount ||
+    p.rounding ||
+    /\b(?:void|refund|discount|deposit|change|gratuity)\b/i.test(text)
+  )
+    return p;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = rows.findIndex((s) =>
+    /^(?:description|item) +amount$/i.test(s),
+  );
+  if (start < 0) return p;
+  const items: ReceiptPreviewResult["items"] = [];
+  let sum = 0;
+  let i = start + 1;
+  for (; i < rows.length; i += 2) {
+    const m =
+      /^(\d{1,4}) +[x×] +\$?(\d{1,7}\.\d\d) += +\$?(\d{1,7}\.\d\d)$/i.exec(
+        rows[i + 1] ?? "",
+      );
+    if (!m) break;
+    const description = rows[i];
+    const quantity = Number(m[1]);
+    const amount = Math.round(Number(m[3]) * 100);
+    if (
+      !/[a-z]/i.test(description) ||
+      /^(?:sub ?total|total|balance|tax|tip|cash|payment|service charge)\b/i.test(
+        description,
+      ) ||
+      !amount ||
+      quantity * Math.round(Number(m[2]) * 100) !== amount
+    )
+      return p;
+    items.push({ description, quantity, unitPrice: m[2], amount: m[3] });
+    sum += amount;
+  }
+  const total = (sum / 100).toFixed(2);
+  const payable = /^(?:grand )?total *:? *\$?(\d+\.\d\d)$/i.exec(rows[i] ?? "");
+  if (
+    !items.length ||
+    payable?.[1] !== total ||
+    [p.total, p.subtotal, ...p.items.map((item) => item.amount)].some(
+      (v) => v && Number(v) !== Number(total),
+    ) ||
+    rows.some(
+      (s, j) =>
+        (j < start || j > i) &&
+        /\d+\.\d\d/.test(s) &&
+        /^%? *balance(?: due)? *:? *\$?(\d+\.\d\d)$/i.exec(s)?.[1] !== total,
+    )
+  )
+    return p;
+  const footer = rows
+    .slice(i + 1)
+    .map(
+      (s) =>
+        /^thank you for (?:choosing|visiting|dining at) +(.{3,70}?)[!.]*$/i.exec(
+          s,
+        )?.[1],
+    );
+  const sellers = new Set(footer.filter(Boolean));
+  const seller = sellers.size === 1 ? [...sellers][0] : null;
+  const itemAsSeller = items.some(
+    (item) => item.description.toLowerCase() === p.merchantName?.toLowerCase(),
+  );
+  return {
+    ...p,
+    items,
+    subtotal: total,
+    total,
+    merchantName:
+      seller &&
+      (!p.merchantName ||
+        /^(?:bill|receipt|invoice)$/i.test(p.merchantName) ||
+        itemAsSeller)
+        ? seller
+        : p.merchantName,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
 function parseReceiptSource(receiptText: string, photo: boolean, optics = receiptOptics(receiptText)): ReceiptPreviewResult {
   let parsed = parseReceiptSourceFields(receiptText, photo, optics);
   const source = readLocalReceiptOcrText(receiptText) ?? receiptText;
+  parsed = recoverExtendedRows(parsed, source);
   // A ride greeting can contain a passenger name. Require independent
   // operator and trip evidence before suggesting the seller.
   if (/^thanks for riding with us\b/i.test(parsed.merchantName ?? "") &&

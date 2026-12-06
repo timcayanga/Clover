@@ -1,4 +1,4 @@
-import { corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
+import { corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
@@ -122,7 +122,10 @@ const tryReceiptBackup = async (params: {
     );
     params.onRoute?.(merged.items !== params.preview.items ? "items_recovered" :
       merged.total !== params.preview.total ? "total_recovered" : "review");
-    return corroboratedTaxCorrection(merged, params.phone, result.receiptDetails as unknown as Record<string, unknown>);
+    const visual = result.receiptDetails as unknown as Record<string, unknown>;
+    const named = corroborateMerchant(merged, params.phone, visual);
+    const taxed = corroboratedTaxCorrection(named, params.phone, visual);
+    return reconcileDetachedRegister(taxed, params.phone, visual);
   } catch (error) {
     console.warn("Receipt backup parser failed; keeping local preview", error instanceof Error ? error.name : "unknown");
     return keepLocal("failed");

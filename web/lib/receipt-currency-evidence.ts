@@ -30,6 +30,16 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
+    // A quantity followed by "TRY 2 COMBO $10.39" is a product
+    // description. Keep genuine TRY amounts next to prices and totals.
+    if (cleaned === "TRY" && /^\s*\d+\s+$/.test(before) &&
+        /^\s*\d+\s+[a-z][^$]*\$\s*\d+[.,]\d{2}\b/i.test(after)) continue;
+    // A clock suffix (often OCR for HRS) has no monetary amount.
+    if (!allowBareMark && /\b(?:[01]?\d|2[0-3]):[0-5]\d\s*$/.test(before) &&
+        !after.trim()) continue;
+    // OCR joins the count to a serving unit in "1CUP BISQUE 5.00".
+    if (!allowBareMark && cleaned === "CUP" && /^\s*\d{1,2}$/.test(before) &&
+        /^\s+\p{L}/u.test(after)) continue;
     // OCR may read the PM suffix of a clock as RM (for example 8:48RM).
     if (cleaned === "RM" && !allowBareMark && /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*$/.test(before) &&
         !/^\s*\d/.test(after)) continue;

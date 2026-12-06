@@ -1,3 +1,16 @@
+import { witnessedPriceColumn } from "../lib/receipt-ordered-lines";
+import { suggestedUSPurchaseDate } from "../lib/receipt-date-evidence";
+import {
+  reconcileDetachedRegister,
+  matchingPrintedBasket as matchEcho,
+} from "../lib/receipt-ordered-lines";
+import { readPrintedReceiptCurrency as readSaleCurrency } from "../lib/receipt-currency-evidence";
+import { isSuspiciousReceiptMerchantName as suspiciousHeading } from "../lib/split-bill";
+import {
+  corroborateMerchant,
+  printedPayableForReview,
+} from "../lib/receipt-ordered-lines";
+import { cashMenuPurchase } from "../lib/receipt-ordered-lines";
 import { singlePrintedPurchaseDate } from "../lib/receipt-date-evidence";
 import { corroboratesCashFooter, readSeatTotals, shiftedRegisterSummary, corroboratesTaxTable } from "../lib/receipt-tax-columns";
 import { isPricedItemTitle, receiptAdjustmentItems } from "../../shared/split-bill-experience";
@@ -3150,3 +3163,388 @@ assert.equal(singlePrintedPurchaseDate("Jun22° 18 07:59PM"), "2018-06-22T00:00:
 assert.equal(singlePrintedPurchaseDate("Feb30° 18 07:59PM"), null);
 assert.equal(singlePrintedPurchaseDate("Jun22° 18 07:59PM\nJun23'18 08:10PM"), null);
 assert.equal(repeatedPayable(repeatedText, [{ description: "Soup", amount: "4.00" }, { description: "Roll", amount: "2.00" }], "6.00", "0.60", "6.60", null)?.total, "6.60");
+
+
+const witnessRows = [
+  { description: "Stew", amount: "5.00" },
+  { description: "Stew", amount: "5.00" },
+];
+const printedColumn =
+  "Cafe\nStew 5.00\nNo onions\nStew 5.00\nSubtotal 10.00\nTax 0.75\nTotal 10.75\nBalance Due 10.75";
+const checkColumn = (text: string) =>
+  witnessedPriceColumn(text, witnessRows, "10.00", "0.75", "10.75");
+assert.deepEqual(
+  checkColumn(printedColumn)?.items.map((i) => i.description),
+  ["Stew (No onions)", "Stew"],
+);
+for (const change of [
+  printedColumn.replace("Balance Due 10.75", "Balance Due 12.00"),
+  printedColumn.replace("Stew", "Cake"),
+  printedColumn.replace("Stew 5.00", "Stew -5.00"),
+  printedColumn.replace("Stew 5.00", ""),
+  printedColumn.replace("Tax 0.75", "Tax 0.70"),
+  printedColumn + "\nTotal 12.00",
+  printedColumn + "\nTip 1.00",
+])
+  assert.equal(checkColumn(change), null);
+const saleStamp = "18 Main St\nHouston, Tx 77061\nSale 04/06/2021";
+assert.equal(
+  suggestedUSPurchaseDate(saleStamp + "\n04/06/2021", true),
+  "2021-04-06T00:00:00.000Z",
+);
+assert.equal(suggestedUSPurchaseDate(saleStamp + "\n04/06/2021"), null);
+assert.equal(suggestedUSPurchaseDate(saleStamp + "\n04/07/2021", true), null);
+assert.equal(
+  suggestedUSPurchaseDate(saleStamp + "\nExpires 04/06/2021", true),
+  null,
+);
+assert.equal(
+  suggestedUSPurchaseDate(saleStamp.replace("Houston, Tx", "sign in"), true),
+  null,
+);
+
+const opticalText = (text: string) =>
+  encodeLocalReceiptOcr({ text, opticalLines: [] });
+const registerRead = {
+  ...parseReceiptText("Corner Market"),
+  currency: "USD",
+  currencyWarning: null,
+  total: "10.75",
+  subtotal: "98.00",
+  tax: "1.00",
+  items: [],
+  receiptText: opticalText(
+    "Soup 123456789012\nSoup 123456789012\nTOTAL 10.75\n# ITEMS SOLD 2\nREF # 987654321012",
+  ),
+  backupParser: {
+    model: null,
+    promptVersion: null,
+    confidence: 95,
+    schemaValidated: true,
+    reason: null,
+  },
+};
+const phoneColumn = {
+  ...registerRead,
+  receiptText: opticalText("5.00 X\n5.00\nSUBTOTAL 10.00\n0.75\nTOTAL 10.75"),
+};
+const visualColumn = {
+  currency: "USD",
+  total: 10.75,
+  subtotal: 10,
+  tax: 0.75,
+  line_items: Array.from({ length: 2 }, () => ({
+    description: "Soup",
+    amount: 5,
+  })),
+};
+const repairedColumn = reconcileDetachedRegister(
+  registerRead,
+  phoneColumn,
+  visualColumn,
+);
+assert.equal(repairedColumn.items.length, 2);
+assert.equal(repairedColumn.requiresReview, true);
+assert.equal(repairedColumn.tax, "0.75");
+assert.equal(
+  reconcileDetachedRegister(
+    registerRead,
+    { ...phoneColumn, receiptText: opticalText("5.00\n10.00\n0.75\n10.75") },
+    visualColumn,
+  ),
+  registerRead,
+);
+assert.equal(
+  reconcileDetachedRegister(registerRead, phoneColumn, {
+    ...visualColumn,
+    currency: "EUR",
+  }),
+  registerRead,
+);
+const echoed = {
+  ...registerRead,
+  merchantName: "Cafe",
+  billDate: "2021-04-06T00:00:00.000Z",
+  subtotal: "10.00",
+  tax: "0.75",
+  items: witnessRows,
+  receiptText: opticalText(printedColumn.replace("No onions", "")),
+};
+assert.equal(
+  matchEcho(echoed, {
+    ...echoed,
+    receiptText: opticalText(
+      printedColumn.replace("No onions", "").replace("Cafe", "Cafe "),
+    ),
+  })?.total,
+  "10.75",
+);
+assert.equal(
+  matchEcho(echoed, {
+    ...echoed,
+    receiptText: opticalText(
+      printedColumn.replace("Balance Due 10.75", "Balance Due 10.76"),
+    ),
+  }),
+  null,
+);
+
+assert.notEqual(
+  (
+    readSaleCurrency("1 TRY 2 COMBO $10.39\nOrder Total $10.39", "USD") as {
+      currency?: string;
+    } | null
+  )?.currency,
+  "TRY",
+);
+assert.equal(
+  (readSaleCurrency("Total TRY 10.39") as { currency?: string } | null)
+    ?.currency,
+  "TRY",
+);
+assert.equal(suspiciousHeading("Visit cafe-feedback.com to complete"), true);
+assert.equal(suspiciousHeading("Quantity Description Cost"), true);
+assert.equal(suspiciousHeading("Garden Cafe"), false);
+assert.equal(
+  checkColumn(printedColumn.replace("Subtotal 10.00\nTax", "VAT"))?.total,
+  "10.75",
+);
+assert.equal(
+  checkColumn(
+    printedColumn.replace("Total 10.75", "Order Total 10.75\nAmount Due 10.75"),
+  )?.total,
+  "10.75",
+);
+const withUnits = (unit: string) => ({
+  ...echoed,
+  items: [
+    { description: "Stew (2 @" + unit + ")", amount: "5.00" },
+    witnessRows[1],
+  ],
+  receiptText: opticalText(
+    printedColumn.replace(
+      "Stew 5.00\nNo onions",
+      "Stew (2 @" + unit + ") 5.00",
+    ),
+  ),
+});
+assert.equal(
+  matchEcho(withUnits("2.50"), withUnits("2.50"))?.items[0].quantity,
+  2,
+);
+assert.equal(
+  matchEcho(withUnits("2.50"), withUnits("2.50"))?.items[0].description,
+  "Stew",
+);
+assert.equal(matchEcho(withUnits("2.55"), withUnits("2.55")), null);
+
+assert.notEqual(
+  (readSaleCurrency("1CUP SOUP 4.00") as { currency?: string } | null)
+    ?.currency,
+  "CUP",
+);
+assert.notEqual(
+  (readSaleCurrency("06/16/2022 20:01 ARS") as { currency?: string } | null)
+    ?.currency,
+  "ARS",
+);
+assert.equal(
+  (readSaleCurrency("Total CUP 200.00") as { currency?: string } | null)
+    ?.currency,
+  "CUP",
+);
+const logoRead = {
+  ...registerRead,
+  merchantName: "River Cafe",
+  receiptText: opticalText("River Cafe\n12 Main Street"),
+};
+assert.equal(
+  corroborateMerchant(registerRead, logoRead, { merchant_raw: "River Cafe" })
+    .merchantName,
+  "River Cafe",
+);
+assert.equal(
+  corroborateMerchant(registerRead, logoRead, { merchant_raw: "Other Cafe" }),
+  registerRead,
+);
+assert.equal(
+  checkColumn(printedColumn.replace("Subtotal 10.00", "Subtotal\n10.00"))
+    ?.total,
+  "10.75",
+);
+const checkPayable = (s: string) =>
+  printedPayableForReview(s, "10.00", "0.75", "10.75", null, null);
+assert.equal(checkPayable(printedColumn), "10.75");
+assert.equal(checkPayable(printedColumn + "\nCheck Total 12.00"), null);
+assert.equal(checkPayable(printedColumn + "\nTip 1.25"), null);
+
+const twoPrices =
+  "Lunch 10.00\nSubtotal 10.00\nTax 0.75\nCash Total 10.75\nCard Total 11.00\nCash 20.00\nChange 9.25";
+const cashCheck = (s: string) =>
+  cashMenuPurchase(
+    s,
+    [{ description: "Lunch", amount: "10.00" }],
+    "10.00",
+    "0.75",
+    "10.75",
+  );
+assert.equal(cashCheck(twoPrices)?.total, "10.75");
+assert.equal(cashCheck(twoPrices.replace("9.25", "9.00")), null);
+assert.equal(cashCheck(twoPrices.replace("Lunch", "Dinner")), null);
+
+const printedHeading = (header: string, current: string, proposed: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      merchantName: current,
+      receiptText: guestCheck.replace("Garden Cafe", header),
+    },
+    { ...guestRead, merchant_raw: proposed },
+    null,
+    { schemaValidated: true },
+  ).merchantName;
+assert.equal(
+  printedHeading(
+    "Garden Cafe #42\nManager Alex",
+    "Manager Alex",
+    "Garden Cafe #42",
+  ),
+  "Garden Cafe #42",
+);
+assert.equal(
+  printedHeading(
+    "Garden Cafe\nSave more today.",
+    "Garden Cafe Save more today",
+    "Garden Cafe",
+  ),
+  "Garden Cafe",
+);
+assert.equal(
+  printedHeading(
+    "Garden Cafe\nNorth Station",
+    "Garden Cafe North Station",
+    "Garden Cafe",
+  ),
+  "Garden Cafe North Station",
+);
+
+const extensionSlip = [
+  "BILL",
+  "25/05/2024",
+  "DESCRIPTION AMOUNT",
+  "Rice bowl",
+  "2 x $4.00 = $8.00",
+  "Box",
+  "1 X $0.50 = $0.50",
+  "Total: $8.50",
+  "% Balance: $8.50",
+  "Thank you for choosing Garden Cafe",
+].join("\n");
+const extended = parseReceiptText(extensionSlip);
+assert.deepEqual(
+  extended.items.map((i) => [i.description, i.quantity, i.amount]),
+  [
+    ["Rice bowl", 2, "8.00"],
+    ["Box", 1, "0.50"],
+  ],
+);
+assert.equal(extended.total, "8.50");
+assert.equal(extended.merchantName, "Garden Cafe");
+for (const conflict of [
+  extensionSlip.replace("2 x", "3 x"),
+  extensionSlip.replace("Balance: $8.50", "Balance: $4.50"),
+  extensionSlip + "\nTip 1.00",
+])
+  assert.notDeepEqual(parseReceiptText(conflict).items, extended.items);
+assert.equal(
+  printedHeading(
+    "House Noodles\nCedar Garden\nCedar Garden - Midtown",
+    "House Noodles",
+    "Cedar Garden - Midtown",
+  ),
+  "Cedar Garden - Midtown",
+);
+const domainSeller = (quote: string) =>
+  mergeReceiptBackup(
+    {
+      ...partialCheck,
+      merchantName: "ww.cedarrestaurant.com",
+      receiptText: guestCheck.replace("Garden Cafe", "ww.cedarrestaurant.com"),
+    },
+    {
+      ...guestRead,
+      merchant_raw: "Cedar",
+      parser_evidence: { source_text: quote },
+    },
+    null,
+    { schemaValidated: true },
+  ).merchantName;
+assert.equal(domainSeller("Cedar\nMain Street"), "Cedar");
+assert.notEqual(domainSeller("Other Cafe\nMain Street"), "Cedar");
+
+import {
+  includedVatRecap,
+  singleGuestRecap,
+} from "../lib/receipt-ordered-lines";
+const guestSummary =
+  "Person 1\n1 Soup 5.00\nTax 0.50\nPerson 1 Sub Total 5.50\nComplete Sub Total 5.00\nSales Tax 0.50\nTotal 5.50\nAmount Paid 0.00\nAmount Due 5.50";
+const guestSummaryRead = (text: string) =>
+  singleGuestRecap(
+    text,
+    [{ description: "Soup", amount: "5.00" }],
+    "5.00",
+    "0.50",
+    "5.50",
+  );
+assert.equal(guestSummaryRead(guestSummary)?.tax, "0.50");
+for (const conflict of [
+  guestSummary + "\nPerson 2",
+  guestSummary + "\nTotal 15.50",
+  guestSummary.replace("Paid 0.00", "Paid 1.00"),
+])
+  assert.equal(guestSummaryRead(conflict), null);
+const includedSlip =
+  "Soup 2x 11.00\n(5.50)\nCake 1x (12.00) 12.00\nSous Total €23.00\nDont TVA 10 % : 1.00\nH.TAXE 10 % 10.00\nDont TVA 20 % : 2.00\nH.TAXE 20 % 10.00";
+const inclusiveRead = (text: string) =>
+  includedVatRecap(
+    text,
+    [
+      { description: "Soup", amount: "11.00", unitPrice: "5.50", quantity: 2 },
+      { description: "Cake", amount: "12.00", unitPrice: "12.00", quantity: 1 },
+    ],
+    "23.00",
+    "3.00",
+    "23.00",
+  );
+assert.equal(inclusiveRead(includedSlip)?.tax, null);
+assert.equal(inclusiveRead(includedSlip)?.total, "23.00");
+for (const conflict of [
+  includedSlip + "\nSolde 12.00",
+  includedSlip.replace("5.50", "5.00"),
+  includedSlip.replace("20 %", "10 %"),
+])
+  assert.equal(inclusiveRead(conflict), null);
+
+const cashSlip =
+  "1 Soup 5.00\n1 Bread 1.00\nTA.X 0.60\nTOTAL 6.60\nCASH 10.00\nCG 3.40";
+const readCashSlip = (text: string, review = false) =>
+  witnessedPriceColumn(
+    text,
+    [
+      { description: "Soup", amount: "5.00" },
+      { description: "Bread", amount: "1.00" },
+    ],
+    "5.00",
+    "0.60",
+    "6.60",
+    review,
+  );
+assert.equal(readCashSlip(cashSlip), null);
+assert.equal(readCashSlip(cashSlip, true)?.subtotal, "6.00");
+for (const conflict of [
+  cashSlip.replace("3.40", "3.41"),
+  cashSlip.replace("TA.X", "Subtotal 5.00\nTA.X"),
+  cashSlip.replace("CASH", "Card"),
+  cashSlip.replace("CG", "Other"),
+])
+  assert.equal(readCashSlip(conflict, true), null);

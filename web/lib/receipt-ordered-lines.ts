@@ -303,6 +303,20 @@ export function recoverOrderedColumns(p: Bill, phone?: Bill | null) {
 
 // The two OCR engines must independently agree, including multiplicity.
 // Keep the result editable and subject to the normal review gate.
+// A unit price is not another purchase. Only collapse explicit count @ price
+// annotations when the printed extension proves the multiplication.
+function unitExtension(label: string, amount: string | null) {
+  const m = /^(.+?)\s*\((\d{1,3})\s*@\s*\$?(\d+\.\d\d)\)$/.exec(label);
+  if (
+    !m ||
+    !amount ||
+    Number(m[2]) < 1 ||
+    Number(m[2]) * cents(m[3]) !== cents(amount)
+  )
+    return null;
+  return { description: m[1], quantity: Number(m[2]), unitPrice: m[3] };
+}
+
 export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
   if (
     !phone ||
@@ -406,7 +420,35 @@ export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
       receiptDateDisagreements(lines).length
     )
       return null;
-    const values: string[] = normalize(text).match(/\b\d+\.\d\d\b/g) ?? [];
+    // Some registers repeat the payable as Balance Due. Ignore that echo
+    // only after checking it against both reads. Keep conflicting values.
+    const normalized = normalize(text);
+    const balance = /^ *balance due *:? *\$?(\d+\.\d\d) *$/gim;
+    const echoes = Array.from(normalized.matchAll(balance));
+    if (
+      echoes.length &&
+      !/^ *total *:? *\$?\d+\.\d\d *$/im.test(
+        normalized.slice(0, echoes[0].index),
+      )
+    )
+      return null;
+    if (echoes.some((m) => m[1] !== basket.total)) return null;
+    const withoutEcho = normalized.replace(balance, "");
+    const extensions = withoutEcho.replace(
+      /^(.+\)) +(\d+\.\d\d) *$/gm,
+      (row, label, amount) => (unitExtension(label, amount) ? amount : row),
+    );
+    const values = extensions.match(/\b\d+\.\d\d\b/g) ?? [];
+    const needsWitness = echoes.length > 0 || extensions !== withoutEcho;
+    const witnessed = needsWitness
+      ? witnessedPriceColumn(
+          normalized,
+          basket.items,
+          basket.subtotal,
+          basket.tax,
+          basket.total,
+        )
+      : null;
     const expected = [
       ...basket.items.map((i) => i.amount),
       basket.subtotal,
@@ -414,27 +456,27 @@ export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
       basket.total,
     ];
     if (
-      expected.some(
-        (v) =>
-          !v ||
-          cents(v) <= 0 ||
-          values.filter((x) => x === v).length !==
-            expected.filter((x) => x === v).length,
-      )
-    )
-      return null;
-    if (
-      values.some((v, i) => v !== expected[i]) ||
+      expected.some((v) => !v || cents(v) <= 0) ||
       values.length !== expected.length ||
+      values.some((v, i) => v !== expected[i]) ||
       !/sub[ -]?t *o *t *a *l/i.test(text) ||
       !/\btax\b/i.test(text) ||
-      !/\btotal\b/i.test(text)
+      !/\btotal\b/i.test(text) ||
+      (needsWitness &&
+        (!witnessed ||
+          witnessed.items.some(
+            (item, i) => item.description !== basket.items[i].description,
+          )))
     )
       return null;
     for (let i = 0; i < b.items.length; i++) {
       const a = basket.items[i],
         v = b.items[i];
+      const units = unitExtension(normalize(v.description), v.amount);
       if (
+        (units &&
+          ((v.quantity != null && v.quantity !== units.quantity) ||
+            (v.unitPrice != null && v.unitPrice !== units.unitPrice))) ||
         !key(v.description) ||
         key(a.description) !== key(v.description) ||
         a.amount !== v.amount ||
@@ -447,9 +489,12 @@ export function matchingPrintedBasket(server: Bill, phone?: Bill | null) {
         return null;
     }
   }
-  return review(basket, { deviceItemEvidence: phone.receiptText });
+  const items = basket.items.map((item) => {
+    const units = unitExtension(normalize(item.description), item.amount);
+    return units ? { ...item, ...units } : item;
+  });
+  return review(basket, { items, deviceItemEvidence: phone.receiptText });
 }
-
 // A takeout service label can appear between the last item and a repeated
 // subtotal. Require the printed tax rate and payable as independent checks.
 export function singleTakeout(p: Bill) {
@@ -1050,4 +1095,644 @@ export function corroboratedTaxCorrection(
         ". Confirm before splitting.",
     },
   });
+}
+
+// Recover only a complete, ordered price column. A plausible sum alone
+// cannot distinguish repeated items from a tender, subtotal or register ID.
+export function witnessedPriceColumn(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+  reviewCashSubtotal = false,
+) {
+  // A register timestamp such as 0210-19.45 #01 ... REG0002
+  // is not a negative price. Ignore only that complete metadata row.
+  text = text
+    .replace(
+      /^\d{4}-(?:[01]\d|2[0-3])\.[0-5]\d +#\d+ +[a-z]{3}\.?\d{1,2}'\d\d +REG\d+ *$/gim,
+      "",
+    )
+    .replace(/^TA\.X(?= +[$]?\d+\.\d\d *$)/gim, "Tax");
+  if (
+    /(?:[-−(]\s*[$£€]?\d+[.,]\d\d|\d+[.,]\d\d-|\b(?:surcharge|refund|discount|deposit|fee|gratuity(?! +not included)|tip(?! +guide\b))\b)/i.test(
+      text,
+    ) ||
+    !subtotal ||
+    !tax ||
+    !total ||
+    items.some(
+      (i) =>
+        !i.amount ||
+        !/^\d+\.\d\d$/.test(i.amount) ||
+        (i.quantity != null &&
+          (i.quantity <= 0 ||
+            (i.unitPrice != null &&
+              Math.round(i.quantity * cents(i.unitPrice)) !==
+                cents(i.amount)))),
+    ) ||
+    items.length < 1 ||
+    items.length > 120 ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text)
+  )
+    return null;
+  // Some visual reads invent an unprinted subtotal. In a review-only
+  // repair, derive it only if the item column, tax, payable and tender
+  // less change all agree below. Never override a printed subtotal.
+  if (
+    reviewCashSubtotal &&
+    /^ *(?:cg|chng|chg)\b/im.test(text) &&
+    !/\b(?:sub[ -]?total|net|discount|coupon|savings|rebate)\b/i.test(text)
+  ) {
+    subtotal = money(items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0));
+  }
+  if (
+    cents(subtotal) + cents(tax) !== cents(total) ||
+    cents(tax) <= 0 ||
+    items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0) !== cents(subtotal)
+  )
+    return null;
+  const rows = text
+    // Some phones return a label and its standalone amount on adjacent
+    // lines. Only join an unpriced label to a single decimal amount.
+    .replace(
+      /^(sub[ -]?total|(?:sales )?tax|(?:order |grand |check )?total|balance due)\b([^\d\n]{0,18})\r?\n[ \t]*([$£€]?\d+\.\d\d)[ \t]*$/gim,
+      "$1 $3",
+    )
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[$£€][ \t]*(?=\d)/g, "")
+    .replace(/(^|\s)\.(\d\d)\b/g, "$10.$2")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const due =
+    /^(?:grand +total|order +total|check +total|total(?: due)?|amount due|t[o0]tl|tl\.?) *:? *(\d+\.\d\d)$/i;
+  const end = rows.findIndex((s) => due.test(s));
+  if (
+    end < 1 ||
+    rows.some((s) => due.test(s) && due.exec(s)![1] !== total) ||
+    due.exec(rows[end])![1] !== total
+  )
+    return null;
+  if (
+    rows.some((row) => {
+      const balance =
+        /^(?:balance due|authorized amount) *:? *(\d+\.\d\d)$/i.exec(row);
+      return balance && balance[1] !== total;
+    })
+  )
+    return null;
+  // Abbreviated change lines are independent evidence. Do not
+  // accept a matching item column when cash less change contradicts it.
+  const settlement = rows.slice(end + 1);
+  if (rows.some((row) => /^(?:cg|chng|chg)\b/i.test(row))) {
+    const tenders = settlement.filter((row) =>
+      /^(?:cash|cg|chng|chg|change|card|visa|debit|credit)\b/i.test(row),
+    );
+    const paid = /^cash *:? *(\d+\.\d\d)$/i.exec(tenders[0] ?? "");
+    const change = /^(?:cg|chng|chg) *:? *(\d+\.\d\d)$/i.exec(tenders[1] ?? "");
+    if (
+      tenders.length !== 2 ||
+      !paid ||
+      !change ||
+      cents(paid[1]) - cents(change[1]) !== cents(total)
+    )
+      return null;
+  }
+  const before = rows.slice(0, end);
+  if (
+    before.some((s) =>
+      /\b(?:refund|void|coupon|discount|partial|deposit|gratuity|tip|service charge|unpaid)\b/i.test(
+        s,
+      ),
+    )
+  )
+    return null;
+  const decimal = /(?:^|\s)(\d+\.\d\d)(?: +[a-z])?$/i;
+  const sub = before.findIndex((s) =>
+    /^(?:sub[ -]?total|net total|taxable sales|total \d+ items?\(s\)|net)(?=[: ]|$)/i.test(
+      s,
+    ),
+  );
+  // Some tills print only a tax row and the payable. In that case
+  // the complete ordered product column must independently prove the net.
+  const isTax = (row: string) =>
+    /^(?:(?:sales )?tax|txtl|<?vat|gst)\b/i.test(row);
+  const boundary = sub < 0 ? before.findIndex(isTax) : sub;
+  if (boundary < 1 || (sub >= 0 && decimal.exec(before[sub])?.[1] !== subtotal))
+    return null;
+  const footer = before.slice(sub < 0 ? boundary : sub + 1);
+  const taxes = footer.filter(isTax);
+  if (
+    !taxes.length ||
+    taxes.reduce((s, row) => s + cents(decimal.exec(row)?.[1] ?? "NaN"), 0) !==
+      cents(tax) ||
+    footer.some((s) => !taxes.includes(s) && /\d+\.\d\d/.test(s))
+  )
+    return null;
+  const column = before.slice(0, boundary).flatMap((row, i) => {
+    const m = decimal.exec(row);
+    return m ? [{ i, amount: m[1], label: row.slice(0, m.index) }] : [];
+  });
+  if (column.length !== items.length) return null;
+  const clean = (s: string) => key(s).replace(/0/g, "o");
+  const named = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i],
+      line = column[i];
+    if (
+      line.amount !== item.amount ||
+      /\b(?:tax|total|tender|cash|payment|visa|change|debit|credit|balance|server|table)\b/i.test(
+        item.description + " " + line.label,
+      )
+    )
+      return null;
+    // Preserve short preparation instructions only when both boundaries
+    // are priced rows and the intervening text has no price or footer.
+    const tails = before.slice(line.i + 1, column[i + 1]?.i ?? boundary);
+    const block = clean(
+      [
+        line.label,
+        ...before.slice(line.i + 1, column[i + 1]?.i ?? boundary),
+      ].join(" "),
+    );
+    const label = clean(item.description.replace(/^1 +/, ""));
+    if (label.length < 2 || !block.includes(label)) return null;
+    const modifiers = tails.filter((t) =>
+      /^(?:no |extra |without |with |light |crispy$|medium rare$|well done$)/i.test(
+        t,
+      ),
+    );
+    named.push(
+      modifiers.length &&
+        modifiers.length === tails.length &&
+        modifiers.every((t) => /^[a-z '-]{2,40}$/i.test(t)) &&
+        clean(line.label.replace(/^\d+ +/, "")) === label
+        ? {
+            ...item,
+            description: item.description + " (" + modifiers.join(", ") + ")",
+          }
+        : item,
+    );
+  }
+  return { items: named, subtotal, tax, total };
+}
+// ML Kit can return a supermarket price column apart from its names.
+// Require the printed count, each SKU row in order and one contiguous
+// sequence of prices ending in subtotal, tax and payable. Keep both reads.
+export function reconcileDetachedRegister(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown> | null,
+): Bill {
+  if (
+    !phone ||
+    !visual ||
+    !p.total ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    p.currency !== phone.currency ||
+    visual.currency !== p.currency ||
+    p.currency === "MIXED" ||
+    (phone.total && phone.total !== p.total) ||
+    !Array.isArray(visual.line_items) ||
+    !visual.line_items.length ||
+    visual.line_items.length > 120 ||
+    [visual.discount, visual.tip, visual.service_charge, visual.rounding].some(
+      (v) => v != null && Number(v) !== 0,
+    ) ||
+    [p, phone].some(
+      (b) =>
+        b.currencyWarning ||
+        b.tip ||
+        b.serviceCharge ||
+        b.rounding ||
+        b.discount ||
+        b.participants.length ||
+        b.splitAllocations.length ||
+        b.reviewOnlyItems?.length ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(b.receiptText),
+        ),
+    )
+  )
+    return p;
+  const raw = readLocalReceiptOcrText(phone.receiptText),
+    server = readLocalReceiptOcrText(p.receiptText);
+  if (
+    !raw ||
+    !server ||
+    [raw, server].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:void|refund|coupon|discount|deposit|partial|gratuity|tip|fee)\b|[-−]\s*\$?\d+\.\d\d/i.test(
+          t,
+        ),
+    )
+  )
+    return p;
+  const price = (v: unknown) =>
+    typeof v === "number" && v > 0 && /^\d{1,9}(?:\.\d{1,2})?$/.test(String(v))
+      ? v.toFixed(2)
+      : null;
+  const subtotal = price(visual.subtotal),
+    tax = price(visual.tax);
+  if (
+    !subtotal ||
+    !tax ||
+    price(visual.total) !== p.total ||
+    cents(subtotal) + cents(tax) !== cents(p.total)
+  )
+    return p;
+  const count = [...server.matchAll(/\bitems sold\s*:?\s*(\d+)\b/gi)];
+  const totals = [...server.matchAll(/^ *total *:? *\$?(\d+\.\d\d) *$/gim)];
+  if (
+    count.length !== 1 ||
+    Number(count[0][1]) !== visual.line_items.length ||
+    totals.length !== 1 ||
+    totals[0][1] !== p.total
+  )
+    return p;
+  const rows = [
+    ...server
+      .slice(0, totals[0].index)
+      .matchAll(/^ *(.+?) +[0-9O]{10,14}(?: +[A-Z])? *$/gm),
+  ];
+  if (rows.length !== visual.line_items.length) return p;
+  const items: Bill["items"] = [];
+  for (const [index, v] of visual.line_items.entries()) {
+    const amount = price(v?.amount);
+    if (
+      !amount ||
+      typeof v.description !== "string" ||
+      !key(v.description) ||
+      key(v.description) !== key(rows[index][1]) ||
+      Number(v.quantity ?? 1) !== 1 ||
+      (v.unit_price != null && price(v.unit_price) !== amount) ||
+      /\b(?:total|tax|cash|payment|change|tender)\b/i.test(v.description)
+    )
+      return p;
+    items.push({
+      description: v.description,
+      amount,
+      quantity: v.quantity ?? null,
+      unitPrice: price(v.unit_price),
+    });
+  }
+  if (items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(subtotal))
+    return p;
+  const values = [
+    ...raw.matchAll(/(?:^| )\$?(\d+\.\d\d)(?: +[A-Z])? *$/gm),
+  ].map((m) => m[1]);
+  const required = [...items.map((i) => i.amount), subtotal, tax, p.total];
+  if (!values.some((_, i) => required.every((v, j) => values[i + j] === v)))
+    return p;
+  if (
+    p.items.length &&
+    p.items.reduce((s, i) => s + cents(i.amount ?? "NaN"), 0) +
+      cents(p.tax ?? "0") ===
+      cents(p.total)
+  )
+    return p;
+  return review(p, {
+    items,
+    subtotal,
+    tax,
+    deviceItemEvidence: phone.receiptText,
+    backupParser: {
+      ...p.backupParser,
+      reason:
+        "The printed product count and codes match the phone price column and visual total. Review the items.",
+    },
+  });
+}
+
+// An unreadable item must not erase an independently evidenced payable.
+// This repairs only the editable amount. Never infer items or a balancing fee.
+export function printedPayableForReview(
+  text: string,
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+  tip: string | null,
+  service: string | null,
+) {
+  if (
+    !subtotal ||
+    !tax ||
+    !total ||
+    [subtotal, tax, total].some((v) => cents(v) <= 0) ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(?:refund|void|partial|deposit|unpaid|balance forward|discount|change due|coupon)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .replace(/[$£€][ \t]*/g, "")
+    .replace(/(\d) *\. *(\d\d)\b/g, "$1.$2")
+    .split(/\r?\n/)
+    .map((v) => v.trim());
+  const matches = (pattern: RegExp, want: string | null) => {
+    const found = rows.flatMap((row) => pattern.exec(row)?.slice(1) ?? []);
+    return want && cents(want) > 0
+      ? found.length > 0 && found.every((v) => v === want)
+      : !found.length;
+  };
+  if (
+    !matches(
+      /^(?:\d{1,2}:\d\d\s*[ap]m +)?(?:(?:grand|order|check) +total|total(?: due)?|amount due|payment due|balance due|authorized amount) *:? *(\d+\.\d\d)$/i,
+      total,
+    ) ||
+    !matches(/^(?:sub[ -]?total|net total) *:? *(\d+\.\d\d)$/i, subtotal) ||
+    !matches(/^(?:sales )?tax(?: +\d+(?:\.\d+)?%)? *:? *(\d+\.\d\d)$/i, tax) ||
+    !matches(/^(?:tip|gratuity) *:? *(\d+\.\d\d)$/i, tip) ||
+    !matches(
+      /^serv(?:ice|\.)? *charge(?: *\(\d+(?:\.\d+)?%\))? *:? *(\d+\.\d\d)$/i,
+      service,
+    )
+  )
+    return null;
+  return cents(subtotal) +
+    cents(tax) +
+    cents(tip ?? "0") +
+    cents(service ?? "0") ===
+    cents(total)
+    ? total
+    : null;
+}
+
+// A phone heading and the visual read can disprove a server selection
+// such as a branch address, survey URL or cuisine tagline.
+export function corroborateMerchant(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown> | null,
+): Bill {
+  const name =
+    typeof visual?.merchant_raw === "string" ? visual.merchant_raw.trim() : "";
+  if (
+    !phone ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !/[a-z]{3}/i.test(name) ||
+    name.length > 80 ||
+    key(name) === key(p.merchantName ?? "") ||
+    /\b(?:tax|table|invoice|server|receipt|guest|phone|card|cashier|total|survey)\b|https?:|www\./i.test(
+      name,
+    ) ||
+    p.items.some((i) => key(i.description) === key(name))
+  )
+    return p;
+  const header = (b: Bill) =>
+    (readLocalReceiptOcrText(b.receiptText) ?? "")
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .slice(0, 5)
+      .map(key);
+  if (!header(phone).includes(key(name))) return p;
+  const current = p.merchantName ?? "";
+  const secondary =
+    !current ||
+    /\b(?:airport|cuisine|phone|tel|street|road|avenue)\b|www\.|\.com\b/i.test(
+      current,
+    );
+  if (
+    key(phone.merchantName ?? "") !== key(name) &&
+    !(
+      header(p).includes(key(name)) &&
+      (secondary || header(p)[0] === key(name))
+    )
+  )
+    return p;
+  return {
+    ...p,
+    merchantName: name,
+    deviceItemEvidence: phone.receiptText,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// A cash and card menu prints two possible totals. A cash tender and
+// change must select the same one as the tax arithmetic and visual read.
+export function cashMenuPurchase(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+) {
+  if (
+    !subtotal ||
+    !tax ||
+    !total ||
+    items.length !== 1 ||
+    items[0].amount !== subtotal ||
+    cents(subtotal) <= 0 ||
+    cents(tax) <= 0 ||
+    cents(subtotal) + cents(tax) !== cents(total) ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(?:refund|discount|void|tip|partial|deposit|gratuity|unpaid|fee|balance due|card paid)\b|[-−]\s*\$?\d+\.\d\d/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .split(/\r?\n/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const priced = rows.flatMap((row) => {
+    const m = /^(.+?)\s*:?\s*\$?(\d+\.\d\d)$/.exec(row);
+    return m ? [{ name: m[1].trim(), value: m[2] }] : [];
+  });
+  if (priced.length !== 7) return null;
+  const [product, sub, levy, cash, card, paid, change] = priced;
+  if (
+    !/^sub *total$/i.test(sub.name) ||
+    !/(?:tax|ax)$/i.test(levy.name) ||
+    !/^cash *total$/i.test(cash.name) ||
+    !/^card *total$/i.test(card.name) ||
+    !/^cash$/i.test(paid.name) ||
+    !/^change$/i.test(change.name) ||
+    product.value !== subtotal ||
+    sub.value !== subtotal ||
+    levy.value !== tax ||
+    cash.value !== total ||
+    cents(paid.value) - cents(change.value) !== cents(total)
+  )
+    return null;
+  const label = key(product.name.replace(/^\d+ +/, ""));
+  if (label.length < 4 || !key(items[0].description).startsWith(label))
+    return null;
+  return { items, subtotal, tax, total };
+}
+
+// A per-person check repeats the same tax in the guest and whole-check
+// summaries. Only collapse them when there is one guest and the payment
+// block independently proves that the entire amount is still due.
+export function singleGuestRecap(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+) {
+  if (
+    /\b(?:discount|void|refund|partial|deposit|tip|gratuity)\b/i.test(text) ||
+    !subtotal ||
+    !tax ||
+    !total ||
+    !items.length ||
+    cents(subtotal) + cents(tax) !== cents(total) ||
+    cents(tax) <= 0
+  )
+    return null;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/\$ *(?=\d)/g, ""))
+    .filter(Boolean);
+  const start = rows.findIndex((s) => /^person +1$/i.test(s));
+  if (start < 0 || rows.filter((s) => /^person +\d+$/i.test(s)).length !== 1)
+    return null;
+  const end = start + 1 + items.length;
+  const recap = rows
+    .slice(end, end + 4)
+    .map((s) => s.toLowerCase().replace(/[: ]+/g, " "));
+  if (
+    recap.join("|") !==
+    [
+      "tax " + tax,
+      "person 1 sub total " + total,
+      "complete sub total " + subtotal,
+      "sales tax " + tax,
+    ].join("|")
+  )
+    return null;
+  const rest = rows.slice(end + 4);
+  if (
+    !rest.some((s) => /^amount paid *:? *0\.00$/i.test(s)) ||
+    !rest.some((s) => /^amount due *:? *(\d+\.\d\d)$/i.exec(s)?.[1] === total)
+  )
+    return null;
+  if (
+    [...rows.slice(0, start), ...rest].some(
+      (s) =>
+        /\d+\.\d\d/.test(s) &&
+        !/^amount paid *:? *0\.00$/i.test(s) &&
+        /^(?:amount due|total|[- >]+) *:? *(\d+\.\d\d)$/i.exec(s)?.[1] !==
+          total,
+    )
+  )
+    return null;
+  let sum = 0;
+  for (const [i, item] of items.entries()) {
+    const m = /^(\d+) +(.+) +(\d+\.\d\d)$/.exec(rows[start + 1 + i]);
+    if (
+      !m ||
+      key(m[2]) !== key(item.description) ||
+      m[3] !== item.amount ||
+      Number(m[1]) !== (item.quantity ?? 1) ||
+      cents(m[3]) <= 0
+    )
+      return null;
+    sum += cents(m[3]);
+  }
+  return sum === cents(subtotal) ? { items, subtotal, tax, total } : null;
+}
+
+// “Dont TVA” discloses tax already included in French menu prices. Require
+// both the extended purchases and every net/tax pair to prove the gross.
+export function includedVatRecap(
+  text: string,
+  items: Bill["items"],
+  subtotal: string | null,
+  tax: string | null,
+  total: string | null,
+) {
+  if (
+    /\b(?:refund|void|avoir|annulation|remboursement)\b/i.test(text) ||
+    !total ||
+    subtotal !== total ||
+    !tax ||
+    !items.length ||
+    cents(tax) <= 0
+  )
+    return null;
+  const rows = text
+    .replace(/(\d),(\d)/g, "$1.$2")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const end = rows.findIndex(
+    (s) => /^sous total *:? *€ *(\d+\.\d\d)$/i.exec(s)?.[1] === total,
+  );
+  if (
+    end < items.length ||
+    rows.filter((s) => /^sous total/i.test(s)).length !== 1
+  )
+    return null;
+  let i = end,
+    gross = 0;
+  for (const item of [...items].reverse()) {
+    const unitBelow = /^\((\d+\.\d\d)\)$/.exec(rows[i - 1] ?? "");
+    if (unitBelow) i--;
+    const row =
+      /^(.+?) +(\d+) *x +(?:\( *(\d+\.\d\d) *\) +)?(\d+\.\d\d)$/i.exec(
+        rows[--i] ?? "",
+      );
+    if (
+      !row ||
+      Boolean(row[3]) === Boolean(unitBelow) ||
+      key(row[1]) !== key(item.description) ||
+      Number(row[2]) !== item.quantity ||
+      !item.unitPrice ||
+      item.unitPrice !== (row[3] ?? unitBelow?.[1]) ||
+      row[4] !== item.amount ||
+      cents(row[4]) <= 0 ||
+      cents(item.unitPrice) * item.quantity !== cents(row[4])
+    )
+      return null;
+    gross += cents(row[4]);
+  }
+  let j = end + 1,
+    net = 0,
+    vat = 0;
+  while (j < rows.length) {
+    const levy = /^dont tva +(\d+(?:\.\d+)?) *% *:? *(\d+\.\d\d)$/i.exec(
+      rows[j],
+    );
+    if (!levy) break;
+    const basis = /^h\.taxe +(\d+(?:\.\d+)?) *% *:? *(\d+\.\d\d)$/i.exec(
+      rows[j + 1] ?? "",
+    );
+    if (
+      !basis ||
+      basis[1] !== levy[1] ||
+      Math.abs(
+        Math.round((cents(basis[2]) * Number(levy[1])) / 100) - cents(levy[2]),
+      ) > 1
+    )
+      return null;
+    net += cents(basis[2]);
+    vat += cents(levy[2]);
+    j += 2;
+  }
+  if (
+    [...rows.slice(0, i), ...rows.slice(j)].some(
+      (s) =>
+        !/^tel\b/i.test(s) &&
+        /\d+\.\d\d|\b(?:total|remise|acompte|solde|pourboire|tva)\b/i.test(s),
+    )
+  )
+    return null;
+  return gross === cents(total) && net + vat === gross && vat === cents(tax)
+    ? { items, subtotal: total, total, tax: null }
+    : null;
 }
