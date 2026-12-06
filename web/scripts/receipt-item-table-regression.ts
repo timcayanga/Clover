@@ -1880,3 +1880,20 @@ import { isPricedItemTitle as pricedTitle } from "../../shared/split-bill-experi
   assert.equal(pricedTitle("2 Lunch 12.000 24.000", p.items), true);
   assert.equal(pricedTitle("2 Lunch 13.000 24.000", p.items), false);
 }
+
+{
+  const card = "2 50.000\nLunch 100.000\nSUBTOTAL 100.000\nTAX10% 10.000\nSUBTOTAL 110.000\nCREDITCARD\n110.000\nQUANTITY 2";
+  const cash = "1 Lunch 100,00\nSubtotal: 100,000\nPB1: 10,000\nTotal: 110,00\nCash 110,000";
+  const read = (receiptText: string, subtotal: string) => mergeReceiptBackup({
+    ...local, receiptText, merchantName:"1 Lunch", currency:"IDR", currencyMentions:["IDR"],
+    currencyWarning:null, subtotal,total:null, tax:null, discount:null, rounding:null, tip:null,serviceCharge:null,
+  }, {currency:"IDR",confidence_score:95,subtotal:100000,tax:10000,total:110000,
+    line_items:[{description:"Lunch",amount:100000,quantity:receiptText.startsWith("2 ") ? 2 : 1}]},
+    null,{schemaValidated:true});
+  assert.equal(read(card,"110.00").total,"110000.00");
+  assert.equal(read(cash,"1000.00").merchantName,null);
+  assert.equal(read(cash,"1000.00").total,"110000.00");
+  assert.equal(read(cash,"1000.00").itemAmountsNeedReview,true);
+  assert.notEqual(read(card.replace("10%","15%"),"110.00").total,"110000.00");
+  assert.notEqual(read(cash.replace("Cash 110","Cash 120"),"1000.00").total,"110000.00");
+}

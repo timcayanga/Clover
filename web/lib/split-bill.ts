@@ -1457,7 +1457,24 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
   const sectionPath: string[] = [];
   let sectionHeaderCount = 0;
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    let line = lines[index];
+    // Only explicit payment labels qualify here. A wallet name alone
+    // can be a product, and a payment fee can be a real charge.
+    if (/\b(?:payment|paid|tender(?:ed)?)\b/i.test(line) &&
+        readReceiptTenders(line).some(t => t.method === "wallet" || t.method === "card")) {
+      finishPending();
+      lastItemIndex = -1;
+      continue;
+    }
+    // Join only an explicit add-on followed immediately by one printed
+    // decimal price. Leave bare identifiers and conflicting columns alone.
+    const following = lines[index + 1];
+    if (lastItemIndex >= 0 && !pendingDescription && /^\+\s*\p{L}[^\d]*$/u.test(line) &&
+        following && /^(?:(?:PHP|₱)\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/iu.test(following)) {
+      line += " " + following;
+      index++;
+    }
     if (/(?:split\s+bill|group\s+summary|participants?|settlement|charged|paid\s+by|who\s+paid|owed|due\s+from|due\s+to)/i.test(line)) {
       inSplitAllocationSection = true;
       finishPending();
@@ -1539,7 +1556,7 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
         } else {
           // A separately priced modifier is part of the itemization, but
           // does not change the printed quantity, price or extension.
-          const modifier = line.replace(/\s+[^\s]*\s*$/u, "").replace(/^\+\s*/u, "");
+          const modifier = line.replace(/\s+(?:PHP\s+|₱\s+)?[^\s]*\s*$/iu, "").replace(/^\+\s*/u, "");
           const parentIndex = lastItemIndex;
           pushItem({ description: appendReceiptModifier(lastItem.description, modifier), amount: amount.toFixed(2), wrapped: true });
           lastItemIndex = parentIndex;
@@ -2573,8 +2590,17 @@ export function receiptOptics(source: string) {
 }
 
 function parseReceiptSource(receiptText: string, photo: boolean, optics = receiptOptics(receiptText)): ReceiptPreviewResult {
-  const parsed = parseReceiptSourceFields(receiptText, photo, optics);
+  let parsed = parseReceiptSourceFields(receiptText, photo, optics);
   const source = readLocalReceiptOcrText(receiptText) ?? receiptText;
+  // A ride greeting can contain a passenger name. Require independent
+  // operator and trip evidence before suggesting the seller.
+  if (/^thanks for riding with us\b/i.test(parsed.merchantName ?? "") &&
+      !/^(?:merchant|seller|sold by|issued by)\s*:/im.test(source) &&
+      /^booking details\b/im.test(source) && /\bbooking code\b/i.test(source) &&
+      /\breceipt summary\b/i.test(source) && /\bpayment type\b/i.test(source) &&
+      /(?:^|[\s@/])(?:www\.)?grab\.com(?=$|[\s/|])/im.test(source)) {
+    parsed = { ...parsed, merchantName: "Grab", requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+  }
   const receipt = classifyUnsettledPurchaseDocument(source)
     ? { ...parsed, requiresReview: true, confidence: Math.min(parsed.confidence, 45) }
     : parsed;

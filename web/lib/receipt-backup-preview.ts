@@ -219,6 +219,69 @@ function regionalBackup(local: ReceiptPreviewResult, raw: Record<string, unknown
 
 // Some registers label the pre-tax amount TOTAL. Only reinterpret an
 // unconfirmed OCR suggestion when both readers and a separate tender agree.
+// A register may use SUBTOTAL twice, before and after tax, or clip
+// the last digit of TOTAL. Require the tender, printed tax, purchase
+// extensions and both visual summary amounts to independently agree.
+function corroboratedTaxBase(
+  text: string,
+  local: ReceiptPreviewResult,
+  base: number,
+  tax: number,
+  due: number,
+) {
+  if (
+    local.total ||
+    !local.subtotal ||
+    local.currencyWarning ||
+    local.currency !== "IDR" ||
+    local.serviceCharge ||
+    local.discount ||
+    local.tip ||
+    local.rounding ||
+    (local.tax && Number(local.tax) !== tax) ||
+    !(base > 0 && tax > 0 && base + tax === due) ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(?:void|cancelled|refund|discount|unpaid|deposit|change|kembali|rounding|tip)\b/i.test(text)
+  )
+    return false;
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean);
+  const start = rows.findIndex((row) => /^sub\s*total\b/i.test(row));
+  if (start < 1 || rows.slice(0, start).some((row) => /\b(?:total|tax|cash|creditcard|paid)\b/i.test(row)))
+    return false;
+  const tail = rows.slice(start).join("\n");
+  const money = (s: string) => Number(s.replace(/[.,]/g, ""));
+  const card =
+    /^subtotal\s+(\d{1,4}[.,]\d{3})\ntax *(\d{1,2})% +(\d{1,3}[.,]\d{3})\nsubtotal +(\d{1,4}[.,]\d{3})\ncredit *card\s+(\d{1,4}[.,]\d{3})(?:\n(?:quantity|persn) +\d+)*$/i.exec(
+      tail,
+    );
+  if (card)
+    return (
+      money(card[1]) === base &&
+      money(card[3]) === tax &&
+      Math.round((base * Number(card[2])) / 100) === tax &&
+      money(card[4]) === due &&
+      money(card[5]) === due &&
+      Math.round(Number(local.subtotal) * 1000) === due
+    );
+  const cash =
+    /^sub *total:? +(\d{1,3}[.,]\d{3})\n(?:pb1|tax):? +(\d{1,3}[.,]\d{3})\ntotal:? +(\d{1,3}[.,]\d{2})\ncash:? +(\d{1,3}[.,]\d{3})$/i.exec(
+      tail,
+    );
+  return (
+    !!cash &&
+    money(cash[1]) === base &&
+    money(cash[2]) === tax &&
+    money(cash[3]) * 10 === due &&
+    money(cash[4]) === due &&
+    Math.round(Number(local.subtotal) * 100) === base
+  );
+}
+
 function printedNetPayable(local: ReceiptPreviewResult, backup: Record<string, unknown>) {
   if (local.currency !== "IDR" || backup.currency !== "IDR" || !local.total) return local;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
@@ -388,7 +451,11 @@ export const mergeReceiptBackup = (
     printedAmount(/^[^\n]{0,24}\b(?:credit\s+car[d]?|debit\s+card|paid|tendered)[ \t]*:?[ \t]+(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,backupTotal) &&
     backupItems.length > 0 && backupItems.every(item => Number(item.amount)>0) &&
     backupItems.reduce((sum,item)=>sum+Number(item.amount),0) === Number(backupSubtotal);
-  const localSubtotal = printedSummary ? backupSubtotal : corroborated(localPreview.subtotal,backupSubtotal,
+  const taxBase = backupAudit.schemaValidated && backupConfidence >= 85 && backup.currency === "IDR" &&
+    backupItems.length > 0 && backupItems.every(item => Number(item.amount) > 0) &&
+    backupItems.reduce((sum,item) => sum + Number(item.amount),0) === Number(backupSubtotal) &&
+    corroboratedTaxBase(optical,localPreview,Number(backupSubtotal),Number(backup.tax),Number(backupTotal));
+  const localSubtotal = printedSummary || taxBase ? backupSubtotal : corroborated(localPreview.subtotal,backupSubtotal,
     /^[ \t]*sub[ \t]*total[ \t]*:?[ \t]*(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim);
   const subtotal = localSubtotal ?? backupSubtotal;
   // A clipped last digit can turn a grouped payable into a decimal.
@@ -538,14 +605,24 @@ export const mergeReceiptBackup = (
     ? joinedReceiptWord(items[0].description, total, currency, readReceiptOpticalEvidence(localPreview.receiptText)) ??
       printedProductBelowCode(localText, items[0].description, total)
     : null;
-  const localName = isPricedItemTitle(localPreview.merchantName,items) ? null : localPreview.merchantName;
+  const isPurchase = (name: string | null) => {
+    if (isPricedItemTitle(name,items)) return true;
+    if (!name || !taxBase) return false;
+    const label = name.trim().toLowerCase();
+    return items.some(item => label === (item.quantity ?? 1) + " " + item.description.toLowerCase() &&
+      localText.split(/\r?\n/).some(line => {
+        const printed = line.trim().toLowerCase();
+        return printed.startsWith(label + " ") && /^[\d.,]+$/.test(printed.slice(label.length).trim());
+      }));
+  };
+  const localName = isPurchase(localPreview.merchantName) ? null : localPreview.merchantName;
   const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
     ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
-  const needsAmountReview = labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  const needsAmountReview = taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,
-    merchantName: isPricedItemTitle(candidateName,items) ? null : candidateName,
+    merchantName: isPurchase(candidateName) ? null : candidateName,
     billDate: localPreview.billDate ?? (
       backup.transaction_date && hasOnlyAmbiguousNumericDates(readReceiptOpticalLayout(localPreview.receiptText ?? ""))
         ? null : asReceiptDate(backup.transaction_date)

@@ -119,6 +119,15 @@ async function main() {
   assert.equal(mobileCircleInput.safeParse(circleInput).success, true);
   for (const extra of [{ ownerUserId: "other" }, { role: "organizer" }, { members: [{ email: "unrequested@example.com" }] }, { avatarUrl: "unsafe" }]) assert.equal(mobileCircleInput.safeParse({ ...circleInput, ...extra }).success, false);
   const splitInput = { title: "Dinner", note: "", billDate: "2026-09-07", currency: "PHP", total: "100.01", participants: [{ name: "Alex" }, { name: "Mia" }], paidByIndex: 0 };
+  const unitemized = mobileSplitBillPayload(mobileSplitBillInput.parse({
+    ...splitInput,
+    receipt: { fileName: "test.jpg", mimeType: "image/jpeg", needsReview: true,
+      storageKey: "split-bill-receipts/test.jpg", text: "Total 100.01", confidence: 35, items: [] },
+  }));
+  assert.equal(unitemized.items[0].description, "Unitemized amount");
+  assert.equal(unitemized.items[0].amount, splitInput.total);
+  assert.equal(unitemized.rawPayload?.receiptNeedsReview, true);
+  assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse(splitInput)).items[0].description, splitInput.title);
   assert.equal(mobileSplitBillInput.safeParse(splitInput).success, true);
   for (const extra of [{ rawPayload: { tampered: true } }, { sourceType: "receipt" }, { paidByIndex: 2 }, { billDate: "2026-02-30" }, { total: "NaN" }, { participants: [{ name: "Alex", id: "foreign" }, { name: "Mia" }] }]) assert.equal(mobileSplitBillInput.safeParse({ ...splitInput, ...extra }).success, false);
   assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse({...splitInput,groupId:"selected-group",expense:{workspaceId:"active",attemptId:"00000000-0000-4000-8000-000000000001"}})).groupId,"selected-group","Group authorization is checked by the shared route, not guessed by the client schema");

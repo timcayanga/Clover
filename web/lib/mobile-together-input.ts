@@ -220,7 +220,10 @@ export function mobileSplitBillPayload(
       recovered = editableReceiptItems(parsed);
     }
   }
-  const unitemized = Boolean(!input.reviewedItems && !recovered.length && input.receipt?.items.length);
+  // Preserve the payable for review without inventing a purchase named
+  // after the merchant when neither reader supplied a usable breakdown.
+  const unitemized = Boolean(!input.reviewedItems && !recovered.length &&
+    (input.receipt?.items.length || input.receipt?.needsReview));
   const needsReview = input.receipt?.needsReview === true || unitemized || recovered.length > 0;
   const items: NonNullable<typeof input.reviewedItems> = input.reviewedItems ??
     (recovered.length ? recovered : input.total ? [{description:unitemized ? "Unitemized amount" : input.title,amount:input.total}] : []);
