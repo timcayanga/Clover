@@ -61,13 +61,18 @@ async function firstActionHandoffChecks(){
  t=render();assert(!proceed(t).props.disabled);await proceed(t).props.onClick();
  assert.equal(requests.at(-1).url,'/api/settings/ai-consent');
  assert.equal(JSON.parse(requests.at(-1).options.body).allow,true);
- t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue with Free').props.onClick();t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue').props.onClick();await flush();t=render();nodes(t).find(n=>n.props?.id==='onboarding-connect').props.onClick();t=render();assert(!nodes(t).some(n=>n.type==='button'&&text(n)==='Connect a bank'),'Free first action cannot bypass upgrade');nodes(t).find(n=>n.type==='Offers').props.onVerified('pro');t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Connect a bank').props.onClick();await flush();assert.equal(routes.length,1);const destination=new URL(routes[0],'https://clover.invalid');assert.equal(destination.pathname,'/accounts/new','Bank handoff must enter the creation route directly, avoiding query-dropping mobile canonicalization');assert.equal(destination.searchParams.get('onboarding'),'connect');assert.equal(JSON.parse(requests.at(-1).options.body).startAction,'connect');h.stop();
+ t=render();
+ assert(nodes(t).some(n=>n.type==='h3'&&text(n)==='Set up Clover'),'Terms must lead straight to setup');
+ assert(!nodes(t).some(n=>n.type==='Offers'),'First setup screen must leave bank upgrades contextual');
+ assert(nodes(t).some(n=>n.type==='Currency'),'Changing the default currency must remain available');
+ assert(!text(t).includes('How comfortable are you'));
+ nodes(t).find(n=>n.props?.id==='onboarding-connect').props.onClick();t=render();assert(!nodes(t).some(n=>n.type==='button'&&text(n)==='Connect a bank'),'Free first action cannot bypass upgrade');nodes(t).find(n=>n.type==='Offers').props.onVerified('pro');t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Connect a bank').props.onClick();await flush();assert.equal(routes.length,1);const destination=new URL(routes[0],'https://clover.invalid');assert.equal(destination.pathname,'/accounts/new','Bank handoff must enter the creation route directly, avoiding query-dropping mobile canonicalization');assert.equal(destination.searchParams.get('onboarding'),'connect');assert.equal(JSON.parse(requests.at(-1).options.body).startAction,'connect');assert(!Object.hasOwn(JSON.parse(requests.at(-1).options.body),'experience'));h.stop();
  for(const mobile of [true,false]){
   const state=hooks(),location={pathname:destination.pathname,search:destination.search,hash:''};let open=false;const pushes=[],listeners=new Map();
   const {useMobileCreationRoute}=load('lib/use-mobile-creation-route.ts',{'react':state.h,'next/navigation':{usePathname:()=>location.pathname,useRouter:()=>({replace(){}})},'./responsive-layout':{MOBILE_LAYOUT_MEDIA_QUERY:'(max-width:767px)'}},{location,matchMedia:()=>({matches:mobile,addEventListener(){},removeEventListener(){}}),window:{history:{state:{},pushState:(...args)=>pushes.push(args)}},document:{body:{classList:{add(){},remove(){}}}},addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n)});
   state.render(()=>useMobileCreationRoute(open,v=>open=v,'/accounts'));state.render(()=>useMobileCreationRoute(open,v=>open=v,'/accounts'));assert(open);assert.equal(location.search,'?onboarding=connect');assert.equal(pushes.length,0,'Direct creation must retain Sync intent on both viewport sizes');state.stop();
  }
- console.log('PASS actual Free-to-Plus first-action handoff: knowledge retained, no Free bypass, direct bank creation with Sync intent on mobile and desktop.');
+ console.log('PASS actual Free-to-Plus first-action handoff: direct after terms, no Free bypass, direct bank creation with Sync intent on mobile and desktop.');
 }
 
 async function paypalChecks(){

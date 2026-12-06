@@ -35,7 +35,7 @@ assert.match(onboardingForm, /capture="environment"/u, "Mobile onboarding must o
 const sourceButtons = readFileSync(resolve(process.cwd(), "components/upload-source-buttons.tsx"), "utf8");
 assert.match(onboardingForm, /<UploadSourceButtons/u, "Onboarding must use the shared upload choices");
 for (const label of ["Photo library", "Take photo", "Choose files"]) assert.ok(sourceButtons.includes(label));
-assert.match(onboardingForm, /useState<"connect" \| "upload" \| "manual">\("upload"\)/u, "Free upload must be the initial method");
+assert.match(onboardingForm, /useState<"connect" \| "upload" \| "manual">\(upgradeForPro \? "connect" : "upload"\)/u, "Free upload must be the initial method unless the user requests an upgrade");
 assert.match(onboardingForm, /\['connect','upload'\]/u, "Bank and upload must be the two primary first actions");
 assert.match(onboardingForm, /Add a transaction manually/u, "Manual entry remains available");
 assert.match(onboardingForm, /onboardingCanConnect\(planTier\)/u, "Free bank entry must offer an upgrade before account linking");

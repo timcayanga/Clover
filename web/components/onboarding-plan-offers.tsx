@@ -54,8 +54,8 @@ export function OnboardingPlanOffers({customerId,email,paddleClientToken,paddleE
       const price=paddleReady?(tier==='premium'?offers?.pro?.paddlePrices[period]:offers?.paddlePrices[period]):paypalReady?offers?.prices[period]:null;
       return <article key={tier} className={`${surface.surface} ${surface[tier]} ${styles.plan}`}>
         <h4>{PLAN_CATALOG[tier].name}</h4><strong className={styles.price}>{price?`${price} / ${period==='annual'?'year':'month'}`:offers||offersError?'Price unavailable':'Loading price…'}</strong>
-        <p>{tier==='pro'?'Automatic tracking, less daily work':'For more accounts and bigger plans'}</p>
-        <ul>{onboardingPlanBenefits(tier).map((benefit,index)=><li key={benefit}>{index===0?<strong>{benefit}</strong>:benefit}</li>)}</ul>
+        <p>{tier==='pro'?'Link your banks and sync when you choose':'For more accounts and bigger plans'}</p>
+        <ul>{onboardingPlanBenefits(tier).map((benefit,index)=><li key={benefit}>{index===0?<strong>{`${PLAN_CATALOG[tier].linkedBanks} linked bank accounts · sync on demand`}</strong>:benefit}</li>)}</ul>
         {paddleReady?<PaddleCheckoutButton clientToken={paddleClientToken!} environment={paddleEnvironment} priceId={paddleId!} planTier={tier} customerId={customerId} customerEmail={email} interval={period} entryPoint="onboarding" displayedCurrency="USD" onStart={()=>select(tier,'USD')} onCompleted={completed} onCancelled={canceled} label={`Choose ${PLAN_CATALOG[tier].name}`} />:paypalReady?<PayPalSubscribeButton clientId={paypalClientId!} planId={paypalId!} customId={customerId} buyerCountry={paypalBuyerCountry} interval={period} entryPoint="onboarding" displayedCurrency={currency} disabled={pending} label="Choose Plus" disabledMessage="Your payment is being confirmed. Please do not purchase again." onStart={()=>select(tier,currency)} onApproved={completed} onCancelled={canceled} fundingSource="card" />:<button type="button" disabled className="button button-secondary">{offers||offersError?'Checkout unavailable':'Loading checkout…'}</button>}
       </article>;
     })}</fieldset>
