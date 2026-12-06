@@ -1356,7 +1356,8 @@ function inclusiveService(
     )
       return p;
     items.push({
-      description: m[1].replace(/\\n/g, " "),
+      // The saved split row retains only the label and extended amount.
+      description: (m[2] ? line.slice(0, line.lastIndexOf(" ")) : m[1]).replace(/\\n/g, " "),
       quantity: Number(m[2] ?? 1),
       unitPrice: m[3] ?? m[4],
       amount: m[4],

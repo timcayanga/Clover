@@ -1893,7 +1893,7 @@ export function corroboratePurchaseTimestamp(
     p.currencyWarning ||
     phone.currencyWarning ||
     !p.backupParser?.schemaValidated ||
-    (p.backupParser.confidence ?? 0) < 90 ||
+    (p.backupParser.confidence ?? 0) < 80 ||
     typeof iso !== "string" ||
     !/^20\d\d-\d\d-\d\d$/.test(iso)
   )
@@ -1918,7 +1918,8 @@ export function corroboratePurchaseTimestamp(
     const corroborated = [text, device].every((source) => {
       const found = dates(source);
       return (
-        found.length === 1 &&
+        found.length > 0 &&
+        found.every((m) => m[0] === found[0][0]) &&
         Number(found[0][1]) === Number(month) &&
         Number(found[0][2]) === Number(day) &&
         (found[0][3] === year || "20" + found[0][3] === year) &&
@@ -1926,15 +1927,28 @@ export function corroboratePurchaseTimestamp(
           source,
         ) &&
         !/\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b/.test(
-          source.replace(found[0][0], ""),
+          source.split(found[0][0]).join(" "),
         )
       );
     });
     if (
       corroborated &&
-      [text, device].some(
-        (source) => suggestedUSPurchaseDate(source, true) === date.toISOString(),
-      ) &&
+      ((p.backupParser.confidence ?? 0) >= 90
+        ? [text, device].some(
+            (source) =>
+              suggestedUSPurchaseDate(source, true) === date.toISOString(),
+          )
+        : [text, device].every(
+            (source) =>
+              dates(source).length >= 2 &&
+              suggestedUSPurchaseDate(source, true) === date.toISOString() &&
+              source
+                .split(/\r?\n/)
+                .filter(
+                  (line) =>
+                    dates(line).length && /\b\d{1,2}:\d{2}\b/.test(line),
+                ).length >= 2,
+          )) &&
       [p, phone].every(
         (b) =>
           !receiptDateDisagreements(readReceiptOpticalEvidence(b.receiptText))
@@ -1950,6 +1964,7 @@ export function corroboratePurchaseTimestamp(
       };
     }
   }
+  if ((p.backupParser.confidence ?? 0) < 90) return p;
   if (uk) {
     if (
       !/\b[A-Z]{1,2}\d[A-Z0-9]? +\d[A-Z]{2}\b/i.test(text) ||

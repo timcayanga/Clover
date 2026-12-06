@@ -96,6 +96,8 @@ export function recoverWitnessedSummary(
     ).length
   )
     return p;
+  const single = detachedSingle(p, h, v, a, b, sub, tax, total);
+  if (single) return single;
   const all = [a, b].map(rows);
   const summaries = all.map((lines) =>
     lines.findIndex((l) =>
@@ -301,4 +303,104 @@ export function recoverWitnessedSummary(
   )
     return p;
   return candidate;
+}
+
+// Some registers print amounts in a separate column that OCR reads before
+// the captions. Keep the original modifier only when both reads preserve it.
+// A printed tip guide below the payable is never an additional purchase.
+function detachedSingle(
+  p: Bill,
+  h: Bill,
+  v: Record<string, unknown>,
+  a: string,
+  b: string,
+  sub: number,
+  tax: number,
+  total: number,
+): Bill | null {
+  const lines = v.line_items;
+  if (
+    !Array.isArray(lines) ||
+    lines.length !== 1 ||
+    !tax ||
+    v.discount ||
+    p.discount ||
+    h.discount ||
+    lines[0]?.participant_allocations?.length ||
+    Number(lines[0]?.quantity ?? 1) !== 1 ||
+    cents(lines[0]?.amount) !== sub ||
+    (lines[0].unit_price != null && cents(lines[0].unit_price) !== sub) ||
+    typeof lines[0].description !== "string"
+  )
+    return null;
+  const label = key(lines[0].description);
+  if (
+    label.length < 4 ||
+    /\b(?:total|tax|tip|gratuity|payment|cash|discount|balance)\b/i.test(
+      lines[0].description,
+    )
+  )
+    return null;
+  const product = p.items.filter(
+    (i) => cents(i.amount) === sub && key(i.description).startsWith(label),
+  );
+  if (product.length !== 1) return null;
+  const description = product[0].description;
+  const read = (text: string) => {
+    const body = rows(text);
+    const start = body.findIndex((l) => l === money(sub));
+    if (start < 0 || values(body.slice(0, start).join("\n")).length)
+      return false;
+    const next = body.indexOf(money(sub), start + 1);
+    if (
+      next <= start + 1 ||
+      next - start > 5 ||
+      key(
+        body
+          .slice(start + 1, next)
+          .join(" ")
+          .replace(/^1 +/, ""),
+      ) !== key(description)
+    )
+      return false;
+    const tail = body.slice(next + 1).join(" ");
+    const recap =
+      /^sub *total: *(\d+\.\d\d) tax: [= -]*(?:total: *[$S]?(\d+[.,]\d\d)|[$S]?(\d+[.,]\d\d) total:)(?: |$)/i.exec(
+        tail,
+      );
+    if (
+      !recap ||
+      cents(recap[1]) !== tax ||
+      cents((recap[2] || recap[3]).replace(",", ".")) !== total
+    )
+      return false;
+    const rest = tail.slice(recap[0].length);
+    const tips = [...rest.matchAll(/(\d{1,2})% gratuity *= *\$?(\d+\.\d\d)/gi)];
+    return (
+      tips.length >= 2 &&
+      tips.every(
+        (m) => Math.round((sub * Number(m[1])) / 100) === cents(m[2]),
+      ) &&
+      !values(rest.replace(/\d{1,2}% gratuity *= *\$?\d+\.\d\d/gi, ""))
+        .length &&
+      !/\b(?:paid|total|balance|tender|discount|payment|tip)\b/i.test(rest)
+    );
+  };
+  if (!read(a) || !read(b)) return null;
+  return {
+    ...p,
+    items: [product[0]],
+    subtotal: money(sub),
+    tax: money(tax),
+    total: money(total),
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+    backupParser: {
+      ...p.backupParser!,
+      reason:
+        "Both readings support one purchase and tax. Check the breakdown before splitting.",
+    },
+  };
 }

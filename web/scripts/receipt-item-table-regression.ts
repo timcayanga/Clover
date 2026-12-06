@@ -4187,6 +4187,7 @@ import { recoverCodedBasket } from "../lib/receipt-register-reconciliation";
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.total, "13.20");
   assert.equal(bill.items[0].quantity, 2);
+  assert.equal(bill.items[0].description, "Tea (2 @2.50)");
   assert.equal(bill.tax, null);
   assert.equal(editableReceiptItems(bill).length, 3);
   for (const bad of [raw.replace("2.50", "3.50"), raw.replace("10.00 VAT","11.00 VAT"), raw+"\nTotal 20.00"]) {
@@ -4246,11 +4247,25 @@ import { recoverWitnessedSummary } from "../lib/receipt-witnessed-summary";
     assert.equal(pairedRegisterPreview(register(till),register(bad)),null);
   }
 }
-import { receiptAdjustmentItems as printedAdjustments } from "../../shared/split-bill-experience";
 {
-  const tax = (text:string)=>printedAdjustments([{description:"Soup",amount:"10.00"}],
-    {total:"10.75",tax:"0.75",receiptText:opticalText(text)})[0].description;
-  assert.equal(tax("Sales Tax $0.75"),"Sales Tax");
-  assert.equal(tax("Sales Tax $0.76"),"Tax");
-  assert.equal(tax("Sales Tax $0.75\nTax 1 0.75"),"Tax");
+  const raw = "Cafe\n10.00\n1 Soup and bread\n> toasted\n10.00\nSUB TOTAL: 0.95\nTax:\nTOTAL: $10.95\n10% Gratuity = $1.00\n15% Gratuity = $1.50";
+  const one = {...echoed, currency:"USD",total:"10.95",tax:null,items:[
+    {description:"Soup and bread > toasted",amount:"10.00"},
+    {description:"10% Gratuity",amount:"1.00"}
+  ],receiptText:opticalText(raw)};
+  const visual={currency:"USD",subtotal:10,total:10.95,tax:0.95,line_items:[{description:"Soup and bread",amount:10}]};
+  const recover=(s:string)=>recoverWitnessedSummary(one,{...one,receiptText:opticalText(s)},visual);
+  assert.deepEqual(recover(raw).items,[one.items[0]]);
+  assert.equal(recover(raw).tax,"0.95");
+  for(const bad of [raw+"\nPaid 11.95",raw.replace("toasted","plain"),raw.replace("1.50","3.50"),raw.replace("0.95\n","0.85\n")]){
+    assert.equal(recover(bad),one);
+  }
+}
+{
+  const text="Cafe\n123 Market Street\nLos Angeles, CA 90012\nOpened 4/3/2019 10:12 AM\nClosed 4/3/2019 10:40 AM";
+  const bill={...registerRead,billDate:null,receiptText:opticalText(text),backupParser:{...registerRead.backupParser!,confidence:84}};
+  const date=(s:string)=>corroboratePurchaseTimestamp(bill,{...bill,receiptText:opticalText(s)},{transaction_date:"2019-04-03"}).billDate;
+  assert.equal(date(text)?.slice(0,10),"2019-04-03");
+  assert.equal(date(text.replace("4/3","3/4")),null);
+  assert.equal(date(text.split("Closed")[0]),null);
 }
