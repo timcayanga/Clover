@@ -2098,3 +2098,50 @@ import { pricedCodeRegister } from "../lib/receipt-printed-table";
     assert.equal(read(other).total,null);
   assert.equal(read(due,false).total,null);
 }
+
+{
+  const read=(unit:number,label="Tart")=>mergeReceiptBackup(
+    {...local,receiptText:"2 Pcs "+label+" 60.00\nTOTAL 60.00",currency:"PHP",currencyMentions:["PHP"],
+      total:"60.00",subtotal:"60.00",tax:null,tip:null,rounding:null,discount:null,serviceCharge:null,
+      itemAmountsNeedReview:false,items:[{description:"2 Pcs "+label,amount:"60.00"}]},
+    {total:60,subtotal:60,confidence_score:90,line_items:[{description:label,quantity:2,unit_price:unit,
+      amount:60,confidence_score:92,parser_evidence:{source_text:"2 Pcs "+label+" 60.00"}}]},
+    null,{schemaValidated:true});
+  assert.equal(read(30).items[0].description,"Tart");
+  assert.equal(read(30).items[0].quantity,2);
+  assert.equal(read(30).itemAmountsNeedReview,true);
+  assert.equal(read(31).items[0].description,"2 Pcs Tart");
+  assert.equal(read(30,"Gift Set").items[0].description,"2 Pcs Gift Set");
+}
+
+{
+  const read=(ambiguous:boolean)=>{
+    const opticalLines:OpticalTextLine[]=["Subtotal","Service","Tax","100.00","5.00","10.50"].map((text,i)=>{
+      const x=i<3?.1:.65,y=.4+(i%3)*.06-(i<3?0:.025);
+      return {text,box:[x,y,x+.15,y+.05],confidence:.98,alternatives:[]};
+    });
+    if(ambiguous)opticalLines.push(opticalLines[4]);
+    const receiptText=encodeLocalReceiptOcr({text:opticalLines.map(l=>l.text).join("\n"),opticalLines});
+    return mergeReceiptBackup({...local,receiptText,currency:"PHP",currencyMentions:["PHP"],subtotal:"100.00",
+      total:"115.50",serviceCharge:null,tax:null,tip:null,discount:null,rounding:null,items:[]},
+      {subtotal:100,total:115.5,service_charge:10.5,tax:5,confidence_score:94},null,{schemaValidated:true});
+  };
+  assert.equal(read(false).serviceCharge,"5.00");
+  assert.equal(read(false).tax,"10.50");
+  assert.equal(read(false).itemAmountsNeedReview,true);
+  assert.equal(read(true).serviceCharge,"10.50");
+}
+
+{
+  const text="Tea 15 000\nBread 5 000\nNet Total 20.000\nTax 10% 2.000\n2 Total 22.000\nCash 22.000";
+  const read=(receiptText:string)=>mergeReceiptBackup(
+    {...local,receiptText,currency:"IDR",currencyWarning:null,currencyMentions:[],total:null,subtotal:"100.00",
+      tax:null,serviceCharge:null,discount:null,tip:null,rounding:null,items:[]},
+    {currency:"IDR",subtotal:20000,tax:2000,total:22000,confidence_score:90,
+      line_items:[{description:"Tea",amount:15000},{description:"Bread",amount:5000}]},null,{schemaValidated:true});
+  assert.equal(read(text).total,"22000.00");
+  assert.equal(read(text).items.length,2);
+  assert.equal(read(text).itemAmountsNeedReview,true);
+  for(const bad of [text.replace("Cash 22","Cash 21"),text.replace("15 000","14 000"),text.replace("10%","12%")])
+    assert.equal(read(bad).total,null);
+}

@@ -228,6 +228,7 @@ function corroboratedTaxBase(
   base: number,
   tax: number,
   due: number,
+  purchases: {amount:string}[],
 ) {
   if (
     local.total ||
@@ -250,6 +251,24 @@ function corroboratedTaxBase(
     .split(/\r?\n/)
     .map((row) => row.trim())
     .filter(Boolean);
+  // Some tills call the pre-tax sum Net Total. A space in a grouped
+  // extension can leave only the final three digits in the local subtotal.
+  // Match every extension in order and both independent settlement lines.
+  const net = rows.findIndex(row=>/^net\s+total\b/i.test(row));
+  if (net>=0) {
+    if (net<purchases.length || rows.slice(0,net).some(row=>/\b(?:total|tax|cash|paid)\b/i.test(row))) return false;
+    const summary=/^net total *:? +(\d{1,3}(?:[.,]\d{3})+)\n(?:tax|pb1|p resto) +(\d{1,2})%? +(\d{1,3}(?:[.,]\d{3})+)\n(?:(\d+) +)?total +([\d.,]+)\ncash +([\d.,]+)$/i.exec(rows.slice(net).join("\n"));
+    if (!summary) return false;
+    const grouped=(s:string)=>/^\d{1,3}(?:[.,]\d{3})+$/.test(s)?Number(s.replace(/[.,]/g,"")):NaN;
+    return grouped(summary[1])===base && grouped(summary[3])===tax &&
+      Math.round(base*Number(summary[2])/100)===tax &&
+      (!summary[4] || Number(summary[4])===purchases.length) &&
+      grouped(summary[5])===due && grouped(summary[6])===due &&
+      purchases.every((item,index)=>{
+        const price=/\s(\d{1,3}(?:[., ]\d{3})+)$/.exec(rows[net-purchases.length+index]);
+        return !!price && Number(price[1].replace(/[., ]/g,""))===Number(item.amount);
+      });
+  }
   const start = rows.findIndex((row) => /^sub\s*total\b/i.test(row));
   if (start < 1 || rows.slice(0, start).some((row) => /\b(?:total|tax|cash|creditcard|paid)\b/i.test(row)))
     return false;
@@ -338,6 +357,40 @@ function printedNetPayable(local: ReceiptPreviewResult, backup: Record<string, u
       asNumber(backup.subtotal) === base && asNumber(backup.tax) === tax &&
       Array.isArray(backup.line_items) && backup.line_items.reduce((sum,row)=>sum+Number(row?.amount),0) === base)) return local;
   return {...local, subtotal:base.toFixed(2), tax:tax.toFixed(2), total:net.toFixed(2), requiresReview:true};
+}
+
+// A tilted receipt can put a price closer to the next label. Anchor both
+// columns at the subtotal and require three unique, aligned rows. Only
+// exchange the two existing values, so the payable stays unchanged.
+function reversedCharges(source:string, currency:string, subtotal:string, service:string, tax:string) {
+  const lines=readReceiptOpticalEvidence(source);
+  const labels=[/^sub ?total$/i,/^(?:service(?: charge)?|svc)$/i,/^(?:tax|pb-?1|vat|gst)$/i];
+  const left=labels.map(re=>lines.filter(l=>re.test(l.text.trim())));
+  if (left.some(matches=>matches.length!==1)) return false;
+  const [base,fee,levy]=left.map(matches=>matches[0]);
+  const h=base.box[3]-base.box[1];
+  if (!(h>0)) return false;
+  const prices=lines.flatMap(l=>{
+    const raw=l.text.trim();
+    if (!/^\d{1,3}(?:,\d{3})+(?:\.\d{2})?$|^\d+(?:\.\d{2})?$/.test(raw) &&
+        !(currency==="IDR" && /^\d{1,3}(?:\.\d{3})+$/.test(raw))) return [];
+    const value=currency==="IDR" && /^\d{1,3}(?:\.\d{3})+$/.test(raw)
+      ? Number(raw.replace(/\./g,"")) : Number(raw.replace(/,/g,""));
+    return [{...l,value}];
+  });
+  const y=(l:typeof base)=>(l.box[1]+l.box[3])/2;
+  const ordered=[base,fee,levy].sort((a,b)=>y(a)-y(b));
+  if (ordered[0]!==base || y(ordered[1])-y(base)<h*.5 || y(ordered[2])-y(ordered[1])<h*.5 ||
+      y(ordered[2])-y(base)>h*4 || ordered.some(l=>Math.abs(l.box[0]-base.box[0])>h)) return false;
+  const anchors=prices.filter(p=>p.value===Number(subtotal) && p.box[0]>base.box[2] && Math.abs(y(p)-y(base))<h);
+  if (anchors.length!==1) return false;
+  const anchor=anchors[0];
+  const column=prices.filter(p=>Math.abs(p.box[0]-anchor.box[0])<=h &&
+    y(p)>=y(anchor)-.35*h && y(p)<=y(anchor)+y(ordered[2])-y(base)+.65*h).sort((a,b)=>y(a)-y(b));
+  return column.length===3 && column.every((p,i)=>
+    p.box[0]>ordered[i].box[2] && (p.confidence??0)>=.85 && (ordered[i].confidence??0)>=.85 &&
+    Math.abs((y(p)-y(anchor))-(y(ordered[i])-y(base)))<.55*h &&
+    p.value===Number(ordered[i]===base?subtotal:ordered[i]===fee?tax:service));
 }
 
 export const mergeReceiptBackup = (
@@ -473,7 +526,7 @@ export const mergeReceiptBackup = (
   const taxBase = backupAudit.schemaValidated && backupConfidence >= 85 && backup.currency === "IDR" &&
     backupItems.length > 0 && backupItems.every(item => Number(item.amount) > 0) &&
     backupItems.reduce((sum,item) => sum + Number(item.amount),0) === Number(backupSubtotal) &&
-    corroboratedTaxBase(optical,localPreview,Number(backupSubtotal),Number(backup.tax),Number(backupTotal));
+    corroboratedTaxBase(optical,localPreview,Number(backupSubtotal),Number(backup.tax),Number(backupTotal),backupItems);
   const localSubtotal = printedSummary || taxBase ? backupSubtotal : corroborated(localPreview.subtotal,backupSubtotal,
     /^[ \t]*sub[ \t]*total[ \t]*:?[ \t]*(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim);
   const subtotal = localSubtotal ?? backupSubtotal;
@@ -509,9 +562,15 @@ export const mergeReceiptBackup = (
     gross + Number(backup.tax) === Number(backupTotal) &&
     !classifyUnsettledPurchaseDocument(optical) && !hasConflictingCashSettlement(optical) &&
     !/\b(?:void|refund|cancelled|unpaid|discount|tip)\b/i.test(optical);
-  const serviceCharge = brokenFee || restoredFee ? quotedFee : corroborated(localPreview.serviceCharge,asAmount(backup.service_charge),
+  const proposedService = brokenFee || restoredFee ? quotedFee : corroborated(localPreview.serviceCharge,asAmount(backup.service_charge),
     /^[ \t]*(?:servi(?:ce)?[ \t]+charge|svc)\b[^\n]*?[ \t](\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim) ?? asAmount(backup.service_charge);
-  const tax = localPreview.tax ?? asAmount(backup.tax);
+  const proposedTax = localPreview.tax ?? asAmount(backup.tax);
+  const swapped = !!(backupAudit.schemaValidated && !localPreview.serviceCharge && !localPreview.tax &&
+    subtotal && proposedService && proposedTax && proposedService!==proposedTax &&
+    Number(proposedService)>0 && Number(proposedTax)>0 &&
+    reversedCharges(localPreview.receiptText,currency,subtotal,proposedService,proposedTax));
+  const serviceCharge = swapped ? proposedTax : proposedService;
+  const tax = swapped ? proposedService : proposedTax;
   const tip = localPreview.tip ?? asAmount(backup.tip);
   const discount = localPreview.discount ?? asAmount(backup.discount);
   const printedRounding = [...optical.matchAll(/^[ \t]*(?:pembulatan|rounding)[ \t]*:?[ \t]*([1-9]\d{0,2})[ \t]*$/gim)];
@@ -586,7 +645,7 @@ export const mergeReceiptBackup = (
   const localSum = localRows.reduce((n,row)=>n+Math.round((row.amount ?? 0)*100),0);
   const missingSubtotalMismatch = summary.subtotal===null && summary.total!==null &&
     localRows.length>0 && !receiptSummaryReconciles({...summary,subtotal:localSum/100});
-  const incomplete = missingSubtotalMismatch || !!printedSummary || localRows.some(row=>row.amount===null) ||
+  const incomplete = !!taxBase || missingSubtotalMismatch || !!printedSummary || localRows.some(row=>row.amount===null) ||
     (summary.subtotal!==null && receiptReconciliationIssues(summary,localRows).length>0);
   const needsItems = !localPreview.items.length || incomplete || localPreview.items.some(i=>isReceiptTenderLabel(i.description)) ||
     (localPreview.itemAmountsNeedReview && !matchesPrintedCashTable(localText, localPreview)) || issues.some(issue =>
@@ -640,12 +699,29 @@ export const mergeReceiptBackup = (
     backupConfidence >= 85 && backupTotal === localTotal && !!localTotal &&
     descriptions.length === backupItems.length &&
     descriptions.every((item,i)=>item.amount===backupItems[i].amount);
-  const selectedItems = useBackupItems ? backupItems : !canRepair ? descriptions : descriptions.map((item,i)=>{
+  // A register may include the count in the product label. Move it to
+  // quantity only when the visual row quotes that exact prefix and the
+  // independent quantity × unit price accounts for the printed extension.
+  const countedRows = !useBackupItems && completeItems && matchesPayable && !!backupTotal &&
+    backupConfidence >= 85 && descriptions.length === backupItems.length &&
+    descriptions.every((item,i)=>item.amount===backupItems[i].amount);
+  let movedCount = false;
+  const selectedItems = useBackupItems ? backupItems : !canRepair && !countedRows ? descriptions : descriptions.map((item,i)=>{
     const next=backupItems[i].description;
     const source=Array.isArray(backup.line_items) ? backup.line_items[i] : null;
     const quote=asText(source?.parser_evidence?.source_text);
     const score=asNumber(source?.confidence_score);
-    if (!quote?.includes(next) || score===null || score<85 || score>100 ||
+    const count=/^([1-9]\d?)\s+pcs?\.?\s+(.+)$/i.exec(item.description);
+    const visual=backupItems[i];
+    if (countedRows && count && quote?.includes(item.description) && score!==null && score>=85 && score<=100 &&
+        count[2]===next && !/\b(?:pack|set|box|combo|bundle)\b/i.test(next) &&
+        visual.quantity===Number(count[1]) && (!item.quantity || item.quantity===visual.quantity) &&
+        visual.unitPrice && Number(visual.unitPrice)>0 &&
+        Math.round(Number(visual.unitPrice)*100)*visual.quantity===Math.round(Number(item.amount)*100)) {
+      movedCount=true;
+      return {...item,description:next,quantity:visual.quantity,unitPrice:visual.unitPrice};
+    }
+    if (!canRepair || !quote?.includes(next) || score===null || score<85 || score>100 ||
         !/[a-z]{3}[01]/i.test(item.description) || /\d/.test(next) ||
         item.description.toLowerCase().replace(/1/g,"l").replace(/0/g,"o")!==next.toLowerCase()) return item;
     return {...item,description:next};
@@ -699,7 +775,7 @@ export const mergeReceiptBackup = (
   const localName = isPurchase(localPreview.merchantName) ? null : localPreview.merchantName;
   const candidateName = localName && !localMerchantLooksWeak && !/^this document\b|[~_=|]{2,}/i.test(localName)
     ? localName : asText(backup.merchant_clean) ?? asText(backup.merchant_raw) ?? localName;
-  const needsAmountReview = (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
+  const needsAmountReview = swapped || movedCount || (missingSubtotalMismatch && useBackupItems) || taxBase || labelRepaired || product || changedPayable || restoredFee || correctedPayable || printedSummary || (canCorrectScale && backupConfidence<85) || (useBackupItems && backupConfidence < 75);
   return {
     ...localPreview,
     receiptType,
