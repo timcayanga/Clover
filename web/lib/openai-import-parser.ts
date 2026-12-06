@@ -1483,7 +1483,11 @@ Resolve decimal and thousands separators consistently using printed arithmetic. 
 Rp, Bayar, Kembali, PB1 or three-digit groups often indicate whole rupiah: 12.500 and 12,500 mean
 12500, and 12.500,00 means 12500. TL can mean total. PB1 is tax. Do not infer currency from examples.
 Return one row per priced purchase, including free items explicitly priced zero. Omit unpriced modifiers,
-SKU prefixes and category summaries. Preserve repeated products and gross prices before item discounts.
+standalone inventory codes and category summaries. Keep printed prefixes attached to product names.
+Check narrow columns for the final letters of words wrapped above a price. Preserve size and variant
+labels belonging to the purchased row. Keep repeated products and gross prices before item discounts.
+When both gross and discounted subtotals appear, use the gross subtotal with the separate discount.
+Check thousands groups against cash minus change. Quote only the shortest supporting printed fragments.
 Report the combined discount separately. Copy exactly the trading name if visible, otherwise null.
 Confidence measures legibility of amounts and items even if a date or header is absent. Preserve original
 item spelling, abbreviations and codes that are part of the name. Never guess blurred merchant names,
@@ -3271,7 +3275,11 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       if (params.singleVisualRequest && visualRequested) return null;
       visualRequested = true;
       params.onRequest?.();
+      const transport = compactPhoto
+        ? { dispatcher: (await import("./receipt-provider-connection")).receiptDispatcher }
+        : {};
       const response = await fetch("https://api.openai.com/v1/responses", {
+        ...transport,
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -4065,7 +4073,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v5" : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v6" : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

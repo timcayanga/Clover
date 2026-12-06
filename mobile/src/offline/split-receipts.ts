@@ -181,6 +181,7 @@ export function issue(row: PendingBill) {
   )
     return "Choose a date";
   if (!/^[A-Z]{3}$/.test(currency)) return "Choose a currency";
+  if (row.remote && !total && !items.length) return "Enter the receipt amount";
   if (!total && row.participants.length > 1)
     return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";

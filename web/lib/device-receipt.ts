@@ -1,5 +1,6 @@
+import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
-import { settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
+import { pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
 import { contradictsLocalizedTotal } from "./localized-photo-total";
@@ -319,6 +320,12 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines));
   if (!documentState && (!regional.total || !regional.items.length) && regional.currency === "IDR" && !regional.currencyWarning &&
       !regional.discount && !regional.tip && !regional.rounding) {
+    const paired = !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(lines) ? pairedTaxRegister(text) : null;
+    if (paired && !regional.items.length && (["subtotal","tax","total"] as const)
+        .every(key => !regional[key] || regional[key] === paired[key])) {
+      return {...regional,...paired,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
+    }
     const settled = !hasConflictingCashSettlement(text) && !hasConflictingReceiptTotalReading(lines)
       ? settledWholeRegister(text) : null;
     if (settled && (["subtotal", "tax", "serviceCharge", "total"] as const).every(key => {
@@ -348,7 +355,7 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     }
     if (regional.total) return regional;
     const extended = !regional.tax && !regional.serviceCharge && !hasConflictingCashSettlement(text) &&
-      !hasConflictingReceiptTotalReading(lines) ? extendedRegisterTable(text) ?? countedCashTable(text) ?? discountedRegisterTable(text) : null;
+      !hasConflictingReceiptTotalReading(lines) ? extendedRegisterTable(text) ?? singleCashExtension(text) ?? countedSettlement(text) ?? countedCashTable(text) ?? discountedRegisterTable(text) : null;
     if (extended && (!regional.subtotal || regional.subtotal === extended.subtotal)) {
       const merchantName = isPricedItemTitle(regional.merchantName,extended.items) ? null : regional.merchantName;
       return {...regional,...extended,merchantName,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,regional.confidence)};
@@ -480,11 +487,19 @@ export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
+  // Skip the paid read only for an exact printed merchant and an
+  // independently balanced cash extension. Keep uncertain dates routed.
+  const lines = readReceiptOpticalEvidence(preview.receiptText);
+  if (receiptDateDisagreements(lines).length) return true;
+  const exactCash = preview.merchantName?.toLowerCase() === text.trim().split(/\r?\n/, 1)[0].trim().toLowerCase() &&
+    preview.items[0]?.description.toLowerCase() !== preview.merchantName?.toLowerCase() &&
+    singleCashExtension(text) && matchesExactCashExtension(text, preview) &&
+    !hasConflictingReceiptTotalReading(lines);
   return !preview.merchantName || !!preview.currencyWarning || preview.currency==="MIXED" ||
-    (!!preview.itemAmountsNeedReview && !matchesPrintedCashTable(text,preview) && !matchesExtendedRegister(text,preview) && !matchesCountedTaxTable(text,preview)) || !editableReceiptItems(preview).length ||
+    (!!preview.itemAmountsNeedReview && !exactCash && !matchesPrintedCashTable(text,preview) && !matchesExtendedRegister(text,preview) && !matchesCountedTaxTable(text,preview)) || !editableReceiptItems(preview).length ||
     quality.issues.some(issue=>issue!=="date missing") ||
     (!preview.billDate && (getExplicitEvidenceDates(text).length > 0 ||
-      readReceiptOpticalEvidence(preview.receiptText).some(line=>singleReceiptDate(line.text))));
+      lines.some(line=>singleReceiptDate(line.text))));
 }
 
 // A narrow description column can wrap onto a second line while quantity
@@ -494,6 +509,12 @@ export function recoverWrappedDescriptions(
   preview: ReceiptPreviewResult,
   lines: OpticalTextLine[],
 ): ReceiptPreviewResult {
+  if (preview.items.length === 1 && preview.items[0].amount === preview.total) {
+    const item = preview.items[0];
+    const description = joinedReceiptWord(item.description, preview.total, preview.currency, lines);
+    if (description) return {...preview, items:[{...item,description}], requiresReview:true,
+      itemAmountsNeedReview:true, confidence:Math.min(45,preview.confidence)};
+  }
   if (
     lines.length > 350 ||
     preview.items.length < 2 ||

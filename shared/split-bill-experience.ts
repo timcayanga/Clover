@@ -59,6 +59,13 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
     const amount=Number(extension[3].replace(/[.,]/g,""));
     return unit*Number(extension[2])===amount && items.some(item=>Number(item.amount)===amount);
   }
+  const priced = /^([1-9]\d?)x?\s+(.+?)\s+@?(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(name);
+  if (priced) {
+    const amount = Number(priced[4].replace(/[.,]/g, ""));
+    if (Number(priced[1]) * Number(priced[3].replace(/[.,]/g, "")) === amount &&
+        items.some(item => Number(item.amount) === amount &&
+          [priced[2], priced[1] + " " + priced[2]].includes(normalize(item.description)))) return true;
+  }
   const price = /\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(name);
   return items.some(item => {
     const label = normalize(item.description);

@@ -1648,3 +1648,235 @@ import { settledWholeRegister } from "../lib/receipt-printed-table";
   assert.equal(cash.items[0]?.description, "Lunch");
   assert.equal(cash.requiresReview, true);
 }
+
+import { joinedReceiptWord } from "../lib/receipt-word-wrap";
+{
+  const box = (text: string, x: number, y: number) => ({
+    text,
+    confidence: 0.99,
+    box: [x, y, x + 0.06, y + 0.03] as [number, number, number, number],
+  });
+  const lines = [
+    box("Green Lemona", 0.1, 0.1),
+    box("d", 0.1, 0.14),
+    box("2", 0.1, 0.17),
+    box("12.000", 0.3, 0.17),
+    box("24.000", 0.6, 0.17),
+  ];
+  assert.equal(joinedReceiptWord("Green Lemona", "24000.00", "IDR", lines), "Green Lemonad");
+  assert.equal(joinedReceiptWord("Green Lemona", "24001.00", "IDR", lines), null);
+  assert.equal(joinedReceiptWord("Green Lemona", "24000.00", "IDR", [...lines, box("x", 0.4, 0.14)]), null);
+}
+{
+  const base = {
+    ...local,
+    currency: "IDR",
+    currencyMentions: ["IDR"],
+    currencyWarning: null,
+    subtotal: null,
+    total: null,
+    discount: null,
+    tax: null,
+    serviceCharge: null,
+    tip: null,
+    rounding: null,
+  };
+  const text = "Tea 20.000\nSubtotal 20.000\nDisc -5.000\nSubtotal 15.000\nTax 1.500\nTOTAL 16. 500";
+  const data = {
+    currency: "IDR",
+    confidence_score: 95,
+    subtotal: 15000,
+    discount: 5000,
+    tax: 1500,
+    total: 16500,
+    line_items: [{ description: "Tea", amount: 20000 }],
+  };
+  const read = (receiptText: string) =>
+    mergeReceiptBackup({ ...base, receiptText }, data, null, { schemaValidated: true });
+  assert.equal(read(text).total, "16500.00");
+  assert.equal(read(text).requiresReview, true);
+  assert.notEqual(read(text.replace("Disc -5", "Disc -4")).subtotal, "20000.00");
+  const grouped = mergeReceiptBackup(
+    { ...base, receiptText: "Tea 20.000\nTotal. 20.000\nCash 20.000" },
+    {
+      currency: "IDR",
+      confidence_score: 95,
+      total: 20,
+      subtotal: 20,
+      line_items: [{ description: "Tea", amount: 20 }],
+    },
+    null,
+    { schemaValidated: true },
+  );
+  assert.equal(grouped.total, "20000.00");
+  assert.equal(grouped.items[0]?.amount, "20000.00");
+}
+
+import { countedSettlement, groupedChargeSummary as checkedCharges } from "../lib/receipt-printed-table";
+{
+  const text =
+    "1.2 Lunch Box 2 10.000 120.000\nI Tea 5.000\nItm:2 Total 125.000\nQty: 13\nTunai 150.000\nKembali 25.000";
+  const p = singleReadReceiptPreview(text, "IDR");
+  assert.equal(p.total, "125000.00");
+  assert.equal(p.items[0]?.description, "Lunch Box 2");
+  assert.equal(p.requiresReview, true);
+  for (const bad of [
+    text.replace("13", "14"),
+    text.replace("10.000", "11.000"),
+    text.replace("25.000\nQty", "26.000\nQty"),
+    text.replace("Itm:2", "Itm:3"),
+  ])
+    assert.equal(countedSettlement(bad), null);
+  assert.equal(checkedCharges("Subtotal 1,000,000\nTax 100,000\nDue 1 100 000")?.total, "1100000.00");
+}
+
+// The last three digits alone are not a fee. Require both rates and the
+// printed settlement before recovering a separated thousands group.
+{
+  const text =
+    "Garden Cafe\n1 Lunch 120.000\n1 Tea 30.000\nSubtotal 150.000\nService Charge 10 15 000\nTax 10 16.500\nTotal 181.500";
+  const data = {
+    currency: "IDR",
+    confidence_score: 94,
+    subtotal: 150000,
+    service_charge: 15000,
+    tax: 16500,
+    total: 181500,
+    merchant_raw: "Garden Cafe",
+    line_items: [
+      { description: "Lunch", amount: 120000 },
+      { description: "Tea", amount: 30000 },
+    ],
+  };
+  const read = (receiptText: string) =>
+    mergeReceiptBackup(
+      {
+        ...local,
+        receiptText,
+        currency: "IDR",
+        currencyMentions: ["IDR"],
+        currencyWarning: null,
+        subtotal: "150.00",
+        total: null,
+        discount: null,
+        tax: null,
+        serviceCharge: "0.00",
+        tip: null,
+        rounding: null,
+      },
+      data,
+      null,
+      { schemaValidated: true },
+    );
+  assert.equal(read(text).serviceCharge, "15000.00");
+  assert.equal(read(text).requiresReview, true);
+  for (const bad of [
+    text.replace("Charge 10", "Charge 12"),
+    text.replace("Tax 10", "Tax 11"),
+    text + "\nVOID",
+  ])
+    assert.notEqual(read(bad).serviceCharge, "15000.00");
+}
+
+{
+  const text =
+    "Tea House\nBlack Tea\nLess Ice\n@25.000 25.000\nSUB-TOTAL 25.000\nGRANDTOTAL 25.000\nCash 30.000\nChange 5.000";
+  const p = singleReadReceiptPreview(text, "IDR");
+  assert.equal(p.total, "25000.00");
+  assert.equal(p.items[0]?.description, "Black Tea");
+  assert.equal(p.requiresReview, true);
+  assert.equal(
+    singleReadReceiptPreview(text.replace("Change 5", "Change 4"), "IDR").items.some(
+      (item) => item.description === "Black Tea" && item.amount === "25000.00",
+    ),
+    false,
+  );
+}
+
+{
+  const text =
+    "1 Tea 8,000\n1 Soup 9,000\nITEM:2 SUBTOTAL. 17,000\nPCS 2 DUE 17,000\nCASH 20,000\nCHANGE 3,000";
+  const p = singleReadReceiptPreview(text, "IDR");
+  assert.deepEqual(
+    p.items.map((i) => i.description),
+    ["Tea", "Soup"],
+  );
+  assert.equal(countedSettlement(text.replace("DUE 17", "DUE 18")), null);
+  assert.equal(countedSettlement(text.replace("PCS 2", "PCS 3")), null);
+  const slip =
+    "Garden Cafe\nBlack Tea\n@25.000 25.000\nSubtotal 25.000\nTotal 25.000\nCash 30.000\nChange 5.000";
+  const review = { ...singleReadReceiptPreview(slip, "IDR"), merchantName: "Garden Cafe" };
+  assert.equal(needsReceiptPhotoBackup(review), false);
+  assert.equal(needsReceiptPhotoBackup({ ...review, merchantName: null }), true);
+  assert.equal(needsReceiptPhotoBackup({ ...review, total: "26000.00" }), true);
+}
+
+{
+  const text =
+    "Tea 1 20.000 20.000\nTotal 20.000\nTax 10.00 % 2.000\nGrand Tota. 22.000\nCash 25.000\nChange 3.000";
+  const read = (receiptText: string) =>
+    mergeReceiptBackup(
+      {
+        ...local,
+        receiptText,
+        currency: "IDR",
+        currencyWarning: null,
+        currencyMentions: ["IDR"],
+        subtotal: null,
+        total: "20000.00",
+        tax: null,
+        discount: null,
+        rounding: null,
+        serviceCharge: null,
+        tip: null,
+        itemAmountsNeedReview: true,
+      },
+      {
+        currency: "IDR",
+        confidence_score: 90,
+        total: 22000,
+        subtotal: 20000,
+        tax: 2000,
+        line_items: [{ description: "Tea", amount: 20000 }],
+      },
+      null,
+      { schemaValidated: true },
+    );
+  assert.equal(read(text).total, "22000.00");
+  assert.equal(read(text).requiresReview, true);
+  assert.equal(read(text).items[0]?.description, "Tea");
+  for (const bad of [text.replace("Change 3", "Change 4"), text.replace("10.00", "12.00"), text + "\nVOID"])
+    assert.notEqual(read(bad).total, "22000.00");
+}
+
+import { printedExtensionLabel } from "../lib/receipt-word-wrap";
+{
+  const row = "2 7 Spice 12.000 24.000";
+  const item = { description: "2 7 Spice", quantity: 2, amount: "24000.00" };
+  assert.equal(printedExtensionLabel(row, item), "7 Spice");
+  assert.equal(printedExtensionLabel(row + "\n" + row, item), null);
+  assert.equal(printedExtensionLabel(row.replace("12.", "13."), item), null);
+  assert.equal(printedExtensionLabel(row, { ...item, quantity: 1 }), null);
+  assert.equal(
+    printedExtensionLabel("2X Vanilla @12.000 24.000", { ...item, description: "VaniIla" }),
+    "Vanilla",
+  );
+}
+
+import { pairedTaxRegister } from "../lib/receipt-printed-table";
+import { isPricedItemTitle as pricedTitle } from "../../shared/split-bill-experience";
+{
+  const text =
+    "2X 12,000\nLunch ·24,000\n2X 3,000\nTea . 6,000\nTA1 30,000\nTX1 ·3,000\nTL 33 000\nCASH 40,000\nCG ·7,000";
+  const p = singleReadReceiptPreview(text, "IDR");
+  assert.deepEqual(
+    p.items.map((i) => i.description),
+    ["Lunch", "Tea"],
+  );
+  assert.equal(p.total, "33000.00");
+  assert.equal(p.requiresReview, true);
+  for (const bad of [text.replace("TX1", "TX2"), text.replace("CG ·7", "CG ·8"), text.replace("2X", "3X")])
+    assert.equal(pairedTaxRegister(bad), null);
+  assert.equal(pricedTitle("2 Lunch 12.000 24.000", p.items), true);
+  assert.equal(pricedTitle("2 Lunch 13.000 24.000", p.items), false);
+}

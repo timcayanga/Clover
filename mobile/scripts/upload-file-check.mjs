@@ -528,6 +528,7 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   queue=new SplitReceiptQueue(store,services);await queue.restore();
   const assigned={...rows[0],remote:{preview:capture,reliableForScopedSplit:true}};
   assert.equal(issue(assigned),"");
+  assert.equal(issue({...assigned,participants:seed.participants,fields:{...assigned.fields,total:"",items:[]}}),"Enter the receipt amount");
   assert.equal(needsApproval(assigned),true);
   assert.deepEqual(structuredClone(saveBody(assigned).reviewedItems[0]),{description:expected[0],amount:"595.00",participantIndexes:[1],splitMethod:"exact",allocations:[{participantIndex:1,value:"595"}]});
   assert.equal(saveBody(assigned).receipt.items.length,8);

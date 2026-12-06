@@ -182,7 +182,7 @@ export function groupedChargeSummary(text: string) {
   const normalized = text.replace(/([.,])[ \t]+(?=\d{3}\b)/g, "$1");
   const fields = [
     ...normalized.matchAll(
-      /^[ \t]*(sub[ -]?total|subttl|service charge|svc(?: chrg)?|tax|pb1|ppn|vat|due?|grand total|total)[ \t]*:?[ \t]+(?:\d+(?:[.,]\d+)?[ \t]*%[ \t]+)?(\d{1,3}(?:[.,]\d{3})+)[ \t]*$/gim,
+      /^[ \t]*(sub[ -]?total|subttl|service charge|svc(?: chrg)?|tax|pb1|ppn|vat|due?|grand total|total)[ \t]*:?[ \t]+(?:\d+(?:[.,]\d+)?[ \t]*%[ \t]+)?(\d{1,3}(?:[., ]\d{3})+)[ \t]*$/gim,
     ),
   ];
   const labels = fields.map((m) => m[1].toLowerCase()).join("|");
@@ -193,7 +193,7 @@ export function groupedChargeSummary(text: string) {
     fields.length < 3
   )
     return null;
-  const values = fields.map((m) => Number(m[2].replace(/[.,]/g, "")));
+  const values = fields.map((m) => Number(m[2].replace(/[., ]/g, "")));
   const base = values[0],
     total = values[values.length - 1];
   const fee = /^(service|svc)/i.test(fields[1][1]) ? values[1] : 0;
@@ -1124,4 +1124,195 @@ export function settledWholeRegister(text: string) {
     tax: tax?.toFixed(2) ?? null,
     serviceCharge: service?.toFixed(2) ?? null,
   };
+}
+
+// Some registers print both the number of distinct rows and total units.
+// Use both checks, cash less change and each printed extension before
+// accepting an OCR-confused count. Never infer a missing price.
+export function countedSettlement(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const money = (s: string) =>
+    /^(?:0|\d{1,3}(?:[.,]\d{3})+)$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const change = /^(?:change|kembali)\s*:?\s+([\d.,]+)$/i.exec(rows.pop() ?? "");
+  const cash = /^(?:cash|tunai)\s*:?\s+([\d.,]+)$/i.exec(rows.pop() ?? "");
+  const countLine = rows.pop() ?? "";
+  const amountLine = rows.pop() ?? "";
+  const pieces = /^pcs\s+(\d+)\s+due\s*:?\s+([\d.,]+)$/i.exec(countLine);
+  const units = pieces ?? /^qty\s*:\s*(\d+)$/i.exec(countLine);
+  const total = pieces
+    ? /^ite?ms?\s*:\s*(\d+)\s+subtotal[.:]?\s+([\d.,]+)$/i.exec(amountLine)
+    : /^ite?ms?\s*:\s*(\d+)\s+total\s*:?\s+([\d.,]+)$/i.exec(amountLine);
+  if (!change || !cash || !units || !total || !rows.length || rows.length !== Number(total[1])) return null;
+  const due = money(total[2]);
+  if (
+    !Number.isSafeInteger(due) ||
+    due <= 0 ||
+    (pieces && money(pieces[2]) !== due) ||
+    money(cash[1]) - money(change[1]) !== due
+  )
+    return null;
+  const items = [];
+  for (const line of rows) {
+    const m = /^([1-9]\d?|[1-9]\.\d|I)\s*(\p{L}.*?)\s+([\d.,]+)$/u.exec(line);
+    if (
+      !m ||
+      /\b(?:total|tax|cash|change|payment|refund|void|discount|service|deposit|card|paid|cancelled|unpaid)\b/i.test(
+        m[2],
+      )
+    )
+      return null;
+    const quantity = Number(m[1] === "I" ? "1" : m[1].replace(".", ""));
+    const amount = money(m[3]);
+    const unit = /^(.+?)\s+(\d{1,3}(?:[.,]\d{3})+)$/.exec(m[2]);
+    if (
+      !Number.isSafeInteger(amount) ||
+      amount <= 0 ||
+      (quantity > 1 && !unit) ||
+      (unit && money(unit[2]) * quantity !== amount)
+    )
+      return null;
+    items.push({
+      description: unit?.[1] ?? m[2],
+      quantity,
+      amount: amount.toFixed(2),
+      unitPrice: unit ? money(unit[2]).toFixed(2) : null,
+    });
+  }
+  if (
+    items.reduce((n, i) => n + i.quantity, 0) !== Number(units[1]) ||
+    items.reduce((n, i) => n + Number(i.amount), 0) !== due
+  )
+    return null;
+  return { items, subtotal: due.toFixed(2), total: due.toFixed(2) };
+}
+
+// Single-item till slips sometimes put the price below an unpriced
+// preparation instruction. Keep the instruction in the raw evidence.
+export function singleCashExtension(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean);
+  if (
+    rows.length < 6 ||
+    rows.length > 8 ||
+    /\b(?:void|refund|cancelled|unpaid|discount|tax|service|deposit|card|tip)\b/i.test(text)
+  )
+    return null;
+  const amount = (s?: string) =>
+    s === "0" ? 0 : s && /^\d{1,3}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : NaN;
+  const change = amount(/^changed?\s*:?\s+([\d.,]+)$/i.exec(rows.pop()!)?.[1]);
+  const cash = amount(/^cash\s*:?\s+([\d.,]+)$/i.exec(rows.pop()!)?.[1]);
+  const due = amount(/^(?:grand\s*)?total\s*:?\s+([\d.,]+)$/i.exec(rows.pop()!)?.[1]);
+  const subtotal = amount(/^sub[- ]?total\s*:?\s+([\d.,]+)$/i.exec(rows.pop()!)?.[1]);
+  const prices = /^@\s*([\d.,]+)\s+([\d.,]+)$/.exec(rows.pop()!);
+  if (
+    !prices ||
+    !Number.isSafeInteger(due) ||
+    due <= 0 ||
+    cash - change !== due ||
+    subtotal !== due ||
+    amount(prices[1]) !== due ||
+    amount(prices[2]) !== due
+  )
+    return null;
+  if (/^(?:less|no|extra|normal) (?:ice|sugar|milk)$/i.test(rows.at(-1) ?? "")) rows.pop();
+  const description = rows.pop();
+  if (
+    !description ||
+    !/^\p{L}[\p{L} '&-]{2,60}$/u.test(description) ||
+    rows.length > 1 ||
+    rows.some((row) => /\d/.test(row)) ||
+    /\b(?:subtotal|total|payment|cash|change|balance)\b/i.test([...rows, description].join(" "))
+  )
+    return null;
+  const total = due.toFixed(2);
+  return { total, subtotal: total, items: [{ description, quantity: 1, unitPrice: total, amount: total }] };
+}
+
+// Preserve a proven breakdown even if another field needs a visual read.
+// The editable review flag remains in place for these register layouts.
+export function matchesExactCashExtension(text: string, p: ReceiptPreviewResult) {
+  if (
+    p.currency !== "IDR" ||
+    p.currencyWarning ||
+    p.tax ||
+    p.serviceCharge ||
+    p.tip ||
+    p.discount ||
+    p.rounding
+  )
+    return false;
+  const printed = singleCashExtension(text) ?? countedSettlement(text);
+  return (
+    !!printed &&
+    printed.total === p.total &&
+    printed.subtotal === p.subtotal &&
+    printed.items.length === p.items.length &&
+    printed.items.every(
+      (row, i) =>
+        row.description === p.items[i].description &&
+        row.amount === p.items[i].amount &&
+        row.quantity === p.items[i].quantity,
+    )
+  );
+}
+
+// A two-line till format prints quantity and unit price above the name.
+// Require every extension, the taxable base, payable and tender to agree.
+export function pairedTaxRegister(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (
+    rows.length < 7 ||
+    rows.length > 205 ||
+    /\b(?:void|refund|cancelled|unpaid|discount|service|deposit|tip)\b/i.test(text)
+  )
+    return null;
+  const amount = (s?: string) =>
+    s === "0" ? 0 : s && /^\d{1,3}(?:[., ]\d{3})+$/.test(s) ? Number(s.replace(/[., ]/g, "")) : NaN;
+  const change = amount(/^(?:cg|change)\s+[·.]?([\d., ]+)$/i.exec(rows.pop()!)?.[1]);
+  const cash = amount(/^cash\s+[·.]?([\d., ]+)$/i.exec(rows.pop()!)?.[1]);
+  const due = amount(/^(?:tl|total)\s+[·.]?([\d., ]+)$/i.exec(rows.pop()!)?.[1]);
+  const charge = /^tx(\d)\s+[·.]?([\d., ]+)$/i.exec(rows.pop()!);
+  const tax = amount(charge?.[2]);
+  const band = charge?.[1];
+  const base = /^ta(\d)\s+[·.]?([\d., ]+)$/i.exec(rows.pop()!);
+  const subtotal = amount(base?.[2]);
+  if (
+    !base ||
+    band !== base[1] ||
+    !Number.isSafeInteger(due) ||
+    tax <= 0 ||
+    subtotal + tax !== due ||
+    cash - change !== due ||
+    rows.length % 2
+  )
+    return null;
+  const items = [];
+  for (let i = 0; i < rows.length; i += 2) {
+    const unit = /^([1-9]\d?)x\s+([\d.,]+)$/i.exec(rows[i]);
+    const line = /^(\p{L}.*?)\s+[·.]?\s*(\d{1,3}(?:[.,]\d{3})+)$/u.exec(rows[i + 1]);
+    if (!unit || !line || /\b(?:total|cash|change|payment|tax)\b/i.test(line[1])) return null;
+    const quantity = Number(unit[1]),
+      price = amount(unit[2]),
+      extended = amount(line[2]);
+    if (price <= 0 || quantity * price !== extended) return null;
+    items.push({
+      description: line[1].trim(),
+      quantity,
+      unitPrice: price.toFixed(2),
+      amount: extended.toFixed(2),
+    });
+  }
+  if (items.reduce((sum, row) => sum + Number(row.amount), 0) !== subtotal) return null;
+  return { items, subtotal: subtotal.toFixed(2), tax: tax.toFixed(2), total: due.toFixed(2) };
 }
