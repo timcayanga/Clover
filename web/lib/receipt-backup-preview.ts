@@ -737,7 +737,7 @@ const mergeBackupFields = (
       return {
         ...localPreview,
         ...repeated,
-        billDate: mergedDate(),
+        billDate: localPreview.billDate ?? singlePrintedPurchaseDate(discountText) ?? mergedDate(),
         requiresReview: true,
         itemAmountsNeedReview: true,
         confidence: Math.min(45, localPreview.confidence),

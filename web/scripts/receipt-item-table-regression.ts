@@ -3128,3 +3128,25 @@ assert.notEqual(
   disputedPrinted("Total 19.19\nTotal 20.19").backupParser?.reason,
   keptPrinted.backupParser?.reason,
 );
+
+const wrappedDue = repeatedPayable(
+  repeatedText.replace("Soup 4.00", "Soup 4.00\nNo onions"),
+  [
+    { description: "1 Soup", amount: "4.00" },
+    { description: "1 Roll", amount: "2.00" },
+  ],
+  "6.00",
+  "0.60",
+  "6.60",
+  "1.00",
+);
+assert.equal(wrappedDue?.items[0].description, "Soup No onions");
+assert.equal(
+  checkRepeated(repeatedText.replace("Soup 4.00", "Soup 4.00\nPayment")),
+  null,
+);
+
+assert.equal(singlePrintedPurchaseDate("Jun22° 18 07:59PM"), "2018-06-22T00:00:00.000Z");
+assert.equal(singlePrintedPurchaseDate("Feb30° 18 07:59PM"), null);
+assert.equal(singlePrintedPurchaseDate("Jun22° 18 07:59PM\nJun23'18 08:10PM"), null);
+assert.equal(repeatedPayable(repeatedText, [{ description: "Soup", amount: "4.00" }, { description: "Roll", amount: "2.00" }], "6.00", "0.60", "6.60", null)?.total, "6.60");

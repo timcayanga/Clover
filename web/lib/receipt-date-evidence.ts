@@ -289,6 +289,8 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
 // between a day and a spelled-out month.
 export function singlePrintedPurchaseDate(text: string) {
   const normalized = text
+    // Thermal apostrophes can look like degree signs. Require a timestamp.
+    .replace(/\b([a-z]{3,9} *\d{1,2})[°’'] *(\d{2})(?=\s+\d{1,2}:\d{2})/gi, "$1'$2")
     .replace(/\b([a-z]{3,9} \d{1,2}),(?=20\d\d\b)/gi, "$1, ")
     .replace(/\b(\d{1,2})-([a-z]{3,9})-(20\d{2})(?=\b)/gi, "$1 $2 $3");
   const dates = getExplicitEvidenceDates(normalized);

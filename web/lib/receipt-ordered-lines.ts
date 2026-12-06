@@ -822,7 +822,7 @@ export function repeatedPayable(
       ? savings.length !== 1 ||
         !/^you saved[. :]+\d+\.\d\d$/i.test(savings[0]) ||
         !savings[0].endsWith(" " + discount)
-      : savings.length !== 0
+      : savings.length > 1 || (savings.length === 1 && !/^you saved[. :]+\d+\.\d\d$/i.test(savings[0]))
   )
     return null;
   const priced = rows.slice(0, dues[0].i).filter((s) => /\d+\.\d\d/.test(s));
@@ -832,19 +832,47 @@ export function repeatedPayable(
       cents(subtotal)
   )
     return null;
+  // Use the printed row boundaries to keep unpriced modifiers with their
+  // parent. A leading unit count may also be present in the visual label.
+  const detailed: Bill["items"] = [];
+  let cursor = 0;
   for (let i = 0; i < items.length; i++) {
-    const m = /^(?:1 +)?(.+?) +(\d+\.\d\d)$/.exec(priced[i]);
+    const m = /^(1 +)?(.+?) +(\d+\.\d\d)$/.exec(priced[i]);
     if (
       !m ||
-      m[2] !== items[i].amount ||
-      cents(m[2]) <= 0 ||
-      !key(m[1]) ||
-      key(m[1]) !== key(items[i].description) ||
-      /\b(?:cash|credit|debit|change|tender|payment|tax)\b/i.test(m[1])
+      m[3] !== items[i].amount ||
+      cents(m[3]) <= 0 ||
+      !key(m[2]) ||
+      /\b(?:cash|credit|debit|change|tender|payment|tax)\b/i.test(m[2])
     )
       return null;
+    const start = rows.indexOf(priced[i], cursor);
+    cursor = start + 1;
+    const end =
+      i + 1 === priced.length ? dues[0].i : rows.indexOf(priced[i + 1], cursor);
+    const modifiers = rows.slice(cursor, end);
+    if (
+      start < 0 ||
+      end < cursor ||
+      modifiers.length > 10 ||
+      modifiers.some(
+        (line) =>
+          !/^[a-z][a-z &'.,()-]{0,48}$/i.test(line) ||
+          /\b(?:tax|total|payment|tender|cash|server|table|guests?|change|card|thank|order)\b/i.test(
+            line,
+          ),
+      )
+    )
+      return null;
+    const description = [m[2], ...modifiers].join(" ");
+    const label = m[1]
+      ? items[i].description.replace(/^1 +/, "")
+      : items[i].description;
+    if (key(label) !== key(m[2]) && key(label) !== key(description))
+      return null;
+    detailed.push({ ...items[i], description });
   }
-  return { items, subtotal, tax, total, discount: null };
+  return { items: detailed, subtotal, tax, total, discount: null };
 }
 
 // A register can print several tax jurisdictions. A single optical tax
@@ -986,7 +1014,10 @@ export function corroboratedTaxCorrection(
   }
   const text = readLocalReceiptOcrText(phone.receiptText) ?? phone.receiptText;
   const values: string[] = text.match(/\b\d+\.\d\d\b/g) ?? [];
-  const footer = /^sub *total *:?\s*\$?(\d+\.\d\d)\s+tax(?: +\d+)? *:?\s*\$?(\d+\.\d\d)\s+total *:?\s*\$?(\d+\.\d\d) *$/im.exec(text);
+  const footer =
+    /^sub *total *:?\s*\$?(\d+\.\d\d)\s+tax(?: +\d+)? *:?\s*\$?(\d+\.\d\d)\s+total *:?\s*\$?(\d+\.\d\d) *$/im.exec(
+      text,
+    );
   if (
     !footer ||
     footer[1] !== p.subtotal ||
