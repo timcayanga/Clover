@@ -684,3 +684,93 @@ export function matchingSingleCardSale(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(45, p.confidence),
   };
 }
+
+// The same priced menu word must appear in both transcripts. Limit repairs
+// to known OCR substitutions, with a unique dictionary match. In particular
+// never infer a product from a price alone or remove numeric product codes.
+export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
+  if (
+    !h ||
+    !p.items.length ||
+    p.items.length > 120 ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length
+  )
+    return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (!a || !b || a === b) return p;
+  const vocabulary = new Set([
+    ...menuWords,
+    "drink",
+    "vegetarian",
+    "traditional",
+    "grilled",
+    "special",
+    "original",
+    "organic",
+  ]);
+  function indexed(text: string) {
+    const index = new Map<number, string[][]>();
+    for (const row of text.split(/\r?\n/)) {
+      const m = /^(.{1,150})\s+[$£€₱]? *(\d{1,7}\.\d\d)\s*$/.exec(row);
+      if (!m) continue;
+      const price = cents(m[2]),
+        entries = index.get(price) ?? [];
+      entries.push(m[1].toLowerCase().match(/[a-z0-9]+/g) ?? []);
+      index.set(price, entries);
+    }
+    return index;
+  }
+  const left = indexed(a),
+    right = indexed(b);
+  const resembles = (w: string, target: string) =>
+    w.length === target.length &&
+    [...w].every(
+      (c, i) =>
+        c === target[i] ||
+        (c === "1" && "il".includes(target[i])) ||
+        (c === "r" && target[i] === "n") ||
+        (c === "l" && target[i] === "i"),
+    );
+  let changed = false;
+  const items = p.items.map((item) => {
+    if (!item.amount) return item;
+    const l = left.get(cents(item.amount)),
+      r = right.get(cents(item.amount));
+    if (l?.length !== 1 || r?.length !== 1) return item;
+    const description = item.description.replace(
+      /\b[a-zA-Z1]{5,}\b/g,
+      (word) => {
+        const w = word.toLowerCase();
+        if (vocabulary.has(w) || !/[1rl]/.test(w)) return word;
+        const options = [...vocabulary].filter(
+          (t) =>
+            resembles(w, t) &&
+            [l[0], r[0]].every((words) => words.some((x) => resembles(x, t))) &&
+            (l[0].includes(t) || r[0].includes(t) || w.includes("1")),
+        );
+        if (options.length !== 1) return word;
+        const t = options[0];
+        return word === word.toUpperCase()
+          ? t.toUpperCase()
+          : word[0] === word[0].toUpperCase()
+            ? t[0].toUpperCase() + t.slice(1)
+            : t;
+      },
+    );
+    if (description === item.description) return item;
+    changed = true;
+    return { ...item, description };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        deviceItemEvidence: p.deviceItemEvidence ?? h.receiptText,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}

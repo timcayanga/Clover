@@ -512,6 +512,9 @@ assert.equal(mergeReceiptBackup(unknownCurrency, model, null, {schemaValidated: 
 const printedCurrency = mergeReceiptBackup(unknownCurrency, { ...model, currency_source_text: "Total EUR 20.00" }, null, {schemaValidated: true});
 assert.equal(printedCurrency.currency, "EUR");
 assert.equal(printedCurrency.currencyWarning, null);
+const numbered = { ...unknownCurrency, currency: "USD", currencyWarning: null, receiptText: "Table #321\nLunch 20.00\nTotal 20.00" };
+assert.equal(mergeReceiptBackup(numbered, { ...model, currency: "GBP", currency_source_text: "£321" }, null, {schemaValidated:true}).currency, "USD");
+assert.equal(mergeReceiptBackup(numbered, { ...model, currency: "GBP", currency_source_text: "Total £20.00" }, null, {schemaValidated:true}).currency, "GBP");
 
 const partialBill = parseReceiptPhotoText("GREEN CAFE\nOfficial Receipt\n2026-11-19\nTea 20.00\nTotal No of Items: 4\nGrand Total EUR 60.00");
 const partialDraft = splitBillDraftFromReceiptPreview(partialBill);

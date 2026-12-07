@@ -1,13 +1,14 @@
-import { pairedSterlingTable } from "@/lib/receipt-sterling-table";
+import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
+import { pairedInclusiveGrid, pairedSterlingTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
 import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
-import { recoverAmountDue, recoverInclusiveFee, recoverTimedCheck } from "@/lib/receipt-amount-due";
+import { recoverAmountDue, recoverInclusiveFee, recoverPostTenderTip, recoverTimedCheck } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
-import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
+import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { pairedHeader, reviewFaintHeading } from "@/lib/receipt-paired-header";
@@ -160,7 +161,8 @@ const tryReceiptBackup = async (params: {
     const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone, visual.currency, visual), visual);
     const departments = corroborateTaxDepartments(columns, params.phone, visual);
     const tender = retailTender(departments, params.phone, visual);
-    const final = reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual);
+    const adjusted = recoverPostTenderTip(reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual), params.phone, visual);
+    const final = recoverOrderedCosts(adjusted, visual);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -356,6 +358,7 @@ export async function POST(request: Request) {
           }
           // Compare independent reads before falling back to the phone suggestion.
           // Otherwise a failed server OCR could let the phone corroborate itself.
+          if (preview && !devicePreview) preview = reconcilePrintedCost(preview);
           const phone = deviceRead?.suggestion;
           const agreed = offlineSync && !devicePreview && preview
             ? corroboratedGuestCheck(preview, phone)
@@ -374,6 +377,7 @@ export async function POST(request: Request) {
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedSterlingTable(preview, phone)
+              ?? pairedInclusiveGrid(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
@@ -411,13 +415,13 @@ export async function POST(request: Request) {
           if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
           preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
           preview = recoverQuantityTable(preview, deviceRead?.suggestion);
-          preview = recoverTimedCheck(preview);
+          preview = reconcilePrintedCost(recoverTimedCheck(preview));
           preview = recoverGrossPriceTable(preview);
           preview = recoverSingleRegisterTotal(preview, deviceRead?.suggestion);
           preview = alignLastMenuPrice(preview, deviceRead?.suggestion);
           preview = preservePrintedCharges(preview, deviceRead?.suggestion);
           preview = retainMenuModifiers(preview, deviceRead?.suggestion);
-          preview = retainPrintedCounts(trimImpossibleHeader(preview));
+          preview = pairedMenuSpelling(retainPrintedCounts(trimImpossibleHeader(preview)), deviceRead?.suggestion ?? deviceRead?.spelling);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

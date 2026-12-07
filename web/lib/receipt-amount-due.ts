@@ -446,8 +446,11 @@ export function recoverTimedCheck(p: Bill): Bill {
     ...p,
     // A seating zone on a cropped check is not a merchant. Supply the
     // normal editable placeholder so the phone drops its earlier guess.
-    merchantName: /^T\d+ +(?:main dining|patio|bar|dining room)$/i.test(p.merchantName ?? "")
-      ? "Receipt" : p.merchantName,
+    merchantName: /^T\d+ +(?:main dining|patio|bar|dining room)$/i.test(
+      p.merchantName ?? "",
+    )
+      ? "Receipt"
+      : p.merchantName,
     items,
     subtotal: format(sub),
     tax: format(tax),
@@ -457,5 +460,102 @@ export function recoverTimedCheck(p: Bill): Bill {
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(p.confidence, 40),
+  };
+}
+
+// Some card slips print an order total, then the matching card tender,
+// then an additional tip. A shifted OCR column can label the tender as
+// the tip. Only suggest the combined payable when the phone and visual
+// reading identify the same separate tip and every charge reconciles.
+export function recoverPostTenderTip(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  if (
+    !h ||
+    p.total ||
+    !p.tip ||
+    !p.items.length ||
+    p.currency !== v.currency ||
+    h.currency !== p.currency ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        [x.discount, x.rounding, x.serviceCharge].some(Number),
+    ) ||
+    [v.discount, v.service_charge, v.rounding].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:suggested|optional|recommended|refund|void|unpaid|balance|deposit|discount|gratuity|change|cash|partial|included)\b|%/i.test(
+          t,
+        ) ||
+        (t.match(/tip\s*:/gi) || []).length !== 1 ||
+        (t.match(/total\b/gi) || []).length !== 2,
+    )
+  )
+    return p;
+  const recap =
+    /^sub *total\s+\$(\d+\.\d\d)\s+(?:sales )?tax\s+\$(\d+\.\d\d)\s+order total\s+\$(\d+\.\d\d)\s+(visa|mastercard|amex)\s+\$\3\s+[+4]? *tip: *\$(\d+\.\d\d)\s*\n[^$]*$/im.exec(
+      b,
+    );
+  if (!recap || b.slice(recap.index + recap[0].length).trim()) return p;
+  const [, sub, tax, total, card, tip] = recap;
+  const amount = cents(total) + cents(tip);
+  if (
+    !cents(tip) ||
+    cents(tip) >= cents(total) ||
+    cents(sub) + cents(tax) !== cents(total) ||
+    cents(p.tip) !== cents(total) ||
+    cents(p.subtotal) !== cents(sub) ||
+    cents(v.total) !== cents(total) ||
+    cents(v.tip) !== cents(tip) ||
+    cents(v.tax) !== cents(tax) ||
+    cents(v.subtotal) !== cents(sub) ||
+    key(String(v.payment_method)) !== key(card) ||
+    p.items.reduce((s, i) => s + cents(i.amount), 0) !== cents(sub)
+  )
+    return p;
+  if (
+    [p, h].some(
+      (x) =>
+        (x.tax && cents(x.tax) !== cents(tax)) ||
+        (x.total && ![cents(total), amount].includes(cents(x.total))) ||
+        (x.tip && ![cents(total), cents(tip)].includes(cents(x.tip))),
+    )
+  )
+    return p;
+  const shifted =
+    /^sub *total\s+\$(\d+\.\d\d)\s+(?:sales )?tax\s+\$(\d+\.\d\d)\s+order total\s+\$(\d+\.\d\d)\s+(visa|mastercard|amex)\s+tip: *\$\3\s+card#?: *[*X]+\d{4} +\$(\d+\.\d\d)\s*\d*\s*$/i.exec(
+      a.slice(a.search(/^sub *total\s/im)),
+    );
+  if (
+    !shifted ||
+    shifted.slice(1).join("|").toLowerCase() !==
+      recap.slice(1).join("|").toLowerCase()
+  )
+    return p;
+  return {
+    ...p,
+    tax,
+    tip,
+    total: format(amount),
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
   };
 }

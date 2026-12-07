@@ -529,7 +529,12 @@ const mergeBackupFields = (
     backupType === "travel_ticket" || backupType === "wallet_transfer" ? backupType : localPreview.receiptType;
   const reportedCurrency = asText(backup.currency) ? normalizeCurrencyCode(asText(backup.currency)) : null;
   const quotedCurrency = asText(backup.currency_source_text);
-  const currencyEvidence = quotedCurrency ? readPrintedReceiptCurrency(
+  // A table or check number prefixed by # can be misread as a currency
+  // symbol. An identifier alone cannot override the user's fallback.
+  const bareAmount = quotedCurrency?.match(/^[£€$₱¥] *([0-9]{1,12})$/);
+  const identifierOnly = bareAmount && (readLocalReceiptOcrText(localPreview.receiptText) ?? localPreview.receiptText)
+    .split(/\r?\n/).some(line => /^(?:table|check|ticket|order|invoice|receipt|trans(?:action)?) *:? *# *(\d+) *$/i.exec(line.trim())?.[1] === bareAmount[1]);
+  const currencyEvidence = quotedCurrency && !identifierOnly ? readPrintedReceiptCurrency(
     /^[A-Z]{3}$/.test(quotedCurrency) ? "Currency: " + quotedCurrency : quotedCurrency,
   ) : null;
   const backupCurrency = currencyEvidence?.kind === "printed" && currencyEvidence.currency === reportedCurrency

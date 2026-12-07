@@ -364,3 +364,96 @@ import { pairedSterlingTable } from "../lib/receipt-sterling-table";
   assert.equal(read("3x Soup 6.00"),"Soup");
   assert.equal(read("Soup £4.00 2 £6.00"),"Soup");
 }
+
+import { reconcilePrintedCost } from "../lib/receipt-printed-cost";
+{
+  const text = "Qty Description Cost\n2 Tea 6.00\nCake 4.00\nTOTAL : 10.00";
+  const bill = {
+    ...base,
+    items: [
+      { description: "Tea", quantity: 2, unitPrice: "6.00", amount: "12.00" },
+      { description: "Cake", amount: "4.00" },
+    ],
+    receiptText: encodeLocalReceiptOcr({ text }),
+  };
+  const fixed = reconcilePrintedCost(bill);
+  assert.equal(fixed.items[0].amount, "6.00");
+  assert.equal(fixed.items[0].unitPrice, "3.00");
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(fixed.receiptText, bill.receiptText);
+  assert.equal(reconcilePrintedCost(fixed), fixed);
+  for (const t of [
+    text + "\nTotal 16.00",
+    text.replace("Tea", "Soup"),
+    text.replace("6.00", "5.00"),
+    text.replace("2 Tea", "3 Tea"),
+    text + "\nVOID",
+  ]) {
+    const input = { ...bill, receiptText: encodeLocalReceiptOcr({ text: t }) };
+    assert.equal(reconcilePrintedCost(input), input);
+  }
+}
+
+import { pairedInclusiveGrid } from "../lib/receipt-sterling-table";
+{
+ const grid=(price:string,footer="")=>({...base,currency:"GBP",currencyMentions:["GBP"],total:null,receiptText:encodeLocalReceiptOcr({text:`Garden Cafe
+Garden Cafe Main
+Order (Inc Tax) 24/08/2023
+PRODUCT PRICE QTY TOTAL
+Tea £3.00 2 £6.00
+Toast £${price} 1 £${price}
+Total Qty 3
+Sub Total £10.00
+Total £10.00
+Amount Due
+£10.00
+TAX RATE PERCENTAGE TAX
+20VAT 20.00% £1.67
+${footer}`})});
+ const a=grid("4.00"),b=grid("5.00");
+ for(const [first,second] of [[a,b],[b,a]]){
+ const result=pairedInclusiveGrid(first,second);
+ assert.equal(result?.items[0].description,"Tea");
+ assert.equal(result?.items[0].quantity,2);
+ assert.equal(result?.items[1].amount,"4.00");
+ assert.equal(result?.requiresReview,true);
+ }
+ assert.equal(pairedInclusiveGrid(a,a),null);
+ assert.equal(pairedInclusiveGrid(b,grid("6.00")),null);
+ assert.equal(pairedInclusiveGrid(a,grid("5.00","Total £11.00")),null);
+ assert.equal(pairedInclusiveGrid(a,{...b,billDate:"2022-08-24"}),null);
+}
+
+import { recoverPostTenderTip } from "../lib/receipt-amount-due";
+import { pairedMenuSpelling } from "../lib/receipt-menu-check";
+{
+ const source=(text:string)=>({...base,receiptText:encodeLocalReceiptOcr({text})});
+ const recap="Sub Total $10.00\nSales Tax $1.00\nOrder Total $11.00\n";
+ const shifted={...source(recap+"Visa\nTip: $11.00\nCard#: ****1234 $2.00"),total:null,subtotal:"10.00",tip:"11.00",items:[{description:"Lunch",amount:"10.00"}]};
+ const phone={...source(recap+"Visa $11.00\n+ Tip: $2.00\nCard#: ****1234"),total:null};
+ const visual={currency:"USD",subtotal:10,tax:1,total:11,tip:2,payment_method:"Visa"};
+ assert.equal(recoverPostTenderTip(shifted,phone,visual).total,"13.00");
+ assert.equal(recoverPostTenderTip(shifted,phone,{...visual,tip:3}),shifted);
+ assert.equal(recoverPostTenderTip(shifted,source("Suggested tips\n"+recap+"Visa $11.00\nTip: $2.00"),visual),shifted);
+ const a={...source("1 Quesadi11a 10.00"),items:[{description:"Quesadi11a",amount:"10.00"}]};
+ assert.equal(pairedMenuSpelling(a,source("Quesad11la 10.00")).items[0].description,"Quesadilla");
+ assert.equal(pairedMenuSpelling(a,source("Quesadilla 11.00")),a);
+ assert.equal(pairedMenuSpelling(a,source("Quesadilla 10.00\nSoup 10.00")),a);
+}
+
+import { recoverOrderedCosts } from "../lib/receipt-printed-cost";
+{
+ const scan=(body:string)=>({...base,total:"11.00",items:[],receiptText:encodeLocalReceiptOcr({text:body+"\nSubtotal 10.00\nSales Tax 1.00\nCheck Total 11.00"})});
+ const line=(description:string,amount:number|null,source_text:string,quantity=1)=>({description,amount,quantity,parser_evidence:{source_text}});
+ const tea=line("Tea",6,"Tea 6.00"),cake=line("Cake",4,"Cake 4.00");
+ const v={currency:"USD",total:11,tax:1,subtotal:10,line_items:[line("Water",null,"Water"),tea,cake]};
+ const detached=scan("Water\n6.00\nTea\n4.00\nCake");
+ assert.equal(recoverOrderedCosts(detached,v).items.length,2);
+ const extended=scan("Tea (2 @3.00) 6.00\nCake 4.00");
+ const priced={...v,line_items:[line("Tea",3,"Tea (2 @3.00) 6.00",2),cake]};
+ assert.equal(recoverOrderedCosts(extended,priced).items[0].amount,"6.00");
+ for(const input of [scan("Water\nCake 6.00\nTea 4.00"),scan("Water\nTea 6.00\nCake 4.00\nExtra 3.00"),scan("Water\nTea 6.00\nCake 4.00\nBalance Due 15.00")]){
+ assert.equal(recoverOrderedCosts(input,v),input);
+ }
+ assert.equal(recoverOrderedCosts(extended,{...priced,tax:2}),extended);
+}
