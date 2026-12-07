@@ -108,11 +108,24 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
  * already included in the item prices must never be added again. */
 // Preserve a printed rate only when it explains the exact adjustment.
 function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
-  if (!text || (kind!=="Tax" && kind!=="Service Charge") || !Number.isSafeInteger(base) || base<=0) return kind;
+  if (!text || (kind!=="Tax" && kind!=="Service Charge" && kind!=="Tip") || !Number.isSafeInteger(base) || base<=0) return kind;
   const marker="\n[[OCR_TEXT]]\n";
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
+  // Preserve explicit aggregate tax and gratuity labels only for a
+  // unique printed amount. Suggested percentages are not actual charges.
+  const named = kind==="Tax" ? "Total Taxes" : kind==="Tip" ? "Gratuity" : null;
+  if(kind==="Tip"){
+    const included=/^(\d{1,2}(?:\.\d+)?)% +GRATUITY\s+IS INCLUDED!?$/im.exec(body);
+    if(!included || Math.round(base*Number(included[1])/100)!==Math.round(Number(amount)*100))return kind;
+  }
+  if(named){
+    const exact=body.split(/\r?\n/).map(s=>s.trim()).filter(s=>
+      new RegExp("^"+named+" *:? *[$£€₱]?(\\d+\\.\\d\\d)$","i").test(s));
+    if(exact.length===1 && Number(exact[0].match(/\d+\.\d\d$/)?.[0])===Number(amount))return named;
+    if(kind==="Tip")return kind;
+  }
   const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
   const rows=body.split(/\r?\n/).map(s=>s.trim());
   const lines=rows.flatMap((s,i)=>{
@@ -145,7 +158,7 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
     ["Service Charge",p.serviceCharge,/service charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
-    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|vat|gst|ppn|pb1)$)/i],
+    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|total taxes|vat|gst|ppn|pb1)$)/i],
   ] as const;
   const extra = charges.flatMap(([description,value,pattern]) =>
     cents(value)>0 && !items.some(item=>pattern.test(item.description))
@@ -182,6 +195,23 @@ function printedCreditNames(source?: string | null) {
   return names;
 }
 
+// Equal-value coupons cannot be identified by amount alone. Keep the
+// printed identifiers only when the full ordered set and savings agree.
+function couponLabels(source:string|null|undefined,values:number[]){
+  if(!source||!values.length)return null;
+  const marker="\n[[OCR_TEXT]]\n";
+  const text=source.includes(marker)?source.slice(source.indexOf(marker)+marker.length):source;
+  const signed=[...text.matchAll(/^\d{4,12} *((?:TPD|CPN)\/\d{4,12}) +(\d+\.\d\d)-[A-Z]?$/gim)];
+  if(signed.length===values.length&&signed.every((m,i)=>Math.round(Number(m[2])*100)===values[i]))
+    return signed.map(m=>m[1]);
+  const savings=[...text.matchAll(/^INSTANT SAVINGS +\$ *(\d+\.\d\d)$/gim)];
+  if(savings.length!==1||Math.round(Number(savings[0][1])*100)!==values.reduce((s,v)=>s+v,0))return null;
+  const rows=[...text.matchAll(/^E +(\d{6,14}) +\/\d{4,12} +(\d+\.\d\d)-?$/gim)];
+  if(rows.length!==values.length||new Set(rows.map(m=>m[1])).size!==rows.length||
+    rows.some((m,i)=>Math.round(Number(m[2])*100)!==values[i]))return null;
+  return rows.map(m=>"Discount ("+m[1]+")");
+}
+
 // Keep gross purchases intact. A printed discount is a signed adjustment,
 // never an inferred difference or a second deduction from already-net prices.
 export function receiptDiscountItems(items: readonly {description:string; amount:string}[], p: {
@@ -206,8 +236,9 @@ export function receiptDiscountItems(items: readonly {description:string; amount
       parts.reduce((n,v)=>n+Math.round(Number(v)*100),0)!==discount) return [];
   const names = printedCreditNames(p.receiptText);
   const values = parts.map(v=>Math.round(Number(v)*100));
-  return [...charges,...values.map(value=>({
-    description: values.indexOf(value) === values.lastIndexOf(value) ? names.get(value) || "Discount" : "Discount",
+  const coupons=couponLabels(p.receiptText,values);
+  return [...charges,...values.map((value,index)=>({
+    description: coupons?.[index] ?? (values.indexOf(value) === values.lastIndexOf(value) ? names.get(value) || "Discount" : "Discount"),
     amount: (-value/100).toFixed(2),
   }))];
 }
@@ -219,9 +250,12 @@ export function receiptCreditsMatch(items:readonly ReceiptPrice[], discount?:str
   const actual=credits.map(i=>-Math.round(Number(i.amount)*100)).sort((a,b)=>a-b);
   if (expected.length!==actual.length || expected.some((n,i)=>!Number.isSafeInteger(n) || n!==actual[i])) return false;
   const names = printedCreditNames(source);
-  return credits.every(credit=>{
+  const coupons=couponLabels(source,credits.map(c=>-Math.round(Number(c.amount)*100)));
+  return credits.every((credit,index)=>{
     const value = -Math.round(Number(credit.amount)*100);
-    return (credit.description.trim()==="Discount" ||
+    const label=credit.description.trim();
+    const coupon=coupons?.[index]===label;
+    return (coupon || label==="Discount" ||
       (actual.indexOf(value)===actual.lastIndexOf(value) && credit.description.trim()===names.get(value))) &&
     /^-\d+(?:\.\d{1,2})?$/.test(credit.amount ?? "") && Number(credit.amount)<0;
   }) &&
@@ -526,6 +560,28 @@ export function pendingReceiptLines<
       )
     )
       return false;
+    // Register IDs often lose their leading zeros or acquire a decimal.
+    // Require a matching printed identifier before removing a possible item.
+    if (label === "authorization" && lines.some(line => {
+      const id = /^authorization *[:#-]? *(\d{4,12})$/.exec(line);
+      return id && [cents(item.amount), Number(item.amount)].includes(Number(id[1]));
+    })) return false;
+    if (label === "authorized amount" && lines.some(line =>
+      /^authorized amount\b/.test(line)
+    ) && total && cents(item.amount) === cents(total)) return false;
+    if (/\bticket *:? *#\d+ (?:visa|mastercard|amex)$/.test(label) &&
+        lines.some(line => /^(?:visa|mastercard|amex) +\d{4}$/.test(line) &&
+          label.endsWith(" " + line.split(" ")[0]) &&
+          Number(line.slice(-4)) === Number(item.amount))) return false;
+    if (/\b(?:visa|mastercard|amex)\b.*\b(?:resp: *a *pproved|aid)$/.test(label) &&
+        lines.some(line => /^(?:aid +[a-f0-9 ]{8,}|.*\bresp: *a *pproved)\b/.test(line))) return false;
+    if (/^(?:(?:to stay|to go|dine in|take out) +)?tota[1l]:?$/.test(label) &&
+        total && cents(item.amount) === cents(total)) return false;
+    if (/^(?:visa|amex|mastercard) +#?[x*]{4,} *\d{4}$/.test(label)) return false;
+    if (/^auth:?$/.test(label) && lines.some(line => {
+      const code=/^auth *: *(\d{4,12})$/.exec(line);
+      return code && Number(code[1])===cents(item.amount);
+    })) return false;
     const minor = cents(item.amount);
     if (addresses.has(label + "|" + minor)) return false;
     const prefix = kind(label) + "|";

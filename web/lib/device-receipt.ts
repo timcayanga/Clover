@@ -1,3 +1,4 @@
+import {readUnitColumns} from "./receipt-unit-columns";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
@@ -548,6 +549,8 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
+  const columns = readUnitColumns(original);
+  if (columns) return {preview:columns,reliable:false};
   const preview = recoverWrappedDescriptions(original, lines);
   const matching = (candidate:typeof primary) => {
     if (!candidate.complete || candidate.pagesRead !== 1 || candidate.totalPages !== 1) return false;

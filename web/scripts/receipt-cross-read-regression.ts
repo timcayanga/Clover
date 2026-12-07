@@ -227,8 +227,6 @@ import {
     assert.equal(restoreMenuCounts(p, scan(s)), p);
 }
 
-
-
 {
   const a = scan("1 Apple Tart 14.00\n1 € 13.00\nTotal 27.00"),
     b = scan("1 Appie Tart\nSoup\nTotal 27.00");
@@ -274,5 +272,247 @@ import {
     reviewFinalRead(p, a.receiptText, b.receiptText, { ...v, total: 28 }),
     p,
   );
+}
+
+import {
+  pairedCounterMeal,
+  restoreMenuDetails,
+} from "../lib/receipt-menu-continuations";
+{
+  const header = "Oak Cafe\nJun 3, 2024\n";
+  const table =
+    "FOR HERE\nChicken Plate $10.00\n1/2 Chicken, Rice\nSubtotal $10.00\nSales Tax $1.00\nTotal $11.00";
+  const make = (s: string) => ({
+    ...scan(header + s),
+    billDate: day,
+    total: "11.00",
+    items: [{ description: "Chicken Plate", amount: "10.00" }],
+  });
+  const p = make(table),
+    h = make(table.replace("FOR HERE", "For here"));
+  assert.equal(
+    pairedCounterMeal(p, h)?.items[0].description,
+    "Chicken Plate · 1/2 Chicken, Rice",
+  );
+  for (const bad of [
+    table.replace("Rice", "Tea"),
+    table.replace("$1.00", "$2.00"),
+    table + "\nRefund",
+    table + "\nSoup $1.00",
+  ]) {
+    assert.equal(pairedCounterMeal(p, make(bad)), null);
+  }
+  assert.equal(restoreMenuDetails(p, h).items[0].amount, "10.00");
+  assert.equal(restoreMenuDetails(p, make(table.replace("Rice", "Tea"))), p);
+}
+{
+  const valid = { description: "Visa Gift Card", amount: "20.00" };
+  const noise = [
+    { description: "Authorization", amount: "1732.45" },
+    { description: "Staff Ticket: #29 Visa", amount: "7286.00" },
+    { description: "Authorized Amount", amount: "20.00" },
+  ];
+  assert.deepEqual(
+    pendingReceiptLines(
+      [...noise, valid],
+      "20.00",
+      "Authorization 173245\nVisa 7286\nAuthorized Amount $20.00",
+    ),
+    [valid],
+  );
+  assert.deepEqual(
+    pendingReceiptLines(noise, null, "Authorization 198700"),
+    noise,
+  );
+}
+import {
+  pairedUnitColumns,
+  readUnitColumns,
+} from "../lib/receipt-unit-columns";
+{
+  const make = (rows: string) => ({
+    ...scan(
+      "Oak Cafe\nDate: 2024-06-03 12:30\nItem | QTY | Amount\n" +
+        rows +
+        "\nTotal: 12.00\nSub Total : 12.00\nTaxes: 0.00\nDiscount : 0.00",
+    ),
+    total: "12.00",
+    billDate: day,
+  });
+  const h = make("Soup 1 3.00\nSoup 1 3.00\nTea 1 2.00\nCoffee 1 4.00");
+  const p = make("Soup 3.00\nSoup\nTea 00\n2.\nCoffee 4.00");
+  assert.equal(readUnitColumns(h)?.items.length, 4);
+  assert.equal(pairedUnitColumns(p, h)?.items.length, 4);
+  for (const wrong of [
+    "Soup 3.00\nSoup\nTea 00\n5.\nCoffee 4.00",
+    "Soup 3.00\nTea 2.00\nCoffee 4.00",
+    "Soup 3.00\nSoup\nTea 99\nCoffee 4.00",
+  ]) {
+    assert.equal(pairedUnitColumns(make(wrong), h), null);
+  }
+  assert.equal(readUnitColumns(make("Soup 1 3.00\nTea 1 8.00")), null);
+  assert.equal(pairedUnitColumns(p, { ...h, currency: "EUR" }), null);
+}
+
+import { recoverRegisterSavings } from "../lib/receipt-register-savings";
+import {
+  receiptDiscountItems,
+  receiptCreditsMatch,
+  receiptAdjustmentItems,
+} from "../../shared/split-bill-experience";
+{
+  const make = (signed: boolean) => ({
+    ...scan(
+      "Oak\nWholesale\nMember 123456\n10001 Tea 6.00\nE 000001 /10001 1.00" +
+        (signed ? "-" : "") +
+        "\n10002 Rice 5.00\nE 000002 /10002 1.00" +
+        (signed ? "-" : "") +
+        "\nSUBTOTAL 9.00\nTAX 1.00\n**** TOTAL 10.00\nAPPROVED - Purchase\nAMOUNT: $10.00\nINSTANT SAVINGS $ 2.00",
+    ),
+    billDate: day,
+    currencyMentions: [],
+  });
+  const p = make(false),
+    h = make(true);
+  const v = {
+    merchant_raw: "Oak Wholesale",
+    currency: "USD",
+    transaction_date: day.slice(0, 10),
+    total: 10,
+    tax: 1,
+    subtotal: 9,
+    discount: 2,
+    line_items: [
+      { description: "Tea", amount: 6 },
+      { description: "Rice", amount: 5 },
+    ],
+  };
+  const result = recoverRegisterSavings(p, h, v);
+  assert.equal(result.requiresReview, true);
+  assert.deepEqual(result.discountParts, ["1.00", "1.00"]);
+  const credits = receiptDiscountItems(
+    result.items.map((i) => ({
+      description: i.description,
+      amount: i.amount!,
+    })),
+    result,
+  );
+  assert.deepEqual(
+    credits.map((i) => i.description),
+    ["Tax", "Discount (000001)", "Discount (000002)"],
+  );
+  assert.ok(
+    receiptCreditsMatch(
+      credits,
+      result.discount,
+      result.discountParts,
+      result.receiptText,
+    ),
+  );
+  assert.ok(
+    !receiptCreditsMatch(
+      [credits[1], credits[1]],
+      result.discount,
+      result.discountParts,
+      result.receiptText,
+    ),
+  );
+  assert.equal(recoverRegisterSavings(p, p, v), p);
+  assert.equal(recoverRegisterSavings(p, h, { ...v, discount: 1 }), p);
+  assert.equal(recoverRegisterSavings(p, h, { ...v, total: 11 }), p);
+  assert.equal(
+    recoverRegisterSavings(p, h, {
+      ...v,
+      line_items: v.line_items.slice().reverse(),
+    }),
+    p,
+  );
+  const charge = (text: string) =>
+    receiptAdjustmentItems([{ description: "Tea", amount: "10.00" }], {
+      total: "11.00",
+      tip: "1.00",
+      receiptText: text,
+    })[0].description;
+  assert.equal(charge("Gratuity 1.00"), "Tip");
+  assert.equal(charge("Gratuity 1.00\n10% GRATUITY\nIS INCLUDED!"), "Gratuity");
+}
+import {
+  settledWarehouse,
+  reviewRegisterNumbers,
+} from "../lib/receipt-register-savings";
+{
+  const text =
+    "Oakwood\nWholesale\nCalgary AB T3T 0E3\nMember 123456\n12345 TEA 8.00G\n123456TPD/12345 2.00-G\n12345 TEA 8.00G\n123456TPD/12345 2.00-G\nSUBTOTAL 12.00\nTAX 1.00\nTOTAL 13.00\nACCT: MASTERCARD\nAUTH $: 15 2024/06/03\nInvoice Number: 1234\nPurchase - Card\n01 APPROVED - THANK YOU 027\nAMOUNT: $13.00";
+  const make = (s: string) => ({
+    ...scan(s),
+    currencySource: "user_default" as const,
+    currencyMentions: [],
+    billDate: day,
+  });
+  const h = make("Oakw\n2024/06/03");
+  const r = settledWarehouse(make(text), h)!;
+  assert.equal(r.currency, "CAD");
+  assert.equal(r.total, "13.00");
+  assert.equal(r.items.length, 2);
+  assert.ok(r.requiresReview);
+  const credits = receiptDiscountItems(
+    r.items.map((i) => ({ description: i.description, amount: i.amount! })),
+    r,
+  );
+  assert.deepEqual(
+    credits.map((i) => i.description),
+    ["Tax", "TPD/12345", "TPD/12345"],
+  );
+  assert.ok(
+    receiptCreditsMatch(credits, r.discount, r.discountParts, r.receiptText),
+  );
+  for (const bad of [
+    text.replace("APPROVED", "DECLINED"),
+    text.replace("13.00", "14.00"),
+    text.replace("TPD/12345", "TPD/12346"),
+    text.replace("8.00G", "9.00G"),
+    text + "\nUNPAID",
+  ])
+    assert.equal(settledWarehouse(make(bad), h), null);
+  const p = {
+    ...scan("Green Tea 123456789\nAuth: 130960"),
+    total: "25.00",
+    items: [
+      { description: "Green Tea", amount: "1234567.89" },
+      { description: "Auth", amount: "1309.60" },
+    ],
+  };
+  const cleaned = reviewRegisterNumbers(p);
+  assert.equal(cleaned.items.length, 1);
+  assert.equal(cleaned.items[0].amount, null);
+  assert.equal(cleaned.receiptText, p.receiptText);
+  assert.equal(
+    reviewRegisterNumbers({ ...p, total: "1235877.49" }).items,
+    p.items,
+  );
+}
+{
+  const read = (a: string, b: string) =>
+    restoreMenuDetails(
+      {
+        ...scan(a),
+        total: "10.00",
+        items: [
+          { description: "Lunch", amount: "7.00" },
+          { description: "Tea", amount: "3.00" },
+        ],
+      },
+      scan(b),
+    ).items[0].description;
+  const a = "Lunch 7.00\n*NO ONIONS\nTea 3.00";
+  assert.equal(
+    read(a, "Lunch\n7.00\nNO ONIONS\nTea 3.00"),
+    "Lunch · NO ONIONS",
+  );
+  assert.equal(read(a, "Lunch\n7.00\nNO ONIONS\nCake 3.00"), "Lunch");
+  assert.equal(read(a, "Lunch\n7.00\nNO ONIONS\nTea 3.00\nNO ONIONS"), "Lunch");
+  const bundle = "2 Lunch, 1 rice,\n1 salad 7.00\nTea 3.00";
+  assert.equal(read(bundle, bundle + "\nTax"), "Lunch · 1 rice, 1 salad");
+  assert.equal(read(bundle, bundle.replace("salad", "bread")), "Lunch");
 }
 console.log("Cross-read receipt checks passed");

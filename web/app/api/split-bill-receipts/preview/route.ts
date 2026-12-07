@@ -1,3 +1,6 @@
+import {recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
+import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
+import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
 import { reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
@@ -174,7 +177,7 @@ const tryReceiptBackup = async (params: {
     const rounded = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
     const guest = recoverGuestCheck(rounded, params.phone, visual);
     const faded = recoverFadedCheck(guest, params.phone, visual);
-    const restored = crossReadHeading(faded, params.phone, visual);
+    const restored = recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;
@@ -381,6 +384,9 @@ export async function POST(request: Request) {
           const agreed = offlineSync && !devicePreview && preview
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedFoodCheck(preview, phone)
+              ?? settledWarehouse(preview, phone)
+              ?? pairedCounterMeal(preview, phone)
+              ?? pairedUnitColumns(preview, phone)
               ?? pairedMenuChoices(preview, phone)
               ?? matchingPrintedBasket(preview, phone)
               ?? matchingLevyReceipt(preview, phone)
@@ -448,7 +454,9 @@ export async function POST(request: Request) {
           preview = restorePackSizes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
           preview = simplifyMenuIndexes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
           preview = restoreMenuCounts(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restoreMenuDetails(preview, phone ?? deviceRead?.spelling);
           preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
+          preview = reviewRegisterNumbers(preview);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

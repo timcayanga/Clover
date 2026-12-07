@@ -4626,6 +4626,12 @@ import {
   assert.equal(restored.requiresReview,true);
   for(const wrong of ["Tea 8.00","Tea 4.88","Milk 4.00","Tea 4.00 SR\nTea 4.00"])
     assert.equal(recoverCountedGst(lower,bill(raw.replace("Tea 4.00",wrong)),drift),lower);
+  const wrapped = (text: string) => bill(raw.replace("Tea 4.00", text+"\nTea 4.00"));
+  const withSide = wrapped("2 Small rolls");
+  assert.equal(recoverCountedGst(withSide, wrapped("2 Small roll"), visual).items[0]?.description, "Soup · 2 Small rolls");
+  assert.equal(recoverCountedGst(withSide, phone, visual), withSide);
+  const payment = wrapped("2 Card payment");
+  assert.equal(recoverCountedGst(payment, payment, visual), payment);
   const noCurrency = {...uncertain,currency:null};
   assert.equal(recoverCountedGst(lower,phone,noCurrency),lower);
   const local = {...lower,receiptText:opticalText(raw.replace("Oak Cafe","Oak Cafe\nTEL +60312345678"))};

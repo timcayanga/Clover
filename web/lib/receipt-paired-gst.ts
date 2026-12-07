@@ -268,12 +268,28 @@ export function recoverCountedGst(
     witness.split("\n").filter(line => / \d+\.\d\d SR *$/i.test(line)).length === Number(count);
   if (visual.currency == null && !witnessedTax) return bill;
   if ((bill.backupParser.confidence ?? 0) < 90 && !witnessedTax) return bill;
-  if (rows.length !== visual.line_items.length) return bill;
+  // Some readers omit a modifier with no separate price. Align a copy
+  // only when both optical transcripts place it between the same products.
+  const aligned = visual.line_items.slice();
+  if (witnessedTax && aligned.length === Number(count) && rows.length === aligned.length + 1) {
+    const label = (line: string) => key(line.replace(/^1 +/, "").replace(/ +\d+\.\d\d SR$/i, ""));
+    const i = rows.findIndex(line => !/ \d+\.\d\d SR$/i.test(line));
+    const text = rows[i] ?? "";
+    if (i <= 0 || i >= rows.length - 1 || !/^\d{1,2} +[a-z][a-z -]{4,}$/i.test(text) ||
+        /\b(?:cash|card|payment|discount|refund|void|tip|balance)\b/i.test(text)) return bill;
+    const lines = witness.split("\n").map(s => s.trim()).filter(Boolean);
+    const matches = lines.filter((line, j) => j > 0 && j + 1 < lines.length &&
+      (key(line) === key(text) || key(line) === key(text.slice(0,-1))) &&
+      label(lines[j-1]) === label(rows[i-1]) && label(lines[j+1]) === label(rows[i+1]));
+    if (matches.length !== 1) return bill;
+    aligned.splice(i, 0, { description: text, quantity: Number(text.split(" ")[0]) });
+  }
+  if (rows.length !== aligned.length) return bill;
   const items: Bill["items"] = [];
   let correction: string | null = null;
   let disputedWhole = false;
   for (const [index, row] of rows.entries()) {
-    const candidate = visual.line_items[index];
+    const candidate = aligned[index];
     if (
       !candidate ||
       typeof candidate.description !== "string" ||
