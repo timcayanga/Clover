@@ -506,3 +506,79 @@ export function reviewFaintHeading(
     confidence: Math.min(35, p.confidence),
   };
 }
+
+export function receiptEditDistance(a: string, b: string) {
+  const costs = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = costs[0];
+    costs[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const old = costs[j];
+      costs[j] = Math.min(
+        old + 1,
+        costs[j - 1] + 1,
+        prev + Number(a[i - 1] !== b[j - 1]),
+      );
+      prev = old;
+    }
+  }
+  return costs[b.length];
+}
+
+// Two independent transcripts can corroborate a damaged heading without
+// a common postcode. Require the quoted visual name, a matching purchase
+// total and close first lines. Keep a complete existing name intact.
+export function reviewDamagedHeading(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  const name = String(v.merchant_raw ?? "").trim(),
+    target = key(name),
+    old = key(p.merchantName ?? "");
+  if (
+    !h ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 85 ||
+    !usable(name) ||
+    target.length < 14 ||
+    !old ||
+    old === target ||
+    old.includes(target) ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.currencyWarning ||
+    !p.total ||
+    Number(p.total) !== v.total
+  )
+    return p;
+  const quote = String(
+    (v.parser_evidence as { source_text?: string })?.source_text ?? "",
+  ).split(/\r?\n/)[0];
+  if (key(quote) !== target) return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (!a || !b || a === b) return p;
+  const names = [a, b].map((t) => key(header(t)[0] ?? ""));
+  if (
+    names.some((n) => !n || n.length > 75 || n === target) ||
+    !names.some((n) => n.startsWith(old) || n === old)
+  )
+    return p;
+  const errors = names
+    .map((n) => receiptEditDistance(n, target))
+    .sort((x, y) => x - y);
+  if (
+    errors[0] > target.length * 0.18 ||
+    errors[1] > target.length * 0.36 ||
+    receiptEditDistance(old, target) > target.length * 0.6
+  )
+    return p;
+  return {
+    ...p,
+    merchantName: name,
+    requiresReview: true,
+    confidence: Math.min(35, p.confidence),
+    deviceItemEvidence: p.deviceItemEvidence ?? h.receiptText,
+  };
+}

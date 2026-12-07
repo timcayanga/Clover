@@ -350,3 +350,57 @@ export function weekdayRegisterDate(source: string) {
     .filter(iso => new Date(iso).getUTCDay() === weekdayIndex);
   return candidates.length === 1 ? candidates[0] + "T00:00:00.000Z" : null;
 }
+
+// Repair tightly printed month stamps only when two transcripts and the
+// visual date agree. The original strings remain available for review.
+export function corroboratedRegisterDay(
+  a: string,
+  b: string,
+  visual: unknown,
+): string | null {
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    typeof visual !== "string" ||
+    !/^20\d\d-\d\d-\d\d$/.test(visual)
+  )
+    return null;
+  const [year, month, day] = visual.split("-").map(Number);
+  if (
+    toIsoDate(year, month, day) !== visual ||
+    Date.parse(visual) > Date.now() + 86400000
+  )
+    return null;
+  function compact(text: string) {
+    const hits: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!/\b(?:[01]?\d|2[0-3]):[0-5]\d|\bREG[0O]\w*/i.test(line)) continue;
+      for (const m of line.matchAll(
+        /\b(?:([0-3O]?\d) *([a-z]{3})|([a-z]{3})\.? *([0-3O]?\d))['’" ] *(\d{2})\b/gi,
+      )) {
+        const mo = monthIndexes.get((m[2] || m[3]).toLowerCase());
+        if (mo)
+          hits.push(
+            toIsoDate(
+              2000 + Number(m[5]),
+              mo,
+              Number((m[1] || m[4]).replace(/o/i, "0")),
+            ) ?? "",
+          );
+      }
+    }
+    return hits.length === 1 && hits[0] === visual;
+  }
+  if (
+    [a, b].some(
+      (t) =>
+        otherDateLabel.test(t) ||
+        getExplicitEvidenceDates(t).some((d) => d !== visual),
+    )
+  )
+    return null;
+  if ([a, b].every((t) => !validNumericReceiptDates(t).length && compact(t)))
+    return visual + "T00:00:00.000Z";
+  return null;
+}

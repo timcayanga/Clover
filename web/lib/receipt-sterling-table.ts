@@ -354,3 +354,187 @@ export function pairedInclusiveGrid(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(40, p.confidence),
   };
 }
+
+// Some coded menus have only a line price, even on multi-unit rows.
+// A second reading may put the code and price on separate lines. Require
+// all names in order, a complete price column, and a matching fee recap.
+export function recoverCodedServiceTable(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  if (
+    !h ||
+    v.currency !== "GBP" ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length < 2 ||
+    v.line_items.length > 100 ||
+    p.billDate !== h.billDate ||
+    p.billDate?.slice(0, 10) !== v.transaction_date ||
+    p.merchantName !== h.merchantName ||
+    !p.merchantName ||
+    key(p.merchantName) !== key(String(v.merchant_raw)) ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.currencyMentions.some((c) => c !== "GBP") ||
+        (x.currency !== "GBP" && x.currencySource !== "user_default") ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        [x.tax, x.tip, x.discount, x.rounding].some(Number),
+    ) ||
+    [v.tax, v.tip, v.discount, v.rounding].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (!a || !b || a === b) return p;
+  function table(t: string) {
+    if (
+      classifyUnsettledPurchaseDocument(t) ||
+      hasConflictingCashSettlement(t) ||
+      /\b(?:void|refund|discount|unpaid|partial|deposit|tip|gratuity|change|USD|EUR|credit)\b|[$€₱]/i.test(
+        t,
+      )
+    )
+      return null;
+    const post = t.match(/\b[A-Z]{1,2}[0-9O][A-Z0-9]? +\d[A-Z]{2}\b/i)?.[0];
+    const phone = t.match(/\b020(?:[ -]*\d){8}\b/)?.[0];
+    const recap =
+      /^Sub Total: *(\d+\.\d\d)\s+(\d{1,2})% (Opt Serv Chrg|Service Charge) *:? *(\d+\.\d\d)\s+TOTAL: *(\d+\.\d\d)\s*$/im.exec(
+        t,
+      );
+    if (
+      !post ||
+      !phone ||
+      !recap ||
+      (t.match(/\btotal\b/gi) || []).length !== 2
+    )
+      return null;
+    const [, sub, rate, label, fee, total] = recap;
+    if (
+      !cents(fee) ||
+      Math.round((cents(sub) * Number(rate)) / 100) !== cents(fee) ||
+      cents(sub) + cents(fee) !== cents(total) ||
+      Number(v.subtotal) !== Number(sub) ||
+      Number(v.total) !== Number(total) ||
+      Number(v.service_charge) !== Number(fee) ||
+      [p, h!].some(
+        (x) =>
+          x.total !== total ||
+          (x.serviceCharge && cents(x.serviceCharge) !== cents(fee)),
+      )
+    )
+      return null;
+    const parts = t
+      .slice(0, recap.index)
+      .split(
+        /^(?:Code Qty Description Price|Price\s+Code Qty Description)\s*$/im,
+      );
+    if (parts.length !== 2 || /[-−(] *\d+\.\d\d/.test(parts[1])) return null;
+    return {
+      post: post.toUpperCase().replace(/O(?= )/, "0"),
+      phone: phone.replace(/\D/g, ""),
+      sub,
+      fee,
+      total,
+      label: rate + "% " + label,
+      body: parts[1],
+      prices: parts[1].match(/\d+\.\d\d\b/g) ?? [],
+    };
+  }
+  const l = table(a),
+    r = table(b);
+  if (
+    !l ||
+    !r ||
+    l.post !== r.post ||
+    l.phone !== r.phone ||
+    l.label !== r.label
+  )
+    return p;
+  const count = v.line_items.length;
+  const full = l.prices.length === count ? l : r,
+    other = full === l ? r : l;
+  if (
+    full.prices.length !== count ||
+    full.prices.reduce((s, k) => s + cents(k), 0) !== cents(full.sub)
+  )
+    return p;
+  // Allow one stray OCR price only beside another price on the same line.
+  // Never select an arbitrary subset of prices to make the receipt balance.
+  const corroborating =
+    other.body
+      .replace(/(\d+\.\d\d) +\d+\.\d\d *$/gm, "$1")
+      .match(/\d+\.\d\d\b/g) ?? [];
+  if (
+    other.prices.length > count + 1 ||
+    corroborating.join() !== full.prices.join()
+  )
+    return p;
+  const words = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\b\w*\d\w*\b/g, "")
+      .replace(/[^a-z]/g, "");
+  const items: Bill["items"] = [];
+  let multiplied = false;
+  for (const [i, row] of v.line_items.entries()) {
+    if (
+      !row ||
+      typeof row.description !== "string" ||
+      !words(row.description) ||
+      row.participant_allocations?.length ||
+      !Number.isInteger(row.quantity) ||
+      row.quantity < 1 ||
+      row.quantity > 99
+    )
+      return p;
+    const amount = full.prices[i],
+      quantity = row.quantity;
+    if (
+      Number(row.unit_price) !== Number(amount) ||
+      Math.round(Number(row.amount) * 100) !== quantity * cents(amount) ||
+      cents(amount) % quantity !== 0 ||
+      !cents(amount)
+    )
+      return p;
+    if (quantity > 1) {
+      const start = row.description
+        .split(/\s+/)
+        .slice(0, 2)
+        .join(" ")
+        .toLowerCase();
+      if (
+        ![a, b].every((t) =>
+          (" " + t.toLowerCase().replace(/\s+/g, " ") + " ").includes(
+            " " + quantity + " " + start + " ",
+          ),
+        )
+      )
+        return p;
+      multiplied = true;
+    }
+    items.push({
+      description: row.description,
+      quantity,
+      unitPrice: (cents(amount) / quantity / 100).toFixed(2),
+      amount,
+    });
+  }
+  const names = items.map((i) => words(i.description)).join("");
+  if (!multiplied || [l, r].some((x) => words(x.body) !== names)) return p;
+  return {
+    ...p,
+    currency: "GBP",
+    currencySource: "receipt_location",
+    items: [...items, { description: l.label, amount: l.fee }],
+    subtotal: l.sub,
+    serviceCharge: null,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}

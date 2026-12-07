@@ -4940,3 +4940,15 @@ import { reviewFaintHeading } from "../lib/receipt-paired-header";
  const clear={...p,receiptText:encodeLocalReceiptOcr({text:title+"\n"+district,opticalLines:[{...dateLine,text:title,confidence:.95}]})};
  assert.equal(reviewFaintHeading(clear,h,visual),clear);
 }
+
+import { reviewDamagedHeading } from "../lib/receipt-paired-header";
+{
+ const name="Garden Bistro and Cafe",title="Garden Bstro ard Cafe";
+ const p={...registerRead,merchantName:title,total:"12.00",currencyWarning:null,
+   backupParser:{...registerRead.backupParser!,schemaValidated:true,confidence:92},receiptText:opticalText(title)};
+ const h={...p,receiptText:opticalText("Garden Bistro amd Cafe")};
+ const v={merchant_raw:name,total:12,parser_evidence:{source_text:name+"\nOrder"}};
+ assert.equal(reviewDamagedHeading(p,h,v).merchantName,name);
+ assert.equal(reviewDamagedHeading(p,h,{...v,total:14}),p);
+ assert.equal(reviewDamagedHeading(p,{...h,receiptText:opticalText("Different Restaurant")},v),p);
+}

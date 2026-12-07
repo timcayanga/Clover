@@ -458,3 +458,173 @@ import { recoverOrderedCosts } from "../lib/receipt-printed-cost";
  }
  assert.equal(recoverOrderedCosts(extended,{...priced,tax:2}),extended);
 }
+
+import { pairedTakeout } from "../lib/receipt-paired-takeout";
+import { recoverCodedServiceTable } from "../lib/receipt-sterling-table";
+{
+  const scan = (text: string) => ({
+    ...base,
+    currencyMentions: [],
+    billDate: null,
+    total: null,
+    receiptText: encodeLocalReceiptOcr({ text }),
+  });
+  const order =
+    "Garden Cafe\n5/6/22, 12:33 PM\nTake Out\n1 Soup 8.00\nNo Nuts\n8.00\nSubtotal\n.60\nSales Tax\n8.60\nTotal\nSuggested Tips\n15%=1.20\nOrder online at\nordergardencafe.shop.com";
+  const second = order.replace("Soup 8.00", "Soup\n8.00");
+  const a = scan(order),
+    b = scan(second);
+  const found = pairedTakeout(a, b);
+  assert.equal(found?.total, "8.60");
+  assert.equal(found?.items[0].description, "Soup No Nuts");
+  assert.equal(found?.billDate, null);
+  assert.equal(found?.requiresReview, true);
+  for (const bad of ["No Nuts", "8.60", "5/6/22", "ordergardencafe"]) {
+    assert.equal(pairedTakeout(a, scan(second.replace(bad, "Other"))), null);
+  }
+  assert.equal(pairedTakeout(a, a), null);
+  assert.equal(pairedTakeout(a, { ...b, total: "9.00" }), null);
+  const grid =
+    "Garden Cafe\nSW1A 1AA\n020 11112222\nCode Qty Description Price\nA1 2 Tea 4.00\nB2 1 Soup 6.00\nSub Total: 10.00\n10% Service Charge 1.00\nTOTAL: 11.00";
+  const uk = (s: string) => ({
+    ...scan(s),
+    merchantName: "Garden Cafe",
+    billDate: "2023-08-24",
+    currency: "GBP",
+    total: "11.00",
+  });
+  const one = uk(grid),
+    two = uk(grid.replace("Tea 4.00", "Tea\n4.00"));
+  const visual = {
+    currency: "GBP",
+    merchant_raw: "Garden Cafe",
+    transaction_date: "2023-08-24",
+    subtotal: 10,
+    total: 11,
+    service_charge: 1,
+    line_items: [
+      { description: "Tea", quantity: 2, unit_price: 4, amount: 8 },
+      { description: "Soup", quantity: 1, unit_price: 6, amount: 6 },
+    ],
+  };
+  const result = recoverCodedServiceTable(one, two, visual);
+  assert.equal(result.items[0].amount, "4.00");
+  assert.equal(result.items[0].unitPrice, "2.00");
+  assert.equal(result.items[2].amount, "1.00");
+  assert.equal(result.requiresReview, true);
+  for (const field of ["SW1A 1AA", "10%", "Soup", "4.00", "2 Tea"]) {
+    assert.equal(
+      recoverCodedServiceTable(one, uk(grid.replace(field, "Other")), visual),
+      one,
+    );
+  }
+  assert.equal(
+    recoverCodedServiceTable(one, two, { ...visual, total: 12 }),
+    one,
+  );
+}
+
+import { corroboratedRegisterDay } from "../lib/receipt-date-evidence";
+{
+  const a = "Order JUNO3'14 2:40PM",
+    b = 'JUNO3"14 2:40PM';
+  assert.equal(
+    corroboratedRegisterDay(a, b, "2014-06-03"),
+    "2014-06-03T00:00:00.000Z",
+  );
+  assert.equal(corroboratedRegisterDay(a, b, "2014-06-04"), null);
+  assert.equal(corroboratedRegisterDay(a, a, "2014-06-03"), null);
+  assert.equal(
+    corroboratedRegisterDay(a, b + "\n06/04/2014", "2014-06-03"),
+    null,
+  );
+  assert.equal(
+    corroboratedRegisterDay("03/04/19", "Date 03/04/19", "2019-03-04"),
+    null,
+  );
+}
+
+import { recoverBoundedBasket } from "../lib/receipt-bounded-basket";
+import { recoverPairedDue } from "../lib/receipt-paired-due";
+{
+  const scan = (text: string) => ({
+    ...base,
+    currencyMentions: [],
+    items: [{ description: "Address", amount: "140.00" }],
+    subtotal: "10.00",
+    tax: "1.00",
+    total: "12.00",
+    receiptText: encodeLocalReceiptOcr({ text }),
+  });
+  const text =
+    "140 Main St\n2 Tea 6.00\nTall\n1 Cake 4.00\nSubtotal 10.00\nCarry Out 1.00\nTax 1.00\nTotal 12.00\nTip Suggestions\n20%: 2.40";
+  const p = scan(text),
+    found = recoverBoundedBasket(p);
+  assert.deepEqual(
+    found.items.map((x) => [x.description, x.amount]),
+    [
+      ["2 Tea Tall", "6.00"],
+      ["1 Cake", "4.00"],
+      ["Carry Out", "1.00"],
+    ],
+  );
+  assert.equal(found.requiresReview, true);
+  assert.equal(found.receiptText, p.receiptText);
+  for (const bad of [
+    text + "\nBalance Due 15.00",
+    text.replace("Tall", "Extra 2.00"),
+    text.replace("Carry Out", "Discount"),
+    text.replace("Cake", "Payment"),
+    text.replace("6.00", "5.00"),
+  ]) {
+    const q = scan(bad);
+    assert.equal(recoverBoundedBasket(q), q);
+  }
+  const header =
+    "Garden Kitchen\nCafe and Grill\nVAT: 1234567A\nTel:01 1234567\n16Feb'19 21:31\n";
+  const body = "1 Tea 6.00\n1 Cake 4.00\nBalance Due 10.00\nwww.garden.ie/menu";
+  const purchase = (s: string) => ({
+    ...scan(s),
+    billDate: null,
+    total: null,
+    tax: "12345.67",
+    currencySource: "user_default" as const,
+    backupParser: {
+      reason: null,
+      model: "test",
+      promptVersion: "test",
+      schemaValidated: true,
+      confidence: 95,
+    },
+  });
+  const a = purchase(header + body),
+    b = purchase(header + body.replace("Tea ", "Tea\n"));
+  const v = {
+    merchant_raw: "Garden Kitchen Cafe and Grill",
+    transaction_date: "2019-02-16",
+    total: 10,
+    line_items: [
+      { description: "Tea", amount: 6 },
+      { description: "Cake", amount: 4 },
+    ],
+  };
+  const result = recoverPairedDue(a, b, v);
+  assert.equal(result.total, "10.00");
+  assert.equal(result.tax, null);
+  assert.equal(result.currency, "EUR");
+  assert.equal(result.requiresReview, true);
+  assert.equal(recoverPairedDue(a, { ...b, tax: "2.00" }, v), a);
+  assert.equal(recoverPairedDue(a, b, { ...v, total: 11 }), a);
+}
+
+{
+ const swiss={...italian,total:"10.00",receiptText:optical("Oak Cafe\nTel.+41 44 555 1212\nTisch 4\n1 × Soup 6.00\nTea 4.00\nTotal 10.00\n(€10.00)\n7.7% MwSt 9.29 0.71 10.00\nCHE-123.456.789 MWST")};
+ for(const currency of ["CHF","EUR",null]){
+ const result=corroboratePrintedColumns(swiss,{...visual,currency});
+ assert.equal(result.items.length,2);
+ assert.equal(result.localizedTotalNeedsReview,true);
+ assert.ok(result.currencyWarning);
+ assert.equal(result.requiresReview,true);
+ }
+ assert.equal(corroboratePrintedColumns(swiss,{...visual,currency:"USD"}),swiss);
+}

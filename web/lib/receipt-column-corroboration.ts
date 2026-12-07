@@ -90,7 +90,9 @@ export function corroboratePrintedColumns(
   const swiss =
     /^CHE-\d{3}\.\d{3}\.\d{3} MWST$/im.test(raw) &&
     /Tel\.? *\+41\b/i.test(raw) &&
-    visual.currency === "CHF" &&
+    // The model may select the parenthesized euro equivalent. The
+    // basket is still verifiable, while the settlement currency needs review.
+    (visual.currency === "CHF" || visual.currency === "EUR" || visual.currency == null) &&
     bill.currency === "EUR";
   const italian =
     bill.currency === "EUR" &&
