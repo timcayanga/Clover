@@ -4808,3 +4808,40 @@ import { weekdayRegisterDate } from "../lib/receipt-date-evidence";
   assert.equal(weekdayRegisterDate(stamp + "\n12/15/19"), null);
   assert.equal(weekdayRegisterDate("Expires\n" + stamp), null);
 }
+
+import { recoverGrossPriceTable } from "../lib/receipt-inclusive-vat";
+{
+  const body = "2 Juice 4.00 8.00\nCake 3.00 3.00";
+  const text = "NOTE\n" + body + "\nTOTAL EURO *11.00\nH.T TVA 10% 10.00\nDONT TVA 10% *1.00\nTOTAL TTC 10% *11.00";
+  const read = (t: string) => recoverGrossPriceTable({
+    ...registerRead, total: null, tax: null, currencySource: "user_default",
+    currencyMentions: [], receiptText: opticalText(t),
+  });
+  const result = read(text);
+  assert.equal(result.currency, "EUR");
+  assert.equal(result.total, "11.00");
+  assert.equal(result.items[0].quantity, 2);
+  assert.equal(result.tax, null);
+  assert.equal(result.requiresReview, true);
+  const uk = "Qty Name Price Total £\n" + body +
+    "\nNet SubTotal : 10.00\nTax:\n10%VAT 1.00\nTotal to Pay: 11.00\nReceived:\nVISA 11.00";
+  assert.equal(read(uk).currency, "GBP");
+  for (const bad of [text.replace("2 Juice", "3 Juice"), text.replace("1.00\nTOTAL TTC","2.00\nTOTAL TTC"),
+    text + "\nTip 1.00", uk.replace("VISA 11", "VISA 12"), "GBP\n" + text]) {
+    assert.equal(read(bad).total, null);
+  }
+}
+
+import { recoverTimedCheck } from "../lib/receipt-amount-due";
+{
+  const text = "2 Juice 8.00\nCake 3.00\nSub Total: 11.00\nOPEN $DISCOUNT *Discount*: 3.00\nTax 1.00\nSub Total: 9.00\nGRATUITY 10 1.10\n02/17 2:30pTOTAL : 10.10";
+  const read = (t: string) => recoverTimedCheck({ ...registerRead, total: null, receiptText: opticalText(t) });
+  const result = read(text);
+  assert.equal(result.total, "10.10");
+  assert.equal(result.items[0].amount, "8.00");
+  assert.equal(result.items[0].quantity, 2);
+  assert.equal(result.discount, "3.00");
+  assert.equal(result.tip, "1.10");
+  for (const wrong of [text.replace("9.00", "8.00"), text.replace("8.00", "4.00"),
+    text.replace("10.10", "11.10"), text + "\nPaid 9.00"]) assert.equal(read(wrong).total, null);
+}

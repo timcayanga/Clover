@@ -1,6 +1,6 @@
-import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
+import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
-import { recoverAmountDue, recoverInclusiveFee } from "@/lib/receipt-amount-due";
+import { recoverAmountDue, recoverInclusiveFee, recoverTimedCheck } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
 import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
@@ -393,6 +393,8 @@ export async function POST(request: Request) {
           preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
           if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
           preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
+          preview = recoverTimedCheck(preview);
+          preview = recoverGrossPriceTable(preview);
           preview = recoverSingleRegisterTotal(preview, deviceRead?.suggestion);
           preview = alignLastMenuPrice(preview, deviceRead?.suggestion);
           preview = preservePrintedCharges(preview, deviceRead?.suggestion);

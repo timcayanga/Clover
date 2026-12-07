@@ -372,3 +372,86 @@ export function recoverInclusiveFee(
     confidence: Math.min(40, p.confidence),
   };
 }
+
+// Restaurant checks can print two subtotals and join the closing clock to
+// TOTAL. Each menu row already carries its extended price.
+export function recoverTimedCheck(p: Bill): Bill {
+  if (
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length ||
+    p.discountParts?.length ||
+    Number(p.rounding) ||
+    Number(p.serviceCharge) ||
+    hasConflictingReceiptTotalReading(readReceiptOpticalEvidence(p.receiptText))
+  )
+    return p;
+  const text = readLocalReceiptOcrText(p.receiptText)?.trim();
+  if (
+    !text ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(?:refund|void|partial|deposit|change|reversal|balance|payment|tender)\b/i.test(
+      text,
+    )
+  )
+    return p;
+  const recap =
+    /^Sub Total: (\d+\.\d\d)\n(?:OPEN \$DISCOUNT \*Discount\*: (\d+\.\d\d)\n)?Tax (\d+\.\d\d)\nSub Total: (\d+\.\d\d)\n(?:GRATUITY (\d+(?:\.\d+)?) (\d+\.\d\d)\n)?\d\d?\/\d\d? +\d\d?:[0-5]\d[ap]m? *TOTAL *: *(\d+\.\d\d)$/im.exec(
+      text,
+    );
+  if (!recap || /\d+\.\d\d/.test(text.slice(recap.index + recap[0].length)))
+    return p;
+  const sub = cents(recap[1]),
+    discount = cents(recap[2] ?? 0),
+    tax = cents(recap[3]),
+    net = cents(recap[4]),
+    tip = cents(recap[6] ?? 0),
+    total = cents(recap[7]);
+  if (
+    !(
+      total > 0 &&
+      sub > discount &&
+      sub - discount + tax === net &&
+      net + tip === total
+    ) ||
+    (tip && Math.round((sub * Number(recap[5])) / 100) !== tip) ||
+    (p.tax && cents(p.tax) !== tax) ||
+    (p.discount && cents(p.discount) !== discount) ||
+    (p.tip && cents(p.tip) !== tip)
+  )
+    return p;
+  const items: Bill["items"] = [];
+  let sum = 0;
+  for (const line of text.slice(0, recap.index).split("\n")) {
+    if (!/\d+\.\d\d/.test(line)) continue;
+    const row = /^(?:(\d+) +)?(.+?) +(\d+\.\d\d)$/.exec(line);
+    if (
+      !row ||
+      !/\p{L}/u.test(row[2]) ||
+      /\d+\.\d\d|\b(?:total|tax|cash|gratuity|discount|charge|tip)\b/i.test(
+        row[2],
+      )
+    )
+      return p;
+    const quantity = Number(row[1] ?? 1);
+    if (!(quantity > 0 && quantity <= 999 && cents(row[3]) > 0)) return p;
+    items.push({ description: row[2], quantity, amount: row[3] });
+    sum += cents(row[3]);
+  }
+  if (sum !== sub) return p;
+  return {
+    ...p,
+    items,
+    subtotal: format(sub),
+    tax: format(tax),
+    discount: discount ? format(discount) : null,
+    tip: tip ? format(tip) : null,
+    total: format(total),
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 40),
+  };
+}

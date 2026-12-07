@@ -178,3 +178,109 @@ export function pairedInclusiveVat(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(45, p.confidence),
   };
 }
+
+// When both unit and extended prices are printed, verify every extension
+// and the independent net + VAT recap. VAT is already in each item price.
+export function recoverGrossPriceTable(p: Bill): Bill {
+  if (
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length ||
+    [p.tip, p.serviceCharge, p.discount, p.rounding].some(Number) ||
+    hasConflictingReceiptTotalReading(readReceiptOpticalEvidence(p.receiptText))
+  )
+    return p;
+  const text = readLocalReceiptOcrText(p.receiptText)
+    ?.trim()
+    .replace(/(\d),(\d\d)\b/g, "$1.$2");
+  if (
+    !text ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /\b(?:refund|return|void|partial|discount|deposit|change|gratuity|tip|cash|avoir|remise|acompte)\b|[$₱]|[-−(] *\d+\.\d\d/i.test(
+      text,
+    )
+  )
+    return p;
+
+  const euro =
+    /^TOTAL EURO \*?(\d+\.\d\d)\nH\.T TVA (\d+(?:\.\d+)?)% \*?(\d+\.\d\d)\nDONT TVA \2% \*?(\d+\.\d\d)\nTOTAL TTC \2% \*?(\d+\.\d\d)$/im.exec(
+      text,
+    );
+  const pounds =
+    /^Net SubTotal *: *(\d+\.\d\d)\nTax:\n(\d+(?:\.\d+)?)%VAT (\d+\.\d\d)\nTotal to Pay: (\d+\.\d\d)\nReceived:\n(?:VISA|MASTERCARD) (\d+\.\d\d)$/im.exec(
+      text,
+    );
+  const recap = euro ?? pounds;
+  if (
+    !recap ||
+    (euro && pounds) ||
+    prices(
+      text
+        .slice(recap.index + recap[0].length)
+        .replace(/^T[ée]l: *\d\d(?:\.\d\d){4}$/gim, ""),
+    ).length
+  )
+    return p;
+  const currency = euro ? "EUR" : "GBP";
+  if (
+    (p.currencySource !== "user_default" && p.currency !== currency) ||
+    p.currencyMentions?.some((code) => code !== currency) ||
+    (euro ? /£|\bGBP\b/i : /€|\bEUR\b/i).test(text)
+  )
+    return p;
+  const gross = cents(recap[5]),
+    net = cents(euro ? recap[3] : recap[1]),
+    vat = cents(euro ? recap[4] : recap[3]);
+  if (
+    gross !== cents(euro ? recap[1] : recap[4]) ||
+    net + vat !== gross ||
+    !(net > 0 && vat > 0) ||
+    Math.abs(Math.round((net * Number(recap[2])) / 100) - vat) > 1
+  )
+    return p;
+  const parts = text
+    .slice(0, recap.index)
+    .split(euro ? /^NOTE$/im : /^Qty Name Price Total £$/im);
+  if (parts.length !== 2 || prices(parts[0]).length) return p;
+  const items: Bill["items"] = [];
+  let sum = 0;
+  for (const line of parts[1].trim().split("\n")) {
+    const row = /^(?:(\d+) +)?(.+?) +(\d+\.\d\d) +\*?(\d+\.\d\d)$/.exec(line);
+    if (
+      !row ||
+      !/\p{L}/u.test(row[2]) ||
+      /\b(?:total|tax|vat|tva|charge|payment)\b/i.test(row[2])
+    )
+      return p;
+    const quantity = Number(row[1] ?? 1),
+      amount = cents(row[4]);
+    if (
+      !(
+        amount > 0 &&
+        quantity > 0 &&
+        quantity <= 999 &&
+        quantity * cents(row[3]) === amount
+      )
+    )
+      return p;
+    sum += amount;
+    items.push({ description: row[2], quantity, amount: row[4] });
+  }
+  if (sum !== gross) return p;
+  return {
+    ...p,
+    currency,
+    currencySource: undefined,
+    currencyMentions: [currency],
+    items,
+    total: recap[5],
+    subtotal: recap[5],
+    tax: null,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}
