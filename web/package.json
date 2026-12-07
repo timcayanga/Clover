@@ -225,7 +225,7 @@
     "@apple/app-store-server-library": "3.1.0",
     "@aws-sdk/client-s3": "^3.1095.0",
     "@aws-sdk/s3-request-presigner": "^3.1095.0",
-    "@clerk/nextjs": "^6.39.6",
+    "@clerk/nextjs": "^7.10.11",
     "@napi-rs/canvas": "^0.1.100",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
