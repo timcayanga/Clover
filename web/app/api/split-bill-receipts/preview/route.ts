@@ -2,6 +2,7 @@ import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
 import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
+import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
 import { pairedInclusiveGrid, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
@@ -386,6 +387,7 @@ export async function POST(request: Request) {
               ?? pairedPrintedColumns(preview, phone)
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
+              ?? pairedLeadingPrices(preview, phone)
               ?? pairedSterlingTable(preview, phone)
               ?? pairedTakeout(preview, phone)
               ?? pairedInclusiveGrid(preview, phone)

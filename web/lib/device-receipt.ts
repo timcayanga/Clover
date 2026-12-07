@@ -1,3 +1,4 @@
+import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
 import { isPricedItemTitle } from "../../shared/split-bill-experience";
@@ -264,6 +265,15 @@ export function singleReadReceiptPreview(source: string, currency: string) {
   }
   const lines = optics.evidence;
   const documentState = classifyUnsettledPurchaseDocument(text);
+  const card = !documentState && parsed.currency === "SGD" && !parsed.currencyWarning &&
+    !receiptDateDisagreements(lines).length && !hasConflictingReceiptTotalReading(lines)
+    ? cashlessGstTable(text) : null;
+  if (card && (!parsed.total || Number(parsed.total) === Number(card.total)) &&
+      (!parsed.billDate || parsed.billDate.slice(0,10) === card.billDate.slice(0,10))) {
+    const reviewed: typeof parsed = {...parsed,...card,tax:null,requiresReview:true,
+      itemAmountsNeedReview:true,confidence:Math.min(35,parsed.confidence)};
+    return reviewed;
+  }
   const invoice = !parsed.currencyWarning && parsed.currency !== "MIXED" && (!documentState || documentState === "unverified_invoice") && !hasConflictingCashSettlement(text) ? readRegisterInvoice(lines) ?? readDamagedMenuRegister(text, lines) : null;
   const registerHeader = invoice ? null : registerHeaderFields(text, lines);
   const singleCurrency = parsed.currency !== "MIXED" && !parsed.currencyWarning;

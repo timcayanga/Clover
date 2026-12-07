@@ -1,3 +1,4 @@
+import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readReceiptSettlementEvidence, readReceiptTenders } from "./receipt-settlement-evidence";
 import { readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { joinReceiptColumnSettlement } from "./receipt-column-settlement";
@@ -103,6 +104,7 @@ export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurc
     if (expected && !outstanding && [...settled, ...billed].every(row => invoiceMoneyKey(row[1]) === expected)) return null;
     return amountPaid && outstanding ? "unpaid_invoice" : "unverified_invoice";
   }
+  if (!settled.length && !billed.length && cashlessGstTable(source)) return null;
   if (!settled.length && !billed.length && matchedRegisterTender(text)) return null;
   // A ringgit register can label change as “Cash Change”. Bind the final
   // total to its own payment rows before accepting this invoice as settled.

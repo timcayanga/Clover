@@ -1,3 +1,4 @@
+import { cashlessGstTable } from "./receipt-cashless-gst";
 import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { corroboratesTaxTable, readGuestCheck } from "./receipt-tax-columns";
 import { corroboratedMenuSpelling } from "./receipt-word-wrap";
@@ -142,6 +143,16 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
   )
     return null;
+  // The hash-bound register transcript proves the arithmetic and tender.
+  // Skip another read, but never skip review or infer a confirmed split.
+  const card = primary.opticalLines?.length && preview.currency === "SGD" && !preview.currencyWarning
+    ? cashlessGstTable(text) : null;
+  if (card && preview.requiresReview && preview.itemAmountsNeedReview &&
+      preview.total === card.total && preview.billDate === card.billDate &&
+      preview.merchantName === card.merchantName && preview.items.length === card.items.length &&
+      card.items.every((item,i) => preview.items[i].description === item.description && preview.items[i].amount === item.amount)) {
+    return { verified: preview, suggestion: null };
+  }
   if (
     (matchesPrintedCashTable(text, preview) ||
       (preview.billDate &&

@@ -840,6 +840,22 @@ assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...lin
         text,confidence:1,box:[.1,.05+i*.06,.75,.09+i*.06]
       }))};
   }
+  const invoice = ["Garden Cafe","Singapore 123456","TAX INVOICE","19/04/2021 12:00:00",
+    "QTY ITEM TOTAL","1 Coffee 2.50","1 Cake 4.00","Subtotal 6.50","Dine-In Total (incl GST) 6.50",
+    "Cashless Mastercard 6.50","TOTAL INCLUDES GST OF 0.43"];
+  const cashless = (rows: string[]) => ({sha256, primary: {
+    version:1, source:"google_mlkit", pagesRead:1, totalPages:1, complete:true, durationMs:100,
+    text:rows.join("\n"), opticalLines:rows.map((text,i)=>({
+      text,confidence:1,box:[.1,.05+i*.06,.75,.09+i*.06]
+    }))
+  }});
+  const card = deviceBillRead(cashless(invoice),"SGD",bytes)?.verified;
+  assert.equal(card?.total,"6.50");
+  assert.equal(card?.requiresReview,true);
+  assert.equal(card?.billDate?.slice(0,10),"2021-04-19");
+  assert.deepEqual(card?.items.map(i=>i.amount),["2.50","4.00"]);
+  assert.equal(deviceBillRead(cashless(invoice),"SGD",Buffer.from("other image")),null);
+  assert.ok(!deviceBillRead(cashless([...invoice,"Payment pending"]),"SGD",bytes)?.verified);
   const primary = reading("12.10","11/19/2026");
   const partial = {primary:reading("14.00","11/19/2026"),sha256};
   const fallback = deviceBillRead(partial,"PHP",bytes);

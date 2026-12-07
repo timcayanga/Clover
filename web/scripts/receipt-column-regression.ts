@@ -1,3 +1,6 @@
+import { pairedLeadingPrices } from "../lib/receipt-leading-price";
+import { cashlessGstTable } from "../lib/receipt-cashless-gst";
+import { classifyUnsettledPurchaseDocument as settlementState } from "../lib/purchase-document-payment";
 import assert from "node:assert/strict";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -627,4 +630,54 @@ import { recoverPairedDue } from "../lib/receipt-paired-due";
  assert.equal(result.requiresReview,true);
  }
  assert.equal(corroboratePrintedColumns(swiss,{...visual,currency:"USD"}),swiss);
+}
+
+{
+  const text =
+    "Cafe\n[1] $5.00\n(mild)\nSoup\n[1] $7.00\nNoodles\nAmount: $12.00\nTax Rate: (10.00%): $1.20\nSub-Total: $13.20\n--TIP GUIDE--\n15% = $1.80";
+  const scan = (t: string) => ({
+    ...base,
+    merchantName: "Cafe",
+    total: null,
+    receiptText: encodeLocalReceiptOcr({ text: t }),
+  });
+  const other = scan(text.replaceAll("[1] ", ""));
+  const r = pairedLeadingPrices(scan(text), other);
+  assert.equal(r?.total, "13.20");
+  assert.equal(r?.requiresReview, true);
+  assert.deepEqual(
+    r?.items.map((i) => [i.description, i.amount]),
+    [
+      ["Soup", "5.00"],
+      ["Noodles", "7.00"],
+      ["Tax", "1.20"],
+    ],
+  );
+  for (const bad of [
+    text.replace("Soup", "Fish"),
+    text.replace("[1]", "[2]"),
+    text.replace("10.00%", "12%"),
+    text.replace("13.20", "15.00"),
+    text + "\nTotal $15.00",
+    text.replace("(mild)", "(extra $1.00)"),
+  ])
+    assert.equal(pairedLeadingPrices(scan(bad), other), null);
+}
+
+{
+  const text =
+    "Garden Cafe\nSingapore 123456\nTAX INVOICE\n19/04/2021 12:00:00\nQTY ITEM TOTAL\n1 Coffee 2.50\n1 Cake 4.00\nSubtotal 6.50\nDine-In Total (incl GST) 6.50\nCashless Mastercard 6.50\nTOTAL INCLUDES GST OF 0.43";
+  assert.equal(settlementState(text), null);
+  assert.equal(cashlessGstTable(text)?.items.length, 2);
+  for (const bad of [
+    text.replace("Cake 4", "Cake 5"),
+    text.replace("Mastercard 6", "Mastercard 7"),
+    text.replace("19/04", "09/04"),
+    text + "\nPayment pending",
+    text.replace("TAX INVOICE", "UNPAID INVOICE"),
+    text + "\nBalance due 6.50",
+  ]) {
+    assert.equal(cashlessGstTable(bad), null);
+    assert.ok(settlementState(bad));
+  }
 }
