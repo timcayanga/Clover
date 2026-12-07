@@ -4379,6 +4379,10 @@ import { recoverPricedProof } from "../lib/receipt-priced-proof";
 }
 {
   const fee = (receiptText:string) => receiptAdjustmentItems([{description:"Tea",amount:"20"}],{total:"22.50",serviceCharge:"2.50",receiptText});
+  assert.equal(fee("Optional Service 12.50% 2.50")[0].description,"Optional Service 12.50%");
+  assert.equal(fee("Dine In Charge (12.50%)\n$2.50")[0].description,"Dine In Charge (12.50%)");
+  assert.equal(fee("Optional Service 15% 2.50")[0].description,"Service Charge");
+  assert.equal(fee("Dine In Charge (12.50%)\nTax\n$2.50")[0].description,"Service Charge");
   const line="Service Charge @ 12.5% £2.50";
   assert.equal(fee(opticalText(line))[0].description,"Service Charge @ 12.5%");
   assert.equal(fee(line+"\n"+line)[0].description,"Service Charge");
@@ -4465,6 +4469,9 @@ import {pairedCardRecap,reviewCurrencyRecap} from "../lib/receipt-paired-recap";
   assert.equal(reviewCurrencyRecap(located,localPhone,"ISO 4217").currencyWarning,null);
   assert.ok(reviewCurrencyRecap(located,localPhone,"IDR").currencyWarning);
   assert.equal(reviewCurrencyRecap(located,localPhone,"MYR").requiresReview,true);
+  const balanced={...located,total:"11.00",serviceCharge:"1.00",items:[{description:"Tea",quantity:2,amount:"10.00"}]};
+  assert.deepEqual(reviewCurrencyRecap(balanced,localPhone,"MYR").items.map(i=>i.description),["2 × Tea","S.CHRG 10%"]);
+  assert.equal(reviewCurrencyRecap(balanced,localPhone,"USD"),balanced);
   assert.equal(read(net).requiresReview,true);
   for(const bad of [net.replace("2 Tea","3 Tea"),net.replace("10%","15%"),net+"\nPaid USD 11.00"])assert.equal(read(bad),p);
 }
@@ -4884,4 +4891,13 @@ import { pendingReceiptLines } from "../../shared/split-bill-experience";
   assert.deepEqual(pendingReceiptLines(items, null, text), [food]);
   assert.equal(pendingReceiptLines(items, "1118.83", text), items);
   assert.deepEqual(pendingReceiptLines(items.slice(0,3), null, "Check 2.50"), items.slice(0,3));
+}
+{
+  const raw = "1 Beverages $3.00\nLime soda\nPasta $8.00";
+  const other = "1 Beverages\n$3.00\nLime soda\n1 Pasta\n$8.00";
+  const p = {...registerRead, total:"11.00", receiptText:opticalText(raw),
+    items:[{description:"1 Beverages",amount:"3.00"},{description:"1 Pasta",amount:"8.00"}]};
+  const read=(s:string)=>retainMenuModifiers(p,{...p,receiptText:opticalText(s)});
+  assert.equal(read(other).items[0].description,"1 Beverages · Lime soda");
+  for(const bad of [other.replace("8.00","9.00"),other.replace("Lime","Orange"),other+"\n"+other]) assert.equal(read(bad),p);
 }

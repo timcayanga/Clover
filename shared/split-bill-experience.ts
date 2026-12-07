@@ -114,8 +114,13 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
-  const prefix=kind==="Tax" ? /^(?:[A-Z]{2} )?Sales Tax\b/i : /^(?:Suggested )?Service Charge\b/i;
-  const lines=body.split(/\r?\n/).map(s=>s.trim()).filter(s=>prefix.test(s));
+  const prefix=kind==="Tax" ? /^(?:[A-Z]{2} )?Sales Tax\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
+  const rows=body.split(/\r?\n/).map(s=>s.trim());
+  const lines=rows.flatMap((s,i)=>{
+    if(!prefix.test(s)) return [];
+    const next=rows[i+1] ?? "";
+    return [/%\)?$/.test(s) && /^[$£€₱]?\d+\.\d\d$/.test(next) ? s+" "+next : s];
+  });
   if (lines.length!==1 || (kind==="Tax" && !/^[A-Z]{2} Sales Tax\b/i.test(lines[0]))) return kind;
   const suffix=lines[0].replace(prefix,"");
   const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(suffix);
@@ -134,7 +139,7 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   const gap = cents(p.total) - items.reduce((sum,item)=>sum+cents(item.amount),0);
   if (!items.length || !Number.isSafeInteger(gap) || gap <= 0) return [];
   const charges = [
-    ["Service Charge",p.serviceCharge,/service charge|gratuity/i],
+    ["Service Charge",p.serviceCharge,/service charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
     ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|vat|gst|ppn|pb1)$)/i],

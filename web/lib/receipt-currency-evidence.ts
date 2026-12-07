@@ -126,6 +126,9 @@ export function receiptLocationCandidates(text: string) {
       !matches.some(m=>m.currency==="GBP")) matches.push({currency:"GBP",evidence:post[0]});
   // Require independent local signals. GST and "Rs" alone are shared
   // across countries, and a menu in Italian need not be in Italy.
+  const canadianPost = header.match(/\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i);
+  if (canadianPost && /\bGST\s*#\s*:?\s*\d{9}\b/i.test(source) &&
+      !matches.some(m=>m.currency==="CAD")) matches.push({currency:"CAD",evidence:canadianPost[0]});
   const indianTax = header.match(/\bGST(?:IN)?[ :.-]+\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}\b/i);
   if (indianTax && /\b[A-Z]{3,}[ ,-]+[1-9]\d{5}\b/i.test(header) &&
       /\btotal +Rs\.? *\d/i.test(source) && !matches.some(m=>m.currency==="INR"))

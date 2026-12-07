@@ -1,3 +1,4 @@
+import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
@@ -401,6 +402,7 @@ export async function POST(request: Request) {
           preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
           if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
           preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
+          preview = recoverQuantityTable(preview, deviceRead?.suggestion);
           preview = recoverTimedCheck(preview);
           preview = recoverGrossPriceTable(preview);
           preview = recoverSingleRegisterTotal(preview, deviceRead?.suggestion);

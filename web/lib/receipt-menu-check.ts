@@ -196,10 +196,60 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const dish = (s: string) => norm(s.replace(/^\d+ +/, ""));
   const priced = /^(.+?) +[$£€₱]?(\d+\.\d\d)$/;
+  // Some phone reads put both prices below their labels. Require the
+  // same choice between the same two priced dishes in the other read.
+  const choice = (
+    item: Bill["items"][number],
+    next?: Bill["items"][number],
+  ) => {
+    if (
+      !next?.amount ||
+      !/^(?:soft drinks?|beverages?|drinks?|side(?: dish)?|flavou?r|ice cream|soup of the day)$/.test(
+        item.description.toLowerCase().replace(/^1 +/, "").trim(),
+      )
+    )
+      return null;
+    const label = (s: string) => norm(s.replace(/^1 +/, ""));
+    const hits = lines.flatMap((line, k) => {
+      const m = priced.exec(line),
+        following = priced.exec(lines[k + 2] ?? "");
+      const tail = lines[k + 1] ?? "";
+      if (
+        !m ||
+        !following ||
+        m[2] !== item.amount ||
+        following[2] !== next.amount ||
+        label(m[1]) !== label(item.description) ||
+        label(following[1]) !== label(next.description) ||
+        !/^[a-z][a-z '&.-]{1,36}$/i.test(tail) ||
+        /\b(?:total|tax|server|change|payment|subtotal|tip|cash|table|order|guest|service|charge|discount|kitchen|seat|void|paid|balance|tender|dine in|take out)\b/i.test(
+          tail,
+        ) ||
+        p.items.some((r) => label(r.description) === label(tail))
+      )
+        return [];
+      return [tail];
+    });
+    if (hits.length !== 1) return null;
+    const matches = other.filter(
+      (s, j) =>
+        norm(s) === norm(hits[0]) &&
+        label(other[j - 2] ?? "") === label(item.description) &&
+        other[j - 1]?.replace(/^[$£€₱]/, "") === item.amount &&
+        label(other[j + 1] ?? "") === label(next.description) &&
+        other[j + 2]?.replace(/^[$£€₱]/, "") === next.amount,
+    );
+    return matches.length === 1 ? hits[0] : null;
+  };
   let changed = false;
   const items = p.items.map((item, i) => {
     const next = p.items[i + 1];
     if (!item.amount) return item;
+    const selected = choice(item, next);
+    if (selected) {
+      changed = true;
+      return { ...item, description: item.description + " · " + selected };
+    }
     const matches = lines.flatMap((line, k) => {
       const m = priced.exec(line);
       return m && m[2] === item.amount && dish(m[1]) === norm(item.description)

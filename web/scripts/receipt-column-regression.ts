@@ -327,3 +327,16 @@ const disputedMenu={...menu("7 Soup 6.00\n1 Tea 4.00"),backupParser:register.bac
 const menuRead={currency:"GBP",total:11,confidence_score:95,line_items:[{description:"2 Soup",quantity:2,amount:6},{description:"Tea",quantity:1,amount:4}]};
 assert.equal(pairedServiceMenu(disputedMenu,paired,menuRead)?.items[0].description,"2 × Soup");
 assert.equal(pairedServiceMenu(disputedMenu,paired,{...menuRead,currency:"USD"}),null);
+
+import { recoverQuantityTable } from "../lib/receipt-quantity-table";
+{
+  const raw="Cafe T2P 1J9\nQTY ITEM TOTAL\n10 Wings 8.00\n1 3.00\nTea\nSubtotal 11.00\nGST 0.55\nTake-Out Total 11.55\nGST #: 123456789";
+  const other=raw.replace("10 Wings","1 10 Wings").replace("1 3.00\nTea","1 Tea 3.00");
+  const bill=(text:string)=>({...base,total:"11.55",items:[],receiptText:encodeLocalReceiptOcr({text})});
+  const p=bill(raw),read=(s:string)=>recoverQuantityTable(p,bill(s));
+  assert.equal(read(other).currency,"CAD");
+  assert.deepEqual(read(other).items.map(i=>[i.description,i.amount]),[["10 Wings","8.00"],["Tea","3.00"]]);
+  assert.equal(read(other).requiresReview,true);
+  for (const bad of [raw,other.replace("Tea","Soup"),other.replace("3.00","4.00"),other+"\nRefund"]) assert.equal(read(bad),p);
+  assert.equal(inferReceiptLocationCurrency("GST #: 123456789"),null);
+}

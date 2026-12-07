@@ -204,7 +204,6 @@ export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: u
   if (
     !h ||
     p === h ||
-    p.total ||
     p.billDate !== h.billDate ||
     p.currencyWarning ||
     h.currencyWarning ||
@@ -230,6 +229,20 @@ export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: u
     (h.currencySource === "user_default" || h.currency === p.currency) &&
     ["", "ISO 4217", p.currency].includes(reported) &&
     region(p) === p.currency && region(h) === p.currency;
+  // When the provider already balanced the receipt, restore printed
+  // counts and fee wording only if every existing purchase agrees.
+  if (p.total) {
+    const purchases = a.proof.items.slice(0,-1);
+    if (!agreedRegion || p.serviceCharge !== a.proof.serviceCharge ||
+        purchases.length !== p.items.length || purchases.some((line,i)=>{
+          const old=p.items[i];
+          return old.amount !== line.amount || (old.quantity != null && old.quantity !== line.quantity) ||
+            old.description.trim().toLowerCase() !== line.description.replace(/^\d+ × /,"").toLowerCase();
+        })) return p;
+    return {...p,items:[...p.items.map((item,i)=>({...item,description:purchases[i].description})),
+      a.proof.items[a.proof.items.length-1]],deviceItemEvidence:h.receiptText,requiresReview:true,
+      itemAmountsNeedReview:true,confidence:Math.min(35,p.confidence)};
+  }
   return {
     ...p,
     ...a.proof,
