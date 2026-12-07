@@ -340,3 +340,27 @@ import { recoverQuantityTable } from "../lib/receipt-quantity-table";
   for (const bad of [raw,other.replace("Tea","Soup"),other.replace("3.00","4.00"),other+"\nRefund"]) assert.equal(read(bad),p);
   assert.equal(inferReceiptLocationCurrency("GST #: 123456789"),null);
 }
+
+import { pairedSterlingTable } from "../lib/receipt-sterling-table";
+{
+  const make=(text:string)=>({...base,currency:"GBP",billDate:null,total:null,tax:null,serviceCharge:null,receiptText:encodeLocalReceiptOcr({text})});
+  const header="Oak Cafe\n22/07/2024 18:16\n";
+  const vat="\nVAT Number: 123456789";
+  const receipt=header+"Tea £5.00\nCake £5.00\n2 Item(s) £10.00\nService Charge @ 10% £1.00\nAmount Due £11.00\nRate Net Tax Gross\n20% £8.33 £1.67 £10.00"+vat;
+  const other=receipt.replace("Cake","1 Cake");
+  const pair=(text:string)=>pairedSterlingTable(make(receipt),make(text));
+  assert.equal(pair(other)?.total,"11.00");
+  for(const bad of [receipt,other.replace("Cake","Toast"),other.replace("8.33","9.33"),other.replace("123456789","123456780"),other+"\nRefund",other+"\nGrand Total £14.00",other+"\n21/07/2024",other.replace("10%","11%")])assert.equal(pair(bad),null);
+  const grid=header+"PRICE QTY TOTAL\nPRODUCT\nTea £5.00 2 £10.00\nTotal Qty 2\nSub Total £10.00\nService Charge (10%) £1.00\nTotal £11.00\nAmount Due\n£11.00"+vat;
+  const detached=grid.replace("PRODUCT\nTea £5.00 2 £10.00","PRODUCT £5.00 2 £10.00\nTea");
+  assert.equal(pairedSterlingTable(make(grid),make(detached))?.items[0].quantity,2);
+  assert.equal(pairedSterlingTable(make(grid),make(detached.replace("£5.00","£4.00"))),null);
+}
+{
+  const read=(s:string)=>retainPrintedCounts(withText(s)).items[0].description;
+  assert.equal(read("2x Soup 6.00"),"2 × Soup");
+  assert.equal(read("Soup £3.00 2 £6.00"),"Soup · 2 × 3.00");
+  assert.equal(read("123456789 Soup\n2 pc 3.00 6.00 SR"),"Soup · 2 × 3.00");
+  assert.equal(read("3x Soup 6.00"),"Soup");
+  assert.equal(read("Soup £4.00 2 £6.00"),"Soup");
+}

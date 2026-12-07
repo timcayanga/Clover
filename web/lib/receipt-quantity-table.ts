@@ -125,6 +125,7 @@ export function recoverQuantityTable(p: Bill, h?: Bill | null): Bill {
     });
   const currency =
     agreed &&
+    [p, h].every((x) => x.currencyMentions.every((code) => code === region)) &&
     !p.currencyWarning &&
     !h.currencyWarning &&
     [p, h].every(

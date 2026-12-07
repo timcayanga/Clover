@@ -207,12 +207,42 @@ export function retainPrintedCounts(p: Bill): Bill {
   )
     return p;
   const raw = readLocalReceiptOcrText(p.receiptText);
-  if (!raw || !/[×x@]/i.test(raw)) return p;
+  if (!raw) return p;
   const rows = raw.split(/\r?\n/).map((x) => x.trim());
-  const extensions = new Map<string, string | null>();
+  const extensions = new Map<
+    string,
+    { count: number; unit?: string; requireCount: boolean } | null
+  >();
   const id = (name: string, price: string) =>
     name.trim().toLowerCase() + "|" + cents(price);
   for (const [i, row] of rows.entries()) {
+    // The saved bill flattens quantity into the description. Preserve
+    // an explicit count only when the printed row and parsed count agree.
+    const counted = /^([2-9]|[1-9]\d)\s*[×x] +(.+?) +[$£€₱]?(\d+\.\d\d)$/i.exec(
+      row,
+    );
+    const grid =
+      /^(.+?) +[$£€₱]?(\d+\.\d\d) +([2-9]|[1-9]\d) +[$£€₱]?(\d+\.\d\d)$/.exec(
+        row,
+      );
+    const pieces =
+      /^([2-9]|[1-9]\d) +pcs? +(?:[@&] *)?(\d+\.\d\d) +(\d+\.\d\d)(?: [A-Z]{1,2})?$/i.exec(
+        row,
+      );
+    if (counted || grid || pieces) {
+      const name =
+        counted?.[2] ?? grid?.[1] ?? rows[i - 1]?.replace(/^\d{7,14} +/, "");
+      const count = Number(counted?.[1] ?? grid?.[3] ?? pieces?.[1]);
+      const amount = counted?.[3] ?? grid?.[4] ?? pieces![3];
+      const unit = grid?.[2] ?? pieces?.[2];
+      if (!name || (unit && cents(unit) * count !== cents(amount))) continue;
+      const k = id(name, amount);
+      extensions.set(
+        k,
+        extensions.has(k) ? null : { count, unit, requireCount: true },
+      );
+      continue;
+    }
     const m =
       /^(?:(.+?) +)?(\d{1,3}) *[×x@] *\$?(\d+\.\d\d) +\$?(\d+\.\d\d)(?: [A-Z]{1,2})?$/i.exec(
         row,
@@ -222,23 +252,36 @@ export function retainPrintedCounts(p: Bill): Bill {
     if (!name || Number(m[2]) < 2 || cents(m[3]) * Number(m[2]) !== cents(m[4]))
       continue;
     const k = id(name, m[4]);
-    extensions.set(k, extensions.has(k) ? null : m[2] + " × " + m[3]);
+    extensions.set(
+      k,
+      extensions.has(k)
+        ? null
+        : { count: Number(m[2]), unit: m[3], requireCount: false },
+    );
   }
   if (!extensions.size) return p;
   const keys = p.items.map((i) => id(i.description, i.amount ?? ""));
+  const seen = new Set<string>();
+  for (const k of keys) {
+    if (seen.has(k)) extensions.delete(k);
+    seen.add(k);
+  }
   let changed = false;
-  const items = p.items.map((i, index) => {
-    const k = keys[index],
-      extension = extensions.get(k);
+  const items = p.items.map((item, index) => {
+    const ext = extensions.get(keys[index]);
     if (
-      !extension ||
-      keys.indexOf(k) !== keys.lastIndexOf(k) ||
-      (i.quantity != null && Number(extension.split(" ")[0]) !== i.quantity) ||
-      (i.unitPrice && cents(extension.split(" ")[2]) !== cents(i.unitPrice))
+      !ext ||
+      ((ext.requireCount || item.quantity != null) &&
+        item.quantity !== ext.count) ||
+      (item.unitPrice &&
+        cents(item.unitPrice) * ext.count !== cents(item.amount!))
     )
-      return i;
+      return item;
     changed = true;
-    return { ...i, description: i.description + " · " + extension };
+    const description = ext.unit
+      ? item.description + " · " + ext.count + " × " + ext.unit
+      : ext.count + " × " + item.description;
+    return { ...item, description };
   });
   return changed ? { ...p, items } : p;
 }
@@ -450,7 +493,12 @@ export function pairedServiceMenu(
         candidate?.quantity !== Number(m[1]) ||
         candidate.amount !== Number(m[3]) ||
         typeof candidate.description !== "string" ||
-        words(candidate.description.replace(new RegExp("^"+m[1]+" +(?:[×x] +)?"), "")) !== words(m[2])
+        words(
+          candidate.description.replace(
+            new RegExp("^" + m[1] + " +(?:[×x] +)?"),
+            "",
+          ),
+        ) !== words(m[2])
       )
         return null;
     }

@@ -19,6 +19,14 @@ const usable = (s: string) =>
     s,
   );
 function title(current: string, visual: string, a: string[], b: string[]) {
+  // Greetings sometimes outrank a broken-up logo. Replace one only
+  // when both headers print the proposed business on the next line.
+  const opticalKey = (s: string) => key(s).replace(/[i1]/g, "l");
+  if (/^welcometo/.test(opticalKey(current)) && usable(visual) && key(visual).length >= 5 &&
+      [a,b].every(rows => rows.some((row,i) =>
+        /^welcometo/.test(opticalKey(row)) &&
+        opticalKey((rows[i+1] ?? "").replace(/^0 +/,"")) === opticalKey(visual)
+      ))) return visual;
   const first = a[0] ?? "",
     second = b[0] ?? "";
   // Keep branch numbers in the original evidence. Only remove a suffix if the

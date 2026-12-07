@@ -4469,6 +4469,11 @@ import {pairedCardRecap,reviewCurrencyRecap} from "../lib/receipt-paired-recap";
   assert.equal(reviewCurrencyRecap(located,localPhone,"ISO 4217").currencyWarning,null);
   assert.ok(reviewCurrencyRecap(located,localPhone,"IDR").currencyWarning);
   assert.equal(reviewCurrencyRecap(located,localPhone,"MYR").requiresReview,true);
+  const quoted=(source_text:string)=>({currency_source_text:"Please Pay 11.00",parser_evidence:{source_text}});
+  const source="07000 Langkawi\nTel: 60123456789\n"+net;
+  assert.equal(reviewCurrencyRecap(located,localPhone,"USD",quoted(source)).currencyWarning,null);
+  assert.ok(reviewCurrencyRecap(located,localPhone,"USD",quoted(source+"\nCurrency: USD")).currencyWarning);
+  assert.ok(reviewCurrencyRecap(located,localPhone,"USD",quoted("Please Pay 11.00")).currencyWarning);
   const balanced={...located,total:"11.00",serviceCharge:"1.00",items:[{description:"Tea",quantity:2,amount:"10.00"}]};
   assert.deepEqual(reviewCurrencyRecap(balanced,localPhone,"MYR").items.map(i=>i.description),["2 × Tea","S.CHRG 10%"]);
   assert.equal(reviewCurrencyRecap(balanced,localPhone,"USD"),balanced);
@@ -4900,4 +4905,10 @@ import { pendingReceiptLines } from "../../shared/split-bill-experience";
   const read=(s:string)=>retainMenuModifiers(p,{...p,receiptText:opticalText(s)});
   assert.equal(read(other).items[0].description,"1 Beverages · Lime soda");
   for(const bad of [other.replace("8.00","9.00"),other.replace("Lime","Orange"),other+"\n"+other]) assert.equal(read(bad),p);
+}
+{
+  const p={...registerRead,merchantName:"WeIcome to breakfast",receiptText:opticalText("WeIcome to breakfast\nOak Gril l")};
+  const read=(s:string)=>pairedHeader(p,{...p,receiptText:opticalText(s)},{merchant_raw:"Oak Grill"});
+  assert.equal(read("We lcome to breakfast\nOak GriIl").merchantName,"Oak Grill");
+  assert.equal(read("Welcome to breakfast\nOak Cafe").merchantName,p.merchantName);
 }

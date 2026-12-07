@@ -1,4 +1,4 @@
-import { inferReceiptLocationCurrency } from "./receipt-currency-evidence";
+import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readLocalReceiptOcrText,
@@ -200,7 +200,7 @@ function serviceRead(x: Bill) {
   items.push({ description: "S.CHRG " + rate + "%", amount: fee });
   return { mark, proof: { items, subtotal: sub, total, serviceCharge: fee } };
 }
-export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: unknown): Bill {
+export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: unknown, visual?: Record<string,unknown>): Bill {
   if (
     !h ||
     p === h ||
@@ -225,9 +225,18 @@ export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: u
     (transcript(x) ?? "").replace(/^(Tel\.? *:? *\+?6)O(?=\d{8,10}\b)/gim, (_, prefix) => prefix + "0"),
   )?.currency;
   const reported = String(visualCurrency ?? "").trim().toUpperCase();
+  // A bare payable is not evidence for a different currency. Only ignore
+  // such a guess when the quoted transcript also locates the same region.
+  const evidence=visual?.parser_evidence as {source_text?:unknown}|undefined;
+  const quoted=typeof evidence?.source_text==="string"?evidence.source_text:"";
+  const payable=/^(?:please pay|amount due|total)\s*:?\s*(\d+\.\d\d)$/i.exec(String(visual?.currency_source_text??"").trim());
+  const bareGuess=!!payable && payable[1]===a.proof.total &&
+    /^[A-Z]{3}$/.test(reported) && !new RegExp("\\b"+reported+"\\b","i").test(quoted) &&
+    !/[€£₱$¥]/.test(quoted) && !readPrintedReceiptCurrency(quoted) &&
+    inferReceiptLocationCurrency(quoted)?.currency===p.currency;
   const agreedRegion = p.currencySource === "receipt_location" &&
     (h.currencySource === "user_default" || h.currency === p.currency) &&
-    ["", "ISO 4217", p.currency].includes(reported) &&
+    (["", "ISO 4217", p.currency].includes(reported) || bareGuess) &&
     region(p) === p.currency && region(h) === p.currency;
   // When the provider already balanced the receipt, restore printed
   // counts and fee wording only if every existing purchase agrees.

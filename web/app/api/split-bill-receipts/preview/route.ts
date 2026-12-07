@@ -1,3 +1,4 @@
+import { pairedSterlingTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
@@ -61,8 +62,14 @@ const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.nam
 async function receiptPhotoPage(bytes: Uint8Array, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
   const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
-  const jpeg = await sharp(data,{raw:{width,height,channels:3}})
-    .resize({width:1800,height:1800,fit:"inside",withoutEnlargement:true}).jpeg({quality:90}).toBuffer();
+  // Keep the original upload intact. On small scans, give the single
+  // vision request a clearer view of faint header and receipt text.
+  const edge = Math.max(width,height);
+  const image = sharp(data,{raw:{width,height,channels:3}});
+  const size = edge < 512 ? Math.min(768,edge*2) : 1800;
+  image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
+  if (edge < 512) image.normalise().sharpen({sigma:0.7});
+  const jpeg = await image.jpeg({quality:90}).toBuffer();
   return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
 }
 
@@ -150,7 +157,7 @@ const tryReceiptBackup = async (params: {
     const inclusive = recoverInclusiveFee(checked, params.phone, visual);
     const basket = recoverCountedGst(inclusive, params.phone, visual);
     const labeled = corroborateRegisterLabels(basket, params.phone ?? params.spelling, visual);
-    const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone, visual.currency), visual);
+    const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone, visual.currency, visual), visual);
     const departments = corroborateTaxDepartments(columns, params.phone, visual);
     const tender = retailTender(departments, params.phone, visual);
     const final = pairedServiceMenu(tender, params.phone, visual) ?? tender;
@@ -366,6 +373,7 @@ export async function POST(request: Request) {
               ?? pairedPrintedColumns(preview, phone)
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
+              ?? pairedSterlingTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
             : null;
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
