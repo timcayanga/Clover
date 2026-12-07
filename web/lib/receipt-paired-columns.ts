@@ -417,6 +417,21 @@ export function pairedServiceMenu(
     )
   )
     return null;
+  // A missing provider currency is not a contradiction. Require both
+  // transcripts to identify the same UK landline and VAT registration.
+  // Neither a default currency nor a merchant name alone is sufficient.
+  const ukIdentity = (text: string) => {
+    const phone = /\b0[12](?:[ -]*\d){9}\b/.exec(text)?.[0];
+    const vat = /\bVAT *(?:NUMBER|NO\.?) *:? *(\d{3} *\d{4} *\d{2})\b/i.exec(text)?.[1];
+    return phone && vat ? (phone + vat).replace(/\D/g, "") : null;
+  };
+  const supportedCurrency = visual?.currency === p.currency ||
+    (visual?.currency == null && !visual?.currency_source_text &&
+      [p, h].every(r => !r.currencyMentions?.some(c => c !== "GBP")) &&
+      Array.isArray(visual?.line_items) &&
+      visual.line_items.every(i => i && (!i.currency || i.currency === "GBP")) &&
+      !/\b(?:USD|EUR|CHF|AUD|CAD|JPY|PHP|SGD|MYR)\b/i.test(a + "\n" + b) &&
+      !!ukIdentity(a) && ukIdentity(a) === ukIdentity(b));
   const heading = a.split("\n").slice(0, 2);
   if (
     !heading[1] ||
@@ -488,7 +503,7 @@ export function pairedServiceMenu(
       if (
         !p.backupParser?.schemaValidated ||
         !(Number(visual?.confidence_score) >= 85) ||
-        visual?.currency !== p.currency ||
+        !supportedCurrency ||
         visual?.total !== Number(p.total) ||
         candidate?.quantity !== Number(m[1]) ||
         candidate.amount !== Number(m[3]) ||

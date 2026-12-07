@@ -739,3 +739,16 @@ import { recoverRoundedTaxTable, restorePackSizes } from "../lib/receipt-priced-
   for(const bad of [{...visual,total:8},{...visual,currency:"CAD"},{...visual,tip:1}])
     assert.equal(recoverRoundedTaxTable(source,phone,bad),source);
 }
+
+{
+  const uk=(rows:string,vat="123 4567 89")=>({
+    ...menu(rows), currencyMentions:[], backupParser:register.backupParser,
+    receiptText: optical("Oak Cafe\nBar and Grill\nTel 020 7946 0123\nVAT Number "+vat+"\n24/08/23\n"+rows+"\nSub/Ttl 10.00\nService 1.00\nTotal Due 11.00"),
+  });
+  const a=uk("7 Soup 6.00\n1 Tea 4.00"), b=uk("6.00\n2 Soup\n1 Tea 4.00");
+  const absent={...menuRead,currency:null};
+  assert.equal(pairedServiceMenu(a,b,absent)?.items.length,3);
+  assert.equal(pairedServiceMenu(a,b,{...absent,currency:"EUR"}),null);
+  assert.equal(pairedServiceMenu(a,uk("6.00\n2 Soup\n1 Tea 4.00","123 4567 88"),absent),null);
+  assert.equal(pairedServiceMenu(disputedMenu,paired,absent),null);
+}
