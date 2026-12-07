@@ -471,16 +471,21 @@ export function reviewFaintHeading(
     (l) => key(l.text) === old,
   );
   if (!line || line.confidence == null || line.confidence >= 0.65) return p;
-  const district = (s: string) =>
-    s.match(/^\d{5} +[a-z]{5}/i)?.[0].toLowerCase();
-  if (
-    !quoted.some(
-      (s) =>
-        district(s) &&
-        [a, b].every((rows) => rows.some((r) => district(r) === district(s))),
-    )
-  )
-    return p;
+  // Postal districts may follow a street on the same line. Require a
+  // single consistent district in each transcript, including the quote.
+  const district = (rows: string[]) => {
+    const keys = new Set(
+      rows.flatMap((row) =>
+        row.split(",").flatMap((part) => {
+          const match = /^(\d{5})\s+([a-z]{5})/i.exec(part.trim());
+          return match ? [match[1] + match[2].toLowerCase()] : [];
+        }),
+      ),
+    );
+    return keys.size === 1 ? [...keys][0] : null;
+  };
+  const place = district(quoted);
+  if (!place || district(a) !== place || district(b) !== place) return p;
   // Compare letters in order, allowing dropped or misread characters.
   const matches = Array<number>(proposed.length + 1).fill(0);
   for (const c of old) {
