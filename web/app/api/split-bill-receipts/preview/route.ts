@@ -2,7 +2,7 @@ import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -35,7 +35,7 @@ import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
 import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
-import { needsReceiptPhotoBackup } from "@/lib/device-receipt";
+import { needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
 import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
@@ -365,7 +365,7 @@ export async function POST(request: Request) {
               deviceRead = deviceBillRead(evidence, currency, validationInput.bytes);
             }
           }
-          const devicePreview = deviceRead?.verified ?? null;
+          const devicePreview = paymentAsMerchant(deviceRead?.verified?.merchantName) ? null : deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
           const oriented = !devicePreview
@@ -384,7 +384,7 @@ export async function POST(request: Request) {
           // Otherwise a failed server OCR could let the phone corroborate itself.
           if (preview && !devicePreview) preview = reconcilePrintedCost(preview);
           const phone = deviceRead?.suggestion;
-          const agreed = offlineSync && !devicePreview && preview
+          const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedFoodCheck(preview, phone)
               ?? settledWarehouse(preview, phone)
@@ -464,6 +464,12 @@ export async function POST(request: Request) {
           preview = restoreMenuDetails(preview, phone ?? deviceRead?.spelling);
           preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
           preview = reviewRegisterNumbers(preview);
+          preview = supportedShop(preview, initial.receiptText, corroboration);
+          preview = repeatedRegisterLabels(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
+          preview = separateMenuExtensions(preview, initial.receiptText);
+          if (paymentAsMerchant(preview.merchantName)) {
+            preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
+          }
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

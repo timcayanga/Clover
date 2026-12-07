@@ -1084,3 +1084,185 @@ export function pairedNumberedMeals(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(35, p.confidence),
   };
 }
+// Use existing reads only. A venue or payment label can outrank a damaged
+// storefront heading. Require independent support before replacing the name.
+export function supportedShop(
+  p: Bill,
+  raw: string,
+  visual?: Record<string, unknown>,
+): Bill {
+  const v = visual?.merchant_raw;
+  if (
+    typeof v !== "string" ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !p.merchantName ||
+    !p.total ||
+    !/^[\p{L}][\p{L} &’'.-]{4,68}$/u.test(v) ||
+    /\b(?:tax|receipt|airport|total|payment|street|avenue|road|terminal|invoice|debit|credit)\b/i.test(
+      v,
+    )
+  )
+    return p;
+  const header = lines(readLocalReceiptOcrText(raw) ?? "").slice(0, 6);
+  const current = key(p.merchantName),
+    target = key(v);
+  if (!current || target === current) return p;
+  let name: string | undefined;
+  if (/\bairport\b/i.test(p.merchantName)) {
+    const candidates = header
+      .slice(0, 3)
+      .filter(
+        (x) =>
+          /\b(?:grille?|cafe|restaurant|bar|bakery|kitchen)\b/i.test(x) &&
+          target.endsWith(key(x)) &&
+          key(x).length >= 7,
+      );
+    if (candidates.length === 1) name = candidates[0];
+  } else if (
+    /\b(?:debit|credit)\b/i.test(p.merchantName) &&
+    target.length >= 8 &&
+    header.slice(0, 2).some((x) => key(x).startsWith(target.slice(0, -1)))
+  )
+    name = v;
+  else if (header.some((x) => key(x) === current)) {
+    // A damaged first line followed by the exact business descriptor.
+    const second = key(header[1] ?? "");
+    if (
+      key(header[0] ?? "") === current &&
+      current.length >= 5 &&
+      second.length >= 6 &&
+      target.endsWith(second) &&
+      receiptEditDistance(current, target.slice(0, -second.length)) === 1
+    )
+      name = v;
+    // A city repeated in the address can disambiguate one damaged word.
+    const words = v.split(/\s+/),
+      old = p.merchantName.split(/\s+/);
+    const changed = words.filter((w, i) => key(w) !== key(old[i] ?? ""));
+    if (
+      words.length === old.length &&
+      words.length >= 3 &&
+      changed.length === 1 &&
+      key(changed[0]).length >= 5 &&
+      receiptEditDistance(target, current) <= 3 &&
+      header
+        .slice(1)
+        .some((x) => x.split(/\s+/).some((w) => key(w) === key(changed[0])))
+    )
+      name = v;
+  }
+  return name && name !== p.merchantName
+    ? {
+        ...p,
+        merchantName: name,
+        requiresReview: true,
+        confidence: Math.min(55, p.confidence),
+      }
+    : p;
+}
+
+// Preserve the receipt text, extended amount and quantity independently.
+// Never treat a pack size or an inconsistent extension as a purchased count.
+export function separateMenuExtensions(p: Bill, raw: string): Bill {
+  const text = readLocalReceiptOcrText(raw) ?? "";
+  if (!text) return p;
+  let changed = false;
+  const rows = lines(text);
+  const items = p.items.map((i) => {
+    const m = i.description.match(
+      /^(.+?)\s+\(([1-9]\d?)\s*@\s*\$?(\d{1,5}\.\d\d)\)$/,
+    );
+    const leading = i.description.match(/^([2-9]|[1-9]\d)\s+([A-Za-z].*)$/);
+    if (!m && !leading) return i;
+    const description = m ? m[1] : leading![2],
+      quantity = Number(m ? m[2] : leading![1]);
+    if (!key(description) || !i.amount || !text.includes(i.description))
+      return i;
+    let unitPrice = m?.[3];
+    if (!unitPrice) {
+      const matches = rows.flatMap((r, j) =>
+        r.startsWith(i.description + " ") &&
+        r.slice(i.description.length).trim().replace(/^\$/, "") === i.amount
+          ? [rows[j + 1]?.match(/^\$?(\d{1,5}\.\d\d) each$/i)?.[1]]
+          : [],
+      );
+      if (matches.length === 1) unitPrice = matches[0];
+    }
+    if (
+      !unitPrice ||
+      cents(unitPrice) <= 0 ||
+      quantity * cents(unitPrice) !== cents(i.amount) ||
+      (i.quantity != null && i.quantity !== quantity) ||
+      (i.unitPrice != null && cents(i.unitPrice) !== cents(unitPrice))
+    )
+      return i;
+    changed = true;
+    // Saved split items have only description and amount. Keep the count visible.
+    return { ...i, description: quantity + " × " + description, quantity, unitPrice };
+  });
+  return changed ? { ...p, items } : p;
+}
+// The same barcode can be printed more than once. Keep every purchase,
+// and use a spelling only when both independent OCR reads contain it.
+export function repeatedRegisterLabels(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b || !/\b\d{11,14}\b/.test(a)) return p;
+  const rows = lines(a),
+    handset = new Set(lines(b).map(key));
+  const groups = new Map<string, { at: number; price: number }[]>();
+  rows.forEach((s, at) => {
+    const m = s.match(
+      /\b(\d{11,14})\s+(?:[A-Z]\s+)?(\d+\.\d\d)(?:\s+[A-Z])?$/i,
+    );
+    if (m)
+      groups.set(m[1], [
+        ...(groups.get(m[1]) ?? []),
+        { at, price: cents(m[2]) },
+      ]);
+  });
+  const items = p.items.slice();
+  let changed = false;
+  for (const [sku, hits] of groups) {
+    if (hits.length < 2 || hits.some((h) => h.price !== hits[0].price))
+      continue;
+    const indexes = items.flatMap((i, j) =>
+      cents(i.amount) === hits[0].price ? [j] : [],
+    );
+    if (indexes.length !== hits.length) continue;
+    const labels = rows
+      .slice(Math.max(0, hits[0].at - 1), hits.at(-1)!.at + 1)
+      .map((s) => s.split(sku)[0].trim())
+      .filter((s) => /^[a-z][a-z0-9 &'-]{4,40}$/i.test(s));
+    if (labels.length !== hits.length) continue;
+    const agreed = [...new Set(labels.filter((s) => handset.has(key(s))))];
+    if (agreed.length !== 1) continue;
+    const label = agreed[0],
+      k = key(label);
+    if (
+      k.length < 6 ||
+      labels.some((s) => receiptEditDistance(key(s), k) > 1) ||
+      indexes.some((j) => receiptEditDistance(key(items[j].description), k) > 1)
+    )
+      continue;
+    for (const j of indexes)
+      if (items[j].description !== label) {
+        items[j] = { ...items[j], description: label };
+        changed = true;
+      }
+  }
+  return changed
+    ? {
+        ...p,
+        items,
+        deviceItemEvidence: phone,
+        requiresReview: true,
+        confidence: Math.min(65, p.confidence),
+      }
+    : p;
+}

@@ -592,10 +592,16 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
 
 // Missing participants and an absent printed date can be resolved locally.
 // Spend a visual request only for unresolved purchase evidence.
+// A balanced tender slip can still have a payment label in place of the shop.
+export function paymentAsMerchant(name?:string|null) {
+  return /^(?:eft\s+)?(?:debit|credit)\s+(?:card|tend(?:er)?|pay(?:ment)?)\b|\b(?:debit|credit)\s+card[a-z]{0,2}$/i.test(name?.trim() ?? "");
+}
+
 export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
+  if (paymentAsMerchant(preview.merchantName)) return true;
   // Skip the paid read only for an exact printed merchant and an
   // independently balanced cash extension. Keep uncertain dates routed.
   const lines = readReceiptOpticalEvidence(preview.receiptText);

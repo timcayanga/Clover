@@ -1,3 +1,5 @@
+import {paymentAsMerchant, needsReceiptPhotoBackup} from "../lib/device-receipt";
+import {supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -768,4 +770,89 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     reverse.replace("2018", "2019"),
   ])
     assert.equal(pairedNumberedMeals(a, scan(s)), null);
+}
+{
+  const read = (text: string) => scan(text).receiptText;
+  const shop = {
+    ...scan("North Kitchen\nCity Intl Airport"),
+    merchantName: "City Intl Airport",
+    total: "9.00",
+  };
+  const fixed = supportedShop(shop, shop.receiptText, {
+    merchant_raw: "Hospitality North Kitchen",
+  });
+  assert.equal(fixed.merchantName, "North Kitchen");
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(
+    supportedShop(shop, shop.receiptText, {
+      merchant_raw: "Different Kitchen",
+    }),
+    shop,
+  );
+  assert.equal(
+    supportedShop({ ...shop, backupParser: undefined }, shop.receiptText, {
+      merchant_raw: "Hospitality North Kitchen",
+    }).merchantName,
+    shop.merchantName,
+  );
+  const city = { ...shop, merchantName: "Cafe Bostom West" };
+  assert.equal(
+    supportedShop(city, read("Cafe Bostom West\nBoston, MA"), {
+      merchant_raw: "Cafe Boston West",
+    }).merchantName,
+    "Cafe Boston West",
+  );
+  assert.equal(
+    supportedShop(city, read("Cafe Bostom West\nSalem, MA"), {
+      merchant_raw: "Cafe Boston West",
+    }),
+    city,
+  );
+  assert.equal(paymentAsMerchant("EFT DEBIT PAY FROM PRIMARY"), true);
+  assert.equal(paymentAsMerchant("Credit Valley Cafe"), false);
+  assert.equal(
+    needsReceiptPhotoBackup({ ...shop, merchantName: "Debit Card" }),
+    true,
+  );
+  const extended = {
+    ...shop,
+    items: [{ description: "Tea (3 @ 3.00)", amount: "9.00" }],
+  };
+  const raw = read("Tea (3 @ 3.00) 9.00");
+  assert.deepEqual(separateMenuExtensions(extended, raw).items, [
+    { description: "3 × Tea", quantity: 3, unitPrice: "3.00", amount: "9.00" },
+  ]);
+  const conflict = {
+    ...extended,
+    items: [{ ...extended.items[0], amount: "8.00" }],
+  };
+  assert.equal(separateMenuExtensions(conflict, raw), conflict);
+  const ea = { ...shop, items: [{ description: "2 Juice", amount: "9.00" }] };
+  assert.equal(
+    separateMenuExtensions(ea, read("2 Juice $9.00\n$4.50 each")).items[0]
+      .quantity,
+    2,
+  );
+  assert.equal(separateMenuExtensions(ea, read("2 Juice $9.00")), ea);
+  const barcode = read(
+    "OAT MILK\nOAT M1LK 123456789012 4.50 N\n123456789012 4.50 N",
+  );
+  const cart = {
+    ...shop,
+    items: Array.from({ length: 2 }, () => ({
+      description: "OAT M1LK",
+      amount: "4.50",
+    })),
+  };
+  assert.deepEqual(
+    repeatedRegisterLabels(cart, barcode, read("OAT MILK")).items.map(
+      (i) => i.description,
+    ),
+    ["OAT MILK", "OAT MILK"],
+  );
+  assert.equal(
+    repeatedRegisterLabels(cart, barcode, read("OAT MILK\nOAT M1LK")),
+    cart,
+  );
+  assert.equal(repeatedRegisterLabels(cart, barcode), cart);
 }
