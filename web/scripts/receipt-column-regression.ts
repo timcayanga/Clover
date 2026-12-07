@@ -328,6 +328,16 @@ assert.equal(pairedServiceMenu(menu("7 Soup 6.00\n1 Tea 4.00"), paired), null);
 assert.equal(pairedServiceMenu(menu("2 Soup 4.00\n1 Tea 6.00"), paired), null);
 const disputedMenu={...menu("7 Soup 6.00\n1 Tea 4.00"),backupParser:register.backupParser};
 const menuRead={currency:"GBP",total:11,confidence_score:95,line_items:[{description:"2 Soup",quantity:2,amount:6},{description:"Tea",quantity:1,amount:4}]};
+{
+  const input = {...menu("7 250m1 Soup 6.00\n1 Tea 4.00"),backupParser:register.backupParser};
+  const witness = menu("6.00\n2 250ml Soup\n1 Tea 4.00");
+  assert.equal(pairedServiceMenu(input,witness,menuRead)?.items[0].description,"2 × 250ml Soup");
+  assert.equal(pairedServiceMenu(input,menu("6.00\n2 125ml Soup\n1 Tea 4.00"),menuRead),null);
+  assert.equal(pairedServiceMenu(input,witness,{...menuRead,line_items:[
+    {...menuRead.line_items[0],description:"125ml Soup"},menuRead.line_items[1]
+  ]}),null);
+}
+
 assert.equal(pairedServiceMenu(disputedMenu,paired,menuRead)?.items[0].description,"2 × Soup");
 assert.equal(pairedServiceMenu(disputedMenu,paired,{...menuRead,currency:"USD"}),null);
 

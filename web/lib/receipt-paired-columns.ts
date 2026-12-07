@@ -492,14 +492,17 @@ export function pairedServiceMenu(
         visual?.total !== Number(p.total) ||
         candidate?.quantity !== Number(m[1]) ||
         candidate.amount !== Number(m[3]) ||
-        typeof candidate.description !== "string" ||
-        words(
-          candidate.description.replace(
-            new RegExp("^" + m[1] + " +(?:[×x] +)?"),
-            "",
-          ),
-        ) !== words(m[2])
+        typeof candidate.description !== "string"
       )
+        return null;
+      const visualName = words(candidate.description.replace(
+        new RegExp("^" + m[1] + " +(?:[×x] +)?"), "",
+      ));
+      // Vision sometimes drops the serving size. Both optical labels must
+      // still agree in full below. Never accept a different printed size.
+      const sized = /^\d{2,4}m[l1] +([a-z].*)$/i.exec(m[2]);
+      if (visualName !== words(m[2]) &&
+          (!sized || visualName !== words(sized[1]) || visualName.length < 3))
         return null;
     }
     const before = rest
