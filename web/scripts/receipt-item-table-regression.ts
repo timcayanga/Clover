@@ -1,3 +1,4 @@
+import "./receipt-column-regression";
 import { classifyUnsettledPurchaseDocument as invoiceStatus } from "../lib/purchase-document-payment";
 import { witnessedPriceColumn } from "../lib/receipt-ordered-lines";
 import { suggestedUSPurchaseDate } from "../lib/receipt-date-evidence";
@@ -4548,6 +4549,14 @@ import {
       { description: "Tea", amount: 4 },
     ],
   };
+  const lower = {...bill(raw),backupParser:{...bill(raw).backupParser!,confidence:82}};
+  const uncertain = {...visual,line_items:[{...visual.line_items[0],confidence_score:84},visual.line_items[1]]};
+  assert.equal(recoverCountedGst(lower,phone,uncertain).items[0]?.amount,"6.00");
+  assert.equal(recoverCountedGst(lower,bill(raw.replace("GST 06%: 0.60","GST 06%: 0.61")),uncertain),lower);
+  const damaged={...lower,merchantName:"GARLEN CAF",receiptText:opticalText(raw.replace("Oak Cafe","GARLEN CAF"))};
+  const other={...phone,merchantName:"GAREN CAR",receiptText:phone.receiptText.replace("Oak Cafe","GAREN CAR")};
+  assert.equal(recoverCountedGst(damaged,other,{...uncertain,merchant_raw:"GARDEN CAR"}).merchantName,"GARDEN CAR");
+  assert.equal(recoverCountedGst(damaged,other,{...uncertain,merchant_raw:"GARDEN BAR"}).merchantName,"GARLEN CAF");
   const result = recoverCountedGst(bill(raw), phone, visual);
   assert.equal(result.items[0]?.amount, "6.00");
   assert.equal(result.itemAmountsNeedReview, true);

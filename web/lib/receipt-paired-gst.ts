@@ -174,7 +174,7 @@ export function recoverCountedGst(
     bill.currency !== "MYR" ||
     !["RM", "MYR"].includes(String(visual.currency)) ||
     !bill.backupParser?.schemaValidated ||
-    (bill.backupParser.confidence ?? 0) < 90 ||
+    (bill.backupParser.confidence ?? 0) < 80 ||
     !Array.isArray(visual.line_items) ||
     visual.line_items.length > 120 ||
     [visual.tip, visual.discount, visual.service_charge].some(Number) ||
@@ -256,6 +256,14 @@ export function recoverCountedGst(
     .split("\n")
     .map((s) => s.trim())
     .filter((s) => s && !/^(?:dine in|take away)$/i.test(s));
+  // For a less confident visual response, require the independent phone
+  // transcript to repeat both the tax and the number of priced entries.
+  // The existing checks still require exact subtotal, tax recap, rounding,
+  // payable, labels and all but one decimal digit of the printed prices.
+  const witnessedTax = witness.split("\n").some(line =>
+    /^GST /i.test(line.trim()) && line.trim().endsWith(" " + tax)) &&
+    witness.split("\n").filter(line => / \d+\.\d\d SR *$/i.test(line)).length === Number(count);
+  if ((bill.backupParser.confidence ?? 0) < 90 && !witnessedTax) return bill;
   if (rows.length !== visual.line_items.length) return bill;
   const items: Bill["items"] = [];
   let correction: string | null = null;
@@ -308,7 +316,7 @@ export function recoverCountedGst(
         correction ||
         amount.split(".")[0] !== priced[2].split(".")[0] ||
         [...amount].filter((c, i) => c !== priced[2][i]).length !== 1 ||
-        (candidate.confidence_score ?? 0) < 90
+        (candidate.confidence_score ?? 0) < (witnessedTax ? 80 : 90)
       )
         return bill;
       correction =
@@ -322,8 +330,22 @@ export function recoverCountedGst(
     items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(subtotal)
   )
     return bill;
+  // Two damaged storefront readings can support the visual spelling when
+  // one omits a letter and the other substitutes that same letter. Require
+  // the other word verbatim on the phone and within one glyph on paper.
+  const name = typeof visual.merchant_raw === "string" ? visual.merchant_raw.trim() : "";
+  const [brand, suffix] = name.toLowerCase().split(" ");
+  const [left, tail] = raw.split("\n")[0].trim().toLowerCase().split(" ");
+  const [right, end] = witness.split("\n")[0].trim().toLowerCase().split(" ");
+  const heading = /^[a-z]{6,25} [a-z]{3,25}$/i.test(name) &&
+    key(bill.merchantName ?? "") === left + tail && key(phone.merchantName ?? "") === right + end &&
+    end === suffix && tail?.length === suffix.length &&
+    [...suffix].filter((c,i)=>tail[i]!==c).length<=1 && left.length===brand.length &&
+    [...brand].some((c,i)=>left[i]!==c && brand.slice(0,i)+brand.slice(i+1)===right &&
+      left.slice(0,i)+left.slice(i+1)===right);
   return {
     ...bill,
+    merchantName: heading ? name : bill.merchantName,
     items,
     subtotal,
     tax,

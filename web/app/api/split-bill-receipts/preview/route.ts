@@ -1,3 +1,6 @@
+import { retailTender } from "@/lib/receipt-retail-recap";
+import { pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
+import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
 import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
 import { recoverAmountDue, recoverInclusiveFee, recoverTimedCheck } from "@/lib/receipt-amount-due";
@@ -146,7 +149,10 @@ const tryReceiptBackup = async (params: {
     const inclusive = recoverInclusiveFee(checked, params.phone, visual);
     const basket = recoverCountedGst(inclusive, params.phone, visual);
     const labeled = corroborateRegisterLabels(basket, params.phone ?? params.spelling, visual);
-    const final = reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone);
+    const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone), visual);
+    const departments = corroborateTaxDepartments(columns, params.phone, visual);
+    const tender = retailTender(departments, params.phone, visual);
+    const final = pairedServiceMenu(tender, params.phone, visual) ?? tender;
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -355,6 +361,8 @@ export async function POST(request: Request) {
               ?? matchingSingleCardSale(preview, phone)
               ?? matchingFeeSummary(preview, phone ?? deviceRead?.spelling)
               ?? pairedCardRecap(preview, phone)
+              ?? pairedServiceMenu(preview, phone)
+              ?? pairedPrintedColumns(preview, phone)
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
@@ -399,6 +407,7 @@ export async function POST(request: Request) {
           preview = alignLastMenuPrice(preview, deviceRead?.suggestion);
           preview = preservePrintedCharges(preview, deviceRead?.suggestion);
           preview = retainMenuModifiers(preview, deviceRead?.suggestion);
+          preview = retainPrintedCounts(trimImpossibleHeader(preview));
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

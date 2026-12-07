@@ -1,3 +1,4 @@
+import { reconcileRepeatedUnitPrices } from "./receipt-column-corroboration";
 import { taxIncludedBasket, singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
 import { corroboratesTaxTable } from "./receipt-tax-columns";
@@ -1641,7 +1642,9 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   account,
   audit,
 ) => {
-  let p = mergeBackupFields(local, backup, account, audit);
+  const checked = audit.schemaValidated ? reconcileRepeatedUnitPrices(local, backup) : backup;
+  let p = mergeBackupFields(local, checked, account, audit);
+  if (checked !== backup) p = {...p, requiresReview:true, itemAmountsNeedReview:true, confidence:Math.min(45,p.confidence)};
   if (!audit.schemaValidated || (p.backupParser?.confidence ?? 0) < 85)
     return p;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;

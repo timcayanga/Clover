@@ -1,3 +1,4 @@
+import { recoverPrintedColumns } from "./receipt-column-proof";
 import { containsPrintedAmount } from "./printed-payable";
 import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
@@ -2962,6 +2963,7 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
       currencyWarning: null, paymentMethod: "Cash", items: [], subtotal: null, total: fare,
       requiresReview: true };
   }
+  parsed = recoverPrintedColumns(parsed, reading);
   const registrationInScan = defaultCurrency === "PHP" || parsed.currency === "PHP";
   const largeRegisterAmount = registrationInScan && /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
   if (parsed.total && (largeRegisterAmount || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&

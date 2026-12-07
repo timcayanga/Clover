@@ -124,7 +124,20 @@ export function receiptLocationCandidates(text: string) {
   if (post && /\b020(?:[ -]*\d){8}\b/.test(header) &&
       /\bVAT *(?:number|no\.?) *:? *(?:\d[ -]*){9}(?!\d)/i.test(source) &&
       !matches.some(m=>m.currency==="GBP")) matches.push({currency:"GBP",evidence:post[0]});
-  const malaysia = header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i);
+  // Require independent local signals. GST and "Rs" alone are shared
+  // across countries, and a menu in Italian need not be in Italy.
+  const indianTax = header.match(/\bGST(?:IN)?[ :.-]+\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}\b/i);
+  if (indianTax && /\b[A-Z]{3,}[ ,-]+[1-9]\d{5}\b/i.test(header) &&
+      /\btotal +Rs\.? *\d/i.test(source) && !matches.some(m=>m.currency==="INR"))
+    matches.push({currency:"INR", evidence:indianTax[0]});
+  const fiscal = source.match(/\bdocumento\s+fiscale\b/i);
+  if (fiscal && /\bCOPERTI +\d+/i.test(header) && /\b[A-Z]{3,} +\([A-Z]{2}\)/i.test(header) &&
+      /^TOTALE +\d+[.,]\d\d *$/im.test(source) && !matches.some(m=>m.currency==="EUR"))
+    matches.push({currency:"EUR", evidence:fiscal[0]});
+  const malaysia = header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i) ??
+    (/\bTel\.? *:? *\+?60(?:[ -]*\d){8,10}\b/i.test(header)
+      ? header.match(/\b\d{5}[ ,]+(?:Langkaw[it1]|Selangor|Penang|Johor Bahru|Malacca|Kuching)\b/i)
+      : null);
   if (malaysia && !matches.some(m=>m.currency==="MYR")) matches.push({currency:"MYR",evidence:malaysia[0]});
   return matches;
 }
@@ -155,7 +168,7 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
       amounts.set("MYR", line);
     }
     const pairedUnits = /^\(RM\)\s+\(RM\)$/i.test(line) &&
-      /\b(?:amount|amt)\s+tax\s*$/i.test(amountTaxHeader);
+      /\b(?:(?:amount|amt)\s+tax|(?:unit\s+)?price\s+(?:total|amount|amt))\s*$/i.test(amountTaxHeader);
     if (pairedUnits || /\b(?:amount|amt|price)[ \t]*\(RM\)(?=$|\s)/i.test(line) ||
         (/^\(RM\)$/i.test(line) && /\b(?:amount|amt|price)\s*$/i.test(lines[index - 1] ?? ""))) {
       amounts.set("MYR", "(RM)");
