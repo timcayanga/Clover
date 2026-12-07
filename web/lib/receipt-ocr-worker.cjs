@@ -627,6 +627,85 @@ async function timestampSuggestion(cv, image, latin, lineImages) {
     ? {box,text:candidate.text} : null;
 }
 
+// Only revisit small price regions already in memory when a simple printed
+// column disagrees with its subtotal. Arithmetic selects regions to inspect.
+// Both recognizers must independently read the same replacement from pixels.
+async function priceEvidence(image, lines) {
+  const headings = lines.filter((l) => /^subtotal$/i.test(l.text));
+  if (headings.length !== 1) return;
+  const y = headings[0].box[1];
+  const numbers = lines
+    .filter((l) => /^\d{1,5}\.\d\d$/.test(l.text))
+    .sort((a, b) => a.box[1] - b.box[1]);
+  const near = numbers.filter((l) => Math.abs(l.box[1] - y) < 0.018);
+  if (near.length !== 1) return;
+  const subtotal = near[0];
+  const prices = numbers.filter(
+    (l) =>
+      l.box[1] < subtotal.box[1] && Math.abs(l.box[2] - subtotal.box[2]) < 0.11,
+  );
+  if (prices.length < 3 || prices.length > 40) return;
+  const cents = (s) => Math.round(Number(s) * 100);
+  const delta =
+    cents(subtotal.text) - prices.reduce((s, l) => s + cents(l.text), 0);
+  if (!delta || Math.abs(delta) > 100) return;
+  const candidates = prices.filter((l) => {
+    const next = ((cents(l.text) + delta) / 100).toFixed(2);
+    return (
+      Number(next) > 0 &&
+      next.length === l.text.length &&
+      [...next].filter((c, i) => c !== l.text[i]).length === 1 &&
+      prices.filter((p) => p.text === l.text).length === 1
+    );
+  });
+  if (!candidates.length || candidates.length > 8) return;
+  const crops = [];
+  for (const line of candidates) {
+    const [left, top, right, bottom] = line.box.map((v, i) =>
+      Math.round(v * (i % 2 ? image.height : image.width)),
+    );
+    const width = right - left,
+      height = bottom - top;
+    if (height < 8 || width < height || width > height * 6) continue;
+    const { data, info } = await sharp(image.data, {
+      raw: { width: image.width, height: image.height, channels: 3 },
+    })
+      .extract({ left, top, width, height })
+      .resize({ height: 48 })
+      .threshold(185)
+      .toColourspace("srgb")
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    crops.push({ data, width: info.width, box: line.box });
+  }
+  const first = await recognize(crops, "latin"),
+    second = await recognize(crops, "korean");
+  const matches = [];
+  for (const line of candidates) {
+    const a = first.find((l) => l.box === line.box),
+      b = second.find((l) => l.box === line.box);
+    if (
+      !a ||
+      !b ||
+      a.text !== b.text ||
+      !/^\d+\.\d\d$/.test(a.text) ||
+      Math.min(a.confidence, b.confidence) < 0.65 ||
+      Math.max(a.confidence, b.confidence) < 0.9 ||
+      cents(a.text) - cents(line.text) !== delta
+    )
+      continue;
+    matches.push({
+      original: line.text,
+      amount: a.text,
+      box: line.box,
+      confidence: Math.min(a.confidence, b.confidence),
+      subtotal: subtotal.text,
+      column: prices.map((l) => l.text),
+    });
+  }
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
   // The vision runtime and the pinned model files initialize independently.
@@ -797,12 +876,17 @@ async function run(preview, timings) {
     };
   });
   const text = rows(readable);
+  // An optional crop failure must never discard the primary read.
+  const correctedPrice = language === "latin"
+    ? await priceEvidence(image, opticalLines).catch(() => undefined)
+    : undefined;
   if (timings) timings.localOcrMs = performance.now() - ocrStarted;
   return {
     engine: "ppocr-v5-local",
     language,
     text,
     opticalLines,
+    ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
     ...(itemWordCorrections.length ? { itemWordCorrections } : {}),
     ...(dateCorrections.length ? {dateCorrections} : {}),
     lines: lines.map(({weakDigits, ...line}) => line),

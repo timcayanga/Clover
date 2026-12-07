@@ -677,3 +677,131 @@ export function pairedSterlingStatement(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(35, p.confidence),
   };
 }
+// A till can print quantities, labels and extensions in separate columns.
+// Keep the phone's explicitly associated quantities for review only when
+// both reads agree on every ordered label, extension and the whole recap.
+export function pairedServiceColumns(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "GBP" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        [x.tip, x.discount, x.rounding].some(Number),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        /\b(?:refund|void|discount|deposit|partial|credit|cash|change)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const recap =
+    /^Sub\/Tt[l1] (\d+\.\d\d)\nService (\d+\.\d\d)\nTotal Due (\d+\.\d\d)\nOptional service charge added$/im;
+  const x = recap.exec(a),
+    y = recap.exec(b);
+  if (!x || !y || x.slice(1).join() !== y.slice(1).join()) return null;
+  const [, subtotal, fee, total] = x;
+  if (
+    !cents(fee) ||
+    cents(subtotal) + cents(fee) !== cents(total) ||
+    [p, h].some(
+      (r) => r.total !== total || (r.serviceCharge && r.serviceCharge !== fee),
+    )
+  )
+    return null;
+  const vat = /^VAT NUMBER: ([\d ]+)$/im.exec(a)?.[1];
+  if (!vat || vat.replace(/ /g, "").length !== 9 || !b.includes(vat))
+    return null;
+  const header = (t: string) =>
+    /^([A-Z &'-]+)\n([A-Z &'-]+)\n\d+[ -]/.exec(t.trim())?.slice(1).join(" ");
+  const merchant = header(a);
+  if (
+    !merchant ||
+    merchant !== header(b) ||
+    [p, h].some((r) => r.merchantName && key(r.merchantName) !== key(merchant))
+  )
+    return null;
+  const date =
+    /\b(SUN|MON|TUE|WED|THU|FRI|SAT) (\d\d)\/(\d\d)\/(\d\d) \d{1,2}:\d\d[ap]m\b/i.exec(
+      a,
+    );
+  if (!date || Number(date[2]) <= 12 || !b.includes(date.slice(2).join("/")))
+    return null;
+  const iso = "20" + date[4] + "-" + date[3] + "-" + date[2] + "T00:00:00.000Z",
+    day = new Date(iso);
+  if (
+    day.toJSON() !== iso ||
+    day.getTime() > Date.now() ||
+    day.toUTCString().slice(0, 3).toUpperCase() !== date[1].toUpperCase() ||
+    [p, h].some(
+      (r) => r.billDate && r.billDate.slice(0, 10) !== iso.slice(0, 10),
+    )
+  )
+    return null;
+  const server = a.slice(date.index + date[0].length, x.index).trim(),
+    phone = b.slice(0, y.index).split(date.slice(2).join("/"));
+  if (phone.length !== 2) return null;
+  const prices = (s: string) => s.match(/\b\d+\.\d\d\b/g) ?? [];
+  const amounts = prices(server);
+  if (
+    amounts.length < 2 ||
+    amounts.length > 60 ||
+    amounts.join() !== prices(phone[1]).join() ||
+    amounts.reduce((s, n) => s + cents(n), 0) !== cents(subtotal)
+  )
+    return null;
+  const labels = (s: string) =>
+    s
+      .split("\n")
+      .map((l) => l.replace(/\b\d+\.\d\d\b/g, "").trim())
+      .filter(
+        (l) => /[a-z]/i.test(l) && l.toUpperCase() !== date[1].toUpperCase(),
+      );
+  const left = labels(server),
+    right = labels(phone[1]);
+  if (left.length !== amounts.length || right.length !== left.length)
+    return null;
+  const items: Bill["items"] = [];
+  for (const [i, label] of right.entries()) {
+    const m = /^([1-9]\d?) +(.+)$/.exec(label);
+    if (
+      !m ||
+      key(m[2]) !== key(left[i].replace(/^\d+ +/, "")) ||
+      !cents(amounts[i])
+    )
+      return null;
+    items.push({
+      description: label.replace(/(\d)m1\b/gi, "$1ml"),
+      quantity: Number(m[1]),
+      amount: amounts[i],
+    });
+  }
+  return {
+    ...p,
+    merchantName: merchant,
+    billDate: iso,
+    items: [...items, { description: "Service", amount: fee }],
+    subtotal,
+    total,
+    tax: null,
+    serviceCharge: null,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(30, p.confidence),
+  };
+}

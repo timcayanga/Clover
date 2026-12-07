@@ -1,3 +1,4 @@
+import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
@@ -8,7 +9,7 @@ import { pairedTakeout } from "@/lib/receipt-paired-takeout";
 import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
 import { restorePackSizes, recoverRoundedTaxTable } from "@/lib/receipt-priced-labels";
 import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
-import { pairedInclusiveGrid, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
+import { pairedInclusiveGrid, pairedServiceColumns, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
@@ -178,7 +179,8 @@ const tryReceiptBackup = async (params: {
     const guest = recoverGuestCheck(rounded, params.phone, visual);
     const faded = recoverFadedCheck(guest, params.phone, visual);
     const column = recoverRegisterColumn(recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual), params.phone, visual);
-    const restored = recoverJoinedPrice(column, params.phone, visual);
+    const joined = recoverJoinedPrice(column, params.phone, visual);
+    const restored = backedMenuPrice(joined, params.phone, visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;
@@ -404,6 +406,8 @@ export async function POST(request: Request) {
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedLeadingPrices(preview, phone)
+              ?? pairedMenuPrice(preview, phone)
+              ?? pairedServiceColumns(preview, phone)
               ?? pairedSterlingStatement(preview, phone)
               ?? pairedSterlingTable(preview, phone)
               ?? pairedTakeout(preview, phone)

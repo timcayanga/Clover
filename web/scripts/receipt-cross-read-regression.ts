@@ -649,3 +649,93 @@ import { recoverJoinedPrice } from "../lib/receipt-cross-read";
   ])
     assert.equal(recoverRegisterColumn(paper, scan(bad), visual), paper);
 }
+
+import {
+  pairedMenuPrice,
+  backedMenuPrice,
+} from "../lib/receipt-price-evidence";
+{
+  const raw =
+    "Oak Cafe\nTea 2.00\nToast 3.80\nFruit 4.00\nSubtotal 9.00\nTax 1.00\nTotal 10.00";
+  const box = [0.7, 0.3, 0.8, 0.35],
+    priceEvidence = {
+      original: "3.80",
+      amount: "3.00",
+      confidence: 0.83,
+      subtotal: "9.00",
+      column: ["2.00", "3.80", "4.00"],
+      box,
+    };
+  const a = {
+    ...scan(raw),
+    billDate: day,
+    receiptText: encodeLocalReceiptOcr({
+      text: raw,
+      priceEvidence,
+      opticalLines: [{ text: "3.80", confidence: 0.95, box }],
+    }),
+  };
+  const b = scan(raw.replace("3.80", "3.30"));
+  const suggested = pairedMenuPrice(a, b);
+  assert.equal(suggested?.items[1]?.amount, "3.00");
+  assert.equal(suggested?.receiptText, a.receiptText);
+  assert.equal(suggested?.itemAmountsNeedReview, true);
+  const visual = {
+    ...v,
+    subtotal: 9,
+    total: 10,
+    line_items: ["Tea", "Toast", "Fruit"].map((description, i) => ({
+      description,
+      amount: Number(priceEvidence.column[i]),
+    })),
+  };
+  assert.equal(backedMenuPrice(a, b, visual).items[1]?.amount, "3.00");
+  assert.equal(backedMenuPrice(a, b, { ...visual, total: 11 }), a);
+  for (const change of [
+    { confidence: 0.3 },
+    { amount: "3.01" },
+    { box: [0, 0, 1, 1] },
+    { column: ["2.00", "3.80", "3.80"] },
+  ]) {
+    const bad = {
+      ...a,
+      receiptText: a.receiptText.replace(
+        JSON.stringify(priceEvidence),
+        JSON.stringify({ ...priceEvidence, ...change }),
+      ),
+    };
+    assert.equal(pairedMenuPrice(bad, b), null);
+  }
+  assert.equal(pairedMenuPrice(a, { ...b, total: "12.00" }), null);
+  assert.equal(pairedMenuPrice(a, { ...b, currency: "EUR" }), null);
+  assert.equal(pairedMenuPrice(a, scan(raw.replace("Toast", "Coffee"))), null);
+}
+import { pairedServiceColumns } from "../lib/receipt-sterling-table";
+{
+  const head = "OAK KITCHEN\nCAFE AND BAR\n21 Tree Street\n";
+  const recap =
+    "\nSub/Ttl 12.00\nService 1.50\nTotal Due 13.50\nOptional service charge added\nVAT NUMBER: 123 4567 89";
+  const bill = (s: string) => ({
+    ...scan(s),
+    merchantName: null,
+    currency: "GBP",
+    total: "13.50",
+  });
+  const server = bill(
+    head + "SUN 29/06/14 3:48pm\nTea 4.00\n2 Soup 8.00" + recap,
+  );
+  const phone = head + "29/06/14\nSUN\n1 Tea 4.00\n2 Soup 8.00" + recap;
+  const result = pairedServiceColumns(server, bill(phone));
+  assert.deepEqual(
+    result?.items.map((i) => i.description),
+    ["1 Tea", "2 Soup", "Service"],
+  );
+  assert.equal(result?.requiresReview, true);
+  for (const bad of [
+    phone.replace("Soup", "Bread"),
+    phone.replace("8.00", "9.00"),
+    phone.replace("29/06", "28/06"),
+    phone.replace("1.50", "1.60"),
+  ])
+    assert.equal(pairedServiceColumns(server, bill(bad)), null);
+}
