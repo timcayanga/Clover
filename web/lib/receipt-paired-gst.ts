@@ -174,7 +174,7 @@ export function recoverCountedGst(
     bill.currency !== "MYR" ||
     (visual.currency != null && !["RM", "MYR"].includes(String(visual.currency))) ||
     !bill.backupParser?.schemaValidated ||
-    (bill.backupParser.confidence ?? 0) < 80 ||
+    (bill.backupParser.confidence ?? 0) < 70 ||
     !Array.isArray(visual.line_items) ||
     visual.line_items.length > 120 ||
     [visual.tip, visual.discount, visual.service_charge].some(Number) ||
@@ -287,6 +287,24 @@ export function recoverCountedGst(
   if (rows.length !== aligned.length) return bill;
   const items: Bill["items"] = [];
   let correction: string | null = null;
+  // A low document score can reflect an unpriced modifier. Accept only a
+  // unique cents repair that can be derived independently from the printed
+  // subtotal. Keep every existing tax, phone, item and review check.
+  const weakDocument = (bill.backupParser.confidence ?? 0) < 80;
+  const printedPrices = rows.flatMap(row => {
+    const match = / (\d+\.\d\d) SR$/i.exec(row);
+    return match ? [match[1]] : [];
+  });
+  if (weakDocument) {
+    if (!witnessedTax || printedPrices.length !== Number(count) || !visual.currency) return bill;
+    const delta = cents(subtotal) - printedPrices.reduce((sum, value) => sum + cents(value), 0);
+    const repairs = printedPrices.filter(value => {
+      const corrected = ((cents(value) + delta) / 100).toFixed(2);
+      return Number(corrected) > 0 && corrected.split(".")[0] === value.split(".")[0] &&
+        [...value].filter((digit, i) => digit !== corrected[i]).length === 1;
+    });
+    if (repairs.length !== 1) return bill;
+  }
   let disputedWhole = false;
   for (const [index, row] of rows.entries()) {
     const candidate = aligned[index];
@@ -358,6 +376,7 @@ export function recoverCountedGst(
     items.push({ description: printed, quantity, amount });
   }
   if (
+    (weakDocument && (!correction || disputedWhole)) ||
     items.length !== Number(count) ||
     !items.length ||
     items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(subtotal)

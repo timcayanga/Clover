@@ -4619,6 +4619,14 @@ import {
   const lower = {...bill(raw),backupParser:{...bill(raw).backupParser!,confidence:82}};
   const uncertain = {...visual,line_items:[{...visual.line_items[0],confidence_score:84},visual.line_items[1]]};
   assert.equal(recoverCountedGst(lower,phone,uncertain).items[0]?.amount,"6.00");
+  const weak = {...lower,backupParser:{...lower.backupParser,confidence:74}};
+  const repaired = recoverCountedGst(weak,phone,uncertain);
+  assert.equal(repaired.items[0]?.amount,"6.00");
+  assert.equal(repaired.requiresReview,true);
+  assert.equal(repaired.itemAmountsNeedReview,true);
+  assert.equal(recoverCountedGst(weak,phone, {...uncertain, tax:0.61}),weak);
+  assert.equal(recoverCountedGst(weak,phone, {...uncertain, currency:null}),weak);
+  assert.equal(recoverCountedGst(weak,phone, {...uncertain,line_items:[{...uncertain.line_items[0],confidence_score:40},uncertain.line_items[1]]}),weak);
   const drift={...uncertain,line_items:[uncertain.line_items[0],{description:"Tea",amount:8,unit_price:8,confidence_score:92}]};
   const witness=bill(raw.replace("Tea 4.00","1 Tea 4.80"));
   const restored=recoverCountedGst(lower,witness,drift);
