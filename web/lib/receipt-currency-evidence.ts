@@ -146,6 +146,14 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
     // separate line. Require a financial column heading adjacent to the unit.
     const previousLine = lines[index - 1] ?? "";
     const amountTaxHeader = /^tax code\s*%?$/i.test(previousLine) ? lines[index - 2] ?? "" : previousLine;
+    // Bare RM can also mean room. Require an item heading and a priced row.
+    // Explicit currency on the payable still takes precedence.
+    if (/^(?:qty|oty|quantity)\s+(?:items?|description)(?:\s+(?:price|amount|amt))?\s+RM$/i.test(line) &&
+        lines.slice(index + 1, index + 6).some(row =>
+          /[a-z].*\s\d[\d,]*\.\d{2}(?:\s+(?:SR|ZR|ES|TX))?$/i.test(row) &&
+          !saleTotal.test(row) && !secondaryAmount.test(row))) {
+      amounts.set("MYR", line);
+    }
     const pairedUnits = /^\(RM\)\s+\(RM\)$/i.test(line) &&
       /\b(?:amount|amt)\s+tax\s*$/i.test(amountTaxHeader);
     if (pairedUnits || /\b(?:amount|amt|price)[ \t]*\(RM\)(?=$|\s)/i.test(line) ||

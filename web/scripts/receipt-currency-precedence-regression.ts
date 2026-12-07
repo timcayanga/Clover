@@ -99,3 +99,10 @@ const serviceSummary="Cafe\nSUBTTL 166,000\nSVC 10,790\nPB1 17,679\nTOTAL 194,46
 assert.equal(parseReceiptPhotoText(serviceSummary,"IDR").currency,"IDR");
 assert.equal(parseReceiptPhotoText(serviceSummary+"\nCurrency: SVC","IDR").currency,"SVC");
 assert.equal(parseReceiptPhotoText("Lunch SVC 20\nTOTAL SVC 20","IDR").currency,"SVC");
+
+const ringgitColumn = "Cafe\nOTY ITEM RM\nDine In\n1 Coffee 6.50 SR\nTotal 6.50";
+assert.equal(parseReceiptPhotoText(ringgitColumn, "USD").currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("OTY ITEM", "Qty Description Amount"))?.currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("Total 6.50", "Total SGD 6.50"))?.currency, "SGD");
+assert.equal(readPrintedReceiptCurrency("Room RM\nCoffee 6.50\nTotal 6.50"), null);
+assert.equal(readPrintedReceiptCurrency("QTY ITEM RM\nTotal 6.50"), null);
