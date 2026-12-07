@@ -438,7 +438,8 @@ import { pairedMenuSpelling } from "../lib/receipt-menu-check";
  const a={...source("1 Quesadi11a 10.00"),items:[{description:"Quesadi11a",amount:"10.00"}]};
  assert.equal(pairedMenuSpelling(a,source("Quesad11la 10.00")).items[0].description,"Quesadilla");
  assert.equal(pairedMenuSpelling(a,source("Quesadilla 11.00")),a);
- assert.equal(pairedMenuSpelling(a,source("Quesadilla 10.00\nSoup 10.00")),a);
+ assert.equal(pairedMenuSpelling(a,source("Quesadilla 10.00\nSoup 10.00")).items[0].description,"Quesadilla");
+ assert.equal(pairedMenuSpelling(a,source("Quesadilla 10.00\nQuesadilla 10.00")),a);
 }
 
 import { recoverOrderedCosts } from "../lib/receipt-printed-cost";

@@ -739,18 +739,25 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
     if (!item.amount) return item;
     const l = left.get(cents(item.amount)),
       r = right.get(cents(item.amount));
-    if (l?.length !== 1 || r?.length !== 1) return item;
+    if (!l || !r) return item;
     const description = item.description.replace(
       /\b[a-zA-Z1]{5,}\b/g,
       (word) => {
         const w = word.toLowerCase();
         if (vocabulary.has(w) || !/[1rl]/.test(w)) return word;
-        const options = [...vocabulary].filter(
-          (t) =>
-            resembles(w, t) &&
-            [l[0], r[0]].every((words) => words.some((x) => resembles(x, t))) &&
-            (l[0].includes(t) || r[0].includes(t) || w.includes("1")),
-        );
+        // Equal prices are common. Require exactly one matching word
+        // at that price in each read, even if other products cost the same.
+        const options = [...vocabulary].filter((t) => {
+          if (!resembles(w, t)) return false;
+          const hits = [l, r].map((rows) =>
+            rows.flat().filter((x) => resembles(x, t)),
+          );
+          return (
+            hits.every((words) => words.length === 1) &&
+            hits.some((words) => words[0] === w) &&
+            (hits.some((words) => words[0] === t) || w.includes("1"))
+          );
+        });
         if (options.length !== 1) return word;
         const t = options[0];
         return word === word.toUpperCase()
