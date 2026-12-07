@@ -4859,3 +4859,15 @@ import { recoverTimedCheck } from "../lib/receipt-amount-due";
   assert.equal(corroborateMerchant(footer, { ...footer }, cafe).merchantName, cafe.merchant_raw);
   assert.equal(corroborateMerchant(footer, current, cafe), footer);
 }
+
+import { pendingReceiptLines } from "../../shared/split-bill-experience";
+{
+  const food = {description:"Guest 1 Coffee", amount:"4.20"};
+  const items = [food, {description:"Check", amount:"200.18"},
+    {description:"Town, CA", amount:"906.05"}, {description:"Visa 1234 Payment", amount:"4.20"},
+    {description:"Subtotal", amount:"4.20"}];
+  const text = "Town, CA 90605\nCheck 20018";
+  assert.deepEqual(pendingReceiptLines(items, null, text), [food]);
+  assert.equal(pendingReceiptLines(items, "1118.83", text), items);
+  assert.deepEqual(pendingReceiptLines(items.slice(0,3), null, "Check 2.50"), items.slice(0,3));
+}

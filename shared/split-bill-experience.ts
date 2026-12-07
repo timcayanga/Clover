@@ -424,3 +424,62 @@ export function nonnegativeReceiptShares(count:number, rows:readonly {
   })));
   return Object.values(totals).every(n=>n>=0);
 }
+
+// An incomplete optical read can turn a ZIP or check number into cents.
+// Hide only identifiable metadata in the first editable suggestion. Keep
+// the complete optical evidence available for the independent online read.
+export function pendingReceiptLines<
+  T extends { description: string; amount: string | null },
+>(items: T[], total: string | null, text: string): T[] {
+  if (!items.length) return items;
+  const cents = (value: string | null) =>
+    value ? Math.round(Number(value) * 100) : NaN;
+  if (
+    total &&
+    items.reduce((sum, item) => sum + cents(item.amount), 0) === cents(total)
+  )
+    return items;
+  const lines = text.split(/\r?\n/).map((line) => line.trim().toLowerCase());
+  const kept = items.filter((item) => {
+    const label = item.description.trim().toLowerCase().replace(/\s+/g, " ");
+    if (
+      /^(?:(?:grand|sub|take[- ]?out|order|items?|net|slb) *)?total(?: amount)?\s*:?$/.test(
+        label,
+      )
+    )
+      return false;
+    if (
+      /^(?:visa|mastercard|amex|gcash)(?:[_ -]ht| +[*x#-]*\d{4})?(?: +(?:payment|\(chip\)))?$/.test(
+        label,
+      )
+    )
+      return false;
+    if (/^(?:tel(?:ephone)?|phone)\s*[:#][\d() +.-]*$/.test(label))
+      return false;
+    const id =
+      /^(table|ticket|order|check)\s*(?:no\.?|number|#)?\s*[\d/# -]*(?:user|guests?)?:?$/.exec(
+        label,
+      );
+    if (id) {
+      return !lines.some(
+        (line) =>
+          line.startsWith(id[1]) &&
+          /^(?:table|ticket|order|check)\s*(?:no\.?|number|#)?\s*[:#]?\s*\d/.test(
+            line,
+          ) &&
+          !/\d[.,]\d\d\b/.test(line),
+      );
+    }
+    if (label.includes("#party") && /\btable\s+\d/.test(label)) return false;
+    const digits = String(cents(item.amount));
+    if (!/^\d{5}$/.test(digits)) return true;
+    return !lines.some(
+      (line, index) =>
+        (line === label + " " + digits && /, +[a-z]{2,6} \d{5}$/.test(line)) ||
+        (label.startsWith(digits + " ") &&
+          line.startsWith(digits + " ") &&
+          /\b(?:tbl|tb1|chk)\b/.test(line + " " + (lines[index + 1] ?? ""))),
+    );
+  });
+  return kept.length === items.length ? items : kept;
+}
