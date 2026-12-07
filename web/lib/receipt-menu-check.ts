@@ -199,7 +199,7 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
   let changed = false;
   const items = p.items.map((item, i) => {
     const next = p.items[i + 1];
-    if (!item.amount || !next?.amount) return item;
+    if (!item.amount) return item;
     const matches = lines.flatMap((line, k) => {
       const m = priced.exec(line);
       return m && m[2] === item.amount && dish(m[1]) === norm(item.description)
@@ -211,9 +211,6 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
       tail = lines[k + 1] ?? "",
       following = priced.exec(lines[k + 2] ?? "");
     if (
-      !following ||
-      following[2] !== next.amount ||
-      dish(following[1]) !== norm(next.description) ||
       !/^(?:w[./] *|with |add |extra |no |ground |shredded |grilled |roasted |fried )[a-z][a-z '&.-]{1,36}$/i.test(
         tail,
       ) ||
@@ -232,19 +229,33 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
       after = other[j + 1] ?? "";
     const prevRow = priced.exec(before),
       nextRow = priced.exec(after);
-    const same =
+    const subtotal =
+      /^(?:(?:bar|food) +)?sub *tota[lt]:? +[$£€₱]?(\d+\.\d\d)$/i;
+    const boundary = subtotal.exec(lines[k + 2] ?? "");
+    const samePrevious =
       prevRow &&
-      nextRow &&
       prevRow[2] === item.amount &&
+      dish(prevRow[1]) === norm(item.description);
+    const endsAtSubtotal =
+      boundary && samePrevious && subtotal.exec(after)?.[1] === boundary[1];
+    const nextMatches =
+      next?.amount &&
+      following &&
+      following[2] === next.amount &&
+      dish(following[1]) === norm(next.description);
+    const same =
+      nextMatches &&
+      samePrevious &&
+      nextRow &&
       nextRow[2] === next.amount &&
-      dish(prevRow[1]) === norm(item.description) &&
       dish(nextRow[1]) === norm(next.description);
     const shifted =
+      nextMatches &&
       dish(before) === norm(item.description) &&
       other[j - 2]?.replace(/^[$£€₱]/, "") === item.amount &&
       after.replace(/^[$£€₱]/, "") === next.amount &&
       dish(other[j + 2] ?? "") === norm(next.description);
-    if (!same && !shifted) return item;
+    if (!endsAtSubtotal && !same && !shifted) return item;
     changed = true;
     return { ...item, description: item.description + " · " + tail };
   });
@@ -257,4 +268,247 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
         confidence: Math.min(45, p.confidence),
       }
     : p;
+}
+
+// On tilted receipts the final price can be paired with an unpriced modifier
+// above it. A missing price leaves a double gap in the price column. Require
+// both engines to see the same gap, numbered product and subtotal boundary.
+export function alignLastMenuPrice(p: Bill, h?: Bill | null): Bill {
+  if (
+    !h ||
+    h === p ||
+    h.receiptText === p.receiptText ||
+    h.currencyWarning ||
+    (h.total && h.total !== p.total) ||
+    !p.total ||
+    p.items.length < 4 ||
+    p.items.length > 100 ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length ||
+    p.currencyWarning ||
+    p.items.some((i) => !i.amount || !/^\d+\.\d\d$/.test(i.amount))
+  )
+    return p;
+  const last = p.items[p.items.length - 1];
+  const subtotal = p.items.reduce((sum, i) => sum + cents(i.amount!), 0);
+  if (
+    !cents(last.amount!) ||
+    subtotal + cents(p.tax ?? "0") !== cents(p.total) ||
+    [p.tip, p.rounding, p.discount, p.serviceCharge].some(Number)
+  )
+    return p;
+  function proposed(source: string) {
+    const lines = readReceiptOpticalEvidence(source);
+    const middle = (r: (typeof lines)[number]) => (r.box[1] + r.box[3]) / 2;
+    const ends = lines.filter((r) => /^sub *total:?$/i.test(r.text));
+    if (ends.length !== 1) return null;
+    const end = ends[0];
+    const labels = lines
+      .filter((r) => r.box[2] < 0.65 && middle(r) < middle(end))
+      .sort((a, b) => middle(a) - middle(b));
+    const product = labels.at(-1),
+      modifier = labels.at(-2);
+    if (!product || !modifier || key(modifier.text) !== key(last.description))
+      return null;
+    const name = /^1 +([a-z][a-z '&.()/-]{2,70})$/i.exec(product.text)?.[1];
+    if (
+      !name ||
+      /\b(?:tax|total|cash|change|tip|discount|charge|paid|payment|order|table|guest|server|with|extra|add|no)\b/i.test(
+        name,
+      ) ||
+      p.items.some((i) => key(i.description) === key(name))
+    )
+      return null;
+    const prices = lines
+      .filter((r) => r.box[0] > 0.65 && /^\d+\.\d\d$/.test(r.text))
+      .sort((a, b) => middle(a) - middle(b));
+    const stop = prices.findIndex(
+      (r) => cents(r.text) === subtotal && middle(r) > middle(product),
+    );
+    if (stop < p.items.length) return null;
+    const column = prices.slice(stop - p.items.length, stop);
+    const price = column.at(-1)!;
+    if (
+      column.some(
+        (r, i) =>
+          r.text !== p.items[i].amount ||
+          Math.abs(r.box[2] - price.box[2]) > 0.035,
+      )
+    )
+      return null;
+    const gaps = column.slice(1).map((r, i) => middle(r) - middle(column[i]));
+    const finalGap = gaps.pop()!;
+    const pitch = gaps.reduce((s, g) => s + g, 0) / gaps.length;
+    const offset = middle(price) - middle(product);
+    if (
+      !(pitch > 0) ||
+      gaps.some((g) => Math.abs(g - pitch) > 0.5 * pitch) ||
+      Math.abs(finalGap - 2 * pitch) > 0.35 * pitch ||
+      Math.abs(middle(product) - middle(modifier) - pitch) > 0.4 * pitch ||
+      Math.abs(offset) > pitch ||
+      Math.abs(middle(prices[stop]) - middle(end) - offset) > 0.5 * pitch
+    )
+      return null;
+    return name;
+  }
+  const name = proposed(p.receiptText);
+  if (!name || name !== proposed(h.receiptText)) return p;
+  return {
+    ...p,
+    items: [
+      ...p.items.slice(0, -1),
+      { ...last, description: name, quantity: 1 },
+    ],
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}
+
+// An item subtotal can be correct even when a separately printed fee is
+// missing from the parsed summary. Require both transcripts to contain the
+// whole price sequence, and high-confidence optical evidence for each field.
+export function matchingFeeSummary(
+  p: Bill,
+  witness?: Bill | null,
+): Bill | null {
+  if (
+    !witness ||
+    witness === p ||
+    !p.merchantName ||
+    !p.billDate ||
+    !p.total ||
+    !p.subtotal ||
+    p.currency !== "USD" ||
+    p.items.length < 2 ||
+    p.items.length > 60 ||
+    [p, witness].some(
+      (x) =>
+        x.currencyWarning ||
+        x.currency !== p.currency ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.tip) ||
+        Number(x.discount) ||
+        Number(x.rounding) ||
+        Number(x.serviceCharge) ||
+        (x.total && x.total !== p.total) ||
+        (x.billDate && x.billDate !== p.billDate),
+    )
+  )
+    return null;
+  const raw = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    other = readLocalReceiptOcrText(witness.receiptText)?.trim();
+  if (
+    !raw ||
+    !other ||
+    raw === other ||
+    [raw, other].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:void|refund|unpaid|partial|deposit|discount|tip|gratuity|payment|paid|cash|change|tender|credit|service charge|CAD|EUR|PHP)\b|[€₱£]|[-(] *\$?\d+\.\d\d/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const evidence = readReceiptOpticalEvidence(p.receiptText);
+  if (
+    receiptDateDisagreements(evidence).length ||
+    hasConflictingReceiptTotalReading(evidence)
+  )
+    return null;
+  const date = /^(\d\d)\/(\d\d)\/(20\d\d)$/.exec(
+    evidence.find((r) => /^\d\d\/\d\d\/20\d\d$/.test(r.text))?.text ?? "",
+  );
+  if (
+    !date ||
+    Number(date[2]) <= 12 ||
+    p.billDate.slice(0, 10) !== date[3] + "-" + date[1] + "-" + date[2] ||
+    !/\b[A-Z]{2} +\d{5}(?:-\d{4})?$/m.test(raw) ||
+    [raw, other].some(
+      (t) =>
+        t.split("\n")[0] !== p.merchantName ||
+        !t.includes(date[0]) ||
+        t.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g)?.length !== 1,
+    )
+  )
+    return null;
+  const summary =
+    /^Subtotal (\d+\.\d\d)\n(?:[a-z]{2,18}\n)?Tax (\d+\.\d\d)\n((?:Cust(?:omer)? Assistance|Processing|Convenience|Delivery|Packaging) Fee) (\d+\.\d\d)\nTotal (\d+\.\d\d)\nBalance Due \5$/im.exec(
+      raw,
+    );
+  if (!summary) return null;
+  const [, sub, tax, feeName, fee, total] = summary;
+  if (
+    sub !== p.subtotal ||
+    total !== p.total ||
+    (p.tax && p.tax !== tax) ||
+    !cents(fee) ||
+    !cents(tax) ||
+    cents(sub) + cents(tax) + cents(fee) !== cents(total) ||
+    !key(other).includes(key(feeName)) ||
+    [raw, other].some(
+      (t) =>
+        t.match(/\bfee\b/gi)?.length !== 1 ||
+        t.match(/\btax\b/gi)?.length !== 1,
+    )
+  )
+    return null;
+  const amounts: string[] = [],
+    tokens = [p.merchantName, date[0], feeName, "Tax", "Subtotal", "Total"];
+  let end = summary.index,
+    sum = 0;
+  for (const row of [...p.items].reverse()) {
+    if (
+      !row.amount ||
+      !/^\d+\.\d\d$/.test(row.amount) ||
+      !cents(row.amount) ||
+      !/[a-z]/i.test(row.description) ||
+      /\b(?:tax|fee|total|charge|server|table|guest)\b/i.test(
+        row.description,
+      ) ||
+      !key(other).includes(key(row.description))
+    )
+      return null;
+    const line = row.description + " " + row.amount + "\n";
+    if (!raw.slice(0, end).endsWith(line)) return null;
+    end -= line.length;
+    sum += cents(row.amount);
+    tokens.push(row.description);
+    amounts.unshift(row.amount);
+  }
+  amounts.push(sub, tax, fee, total, total);
+  if (
+    sum !== cents(sub) ||
+    [raw, other].some(
+      (t) => (t.match(/\d+\.\d\d/g) ?? []).join("|") !== amounts.join("|"),
+    )
+  )
+    return null;
+  const trusted = evidence
+    .filter((r) => (r.confidence ?? 0) >= 0.96)
+    .map((r) => r.text);
+  for (const token of [...tokens, ...amounts]) {
+    const i = trusted.indexOf(token);
+    if (i < 0) return null;
+    trusted.splice(i, 1);
+  }
+  return {
+    ...p,
+    items: [
+      ...p.items,
+      { description: "Tax", amount: tax },
+      { description: feeName, amount: fee },
+    ],
+    tax,
+    deviceItemEvidence: witness.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
 }

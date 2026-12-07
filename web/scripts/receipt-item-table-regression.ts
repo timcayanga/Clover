@@ -4521,3 +4521,189 @@ import { recoverAmountDue } from "../lib/receipt-amount-due";
   assert.equal(read(2,6),p);
   assert.equal(read(1,6),p);
 }
+
+import { recoverCountedGst } from "../lib/receipt-paired-gst";
+import {
+  alignLastMenuPrice,
+  matchingFeeSummary,
+} from "../lib/receipt-menu-check";
+{
+  const raw =
+    "Oak Cafe\nQTY ITEM RM\nSoup 6.09 SR\nTea 4.00 SR\n2 SubTotal 10.00\nGST 06%: 0.60\nRounding Adj 0.00\nNet Total 10.60\nTax Summary\nSR:GST 06% 10.00 0.60";
+  const bill = (t: string) => ({
+    ...registerRead,
+    currency: "MYR",
+    total: "10.60",
+    receiptText: opticalText(t),
+    tax: null,
+  });
+  const phone = bill(raw.replace("6.09", "6.00"));
+  const visual = {
+    currency: "RM",
+    subtotal: 10,
+    tax: 0.6,
+    total: 10.6,
+    line_items: [
+      { description: "Soup", amount: 6, confidence_score: 94 },
+      { description: "Tea", amount: 4 },
+    ],
+  };
+  const result = recoverCountedGst(bill(raw), phone, visual);
+  assert.equal(result.items[0]?.amount, "6.00");
+  assert.equal(result.itemAmountsNeedReview, true);
+  assert.equal(result.receiptText, bill(raw).receiptText);
+  for (const bad of [
+    raw.replace("2 Sub", "3 Sub"),
+    raw.replace("6.09", "9.09"),
+    raw.replace("10.00 0.60", "10.09 0.60"),
+    raw + "\nTip 1.00",
+    raw.replace("Tea", "Deposit"),
+  ]) {
+    const p = bill(bad);
+    assert.equal(recoverCountedGst(p, phone, visual), p);
+  }
+}
+{
+  const raw =
+    "Oak Cafe\nBoston MA 02110\n08/24/2023\nSoup 6.00\nTea 4.00\nSubtotal 10.00\nTax 0.75\nDelivery Fee 1.00\nTotal 11.75\nBalance Due 11.75";
+  const tokens = [
+    "Oak Cafe",
+    "08/24/2023",
+    "Soup",
+    "6.00",
+    "Tea",
+    "4.00",
+    "Subtotal",
+    "10.00",
+    "Tax",
+    "0.75",
+    "Delivery Fee",
+    "1.00",
+    "Total",
+    "11.75",
+    "11.75",
+  ];
+  const receiptText = (confidence: number) =>
+    encodeLocalReceiptOcr({
+      text: raw,
+      opticalLines: tokens.map((text, i) => ({
+        text,
+        box: [0.1, i / 20, 0.4, i / 20 + 0.03],
+        confidence,
+      })),
+    });
+  const p = {
+    ...registerRead,
+    merchantName: "Oak Cafe",
+    billDate: "2023-08-24",
+    receiptText: receiptText(0.99),
+    total: "11.75",
+    subtotal: "10.00",
+    tax: null,
+    items: [
+      { description: "Soup", amount: "6.00" },
+      { description: "Tea", amount: "4.00" },
+    ],
+  };
+  const phone = { ...p, receiptText: opticalText(raw.replace("Tea", "Te a")) };
+  assert.equal(
+    matchingFeeSummary(p, phone)?.items.at(-1)?.description,
+    "Delivery Fee",
+  );
+  assert.equal(
+    matchingFeeSummary({ ...p, receiptText: receiptText(0.6) }, phone),
+    null,
+  );
+  assert.equal(
+    matchingFeeSummary(p, {
+      ...phone,
+      receiptText: opticalText(raw.replace("4.00", "5.00")),
+    }),
+    null,
+  );
+  assert.equal(
+    matchingFeeSummary(p, {
+      ...phone,
+      receiptText: opticalText(raw + "\nTip 2.00"),
+    }),
+    null,
+  );
+}
+{
+  const rows = [
+    ["Soup", "1.00"],
+    ["Toast", "2.00"],
+    ["Juice", "3.00"],
+    ["Side salad", "4.00"],
+  ];
+  const p = {
+    ...registerRead,
+    total: "10.75",
+    tax: "0.75",
+    items: rows.map(([description, amount]) => ({ description, amount })),
+  };
+  const box = (text: string, x: number, y: number) => ({
+    text,
+    box: [x, y, x + 0.18, y + 0.02],
+    confidence: 0.99,
+  });
+  const receiptText = (y: number, source: string) =>
+    encodeLocalReceiptOcr({
+      text: source,
+      opticalLines: [
+        ...rows.map(([name], i) => box(name, 0.1, 0.1 + i * 0.1)),
+        box("1 Pizza", 0.1, 0.5),
+        box("Subtotal", 0.1, 0.7),
+        ...rows.map(([, amount], i) =>
+          box(amount, 0.72, i === 3 ? y : 0.1 + i * 0.1),
+        ),
+        box("10.00", 0.72, 0.7),
+      ],
+    });
+  const bill = { ...p, receiptText: receiptText(0.51, "Server OCR") };
+  const fixed = alignLastMenuPrice(bill, {
+    ...p,
+    receiptText: receiptText(0.52, "Phone OCR"),
+  });
+  assert.equal(fixed.items.at(-1)?.description, "Pizza");
+  assert.equal(fixed.items.at(-1)?.amount, "4.00");
+  assert.equal(
+    alignLastMenuPrice(bill, {
+      ...p,
+      receiptText: receiptText(0.41, "Phone OCR"),
+    }),
+    bill,
+  );
+}
+{
+  const bill = (name: string) => ({
+    ...registerRead,
+    merchantName: name,
+    receiptText: opticalText(name + "\nSoup 10.00"),
+  });
+  const p = bill("Markct Housc");
+  const visual = { merchant_raw: "Market House" };
+  assert.equal(
+    corroborateMerchant(p, bill("Market Huse"), visual).merchantName,
+    "Market House",
+  );
+  assert.equal(corroborateMerchant(p, bill("Market Housc"), visual), p);
+  assert.equal(
+    corroborateMerchant(p, bill("Market Huse"), {
+      merchant_raw: "Market Horse",
+    }),
+    p,
+  );
+}
+{
+  const raw = "Soup 6.00\nWith noodles\nFood Subtotal: 6.00";
+  const p = {
+    ...registerRead,
+    receiptText: opticalText(raw),
+    items: [{ description: "Soup", amount: "6.00" }],
+  };
+  const read = (s: string) =>
+    retainMenuModifiers(p, { ...p, receiptText: opticalText(s) });
+  assert.equal(read(raw).items[0].description, "Soup · With noodles");
+  assert.equal(read(raw.replace(": 6.00", ": 9.00")), p);
+}

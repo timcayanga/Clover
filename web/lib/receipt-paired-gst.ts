@@ -160,3 +160,182 @@ export function pairedGstTable(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(45, p.confidence),
   };
 }
+
+// Some registers prefix the subtotal with the number of lines. Restrict the
+// basket to the printed table. A single disputed cents digit can be suggested
+// only when the visual read, repeated tax base and final payable all agree.
+export function recoverCountedGst(
+  bill: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown>,
+): Bill {
+  if (
+    !phone ||
+    bill.currency !== "MYR" ||
+    !["RM", "MYR"].includes(String(visual.currency)) ||
+    !bill.backupParser?.schemaValidated ||
+    (bill.backupParser.confidence ?? 0) < 90 ||
+    !Array.isArray(visual.line_items) ||
+    visual.line_items.length > 120 ||
+    [visual.tip, visual.discount, visual.service_charge].some(Number) ||
+    [bill, phone].some(
+      (x) =>
+        x.currencyWarning ||
+        (x.currency !== "MYR" && x.currencySource !== "user_default") ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        Number(x.serviceCharge) ||
+        Number(x.tip) ||
+        Number(x.discount) ||
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ),
+    )
+  )
+    return bill;
+  const raw = readLocalReceiptOcrText(bill.receiptText);
+  const witness = readLocalReceiptOcrText(phone.receiptText);
+  if (
+    !raw ||
+    !witness ||
+    raw === witness ||
+    [raw, witness].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        hasConflictingCashSettlement(t) ||
+        /\b(?:void|refund|discount|partial|unpaid|deposit|credit|tip|gratuity|payment|cash|change|tender|balance|USD|SGD|EUR)\b|[$€£₱]/i.test(
+          t,
+        ) ||
+        t.match(/^Net Total /gim)?.length !== 1,
+    )
+  )
+    return bill;
+  const header = /^(?:qty|oty|quantity) +items? +RM *$/im.exec(raw);
+  const recap =
+    /^(\d+) +Sub *Total +(\d+\.\d\d)\nGST +(\d{1,2}(?:\.\d+)?)%:? +(\d+\.\d\d)\nRounding Adj\.? +(-?0\.0[012])\nNet Total +(\d+\.\d\d)$/im.exec(
+      raw,
+    );
+  if (
+    !header ||
+    !recap ||
+    header.index >= recap.index ||
+    /\d+\.\d\d/.test(raw.slice(0, header.index))
+  )
+    return bill;
+  const [, count, subtotal, rate, tax, rounding, total] = recap;
+  const footer = raw.slice(recap.index + recap[0].length);
+  const summary =
+    /^SR:[^\n]*? +(\d+(?:\.\d+)?)% +(\d+\.\d\d) +(\d+\.\d\d)$/im.exec(footer);
+  if (
+    !summary ||
+    Number(summary[1]) !== Number(rate) ||
+    summary[2] !== subtotal ||
+    summary[3] !== tax ||
+    /\d+\.\d\d/.test(footer.replace(summary[0], "")) ||
+    !witness
+      .split("\n")
+      .some((line) => line.trim().toLowerCase() === "net total " + total) ||
+    [bill, phone].some((x) => x.total && x.total !== total) ||
+    Number(visual.total) !== Number(total) ||
+    Number(visual.subtotal) !== Number(subtotal) ||
+    (visual.rounding != null && Number(visual.rounding) !== Number(rounding)) ||
+    Number(visual.tax) !== Number(tax) ||
+    !cents(tax) ||
+    Math.round((cents(subtotal) * Number(rate)) / 100) !== cents(tax) ||
+    cents(subtotal) + cents(tax) + cents(rounding) !== cents(total) ||
+    cents(total) % 5 !== 0 ||
+    (bill.items.length === Number(count) &&
+      bill.items.reduce((s, i) => s + cents(i.amount ?? ""), 0) ===
+        cents(subtotal))
+  )
+    return bill;
+
+  const rows = raw
+    .slice(header.index + header[0].length, recap.index)
+    .split("\n")
+    .map((s) => s.trim())
+    .filter((s) => s && !/^(?:dine in|take away)$/i.test(s));
+  if (rows.length !== visual.line_items.length) return bill;
+  const items: Bill["items"] = [];
+  let correction: string | null = null;
+  for (const [index, row] of rows.entries()) {
+    const candidate = visual.line_items[index];
+    if (
+      !candidate ||
+      typeof candidate.description !== "string" ||
+      candidate.participant_allocations?.length ||
+      /\b(?:tax|total|subtotal|rounding|charge|service|gst|paid)\b/i.test(row)
+    )
+      return bill;
+    const priced = /^(.+?) +(\d+\.\d\d) SR$/i.exec(row);
+    const printed = (priced?.[1] ?? row).trim();
+    const quantity = Number(candidate.quantity ?? 1);
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 99 ||
+      !/[a-z]/i.test(printed) ||
+      key(printed.replace(/^\d+ +/, "")) !==
+        key(candidate.description.replace(/^\d+ +/, "")) ||
+      Number(/^(\d+) +/.exec(printed)?.[1] ?? 1) !== quantity
+    )
+      return bill;
+    if (!priced) {
+      if (
+        !items.length ||
+        candidate.amount != null ||
+        candidate.unit_price != null ||
+        /[.,]\d{2}/.test(row)
+      )
+        return bill;
+      items[items.length - 1].description += " · " + printed;
+      continue;
+    }
+    if (/[.,]\d{2}/.test(printed)) return bill;
+    const price = Number(candidate.amount);
+    if (
+      !Number.isFinite(price) ||
+      price <= 0 ||
+      Number(price.toFixed(2)) !== price ||
+      (candidate.unit_price != null &&
+        cents(String(candidate.unit_price)) * quantity !== cents(String(price)))
+    )
+      return bill;
+    const amount = price.toFixed(2);
+    if (amount !== priced[2]) {
+      if (
+        correction ||
+        amount.split(".")[0] !== priced[2].split(".")[0] ||
+        [...amount].filter((c, i) => c !== priced[2][i]).length !== 1 ||
+        (candidate.confidence_score ?? 0) < 90
+      )
+        return bill;
+      correction =
+        "One item price differs between reads. Check it against the printed subtotal.";
+    }
+    items.push({ description: printed, quantity, amount });
+  }
+  if (
+    items.length !== Number(count) ||
+    !items.length ||
+    items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(subtotal)
+  )
+    return bill;
+  return {
+    ...bill,
+    items,
+    subtotal,
+    tax,
+    rounding,
+    total,
+    deviceItemEvidence: phone.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, bill.confidence),
+    backupParser: {
+      ...bill.backupParser,
+      reason: correction ?? "Item count, tax summary and rounded total agree.",
+    },
+  };
+}

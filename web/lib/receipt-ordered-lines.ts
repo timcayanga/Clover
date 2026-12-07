@@ -1589,6 +1589,60 @@ export function printedPayableForReview(
     : null;
 }
 
+// Two engines can damage different letters in a storefront heading. Only
+// suggest a common business word when both first lines independently put
+// it within one character and the visual reader supplies the full spelling.
+const storefrontTerms = new Set(
+  "bakery bar bistro brewery cafe coffee diner dining grocery grill hotel house kitchen market pizza restaurant shop store supermarket tap".split(
+    " ",
+  ),
+);
+function nearStoreWord(read: string, word: string) {
+  if (read === word) return true;
+  if (!storefrontTerms.has(word)) return false;
+  if (read.length === word.length)
+    return [...read].filter((c, i) => c !== word[i]).length === 1;
+  return (
+    read.length + 1 === word.length &&
+    [...word].some((_, i) => word.slice(0, i) + word.slice(i + 1) === read)
+  );
+}
+
+function damagedStoreHeading(p: Bill, phone: Bill, name: string) {
+  const heading = (x: Bill) =>
+    readLocalReceiptOcrText(x.receiptText)
+      ?.trim()
+      .split("\n")[0]
+      .trim()
+      .toLowerCase();
+  const a = heading(p),
+    b = heading(phone);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    a !== p.merchantName?.toLowerCase() ||
+    b !== phone.merchantName?.toLowerCase() ||
+    !/^[a-z]{2,20}(?: +[a-z]{2,20}){1,4}$/i.test(name)
+  )
+    return false;
+  const words = name.toLowerCase().split(/ +/);
+  const first = a.split(/ +/),
+    second = b.split(/ +/);
+  return (
+    words.join("").length >= 9 &&
+    [first, second].every((parts) => {
+      return (
+        parts.length === words.length &&
+        parts.filter((word, i) => word !== words[i]).length <= 2 &&
+        parts.some((word, i) => word === words[i] || words[i].length >= 6) &&
+        parts.every((word, i) => nearStoreWord(word, words[i]))
+      );
+    }) &&
+    words.every((word, i) => first[i] !== second[i] || first[i] === word)
+  );
+}
+
 // A phone heading and the visual read can disprove a server selection
 // such as a branch address, survey URL or cuisine tagline.
 export function corroborateMerchant(
@@ -1631,6 +1685,15 @@ export function corroborateMerchant(
       .filter(Boolean)
       .slice(0, 5)
       .map(key);
+  if (damagedStoreHeading(p, phone, name)) {
+    return {
+      ...p,
+      merchantName: name,
+      deviceItemEvidence: phone.receiptText,
+      requiresReview: true,
+      confidence: Math.min(40, p.confidence),
+    };
+  }
   if (!header(phone).includes(key(name))) return p;
   const current = p.merchantName ?? "";
   const near =
