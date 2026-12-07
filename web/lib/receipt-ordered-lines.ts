@@ -1685,6 +1685,28 @@ export function corroborateMerchant(
       .filter(Boolean)
       .slice(0, 5)
       .map(key);
+  // Check numbers often share the merchant line. A logo can also be
+  // detached above a generic second line in only one optical reading.
+  const heading = (b: Bill) => (readLocalReceiptOcrText(b.receiptText) ?? "")
+    .split(/\r?\n/)
+    .map(line => key(line.replace(/\s+(?:check|ticket|order)\s*#?\s*\d+\s*$/i, "")))
+    .filter(Boolean).slice(0, 2);
+  const server = heading(p);
+  const device = heading(phone);
+  const proposed = key(name);
+  const existing = key(p.merchantName ?? "");
+  const stacked = (a: string[], b: string[]) =>
+    a.length === 2 && a.join("") === proposed && b[0] === existing &&
+    a[1] === existing && /^(?:familyrestaurant|restaurant|cafe|barandgrill|bakery|coffeehouse)$/.test(existing);
+  const paired = proposed.length >= 5 && server.includes(proposed) && device.includes(proposed) &&
+    !server.includes(existing) && !device.includes(existing);
+  if ((paired || stacked(server, device) || stacked(device, server)) &&
+      !/\b(?:address|street|avenue|order|ticket|check|thank|welcome|subtotal|payment)\b/i.test(name)) {
+    return {
+      ...p, merchantName: name, deviceItemEvidence: phone.receiptText,
+      requiresReview: true, confidence: Math.min(45, p.confidence),
+    };
+  }
   if (damagedStoreHeading(p, phone, name)) {
     return {
       ...p,

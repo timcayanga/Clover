@@ -444,6 +444,10 @@ export function recoverTimedCheck(p: Bill): Bill {
   if (sum !== sub) return p;
   return {
     ...p,
+    // A seating zone on a cropped check is not a merchant. Supply the
+    // normal editable placeholder so the phone drops its earlier guess.
+    merchantName: /^T\d+ +(?:main dining|patio|bar|dining room)$/i.test(p.merchantName ?? "")
+      ? "Receipt" : p.merchantName,
     items,
     subtotal: format(sub),
     tax: format(tax),

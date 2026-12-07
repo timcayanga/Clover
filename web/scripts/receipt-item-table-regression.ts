@@ -4845,3 +4845,17 @@ import { recoverTimedCheck } from "../lib/receipt-amount-due";
   for (const wrong of [text.replace("9.00", "8.00"), text.replace("8.00", "4.00"),
     text.replace("10.10", "11.10"), text + "\nPaid 9.00"]) assert.equal(read(wrong).total, null);
 }
+
+{
+  const read = (merchantName: string, text: string) =>
+    ({ ...registerRead, merchantName, receiptText: opticalText(text) });
+  const current = read("Family Restaurant", "Family Restaurant\nServer 12");
+  const logo = read("Family Restaurant", "River\nFamily Restaurant\nServer 12");
+  const visual = { merchant_raw: "River Family Restaurant" };
+  assert.equal(corroborateMerchant(current, logo, visual).merchantName, visual.merchant_raw);
+  assert.equal(corroborateMerchant(current, current, visual), current);
+  const footer = read("Please come again", "River Cafe Check 555\nTable 2");
+  const cafe = { merchant_raw: "River Cafe" };
+  assert.equal(corroborateMerchant(footer, { ...footer }, cafe).merchantName, cafe.merchant_raw);
+  assert.equal(corroborateMerchant(footer, current, cafe), footer);
+}
