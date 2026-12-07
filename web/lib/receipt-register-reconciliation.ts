@@ -565,12 +565,18 @@ export function recoverRegisterRecap(
   phone: Bill | null | undefined,
   v: Record<string, unknown> | null,
 ): Bill {
+  // Some reads treat the printed net and fee as the entire basket. Only
+  // reconsider that exact summary when both transcripts identify the fee.
+  const summaryOnly = !!p.total && p.items.length === 2 &&
+    /^net total$/i.test(p.items[0].description.trim()) &&
+    /^s\.?chrg +\d+%$/i.test(p.items[1].description.trim()) &&
+    p.tax === p.items[1].amount && !p.serviceCharge;
   if (
     !phone ||
     !v ||
     !p.backupParser?.schemaValidated ||
     (p.backupParser.confidence ?? 0) < 90 ||
-    (p.total &&
+    (p.total && !summaryOnly &&
       (!p.itemAmountsNeedReview || editableReceiptItems(p).length > 0)) ||
     !Array.isArray(v.line_items) ||
     !v.line_items.length ||
@@ -612,6 +618,10 @@ export function recoverRegisterRecap(
     .split(/\r?\n/)
     .map((s) => s.trim().replace(/ +/g, " "))
     .join("\n");
+  if (summaryOnly && (raw === device ||
+      !/^NET TOTAL \d+\.\d\d\nS\.?CHRG /im.test(text) ||
+      (text.match(/^NET TOTAL /gim) ?? []).length !== 1 ||
+      (device.match(/^NET TOTAL /gim) ?? []).length !== 1)) return p;
   const total = cents(String(v.total));
   if (
     !Number.isSafeInteger(total) ||
@@ -691,7 +701,7 @@ export function recoverRegisterRecap(
     });
   }
   if (Number(p.rounding) || Number(phone.rounding)) return p;
-  const inclusive = inclusiveService(p, phone, v, text, device);
+  const inclusive = summaryOnly ? p : inclusiveService(p, phone, v, text, device);
   if (inclusive !== p) return inclusive;
   const shifted =
     /^(\d+\.\d\d)\nSubtotal\n(\d*\.\d\d)\nSales Tax\n(\d+\.\d\d)\nTotal$/im.exec(
@@ -743,7 +753,13 @@ export function recoverRegisterRecap(
         const match = /^S\.?CHRG +(\d+)[%X] +(\d+\.\d\d)$/i.exec(line.trim());
         return match && match[1] === service[2] && match[2] === service[3];
       });
+    const grossSummary = summaryOnly && misplacedFee &&
+      p.items[0].amount === service[1] && p.items[1].amount === service[3] &&
+      Number(v.subtotal) === Number(service[4]) &&
+      device.split(/\r?\n/).some(line => line.trim() === "NET TOTAL " + service[1]) &&
+      ![p,phone].some(x=>x.reviewOnlyItems?.length || x.splitAllocations.length || x.participants.length);
     if (
+      (summaryOnly && !grossSummary) ||
       currency !== "MYR" ||
       !/^\d{5} [A-Z][A-Z0-9 .-]{2,40}$/im.test(head) ||
       !/^Tel: *\+?6[0O]\d{8,10}/im.test(head) ||
@@ -751,7 +767,7 @@ export function recoverRegisterRecap(
       cents(service[4]) !== total ||
       cents(service[1]) + fee !== total ||
       cents(service[1]) * Number(service[2]) !== fee * 100 ||
-      Number(v.subtotal) !== Number(service[1]) ||
+      (!grossSummary && Number(v.subtotal) !== Number(service[1])) ||
       (!misplacedFee && Number(v.service_charge) !== Number(service[3])) ||
       (v.tax != null && Number(v.tax) !== Number(service[3])) ||
       !device.includes("PLEASE PAY " + service[4])

@@ -1402,7 +1402,7 @@ export function reconcileDetachedRegister(
     return p;
   // A lone department summary can be the subtotal. Require every
   // priced row in both reads and a separate tax and payable. Permit a
-  // one-letter server typo only with an exact phone and visual label.
+  // one-letter typo when two independent readings support each character.
   if (
     /^food +\$?\d+\.\d\d\s*\ntax +\$?\d+\.\d\d\s*\ntotal +\$?\d+\.\d\d\s*$/im.test(
       server,
@@ -1422,10 +1422,27 @@ export function reconcileDetachedRegister(
     });
     const items: Bill["items"] = [];
     for (const [i, v] of visual.line_items.entries()) {
-      const name = typeof v?.description === "string" ? v.description.trim() : "";
-      const label = key(name),
-        seen = printed[i]?.[0],
+      let name = typeof v?.description === "string" ? v.description.trim() : "";
+      const seen = printed[i]?.[0],
         amount = price(v?.amount);
+      let label = key(name);
+      // If the server and provider each misread a different letter, keep
+      // the actual phone label only when its own printed price agrees.
+      if (seen && amount && !labels.includes(label) && label.length >= 8 && seen.length === label.length) {
+        const witnesses = raw.split(/\r?\n/).flatMap(row => {
+          const m = /^(.+?) +\$?(\d+\.\d\d)$/.exec(row.trim());
+          if (!m || m[2] !== amount) return [];
+          const candidate = key(m[1]);
+          if (candidate.length !== label.length || !/^[a-z]+$/.test(candidate)) return [];
+          const differences = (other:string) => [...candidate].filter((c,j)=>c!==other[j]).length;
+          return differences(label)===1 && differences(seen)===1 &&
+            [...candidate].every((c,j)=>c===label[j] || c===seen[j]) ? [m[1]] : [];
+        });
+        if (witnesses.length===1) {
+          name=witnesses[0];
+          label=key(name);
+        }
+      }
       if (
         !label ||
         !seen ||

@@ -3596,20 +3596,24 @@ const foodSummary = {
     "Vegetabie Soup 5.00\nBread 5.00\nFood 10.00\nTax 0.75\nTotal 10.75",
   ),
 };
-const readFood = (text: string) =>
+const readFood = (text: string, soup="Vegetable Soup") =>
   reconcileDetachedRegister(
     foodSummary,
     { ...foodSummary, receiptText: opticalText(text) },
     {
       ...visualColumn,
       line_items: [
-        { description: "Vegetable Soup", amount: 5 },
+        { description: soup, amount: 5 },
         { description: "Bread", amount: 5 },
       ],
     },
   );
 const foodPhone = "Vegetable Soup\nBread\n5.00\n5.00\n10.00\n0.75\n10.75";
 assert.equal(readFood(foodPhone).items.length, 2);
+const pricedPhone="Vegetable Soup 5.00\nBread 5.00\n10.00\n0.75\n10.75";
+assert.equal(readFood(pricedPhone,"Vegetable S0up").items[0].description,"Vegetable Soup");
+assert.equal(readFood(pricedPhone,"Vegetabie Soup"),foodSummary);
+assert.equal(readFood(foodPhone,"Vegetable S0up"),foodSummary);
 assert.equal(readFood(foodPhone.replace("Bread", "Milk")), foodSummary);
 assert.equal(readFood(foodPhone.replace("0.75\n", "0.76\n")), foodSummary);
 assert.equal(
@@ -4060,6 +4064,14 @@ import {
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.total, "11.00");
   const misplaced = { ...visual, service_charge: null };
+  const summaryOnly={...pending,total:"11.00",tax:"1.00",serviceCharge:null,items:[
+    {description:"NET TOTAL",amount:"10.00"},{description:"S.CHRG 10%",amount:"1.00"}]};
+  const gross={...misplaced,subtotal:11};
+  const repaired=recoverRegisterRecap(summaryOnly,{...pending,receiptText:opticalText(raw.replace("10%","10X"))},gross);
+  assert.equal(repaired.items[0].description,"Tea");
+  assert.equal(repaired.tax,null);
+  assert.equal(repaired.requiresReview,true);
+  assert.equal(recoverRegisterRecap(summaryOnly,{...pending,receiptText:opticalText(raw.replace("NET TOTAL 10","NET TOTAL 12"))},gross),summaryOnly);
   const restored = recoverRegisterRecap(pending, pending, misplaced);
   assert.equal(restored.serviceCharge, "1.00");
   assert.equal(restored.tax, null);
