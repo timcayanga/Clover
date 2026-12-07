@@ -1,3 +1,4 @@
+import { reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -87,6 +88,7 @@ const tryReceiptBackup = async (params: {
   receiptText: string;
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
+  onVisual?: (v:Record<string,unknown>)=>void;
   onRoute?: (reason: string) => void;
   phone?: ReceiptPreviewResult | null;
   spelling?: ReceiptPreviewResult | null;
@@ -169,12 +171,16 @@ const tryReceiptBackup = async (params: {
     const tender = retailTender(departments, params.phone, visual);
     const adjusted = recoverPostTenderTip(reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual), params.phone, visual);
     const pricedTable = recoverCodedServiceTable(recoverOrderedCosts(adjusted, visual), params.phone, visual);
-    const restored = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
+    const rounded = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
+    const guest = recoverGuestCheck(rounded, params.phone, visual);
+    const faded = recoverFadedCheck(guest, params.phone, visual);
+    const restored = crossReadHeading(faded, params.phone, visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;
     const final = registerDay && (!params.phone?.billDate || params.phone.billDate === registerDay)
       ? {...restored,billDate:registerDay,requiresReview:true,confidence:Math.min(35,restored.confidence)} : restored;
+    params.onVisual?.(visual);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
@@ -374,6 +380,7 @@ export async function POST(request: Request) {
           const phone = deviceRead?.suggestion;
           const agreed = offlineSync && !devicePreview && preview
             ? corroboratedGuestCheck(preview, phone)
+              ?? pairedFoodCheck(preview, phone)
               ?? pairedMenuChoices(preview, phone)
               ?? matchingPrintedBasket(preview, phone)
               ?? matchingLevyReceipt(preview, phone)
@@ -401,10 +408,11 @@ export async function POST(request: Request) {
           // Only persist after local file validation and non-financial rejection.
           // Backup reads the same immutable bytes. Join both before publishing a draft.
           const recognitionStarted = performance.now();
+          let corroboration: Record<string,unknown> | undefined;
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
-            preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+            onVisual: v => { corroboration=v; }, preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.
@@ -438,6 +446,9 @@ export async function POST(request: Request) {
           preview = retainMenuModifiers(preview, deviceRead?.suggestion);
           preview = pairedMenuSpelling(recoverBoundedBasket(retainPrintedCounts(trimImpossibleHeader(preview))), deviceRead?.suggestion ?? deviceRead?.spelling);
           preview = restorePackSizes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = simplifyMenuIndexes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restoreMenuCounts(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

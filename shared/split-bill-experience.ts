@@ -483,8 +483,60 @@ export function pendingReceiptLines<
   )
     return items;
   const lines = text.split(/\r?\n/).map((line) => line.trim().toLowerCase());
+  // An OCR reader can insert a decimal into a register number. Require
+  // the matching identifier on paper and keep mixed product labels intact.
+  const identifiers = new Set<string>();
+  const kind = (s: string) =>
+    /\b(member|gst|store|auth|inv(?:oice)?|check|table)\b/.exec(
+      s.replace(/^table *:? *\d+ +(?=inv)/, ""),
+    )?.[1];
+  const addresses = new Set<string>();
+  let guestCount = false;
+  for (const line of lines) {
+    if (/^guests? *:? *\d+\b/.test(line)) guestCount = true;
+    const id =
+      /^(?:(?:[a-z\d]{1,3} +)?member|gst +(?:reg\.? +)?no|store|auth|inv(?:oice)? +no|table|check) *[.:# -]*[a-z]?(\d{2,15})(?![\d.,])(?:\s|$)/.exec(
+        line,
+      );
+    if (id) identifiers.add(kind(line) + "|" + Number(id[1]));
+    const address =
+      /^(\d+ +.+\b(?:blvd|ave|street|road|rd|boulevard)\b.* +[a-z]{2}) +(\d{5})(?:-\d{4})?$/.exec(
+        line,
+      );
+    if (address)
+      addresses.add(address[1].replace(/\s+/g, " ") + "|" + address[2]);
+  }
   const kept = items.filter((item) => {
     const label = item.description.trim().toLowerCase().replace(/\s+/g, " ");
+    if (
+      guestCount &&
+      /^(?:guests?:?|table *:? *[\d/]+(?: +\d{1,2}:\d\d *(?:am|pm)?)? +guests? *:? *\d*)$/.test(
+        label,
+      )
+    )
+      return false;
+    if (
+      /^(?:credit card auth|check total)$/.test(label) &&
+      lines.some((l) => l.startsWith(label + " "))
+    )
+      return false;
+    if (
+      /^(?:phone|tel) *: *[\d() .-]{7,} *(?:email *:|[a-z\d.-]+\.com\b)/.test(
+        label,
+      )
+    )
+      return false;
+    const minor = cents(item.amount);
+    if (addresses.has(label + "|" + minor)) return false;
+    const prefix = kind(label) + "|";
+    if (
+      (identifiers.has(prefix + minor) ||
+        identifiers.has(prefix + Number(item.amount))) &&
+      /^(?:(?:[a-z\d]{1,3} +)?member|gst +(?:reg\.? +)?no|store(?:#?:? *\d+ +te *l)?|auth|table(?: *:? *\d+ +inv(?:oice)? +no[. :]*pax\(s\))?|check *:? *\d+ +guests?)$/.test(
+        label,
+      )
+    )
+      return false;
     if (
       /^(?:(?:grand|sub|take[- ]?out|order|items?|net|slb) *)?total(?: amount)?\s*:?$/.test(
         label,
