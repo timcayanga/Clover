@@ -4707,3 +4707,47 @@ import {
   assert.equal(read(raw).items[0].description, "Soup · With noodles");
   assert.equal(read(raw.replace(": 6.00", ": 9.00")), p);
 }
+
+import { matchingSingleCardSale } from "../lib/receipt-menu-check";
+{
+  const raw = "Oak Cafe\nBoston MA 02110\nCheck #18\nOrdered: 8/24/23 8:25 PM\n1 Pizza $10.00\nBlack 0lives\nSubtotal $10.00\nTax $0.75\nTotal $10.75\nTransaction Type Sale\nAuthorization Approved";
+  const bill = (s: string) => ({
+    ...registerRead,
+    merchantName: "Oak Cafe",
+    billDate: "2023-08-24",
+    tax: "0.75",
+    receiptText: opticalText(s),
+  });
+  const read = (s: string) => matchingSingleCardSale(bill(raw), bill(s));
+  const result = read(raw.replace("0lives", "01lives"));
+  assert.equal(result?.items[0].description, "1 Pizza · Black Olives");
+  assert.equal(result?.subtotal, "10.00");
+  assert.equal(result?.itemAmountsNeedReview, true);
+  for (const bad of [
+    raw.replace("8/24", "8/25"),
+    raw.replace("Pizza", "Soup"),
+    raw.replace("Approved", "Declined"),
+    raw.replace("10.75", "11.75"),
+    raw + "\nTip $1.00",
+  ]) assert.equal(read(bad), null);
+}
+
+import { pairedBarcodeSale } from "../lib/receipt-paired-gst";
+{
+  const raw = "MARKET Shop\nMARKET Retail\nInvoice 13579\nRM\nITEM # 4006381333931\nCoffee 1 10.60S\nSUBTOTAL 10.60\nTOTAL(INCL GST) 10.60\nCASH 11.00\nCHANGE DUE 0.40\nITEMS PURCHASED: 1\nGST AMT (RM) TAX\n6% 10.00 0.60";
+  const bill = (s: string) => ({ ...registerRead, merchantName: "MARKET Retail", currency: "MYR", billDate: "2024-01-12", subtotal: "10.60", total: "10.60", tax: null, receiptText: opticalText(s) });
+  const witness = bill(raw.replace("MARKET Shop", "MARKET"));
+  const read = (s: string) => pairedBarcodeSale(bill(s), witness);
+  assert.equal(read(raw)?.items[0].amount, "10.60");
+  assert.equal(read(raw)?.merchantName, "MARKET");
+  assert.equal(editableReceiptItems(read(raw)!).length, 1);
+  for (const bad of [
+    raw.replace("3931", "3932"),
+    raw.replace("0.40", "0.45"),
+    raw.replace("6%", "7%"),
+    raw.replace("PURCHASED: 1", "PURCHASED: 2"),
+    raw + "\nRefund 10.60",
+  ]) assert.equal(read(bad), null);
+  const invalid = raw.replace("3931", "3932");
+  assert.equal(pairedBarcodeSale(bill(invalid), bill(invalid.replace("Shop", "Store"))), null);
+}

@@ -1,8 +1,8 @@
 import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
-import { pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
+import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
 import { recoverAmountDue } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
-import { alignLastMenuPrice, matchingFeeSummary, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
+import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { pairedHeader } from "@/lib/receipt-paired-header";
@@ -351,8 +351,10 @@ export async function POST(request: Request) {
               ?? pairedDiningOrder(preview, phone)
               ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
               ?? pairedMenuCheck(preview, phone)
+              ?? matchingSingleCardSale(preview, phone)
               ?? matchingFeeSummary(preview, phone ?? deviceRead?.spelling)
               ?? pairedCardRecap(preview, phone)
+              ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
             : null;

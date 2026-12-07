@@ -339,3 +339,160 @@ export function recoverCountedGst(
     },
   };
 }
+
+// A register may put an EAN above each product. Verify the check digit,
+// the ordered codes in both reads, cash less change and the inclusive tax
+// recap. Keep invoice numbers outside the basket.
+function validEan(code: string) {
+  return (
+    /^\d{13}$/.test(code) &&
+    !/^(\d)\1+$/.test(code) &&
+    [...code].reduce(
+      (sum, digit, index) => sum + Number(digit) * (index % 2 ? 3 : 1),
+      0,
+    ) %
+      10 ===
+      0
+  );
+}
+export function pairedBarcodeSale(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    h === p ||
+    p.currency !== "MYR" ||
+    (h.currency !== p.currency && h.currencySource !== "user_default") ||
+    !p.total ||
+    p.subtotal !== p.total ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.merchantName ||
+    (h.total && h.total !== p.total) ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        [x.tip, x.discount, x.rounding, x.serviceCharge].some(Number),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(h.receiptText)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    [p, h].some(
+      (x) =>
+        hasConflictingReceiptTotalReading(
+          readReceiptOpticalEvidence(x.receiptText),
+        ) ||
+        receiptDateDisagreements(readReceiptOpticalEvidence(x.receiptText))
+          .length > 0,
+    ) ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        /\b(?:void|refund|discount|partial|unpaid|credit|tip|deposit|reversal|balance|USD|SGD|EUR)\b/i.test(
+          t,
+        ) ||
+        t.match(/^CASH /gim)?.length !== 1 ||
+        t.match(/^CHANGE/gim)?.length !== 1,
+    )
+  )
+    return null;
+  const recap =
+    /^SUBTOTAL (\d+\.\d\d)\nTOTAL\(INCL GST\) \1\nCASH (\d+\.\d\d)\nCHANGE\.? DUE (\d+\.\d\d)\nITE[MN]S PURCHASED: (\d+)\nGST [^\n]*\(RM\)[^\n]*\n(\d+(?:\.\d+)?)% (\d+\.\d\d) (\d+\.\d\d)$/im.exec(
+      a,
+    );
+  if (!recap) return null;
+  const [, total, cash, change, count, rate, base, tax] = recap;
+  if (
+    total !== p.total ||
+    cents(cash) - cents(change) !== cents(total) ||
+    cents(base) + cents(tax) !== cents(total) ||
+    Math.round((cents(base) * Number(rate)) / 100) !== cents(tax) ||
+    !b.includes("CASH " + cash + "\n") ||
+    !b.replace("CHANGE.", "CHANGE").includes("CHANGE DUE " + change + "\n") ||
+    !b.includes(base + " " + tax) ||
+    b.match(/^ITE[MN]S PURCHASED: (\d+)$/im)?.[1] !== count ||
+    /\d+\.\d\d/.test(a.slice(recap.index + recap[0].length))
+  )
+    return null;
+  const parts = a.slice(0, recap.index).split(/^RM\s*$/m);
+  if (
+    parts.length !== 2 ||
+    /\d+\.\d\d/.test(parts[0]) ||
+    !parts[0].split("\n").includes(p.merchantName)
+  )
+    return null;
+  const rows = parts[1].trim().split("\n");
+  const codes = [...b.matchAll(/^[IJ]TE[MH] # (\d{13})\n([^\n]+)/gim)];
+  if (
+    rows.length !== 2 * Number(count) ||
+    codes.length !== Number(count) ||
+    !codes.length ||
+    codes.length > 80
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (const [i, other] of codes.entries()) {
+    const code = /^[IJ]TE[MH] # (\d{13})$/i.exec(rows[2 * i])?.[1];
+    const product = /^(.+?) (\d+\.\d\d)S?$/.exec(rows[2 * i + 1]);
+    if (
+      !code ||
+      !validEan(code) ||
+      code !== other[1] ||
+      !product ||
+      !cents(product[2])
+    )
+      return null;
+    if (
+      / [2-9]\d*$/.test(product[1]) ||
+      /\b(?:fee|charge|subtotal|total|tax|cash)\b/i.test(product[1])
+    )
+      return null;
+    const label = product[1].replace(/ 1$/, "");
+    const alt = /^(.+?)(?: (\d+\.\d\d)S? *\$?)?$/.exec(other[2]);
+    if (
+      !alt ||
+      (alt[2] && alt[2] !== product[2]) ||
+      !/[a-z]/i.test(label) ||
+      /\d+\.\d\d/.test(label)
+    )
+      return null;
+    const left = key(label),
+      right = key(alt[1].replace(/ 1$/, ""));
+    if (
+      left !== right &&
+      (left.length < 8 ||
+        left.length !== right.length ||
+        [...left].filter((c, j) => c !== right[j]).length !== 1 ||
+        left.replace(/\D/g, "") !== right.replace(/\D/g, ""))
+    )
+      return null;
+    items.push({
+      description: "ITEM # " + code + " · " + label,
+      amount: product[2],
+    });
+  }
+  if (items.reduce((sum, i) => sum + cents(i.amount!), 0) !== cents(total))
+    return null;
+  const brand = b.split("\n")[0];
+  const supported =
+    /^[A-Z]{5,25}$/.test(brand) &&
+    a.startsWith(brand + " ") &&
+    p.merchantName.startsWith(brand + " ") &&
+    h.merchantName?.startsWith(brand + " ");
+  return {
+    ...p,
+    merchantName: supported ? brand : p.merchantName,
+    items,
+    tax,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}

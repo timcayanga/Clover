@@ -512,3 +512,125 @@ export function matchingFeeSummary(
     confidence: Math.min(45, p.confidence),
   };
 }
+
+// A year in a logo and a check number are outside the order. When the
+// entire card sale is independently accounted for, use just the priced
+// product and corroborated modifiers between the timestamp and subtotal.
+export function matchingSingleCardSale(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    h === p ||
+    !p.merchantName ||
+    p.merchantName !== h.merchantName ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.total ||
+    p.total !== h.total ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "USD" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        [x.tip, x.discount, x.rounding, x.serviceCharge].some(Number),
+    )
+  )
+    return null;
+  function read(b: Bill) {
+    const t = readLocalReceiptOcrText(b.receiptText)?.trim(),
+      evidence = readReceiptOpticalEvidence(b.receiptText);
+    if (
+      !t ||
+      receiptDateDisagreements(evidence).length ||
+      hasConflictingReceiptTotalReading(evidence) ||
+      classifyUnsettledPurchaseDocument(t) ||
+      hasConflictingCashSettlement(t) ||
+      !t.split("\n").includes(b.merchantName!) ||
+      !/\b[A-Z]{2} +\d{5}(?:-\d{4})?$/m.test(t) ||
+      /\b(?:void|refund|discount|unpaid|partial|tip|gratuity|cash|change|deposit|declined|reversal|CAD|EUR|GBP|PHP)\b|[€£₱]/i.test(
+        t,
+      ) ||
+      t.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g)?.length !== 1
+    )
+      return null;
+    const order =
+      /^Ordered: (\d{1,2})\/(\d{1,2})\/(\d{2}|20\d\d) (\d{1,2}:\d\d [AP]M)\n(1 [a-z][a-z '&.()/-]{1,80}) \$(\d+\.\d\d)\n((?:[a-z0-9 '&.()/-]{1,50}\n){0,3})Subtotal \$\6\nTax \$(\d+\.\d\d)\nTotal \$(\d+\.\d\d)$/im.exec(
+        t,
+      );
+    if (!order) return null;
+    const [, month, day, year, time, label, amount, tail, tax, total] = order;
+    const date = [
+      year.length === 2 ? "20" + year : year,
+      month.padStart(2, "0"),
+      day.padStart(2, "0"),
+    ].join("-");
+    const after = t.slice(order.index + order[0].length);
+    if (
+      b.billDate!.slice(0, 10) !== date ||
+      b.total !== total ||
+      b.tax !== tax ||
+      !cents(amount) ||
+      !cents(tax) ||
+      cents(amount) + cents(tax) !== cents(total) ||
+      !/^Authori[sz]ation Approved$/im.test(after) ||
+      !/^Transact *ion Type Sale$/im.test(after) ||
+      /[$]|\d+[.,]\d\d\b/.test(t.slice(0, order.index) + after) ||
+      /\b(?:total|tax|charge|payment|fee|balance|subtotal)\b|\d+[.,]\d\d/i.test(
+        label + " " + tail,
+      )
+    )
+      return null;
+    return {
+      time,
+      label,
+      amount,
+      tax,
+      notes: tail.trim().split("\n").filter(Boolean),
+    };
+  }
+  const a = read(p),
+    b = read(h);
+  if (
+    !a ||
+    !b ||
+    a.time !== b.time ||
+    a.label !== b.label ||
+    a.amount !== b.amount ||
+    a.tax !== b.tax ||
+    a.notes.length !== b.notes.length
+  )
+    return null;
+  const clean = (s: string) => s.replace(/\b01?l(?=[a-z]{3,}\b)/gi, "Ol");
+  const notes: string[] = [];
+  for (const [i, raw] of a.notes.entries()) {
+    const note = clean(raw);
+    if (key(note) !== key(clean(b.notes[i]))) {
+      // Keep a disputed trailing annotation in the optical evidence.
+      if (
+        i !== a.notes.length - 1 ||
+        !/^[a-z]+$/i.test(raw) ||
+        !/^[a-z]+$/i.test(b.notes[i])
+      )
+        return null;
+      continue;
+    }
+    if (!/^[a-z][a-z '&.()/-]*$/i.test(note)) return null;
+    notes.push(note);
+  }
+  return {
+    ...p,
+    subtotal: a.amount,
+    items: [
+      {
+        description: [a.label, ...notes].join(" · "),
+        quantity: 1,
+        amount: a.amount,
+      },
+    ],
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
