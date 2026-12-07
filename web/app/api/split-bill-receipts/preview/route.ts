@@ -2,7 +2,7 @@ import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -465,6 +465,8 @@ export async function POST(request: Request) {
           preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
           preview = reviewRegisterNumbers(preview);
           preview = supportedShop(preview, initial.receiptText, corroboration);
+          preview = pairedShopLines(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
+          preview = pairedMenuQualifiers(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
           preview = repeatedRegisterLabels(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
           preview = separateMenuExtensions(preview, initial.receiptText);
           if (paymentAsMerchant(preview.merchantName)) {

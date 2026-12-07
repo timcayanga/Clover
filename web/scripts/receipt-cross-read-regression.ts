@@ -1,5 +1,5 @@
 import {paymentAsMerchant, needsReceiptPhotoBackup} from "../lib/device-receipt";
-import {supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
+import {pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -820,7 +820,7 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
   };
   const raw = read("Tea (3 @ 3.00) 9.00");
   assert.deepEqual(separateMenuExtensions(extended, raw).items, [
-    { description: "3 × Tea", quantity: 3, unitPrice: "3.00", amount: "9.00" },
+    { description: "Tea (3 @ 3.00)", quantity: 3, unitPrice: "3.00", amount: "9.00" },
   ]);
   const conflict = {
     ...extended,
@@ -855,4 +855,85 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     cart,
   );
   assert.equal(repeatedRegisterLabels(cart, barcode), cart);
+}
+{
+  const text = (s: string) => scan(s).receiptText;
+  const bill = {
+    ...scan("Cafe"),
+    items: [
+      { description: "Open Food", amount: "4.00" },
+      { description: "Open Food", amount: "4.00" },
+    ],
+  };
+  const page = text("Open Food 4.00\nMango\nOpen Food 4.00\nSubtotal");
+  const phone = text("Open Food\n$4.00\nMango\nOpen Food\nSubtotal");
+  const result = pairedMenuQualifiers(bill, page, phone);
+  assert.deepEqual(
+    result.items.map((i) => i.description),
+    ["Open Food · Mango", "Open Food"],
+  );
+  assert.equal(result.requiresReview, true);
+  assert.equal(
+    pairedMenuQualifiers(bill, page, text("Open Food\nMango")),
+    bill,
+  );
+  assert.equal(
+    pairedMenuQualifiers(bill, page, text("Open Food 5.00\nMango\nOpen Food")),
+    bill,
+  );
+  assert.equal(pairedMenuQualifiers(bill, page, page), bill);
+  const roll = {
+    ...bill,
+    items: [{ description: "Garden Roll [Roll]", amount: "4.00" }],
+  };
+  assert.equal(
+    pairedMenuQualifiers(
+      roll,
+      text("Garden Roll 4.00\n[Roll]"),
+      text("Garden Roll\n[Roll]"),
+    ).items[0].description,
+    "Garden Roll",
+  );
+  assert.equal(
+    pairedMenuQualifiers(
+      roll,
+      text("Garden Roll 4.00\n[Roll]"),
+      text("Garden Roll\n[Large]"),
+    ),
+    roll,
+  );
+}
+{
+  const t = (s: string) => scan(s).receiptText;
+  const shop = { ...scan("Oak Cafe"), total: "18.00" };
+  assert.equal(
+    pairedShopLines(
+      shop,
+      t("Oak Cafe\nof Belmont\n42 High St"),
+      t("Oak Cafe\nof Belmont"),
+    ).merchantName,
+    "Oak Cafe of Belmont",
+  );
+  assert.equal(
+    pairedShopLines(shop, t("Oak Cafe\nof Belmont"), t("Oak Cafe\nof Boston")),
+    shop,
+  );
+  assert.equal(
+    pairedShopLines(
+      shop,
+      t("Oak Cafe\nBest Coffee"),
+      t("Oak Cafe\nBest Coffee\nTable"),
+    ),
+    shop,
+  );
+  const branch = { ...shop, merchantName: "Oak Cafe #901" };
+  assert.equal(
+    pairedShopLines(branch, t("Oak Cafe #109"), t("Oak Cafe#109 Phone"))
+      .merchantName,
+    "Oak Cafe",
+  );
+  assert.equal(
+    pairedShopLines(branch, t("Oak Cafe #901"), t("Oak Cafe#109 Phone")),
+    branch,
+  );
 }

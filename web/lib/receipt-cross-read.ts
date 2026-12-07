@@ -1198,8 +1198,8 @@ export function separateMenuExtensions(p: Bill, raw: string): Bill {
     )
       return i;
     changed = true;
-    // Saved split items have only description and amount. Keep the count visible.
-    return { ...i, description: quantity + " × " + description, quantity, unitPrice };
+    // Saved split items have only description and amount. Preserve printed unit prices.
+    return { ...i, description: m ? i.description : quantity + " × " + description, quantity, unitPrice };
   });
   return changed ? { ...p, items } : p;
 }
@@ -1265,4 +1265,150 @@ export function repeatedRegisterLabels(
         confidence: Math.min(65, p.confidence),
       }
     : p;
+}
+// Match each continuation by position in both reads, including repeated meals.
+// A descriptor never changes the price or creates a new purchase.
+export function pairedMenuQualifiers(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  const clean = (s: string) => key(s.replace(/^\d{1,2}\s+/, ""));
+  const index = (text: string) => {
+    const rows = lines(text);
+    const map = new Map<string, { detail: string; amount: number | null }[]>();
+    rows.forEach((s, j) => {
+      const m = s.match(/^(.+?)\s+\$?(\d+\.\d\d)$/);
+      const detached = !m && rows[j + 1]?.match(/^\$?(\d+\.\d\d)$/);
+      const k = clean(m?.[1] ?? s);
+      if (!map.has(k)) map.set(k, []);
+      map
+        .get(k)!
+        .push({
+          detail: rows[j + (detached ? 2 : 1)] ?? "",
+          amount: m ? cents(m[2]) : detached ? cents(detached[1]) : null,
+        });
+    });
+    return map;
+  };
+  const reads = [index(a), index(b)];
+  const counts = new Map<string, number>(),
+    seen = new Map<string, number>();
+  for (const item of p.items) {
+    const k = clean(item.description);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  let changed = false;
+  const items = p.items.map((i) => {
+    const label = i.description.trim();
+    const repeated = label.match(/^(.*\b([a-z]{3,}))\s+\[([a-z]+)\]$/i);
+    if (
+      repeated &&
+      key(repeated[2]) === key(repeated[3]) &&
+      [a, b].every((text) =>
+        lines(text).some(
+          (s, j, rows) =>
+            s === "[" + repeated[3] + "]" &&
+            key(rows[j - 1] ?? "").includes(key(repeated[1])),
+        ),
+      )
+    ) {
+      changed = true;
+      return { ...i, description: repeated[1] };
+    }
+    const k = clean(label),
+      at = seen.get(k) ?? 0;
+    seen.set(k, at + 1);
+    if (k.length < 5 || !i.amount || cents(i.amount) <= 0) return i;
+    const [left, right] = reads.map((r) => r.get(k) ?? []);
+    if (left.length !== counts.get(k) || right.length !== left.length) return i;
+    const detail = left[at].detail;
+    if (
+      left[at].amount !== cents(i.amount) ||
+      (right[at].amount !== null && right[at].amount !== cents(i.amount)) ||
+      key(right[at].detail) !== key(detail)
+    )
+      return i;
+    if (!/^[a-z][a-z '-]{1,28}$/i.test(detail) || counts.has(clean(detail)))
+      return i;
+    if (
+      !/^(breakfast|lunch|dinner|brunch)$/i.test(detail) &&
+      !/(?:\b(?:drink|beverage|open food|open item|flavor|choice)\b)/i.test(
+        label,
+      )
+    )
+      return i;
+    if (
+      /\b(?:total|order|cash|tax|change|credit|debit|payment|tender|tip|server|table|customer|balance|subtotal|discount|gratuity|thank|dine|takeout|service|receipt|visa|mastercard|card|refund|paid|due|sales)\b/i.test(
+        detail,
+      )
+    )
+      return i;
+    changed = true;
+    return { ...i, description: label + " · " + detail };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        deviceItemEvidence: phone,
+        requiresReview: true,
+        confidence: Math.min(65, p.confidence),
+      }
+    : p;
+}
+
+// Preserve the complete printed heading when both OCR engines independently
+// see a split business name. Do not append arbitrary slogans or addresses.
+export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  if (!a || !b || !p.merchantName || !p.total) return p;
+  const left = lines(a).slice(0, 6),
+    right = lines(b).slice(0, 6);
+  const current = key(p.merchantName);
+  if (current.length < 4) return p;
+  const reviewed = (merchantName: string): Bill => ({
+    ...p,
+    merchantName,
+    requiresReview: true,
+    confidence: Math.min(65, p.confidence),
+  });
+  // Drop only a disputed suffix, leaving the printed store number in raw evidence.
+  const branch = p.merchantName.match(/^(.+?)\s*#(\d{2,}(?:-\d+)?)$/);
+  if (branch) {
+    const number = (rows: string[]) =>
+      rows.flatMap((s) => {
+        const m = s.match(/^(.+?)\s*#(\d{2,}(?:-\d+)?)(?:\s|$)/);
+        return m && key(m[1]) === key(branch[1]) ? [m[2]] : [];
+      });
+    const l = number(left),
+      r = number(right);
+    if (l.length === 1 && r.length === 1 && l[0] === r[0] && l[0] !== branch[2])
+      return reviewed(branch[1]);
+  }
+  if (a === b || left.length < 2 || right.length < 2) return p;
+  const [first, second] = left;
+  if (![first, second].every((s) => /^[\p{L} &'’.-]{3,48}$/u.test(s))) return p;
+  const combined = first + " " + second;
+  if (combined.length > 70) return p;
+  const venue =
+    /^(?:college|university|institute) of /i.test(first) &&
+    /\b(?:restaurant|cafe|bakery|grill)$/i.test(second) &&
+    key(second) === current;
+  const extension =
+    key(first) === current &&
+    (/^(?:of|at) [\p{L} '-]+$/iu.test(second) ||
+      /^[\p{L} '-]+ style [\p{L} '-]*restaurant$/iu.test(second));
+  if (
+    !(venue || extension) ||
+    key(right[0]) !== key(first) ||
+    receiptEditDistance(key(right[1]), key(second)) >
+      (extension && second.length >= 20 ? 1 : 0)
+  )
+    return p;
+  return reviewed(combined);
 }
