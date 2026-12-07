@@ -234,6 +234,28 @@ async function detect(cv, image, size, slenderBoxes) {
   }
   return boxes;
 }
+// Severe blur can turn letters into hundreds of isolated detections.
+// Try grouping on a smaller grid before running either recognizer. Keep
+// original pixels for reading, and the original boxes if grouping loses
+// either end of the receipt or still produces mostly fragments.
+function fragmentedPage(boxes, image) {
+  if (Math.max(image.width,image.height)<1100 || boxes.length<80) return false;
+  const fragments=boxes.filter(box=>{
+    const width=distance(box[0],box[1]);
+    return width<image.width*0.08 && width<1.6*distance(box[0],box[3]);
+  });
+  return fragments.length>=boxes.length*0.65;
+}
+function usableGrouping(original, grouped) {
+  if (grouped.length<8 || grouped.length>original.length/2) return false;
+  const wide=grouped.filter(b=>distance(b[0],b[1])>=2*distance(b[0],b[3]));
+  if (wide.length<grouped.length/2) return false;
+  const extent=boxes=>boxes.flatMap(b=>b.map(point=>point[1]));
+  const a=extent(original), b=extent(grouped);
+  const tolerance=(Math.max(...a)-Math.min(...a))*0.15;
+  return Math.min(...b)<=Math.min(...a)+tolerance && Math.max(...b)>=Math.max(...a)-tolerance;
+}
+
 async function crops(cv, image, boxes, slenderBoxes) {
   if (!boxes.length) return [];
   const small = Math.max(image.width, image.height) < 720;
@@ -463,6 +485,15 @@ function corroborateWords(best, other, independent, printedElsewhere) {
   // agree on the complete phrase, including the printed punctuation.
   const preferred = best.text.trim();
   const agreed = other.text.trim();
+  // Faint marks above a menu word sometimes become accents. Only accept
+  // a known dish spelling when a separate reader supports the whole phrase.
+  // Never strip accents across arbitrary names (café, piña, etc.).
+  const menu = preferred.normalize("NFD").replace(/[\u0300-\u0308]/g, "");
+  if (menu !== preferred && independent.text.trim() === menu &&
+      (independent.confidence >= 0.97 || (independent.confidence >= 0.9 && other.confidence >= 0.9 && agreed === menu)) &&
+      /^(?:ube|pandan|adobo|sisig|calamansi) (?:latte|cake|rice|juice|tea|bowl|roll|ice cream)$/i.test(menu)) {
+    return independent;
+  }
   // A period and comma can look alike in a small item-name crop. Require
   // agreement on the full phrase and change only the separator between words.
   if (other.confidence >= 0.85 && independent.confidence >= 0.85 &&
@@ -596,6 +627,85 @@ async function timestampSuggestion(cv, image, latin, lineImages) {
     ? {box,text:candidate.text} : null;
 }
 
+// Only revisit small price regions already in memory when a simple printed
+// column disagrees with its subtotal. Arithmetic selects regions to inspect.
+// Both recognizers must independently read the same replacement from pixels.
+async function priceEvidence(image, lines) {
+  const headings = lines.filter((l) => /^subtotal$/i.test(l.text));
+  if (headings.length !== 1) return;
+  const y = headings[0].box[1];
+  const numbers = lines
+    .filter((l) => /^\d{1,5}\.\d\d$/.test(l.text))
+    .sort((a, b) => a.box[1] - b.box[1]);
+  const near = numbers.filter((l) => Math.abs(l.box[1] - y) < 0.018);
+  if (near.length !== 1) return;
+  const subtotal = near[0];
+  const prices = numbers.filter(
+    (l) =>
+      l.box[1] < subtotal.box[1] && Math.abs(l.box[2] - subtotal.box[2]) < 0.11,
+  );
+  if (prices.length < 3 || prices.length > 40) return;
+  const cents = (s) => Math.round(Number(s) * 100);
+  const delta =
+    cents(subtotal.text) - prices.reduce((s, l) => s + cents(l.text), 0);
+  if (!delta || Math.abs(delta) > 100) return;
+  const candidates = prices.filter((l) => {
+    const next = ((cents(l.text) + delta) / 100).toFixed(2);
+    return (
+      Number(next) > 0 &&
+      next.length === l.text.length &&
+      [...next].filter((c, i) => c !== l.text[i]).length === 1 &&
+      prices.filter((p) => p.text === l.text).length === 1
+    );
+  });
+  if (!candidates.length || candidates.length > 8) return;
+  const crops = [];
+  for (const line of candidates) {
+    const [left, top, right, bottom] = line.box.map((v, i) =>
+      Math.round(v * (i % 2 ? image.height : image.width)),
+    );
+    const width = right - left,
+      height = bottom - top;
+    if (height < 8 || width < height || width > height * 6) continue;
+    const { data, info } = await sharp(image.data, {
+      raw: { width: image.width, height: image.height, channels: 3 },
+    })
+      .extract({ left, top, width, height })
+      .resize({ height: 48 })
+      .threshold(185)
+      .toColourspace("srgb")
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    crops.push({ data, width: info.width, box: line.box });
+  }
+  const first = await recognize(crops, "latin"),
+    second = await recognize(crops, "korean");
+  const matches = [];
+  for (const line of candidates) {
+    const a = first.find((l) => l.box === line.box),
+      b = second.find((l) => l.box === line.box);
+    if (
+      !a ||
+      !b ||
+      a.text !== b.text ||
+      !/^\d+\.\d\d$/.test(a.text) ||
+      Math.min(a.confidence, b.confidence) < 0.65 ||
+      Math.max(a.confidence, b.confidence) < 0.9 ||
+      cents(a.text) - cents(line.text) !== delta
+    )
+      continue;
+    matches.push({
+      original: line.text,
+      amount: a.text,
+      box: line.box,
+      confidence: Math.min(a.confidence, b.confidence),
+      subtotal: subtotal.text,
+      column: prices.map((l) => l.text),
+    });
+  }
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 async function run(preview, timings) {
   const runtimeStarted = performance.now();
   // The vision runtime and the pinned model files initialize independently.
@@ -619,8 +729,16 @@ async function run(preview, timings) {
   const image = { ...preview, data: Buffer.from(preview.data.buffer, preview.data.byteOffset, preview.data.byteLength) };
   const ocrStarted = performance.now();
   if (timings) timings.threads = threads;
-  const slenderBoxes = new Set();
-  const boxes = await detect(cv, image, 1536, slenderBoxes);
+  let slenderBoxes = new Set();
+  let boxes = await detect(cv, image, 1536, slenderBoxes);
+  if (fragmentedPage(boxes,image)) {
+    const smallerSlender = new Set();
+    const grouped = await detect(cv,image,736,smallerSlender);
+    if (usableGrouping(boxes,grouped)) {
+      boxes=grouped;
+      slenderBoxes=smallerSlender;
+    }
+  }
   const lineImages = await crops(cv, image, boxes, slenderBoxes);
   const recognitionStarted = performance.now();
   if (timings) timings.detectionAndCropsMs = recognitionStarted - ocrStarted;
@@ -664,7 +782,10 @@ async function run(preview, timings) {
   const witnesses = language === "latin" ? korean : latin;
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
   const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
-  const alternativeImages = lineImages.filter(line => !agreedBoxes.has(line.box));
+  // Only first-pass boxes are emitted below. An empty primary crop has
+  // no candidate to compare against, so a second inference is discarded.
+  const primaryBoxes = new Set(first.map(line => line.box));
+  const alternativeImages = lineImages.filter(line => primaryBoxes.has(line.box) && !agreedBoxes.has(line.box));
   // Small register photos lose strokes in the cents and year. Use the
   // existing alternate recognition batch to enhance those cells only.
   const enhanceFigures = Math.max(image.width, image.height) <= 2048 &&
@@ -755,19 +876,24 @@ async function run(preview, timings) {
     };
   });
   const text = rows(readable);
+  // An optional crop failure must never discard the primary read.
+  const correctedPrice = language === "latin"
+    ? await priceEvidence(image, opticalLines).catch(() => undefined)
+    : undefined;
   if (timings) timings.localOcrMs = performance.now() - ocrStarted;
   return {
     engine: "ppocr-v5-local",
     language,
     text,
     opticalLines,
+    ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
     ...(itemWordCorrections.length ? { itemWordCorrections } : {}),
     ...(dateCorrections.length ? {dateCorrections} : {}),
     lines: lines.map(({weakDigits, ...line}) => line),
     confidence: score(lines),
   };
 }
-module.exports = { suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

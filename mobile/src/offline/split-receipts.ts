@@ -1,6 +1,7 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  receiptServiceChargeItem,
+  isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
+  receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
 import type { OfflineStore } from "./types";
@@ -17,7 +18,14 @@ export type Preview = {
   total: string | null;
   items: { description: string; amount: string | null }[];
   serviceCharge?: string | null;
+  discount?: string | null;
+  discountParts?: string[];
+  reviewOnlyItems?: {description:string;amount:string}[];
+  tax?: string | null;
+  rounding?: string | null;
+  tip?: string | null;
   currencyWarning?: string | null;
+  localizedTotalNeedsReview?: boolean;
   receiptText: string;
   confidence: number;
   requiresReview?: boolean;
@@ -55,6 +63,7 @@ export type PendingBill = ReceiptSeed & {
   deferred?: Preview;
   devicePreview?: Preview;
   inferredFee?: boolean;
+  retainedBreakdown?: boolean;
   peopleEdited?: boolean;
   approved?: boolean;
   posting?: boolean;
@@ -176,10 +185,15 @@ export function issue(row: PendingBill) {
   )
     return "Choose a date";
   if (!/^[A-Z]{3}$/.test(currency)) return "Choose a currency";
+  if (row.remote && !total && !items.length) return "Enter the receipt amount";
   if (!total && row.participants.length > 1)
     return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";
-  if (items.some((i) => !i.description.trim() || !positive(i.amount)))
+  const sourcePreview = row.remote?.preview ?? row.devicePreview;
+  if (!receiptCreditsMatch(items,sourcePreview?.discount,sourcePreview?.discountParts,sourcePreview?.receiptText) ||
+      items.some((i) => !i.description.trim() || (!positive(i.amount) && !printedFreeItem(i) && !i.amount.startsWith("-"))) ||
+      !freeItemsMatchSource(items,row.remote?.preview.items ?? row.devicePreview?.items ?? []) ||
+      (items.length > 0 && !positive(total)))
     return "Check the item names and amounts";
   if (
     items.length &&
@@ -198,6 +212,7 @@ export function issue(row: PendingBill) {
       ids.some((i) => !Number.isInteger(i) || !row.participants[i])
     )
       return "Choose people for each item";
+    if (item.amount.startsWith("-") && splitMethod !== "equal") return "Choose an equal split for the discount";
     if (splitMethod === "equal") continue;
     if (
       splitMethod === "shares" ||
@@ -216,6 +231,8 @@ export function issue(row: PendingBill) {
     )
       return "Check each person's share";
   }
+  if (!nonnegativeReceiptShares(row.participants.length,items.map(item=>assignment(item,row.participants.length))))
+    return "Assign the discount to people with enough purchases";
   return "";
 }
 export function needsApproval(row: PendingBill) {
@@ -223,23 +240,37 @@ export function needsApproval(row: PendingBill) {
     !!row.remote &&
     !row.deferred &&
     !row.approved &&
-    (row.participants.length > 1 || !!row.inferredFee) &&
-    (row.peopleEdited ||
-      row.inferredFee ||
+    (row.participants.length > 1 || !!row.inferredFee ||
+      (!!row.remote.preview.currencyWarning && !row.edited.currency)) &&
+    (row.fields.items.some(i=>i.amount.startsWith("-")) || row.peopleEdited ||
+      row.retainedBreakdown || row.inferredFee ||
       !row.remote.reliableForScopedSplit ||
       Object.keys(row.edited).length > 0 ||
       !!row.remote.preview.currencyWarning ||
       !!row.remote.preview.itemAmountsNeedReview)
   );
 }
+// The OCR envelope also contains rejected alternatives. Only the reading-order
+// text can supply dates, tender hints or item repairs. Save the envelope intact.
+function printedText(source?: string | null) {
+  if (!source?.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\n")) return source;
+  const marker = "\n[[OCR_TEXT]]\n";
+  const offset = source.indexOf(marker);
+  return offset < 0 ? "" : source.slice(offset + marker.length);
+}
+
 function merge(row: PendingBill, p: Preview): PendingBill {
-  const items = p.items
-    .filter((i) => i.description && positive(i.amount ?? ""))
+  // Shared bills need the disputed breakdown in the editor before anyone
+  // can approve a split. Solo bills can sync the payable with review evidence.
+  const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
+  const items = (evidence ?? p.items)
+    .filter((i) => i.description && (positive(i.amount ?? "") || printedFreeItem(i)))
     .map(({ description, amount }) => ({ description, amount: amount! }));
-  const fee = receiptServiceChargeItem(items, p.serviceCharge, p.total);
-  if (fee) items.push(fee);
+  const credits = p.items.length===items.length ? receiptDiscountItems(items,p) : [];
+  const adjustments = evidence ? [] : credits.length ? credits : receiptAdjustmentItems(items, p);
+  if (adjustments.length) items.push(...adjustments);
   else if (
-    p.serviceCharge &&
+    !evidence && p.serviceCharge &&
     positive(p.serviceCharge) &&
     !items.some((item) => /service|gratuity/i.test(item.description)) &&
     items.reduce((sum, item) => sum + cents(item.amount), 0) !==
@@ -253,13 +284,13 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const text = [
     row.evidence?.primary?.text,
     row.evidence?.witness?.text,
-    row.devicePreview?.receiptText,
+    printedText(row.devicePreview?.receiptText),
     ...(row.devicePreview?.items ?? [])
       .filter((i) => cents(i.amount ?? "") === cents(total))
       .map((i) => i.description),
-    p.receiptText,
+    printedText(p.receiptText),
   ].join("\n");
-  const fixed = repair(p.merchantName || old.title, items, total, text);
+  const fixed = evidence ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
   // A unique printed, unambiguous US-style date outranks upload-day defaults.
   const purchaseText = text
@@ -299,19 +330,30 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           .map((i) => i.description)
           .join("\n"),
     ) && !/\b(?:USD|EUR|GBP|SGD|AUD|CAD|JPY|HKD)\b/i.test(text);
-  const retain = edited.items || !cleaned.length;
+  // When the server explicitly disputes the breakdown, sync a solo bill
+  // with its review evidence. Stale partial device rows must not block the
+  // payable or become allocations. Keep edits and balanced first reads.
+  const disputedSolo = row.participants.length === 1 && positive(p.total ?? "") &&
+    !p.items.length && !!p.reviewOnlyItems?.length && !edited.total;
+  const retain = edited.items || (!cleaned.length && !disputedSolo);
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
     lines.length > 0 &&
-    lines.every((i) => positive(i.amount)) &&
+    lines.every((i) => positive(i.amount) || printedFreeItem(i)) &&
     lines.reduce((n, i) => n + cents(i.amount), 0) === cents(amount);
   // A later partial read must not erase a balanced first read.
+  // A summary placeholder can balance to the cent while losing every purchase.
+  // Keep a supported device breakdown for review in the same denomination.
+  const summaryOnly = cleaned.length === 1 &&
+    /^(?:unitemized amount|bill total|grand total|total amount|amount paid|payment|gcash(?:_ht)?)$/i.test(cleaned[0].description.trim());
   const keep =
     cents(old.total) === cents(total) &&
     balances(old.items, old.total) &&
-    !balances(cleaned, total);
+    (!balances(cleaned, total) || (summaryOnly && old.items.length > 1 && old.currency === p.currency));
   const fields = {
-    title: edited.title ? old.title : p.merchantName || old.title,
+    title: edited.title ? old.title :
+      (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
+        isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
       : printedDate ||
@@ -319,19 +361,23 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           ? old.date
           : p.billDate?.slice(0, 10)) ||
         old.date,
-    currency: edited.currency
+    // Keep a retained amount in its original currency through a weaker sync.
+    // A single localized payable carries a specific suggested currency even
+    // when confirmation is required. Mixed readings still keep the old code.
+    currency: edited.currency || (!p.total && !!old.total)
       ? old.currency
       : pesos
         ? "PHP"
-        : p.currencyWarning || !/^[A-Z]{3}$/.test(p.currency)
+        : (p.currencyWarning && !p.localizedTotalNeedsReview) || !/^[A-Z]{3}$/.test(p.currency)
           ? old.currency
           : p.currency,
     total,
-    items: edited.items || !cleaned.length || keep ? old.items : cleaned,
+    items: retain || keep ? old.items : cleaned,
   };
   return {
     ...row,
     fields,
+    retainedBreakdown: keep || row.retainedBreakdown,
     inferredFee: retain || keep ? row.inferredFee : fixed.inferredFee,
   };
 }
@@ -360,8 +406,9 @@ export function saveBody(row: PendingBill) {
       mimeType: row.file.mimeType,
       storageKey: receiptStorageKey,
       text: p.receiptText,
+      ...(items.some(i=>i.amount.startsWith("-")) && p.discount ? {discount:p.discount,discountParts:p.discountParts} : {}),
       confidence: p.confidence,
-      items: p.items.map(({ description, amount }) => ({
+      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(({ description, amount }) => ({
         description,
         amount: amount ?? "",
       })),
@@ -372,8 +419,8 @@ export function saveBody(row: PendingBill) {
       needsReview:
         !row.approved &&
         !!(
-          row.inferredFee ||
-          p.requiresReview ||
+          row.retainedBreakdown || row.inferredFee ||
+          p.reviewOnlyItems?.length || items.some(i=>i.amount.startsWith("-")) || p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||
           !p.billDate ||
@@ -449,7 +496,7 @@ export class SplitReceiptQueue {
           [
             row.evidence?.primary?.text,
             row.evidence?.witness?.text,
-            row.remote?.preview.receiptText,
+            printedText(row.remote?.preview.receiptText),
           ].join("\n"),
         );
         const original = row.fields;

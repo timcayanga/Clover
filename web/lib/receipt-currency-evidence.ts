@@ -30,6 +30,35 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
+    // A quantity followed by "TRY 2 COMBO $10.39" is a product
+    // description. Keep genuine TRY amounts next to prices and totals.
+    if (cleaned === "TRY" && /^\s*\d+\s+$/.test(before) &&
+        /^\s*\d+\s+[a-z][^$]*\$\s*\d+[.,]\d{2}\b/i.test(after)) continue;
+    // A clock suffix (often OCR for HRS) has no monetary amount.
+    if (!allowBareMark && /\b(?:[01]?\d|2[0-3]):[0-5]\d\s*$/.test(before) &&
+        !after.trim()) continue;
+    // OCR joins the count to a serving unit in "1CUP BISQUE 5.00".
+    if (!allowBareMark && cleaned === "CUP" && /^\s*\d{1,2}$/.test(before) &&
+        /^\s+\p{L}/u.test(after)) continue;
+    // OCR may read the PM suffix of a clock as RM (for example 8:48RM).
+    if (cleaned === "RM" && !allowBareMark && /\b(?:0?[1-9]|1[0-2]):[0-5]\d\s*$/.test(before) &&
+        !/^\s*\d/.test(after)) continue;
+    // Slash-delimited, zero-padded catalogue references can look like
+    // Malaysian prices. Keep genuine RM amounts, including RM0.50.
+    if (cleaned === "RM" && !allowBareMark && /[/(#-]\s*$/.test(before) &&
+        /^00\d{2,}(?=$|[)\s/-])/.test(after)) continue;
+    // A counted serving such as "1 CUP SOUP" uses CUP as a unit.
+    if (cleaned === "CUP" && !allowBareMark && /^\s*\d{1,2}\s+$/.test(before) &&
+        /^\s+\p{L}/u.test(after)) continue;
+    // A menu label ending in CUP before a price is ambiguous. Keep
+    // explicit currency declarations, totals and post-price units.
+    if (cleaned === "CUP" && !allowBareMark && /\p{L}/u.test(before) &&
+        !/\d[.,]\d+\s*$/.test(before) && /^\s+\d/.test(after)) continue;
+    // A free service modifier on a menu is not evidence of Salvadoran currency.
+    if (cleaned === "SVC" && !allowBareMark && /[a-z]/i.test(before) &&
+        /^\s+0[.,]00\s*$/.test(after)) continue;
+    // SVC is also a currency code. A service percentage is not a currency declaration.
+    if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an
     // item name as a currency (e.g. "try 10"). Labelled totals accept OCR case.
     const acceptableCode = allowBareMark || raw === cleaned;
@@ -56,14 +85,63 @@ const regions: [string, RegExp][] = [
   ["USD", /\bUnited States(?: of America)?\b/i],
 ];
 
+// A product origin is not the shop location. Require both an inventory
+// identifier and a separate price, leaving ordinary address lines intact.
+export function stockLabelIndexes(lines: string[]) {
+  const labels = new Set<number>();
+  for (let i=0;i+2<lines.length;i++) {
+    if (/^\s*\d{7,14}\s*$/.test(lines[i+1]) &&
+        /^\s*\d+(?:[.,]\d+)*(?:\s+\d+(?:[.,]\d+)*)?\s*$/.test(lines[i+2]) &&
+        !/\b(?:address|street|road|city|tel|phone|postal|zip)\b/i.test(lines[i])) labels.add(i);
+  }
+  return labels;
+}
+
 /** Strong printed location clues suggest a currency, never rewrite source text.
  * Conflicting regions deliberately fall back to the user's preference. */
 export function receiptLocationCandidates(text: string) {
-  const source = text.normalize("NFKC");
+  const lines = text.normalize("NFKC").split(/\r?\n/);
+  const products = stockLabelIndexes(lines);
+  const source = lines.filter((_,i)=>!products.has(i)).join("\n");
   const matches = regions.flatMap(([currency, pattern]) => {
     const match = source.match(pattern);
     return match ? [{ currency, evidence: match[0] }] : [];
   });
+  // A UK postcode beside a domestic London phone number and VAT ID
+  // supports GBP even when OCR turns a zero in the postcode into O.
+  const header = source.split(/\r?\n/).slice(0,14).join("\n");
+  // A checksummed Australian Business Number and GST together distinguish
+  // Australian register receipts from other dollar regions.
+  const abn = header.match(/^ *A\.?B\.?N\.? *:? *((?:\d[ -]*){10}\d) *$/im);
+  if (abn && /\bGST\b/i.test(source) && !matches.some(m => m.currency === "AUD")) {
+    const digits = abn[1].replace(/\D/g, "");
+    const weights = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
+    const sum = weights.reduce((n, weight, i) =>
+      n + weight * (Number(digits[i]) - (i === 0 ? 1 : 0)), 0);
+    if (sum % 89 === 0) matches.push({ currency: "AUD", evidence: abn[0] });
+  }
+  const post = header.match(/\b[A-Z]{1,2}[0-9O][A-Z0-9]? +\d[A-Z]{2}\b/i);
+  if (post && /\b020(?:[ -]*\d){8}\b/.test(header) &&
+      /\bVAT *(?:number|no\.?) *:? *(?:\d[ -]*){9}(?!\d)/i.test(source) &&
+      !matches.some(m=>m.currency==="GBP")) matches.push({currency:"GBP",evidence:post[0]});
+  // Require independent local signals. GST and "Rs" alone are shared
+  // across countries, and a menu in Italian need not be in Italy.
+  const canadianPost = header.match(/\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i);
+  if (canadianPost && /\bGST\s*#\s*:?\s*\d{9}\b/i.test(source) &&
+      !matches.some(m=>m.currency==="CAD")) matches.push({currency:"CAD",evidence:canadianPost[0]});
+  const indianTax = header.match(/\bGST(?:IN)?[ :.-]+\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}\b/i);
+  if (indianTax && /\b[A-Z]{3,}[ ,-]+[1-9]\d{5}\b/i.test(header) &&
+      /\btotal +Rs\.? *\d/i.test(source) && !matches.some(m=>m.currency==="INR"))
+    matches.push({currency:"INR", evidence:indianTax[0]});
+  const fiscal = source.match(/\bdocumento\s+fiscale\b/i);
+  if (fiscal && /\bCOPERTI +\d+/i.test(header) && /\b[A-Z]{3,} +\([A-Z]{2}\)/i.test(header) &&
+      /^TOTALE +\d+[.,]\d\d *$/im.test(source) && !matches.some(m=>m.currency==="EUR"))
+    matches.push({currency:"EUR", evidence:fiscal[0]});
+  const malaysia = header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i) ??
+    (/\bTel\.? *:? *\+?60(?:[ -]*\d){8,10}\b/i.test(header)
+      ? header.match(/\b\d{5}[ ,]+(?:Langkaw[it1]|Selangor|Penang|Johor Bahru|Malacca|Kuching)\b/i)
+      : null);
+  if (malaysia && !matches.some(m=>m.currency==="MYR")) matches.push({currency:"MYR",evidence:malaysia[0]});
   return matches;
 }
 
@@ -84,8 +162,16 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
     // separate line. Require a financial column heading adjacent to the unit.
     const previousLine = lines[index - 1] ?? "";
     const amountTaxHeader = /^tax code\s*%?$/i.test(previousLine) ? lines[index - 2] ?? "" : previousLine;
+    // Bare RM can also mean room. Require an item heading and a priced row.
+    // Explicit currency on the payable still takes precedence.
+    if (/^(?:qty|oty|quantity)\s+(?:items?|description)(?:\s+(?:price|amount|amt))?\s+RM$/i.test(line) &&
+        lines.slice(index + 1, index + 6).some(row =>
+          /[a-z].*\s\d[\d,]*\.\d{2}(?:\s+(?:SR|ZR|ES|TX))?$/i.test(row) &&
+          !saleTotal.test(row) && !secondaryAmount.test(row))) {
+      amounts.set("MYR", line);
+    }
     const pairedUnits = /^\(RM\)\s+\(RM\)$/i.test(line) &&
-      /\b(?:amount|amt)\s+tax\s*$/i.test(amountTaxHeader);
+      /\b(?:(?:amount|amt)\s+tax|(?:unit\s+)?price\s+(?:total|amount|amt))\s*$/i.test(amountTaxHeader);
     if (pairedUnits || /\b(?:amount|amt|price)[ \t]*\(RM\)(?=$|\s)/i.test(line) ||
         (/^\(RM\)$/i.test(line) && /\b(?:amount|amt|price)\s*$/i.test(lines[index - 1] ?? ""))) {
       amounts.set("MYR", "(RM)");
@@ -106,7 +192,24 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
       }
       continue;
     }
+    // Between subtotal and payable, SVC often labels the service fee,
+    // including flat charges with no percent sign. Preserve explicit codes
+    // on the total, currency declaration and ordinary product prices.
+    if (/^svc\s*:?\s*\d[\d.,]*$/i.test(line) &&
+        lines.slice(Math.max(0,index-5),index).some(s=>/^sub\s*(?:total|ttl)\b/i.test(s)) &&
+        lines.slice(index+1,index+6).some(s=>saleTotal.test(s))) continue;
     for (const [currency, evidence] of currencyMarks(line, false, region)) amounts.set(currency, evidence);
+  }
+  // A payment or rewards balance is secondary. A labeled balance due
+  // can supply a missing currency when it repeats the final printed total.
+  if (!primary.size && !amounts.size) {
+    const totals = lines.flatMap(line => /^(?:grand +)?total(?: +due)? *:? *(\d+[.,]\d\d)$/i.exec(line)?.slice(1) ?? []);
+    const final = totals[totals.length - 1];
+    for (const line of lines) {
+      const due = /^balance +due *:? *([£€₱]|[A-Z]{3}) *(\d+[.,]\d\d)$/i.exec(line);
+      if (!due || due[2] !== final) continue;
+      for (const [currency, evidence] of currencyMarks(line, false, region)) amounts.set(currency, evidence);
+    }
   }
   const candidates = primary.size ? primary : amounts;
   if (candidates.size > 1) return { kind: "conflict" as const, currencies: [...candidates.keys()].sort() };

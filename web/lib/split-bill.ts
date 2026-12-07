@@ -1,12 +1,15 @@
+import { recoverPrintedColumns } from "./receipt-column-proof";
+import { containsPrintedAmount } from "./printed-payable";
+import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
-import { readServiceRecapTable } from "./receipt-item-table";
+import { hasConflictingCashSettlement, readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
 import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
 import { hasSplitReceiptTender, readReceiptRounding, readReceiptSettlementEvidence, readReceiptTenders, splitTenderDifference, type ReceiptTender } from "./receipt-settlement-evidence";
-import { hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
+import { normalizePrintedMonth, hasOnlyAmbiguousNumericDates, validNumericReceiptDates, numericReceiptDatePattern, resolveReceiptPurchaseDateRoles } from "./receipt-date-evidence";
 import { cleanSettlementSeller, isGrabRideSummary, isSettlementFormHeading, pairedReceiptSeller, readReceiptMerchantEvidence } from "./receipt-merchant-evidence";
 import { applyVerifiedMarginReadings, refineReceiptItemWords, readLocalReceiptOcrText, singleReceiptDate, readReceiptOpticalLayout, readReceiptOpticalLines, readReceiptOpticalEvidence, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
@@ -118,6 +121,10 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  deviceItemEvidence?: string;
+  discountParts?: string[];
+  reviewOnlyItems?: {description:string;amount:string}[];
+  localizedTotalNeedsReview?: boolean;
   receiptText: string;
   receiptType: "restaurant_receipt" | "official_receipt" | "tax_invoice" | "travel_ticket" | "wallet_transfer" | "generic_receipt";
   merchantName: string | null;
@@ -561,6 +568,7 @@ const buildReceiptDate = (year: number | null, month: number, day: number) => {
 };
 
 export const parseBillDateFromText = (text: string) => {
+  text = normalizePrintedMonth(text);
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
     /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
@@ -636,7 +644,22 @@ const isReceiptDateLine = (line: string) =>
 // OCR may turn SERIAL NO / MIN NO into SERTA! Nn / MTN Nn.
 const registerNumberLine = /^(?:ser[it1]a[l1!]|m[it1]n)\.?\s+n[on0]\.?\s*[:#]?\s*\d{7,}\s*$/i;
 
+// ZIP codes look like prices once the OCR amount parser inserts cents.
+// Require a city, state abbreviation and a complete postal row.
+// A printed decimal price after the name still belongs to a purchase.
+const postalAddressLine = /^[\p{L}][\p{L} .'-]{1,55}(?:[,.]\s*|\s+)(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\s+(?=[0-9OSIl]*\d{3})[0-9OSIl]{5}(?:-\d{4})?$/iu;
+const tableCheckLine = /^(?:tbl|table)\s*[:#]?\s*\d+(?:\/\d+)?\s+(?:chk|check)\s*[:#]?\s*\d+\b/i;
+
+// These are common survey invitations and table headings. They often
+// outscore short trading names on both phone and server OCR.
+export const isReceiptPromotionOrHeading = (line: string) =>
+  /^(?:visit\s+\S*(?:feedback|survey)\S*|please help us serve you better\b|get free\s+.+!$|suggested (?:gratuity|tips?)\b|quan(?:tity)? +descr(?:iption|ipt) +cost\b|give us feedback\b|see back of rece[i1l]pt\b)/i.test(line.trim());
+
 const isReceiptAdministrativeLine = (line: string) =>
+  isReceiptPromotionOrHeading(line) ||
+  postalAddressLine.test(line) ||
+  tableCheckLine.test(line) ||
+  /^(?:check\s*#\s*:?\s*\d+\s+guests?\s*:|your guest number is\b|(?:sales tax|sbtl w\/tax)\s*[:$]|(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\s+(?:happy hour|to\s+\w+day)\b)/i.test(line) ||
   registerNumberLine.test(line) ||
   /^ref(?:erence)?\s*[:：#]\s*(?=[\w/-]*\d)[\w/-]+\s*$/i.test(line) ||
   /\b(?:trans(?:action)?\s*no|trans\s*no|ref(?:erence)?\s*no|permit\s*no|serial\s*n[bo0]|or\s*no|invoice\s*no|guest\s*count|cust(?:omer)?\s*count|cashier|server|tin\b|bir\b|accred?\.?\s*no|date\s+issued|ptu\s*no|min\s*[:#]|s\/n\s*[:#]|table\s*no|print\s*cnt|terminal|branch|poblacion|makati city|quezon city|this serves as an official receipt|not valid for payment)\b/i.test(
@@ -1452,7 +1475,24 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
   const sectionPath: string[] = [];
   let sectionHeaderCount = 0;
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    let line = lines[index];
+    // Only explicit payment labels qualify here. A wallet name alone
+    // can be a product, and a payment fee can be a real charge.
+    if (/\b(?:payment|paid|tender(?:ed)?)\b/i.test(line) &&
+        readReceiptTenders(line).some(t => t.method === "wallet" || t.method === "card")) {
+      finishPending();
+      lastItemIndex = -1;
+      continue;
+    }
+    // Join only an explicit add-on followed immediately by one printed
+    // decimal price. Leave bare identifiers and conflicting columns alone.
+    const following = lines[index + 1];
+    if (lastItemIndex >= 0 && !pendingDescription && /^\+\s*\p{L}[^\d]*$/u.test(line) &&
+        following && /^(?:(?:PHP|₱)\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/iu.test(following)) {
+      line += " " + following;
+      index++;
+    }
     if (/(?:split\s+bill|group\s+summary|participants?|settlement|charged|paid\s+by|who\s+paid|owed|due\s+from|due\s+to)/i.test(line)) {
       inSplitAllocationSection = true;
       finishPending();
@@ -1470,7 +1510,10 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
       continue;
     }
 
-    if (receiptNameFirstPriceHeader.test(line) || isSummaryLine(line) || isNoiseLine(line) || isReceiptAdministrativeLine(line) || isReceiptFooterValueLine(line)) {
+    // A two-column table has no unit-price column. Drop its heading
+    // without changing how we interpret quantities on the following rows.
+    if (/^\s*(?:item(?: description)?|description|product)\s+(?:amount|line total|total)\s*$/i.test(line) ||
+        receiptNameFirstPriceHeader.test(line) || isSummaryLine(line) || isNoiseLine(line) || isReceiptAdministrativeLine(line) || isReceiptFooterValueLine(line)) {
       finishPending();
       lastItemIndex = -1;
       continue;
@@ -1531,7 +1574,7 @@ const itemCandidatesFromText = (lines: string[], merchantName?: string | null, i
         } else {
           // A separately priced modifier is part of the itemization, but
           // does not change the printed quantity, price or extension.
-          const modifier = line.replace(/\s+[^\s]*\s*$/u, "").replace(/^\+\s*/u, "");
+          const modifier = line.replace(/\s+(?:PHP\s+|₱\s+)?[^\s]*\s*$/iu, "").replace(/^\+\s*/u, "");
           const parentIndex = lastItemIndex;
           pushItem({ description: appendReceiptModifier(lastItem.description, modifier), amount: amount.toFixed(2), wrapped: true });
           lastItemIndex = parentIndex;
@@ -2010,7 +2053,7 @@ export const isSuspiciousReceiptMerchantName = (value: string | null | undefined
   if (!normalized) {
     return true;
   }
-  if (isSettlementFormHeading(normalized)) return true;
+  if (isSettlementFormHeading(normalized) || isReceiptPromotionOrHeading(normalized)) return true;
   if (/\b(?:reta[i1l]n?\s+this\s+copy|copy\s+(?:for|fon)\s+your\s+rec[o0]rds|customer\s+copy|merchant\s+copy)\b/i.test(normalized)) return true;
 
   if (
@@ -2564,9 +2607,116 @@ export function receiptOptics(source: string) {
   return { evidence, lines, ordered: readReceiptOpticalLayout(source, lines) };
 }
 
+// Some tills put each calculation below its description. Without the
+// extension, a generic row reader can mistake the final balance for an item.
+function recoverExtendedRows(
+  p: ReceiptPreviewResult,
+  text: string,
+): ReceiptPreviewResult {
+  if (
+    !/\d +[x×] +\$?\d+\.\d\d +=/i.test(text) ||
+    p.items.some((i) => !/^balance(?: due)?$/i.test(i.description.trim())) ||
+    p.reviewOnlyItems?.length ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.tax ||
+    p.serviceCharge ||
+    p.tip ||
+    p.discount ||
+    p.rounding ||
+    /\b(?:void|refund|discount|deposit|change|gratuity)\b/i.test(text)
+  )
+    return p;
+  const rows = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const start = rows.findIndex((s) =>
+    /^(?:description|item) +amount$/i.test(s),
+  );
+  if (start < 0) return p;
+  const items: ReceiptPreviewResult["items"] = [];
+  let sum = 0;
+  let i = start + 1;
+  for (; i < rows.length; i += 2) {
+    const m =
+      /^(\d{1,4}) +[x×] +\$?(\d{1,7}\.\d\d) += +\$?(\d{1,7}\.\d\d)$/i.exec(
+        rows[i + 1] ?? "",
+      );
+    if (!m) break;
+    const description = rows[i];
+    const quantity = Number(m[1]);
+    const amount = Math.round(Number(m[3]) * 100);
+    if (
+      !/[a-z]/i.test(description) ||
+      /^(?:sub ?total|total|balance|tax|tip|cash|payment|service charge)\b/i.test(
+        description,
+      ) ||
+      !amount ||
+      quantity * Math.round(Number(m[2]) * 100) !== amount
+    )
+      return p;
+    items.push({ description, quantity, unitPrice: m[2], amount: m[3] });
+    sum += amount;
+  }
+  const total = (sum / 100).toFixed(2);
+  const payable = /^(?:grand )?total *:? *\$?(\d+\.\d\d)$/i.exec(rows[i] ?? "");
+  if (
+    !items.length ||
+    payable?.[1] !== total ||
+    [p.total, p.subtotal, ...p.items.map((item) => item.amount)].some(
+      (v) => v && Number(v) !== Number(total),
+    ) ||
+    rows.some(
+      (s, j) =>
+        (j < start || j > i) &&
+        /\d+\.\d\d/.test(s) &&
+        /^%? *balance(?: due)? *:? *\$?(\d+\.\d\d)$/i.exec(s)?.[1] !== total,
+    )
+  )
+    return p;
+  const footer = rows
+    .slice(i + 1)
+    .map(
+      (s) =>
+        /^thank you for (?:choosing|visiting|dining at) +(.{3,70}?)[!.]*$/i.exec(
+          s,
+        )?.[1],
+    );
+  const sellers = new Set(footer.filter(Boolean));
+  const seller = sellers.size === 1 ? [...sellers][0] : null;
+  const itemAsSeller = items.some(
+    (item) => item.description.toLowerCase() === p.merchantName?.toLowerCase(),
+  );
+  return {
+    ...p,
+    items,
+    subtotal: total,
+    total,
+    merchantName:
+      seller &&
+      (!p.merchantName ||
+        /^(?:bill|receipt|invoice)$/i.test(p.merchantName) ||
+        itemAsSeller)
+        ? seller
+        : p.merchantName,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
 function parseReceiptSource(receiptText: string, photo: boolean, optics = receiptOptics(receiptText)): ReceiptPreviewResult {
-  const parsed = parseReceiptSourceFields(receiptText, photo, optics);
+  let parsed = parseReceiptSourceFields(receiptText, photo, optics);
   const source = readLocalReceiptOcrText(receiptText) ?? receiptText;
+  parsed = recoverExtendedRows(parsed, source);
+  // A ride greeting can contain a passenger name. Require independent
+  // operator and trip evidence before suggesting the seller.
+  if (/^thanks for riding with us\b/i.test(parsed.merchantName ?? "") &&
+      !/^(?:merchant|seller|sold by|issued by)\s*:/im.test(source) &&
+      /^booking details\b/im.test(source) && /\bbooking code\b/i.test(source) &&
+      /\breceipt summary\b/i.test(source) && /\bpayment type\b/i.test(source) &&
+      /(?:^|[\s@/])(?:www\.)?grab\.com(?=$|[\s/|])/im.test(source)) {
+    parsed = { ...parsed, merchantName: "Grab", requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+  }
   const receipt = classifyUnsettledPurchaseDocument(source)
     ? { ...parsed, requiresReview: true, confidence: Math.min(parsed.confidence, 45) }
     : parsed;
@@ -2813,6 +2963,7 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
       currencyWarning: null, paymentMethod: "Cash", items: [], subtotal: null, total: fare,
       requiresReview: true };
   }
+  parsed = recoverPrintedColumns(parsed, reading);
   const registrationInScan = defaultCurrency === "PHP" || parsed.currency === "PHP";
   const largeRegisterAmount = registrationInScan && /\b(?:TIN|VAT|PTU)\b/i.test(reading) && Number(parsed.total) >= 1_000_000;
   if (parsed.total && (largeRegisterAmount || (optical.split(/\r?\n/).some(line => registerNumberLine.test(line.trim())) &&
@@ -2824,6 +2975,16 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
     if (!amounts.some(value => Number(value.replace(/,/g, "")) === Number(parsed.total))) {
       parsed = { ...parsed, subtotal: null, total: null, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
     }
+  }
+  // Protect the editable preview when OCR interpreted identifiers as prices.
+  // This only concerns an inferred large total absent from both readings.
+  if (parsed.total && Number(parsed.total) >= 1_000_000 &&
+      !containsPrintedAmount(optical + "\n" + reading, parsed.total) &&
+      !readReceiptSettlementEvidence(layout.body)) {
+    // Preserve the independent table flag. The date reader uses it to
+    // identify damaged layouts, and a rejected amount says nothing about the date.
+    parsed = {...parsed, subtotal:null, total:null, requiresReview:true,
+      confidence:Math.min(45,parsed.confidence)};
   }
   if (transcript && !layout.footer && parsed.currencyMentions.length <= 1 &&
       parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
@@ -2841,7 +3002,26 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
         confidence:Math.min(suggestion ? 45 : 65,parsed.confidence)};
     }
   }
-  if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) return parsed;
+  if (!hasClippedSettlementLine(layout.body) && !hasConflictingReceiptTotalReading(evidence)) {
+    const spatial = localizedPhotoTotal(layout.body);
+    const linear = transcript && transcript !== layout.body ? localizedPhotoTotal(transcript) : null;
+    if (spatial && linear && (spatial.total !== linear.total || spatial.currency !== linear.currency)) return parsed;
+    const suggestion = spatial ?? linear;
+    if (!suggestion || (parsed.total && !parsed.requiresReview) || layout.footer || parsed.receiptType === "wallet_transfer" || parsed.receiptType === "travel_ticket" ||
+        classifyUnsettledPurchaseDocument(layout.body) ||
+        (parsed.currencyMentions.some(code => code !== suggestion.currency) &&
+          !(suggestion.currency === "BRL" && parsed.currencyMentions.every(code => code === "USD") &&
+            !layout.body.replace(/R\$/giu, "").includes("$"))) ||
+        (parsed.total === suggestion.total && parsed.currency === suggestion.currency)) return parsed;
+    for (const reading of new Set([layout.body, transcript ?? layout.body])) {
+      if (contradictsLocalizedTotal(reading, suggestion.total) || hasConflictingCashSettlement(reading)) return parsed;
+      const settlement = readReceiptSettlementEvidence(reading);
+      if (settlement && (settlement.kind !== "payable" || settlement.amount !== Number(suggestion.total))) return parsed;
+    }
+    return { ...parsed, ...suggestion, currencySource: undefined, currencyMentions: [suggestion.currency],
+      currencyWarning: "Check the printed currency, payable and item amounts before saving.",
+      localizedTotalNeedsReview: true, itemAmountsNeedReview: true, requiresReview: true, confidence: Math.min(45, parsed.confidence) };
+  }
   // A low-ranked alternative for the total can disagree with the primary OCR.
   // Keep the primary value editable when both independent printed sums prove it.
   const recap = transcript && !layout.footer && readServiceRecapTable(transcript);

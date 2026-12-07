@@ -1,5 +1,5 @@
 import { parseReceiptPhotoText } from "../lib/split-bill";
-import { readPrintedReceiptCurrency } from "../lib/receipt-currency-evidence";
+import { readPrintedReceiptCurrency, inferReceiptLocationCurrency } from "../lib/receipt-currency-evidence";
 import assert from "node:assert/strict";
 import { captureReceiptLocation } from "../../shared/receipt-capture-location";
 import { applyReceiptDefaultCurrency } from "../lib/receipt-intake";
@@ -80,3 +80,29 @@ assert.equal(reviewedUnit.currency, null);
 assert.equal(reviewedUnit.currency_resolution?.requiresReview, true);
 assert.deepEqual(applyReceiptDefaultCurrency(reviewedUnit, "PHP", detachedUnit), reviewedUnit);
 assert.equal(applyReceiptDefaultCurrency(ringgitDraft, "PHP", detachedUnit + "\nTotal USD 40.00").currency, "USD");
+
+assert.equal(readPrintedReceiptCurrency("SVC 5% 21,880\nTotal 505,428")?.currency ?? null,null);
+assert.equal(readPrintedReceiptCurrency("Currency: SVC\nTotal 50.00")?.currency,"SVC");
+
+assert.equal(parseReceiptPhotoText("Sample Cafe\nCHOCOLATE CUP 36,000\nTotal 36,000", "IDR").currency, "IDR");
+assert.equal(parseReceiptPhotoText("Sample Cafe\nChocolate 36.00\nTotal CUP 36.00", "PHP").currency, "CUP");
+assert.equal(parseReceiptPhotoText("Sample Cafe\nCurrency: CUP\nTea 36.00\nTotal 36.00", "PHP").currency, "CUP");
+assert.equal(parseReceiptPhotoText("Store\nBlue /RM0003) 1000600098\n53,000\nTotal 53,000", "IDR").currency, "IDR");
+assert.equal(parseReceiptPhotoText("Store\nTea RM0.50\nTotal RM0.50", "PHP").currency, "MYR");
+
+const importedProduct = "Green Tea (Taiwan)\n123456789\n125,000";
+assert.equal(inferReceiptLocationCurrency(importedProduct),null);
+assert.equal(inferReceiptLocationCurrency("Taiwan\n"+importedProduct)?.currency,"TWD");
+assert.equal(inferReceiptLocationCurrency("Taiwan City\n123456789\n125,000")?.currency,"TWD");
+
+const serviceSummary="Cafe\nSUBTTL 166,000\nSVC 10,790\nPB1 17,679\nTOTAL 194,469";
+assert.equal(parseReceiptPhotoText(serviceSummary,"IDR").currency,"IDR");
+assert.equal(parseReceiptPhotoText(serviceSummary+"\nCurrency: SVC","IDR").currency,"SVC");
+assert.equal(parseReceiptPhotoText("Lunch SVC 20\nTOTAL SVC 20","IDR").currency,"SVC");
+
+const ringgitColumn = "Cafe\nOTY ITEM RM\nDine In\n1 Coffee 6.50 SR\nTotal 6.50";
+assert.equal(parseReceiptPhotoText(ringgitColumn, "USD").currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("OTY ITEM", "Qty Description Amount"))?.currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("Total 6.50", "Total SGD 6.50"))?.currency, "SGD");
+assert.equal(readPrintedReceiptCurrency("Room RM\nCoffee 6.50\nTotal 6.50"), null);
+assert.equal(readPrintedReceiptCurrency("QTY ITEM RM\nTotal 6.50"), null);

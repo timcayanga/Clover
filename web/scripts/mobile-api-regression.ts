@@ -21,10 +21,18 @@ import {
 import { assertTrustedRequestOrigin } from "../lib/request-security";
 import { getSessionContext, isLocalDevHost } from "../lib/auth";
 
+import {checkMobileReceiptContract} from "./mobile-receipt-contract";
+
 async function main() {
+  await checkMobileReceiptContract();
   const transport = {binaryParts:true, binaryPartsPerRequest:2};
   assert.deepEqual(mobileApiResponse("split-receipt-preview", {...transport, state:"uploading", parts:[], userId:"private"}), transport);
   assert.deepEqual(mobileApiResponse("split-receipt-preview", {ok:true}), {ok:true});
+  const amounts={total:"110",tax:"8",tip:"4",rounding:"1",discount:"3",discountParts:["1","2"],localizedTotalNeedsReview:true};
+  const candidate={description:"Tea",amount:"100"};
+  assert.deepEqual(mobileApiResponse("split-receipt-preview",{receiptStorageKey:"receipt",
+    preview:{...amounts,backupParser:{private:true},reviewOnlyItems:[{...candidate,private:true}]}}),
+    {receiptStorageKey:"receipt",reliableForScopedSplit:false,preview:{...amounts,reviewOnlyItems:[candidate]}});
   for (const reliableForScopedSplit of [true, false, undefined]) {
     const projected = mobileApiResponse("split-receipt-preview", { reliableForScopedSplit, receiptStorageKey: "receipt", preview: { total: "80.00" } });
     assert.deepEqual(projected, { reliableForScopedSplit: reliableForScopedSplit === true, receiptStorageKey: "receipt", preview: { total: "80.00" } });
@@ -119,6 +127,15 @@ async function main() {
   assert.equal(mobileCircleInput.safeParse(circleInput).success, true);
   for (const extra of [{ ownerUserId: "other" }, { role: "organizer" }, { members: [{ email: "unrequested@example.com" }] }, { avatarUrl: "unsafe" }]) assert.equal(mobileCircleInput.safeParse({ ...circleInput, ...extra }).success, false);
   const splitInput = { title: "Dinner", note: "", billDate: "2026-09-07", currency: "PHP", total: "100.01", participants: [{ name: "Alex" }, { name: "Mia" }], paidByIndex: 0 };
+  const unitemized = mobileSplitBillPayload(mobileSplitBillInput.parse({
+    ...splitInput,
+    receipt: { fileName: "test.jpg", mimeType: "image/jpeg", needsReview: true,
+      storageKey: "split-bill-receipts/test.jpg", text: "Total 100.01", confidence: 35, items: [] },
+  }));
+  assert.equal(unitemized.items[0].description, "Unitemized amount");
+  assert.equal(unitemized.items[0].amount, splitInput.total);
+  assert.equal(unitemized.rawPayload?.receiptNeedsReview, true);
+  assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse(splitInput)).items[0].description, splitInput.title);
   assert.equal(mobileSplitBillInput.safeParse(splitInput).success, true);
   for (const extra of [{ rawPayload: { tampered: true } }, { sourceType: "receipt" }, { paidByIndex: 2 }, { billDate: "2026-02-30" }, { total: "NaN" }, { participants: [{ name: "Alex", id: "foreign" }, { name: "Mia" }] }]) assert.equal(mobileSplitBillInput.safeParse({ ...splitInput, ...extra }).success, false);
   assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse({...splitInput,groupId:"selected-group",expense:{workspaceId:"active",attemptId:"00000000-0000-4000-8000-000000000001"}})).groupId,"selected-group","Group authorization is checked by the shared route, not guessed by the client schema");

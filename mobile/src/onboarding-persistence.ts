@@ -1,5 +1,5 @@
 import type { OfflineStore } from "./offline/types";
-export type SetupChoices = { experience: string; currency: string; locale: string; timeZone: string };
+export type SetupChoices = { experience?: string; currency: string; locale: string; timeZone: string };
 /** Per-identity queue; completion never depends on the onboarding screen staying mounted. */
 export class OnboardingPersistence {
   pending: SetupChoices | null = null;

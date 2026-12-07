@@ -1,6 +1,6 @@
 import { ApiError } from "../api";
 import type { Preview } from "./split-receipts";
-import { receiptScope } from "../../../shared/split-bill-experience";
+import { pendingReceiptLines, receiptScope } from "../../../shared/split-bill-experience";
 import {
   readReceiptEvidence,
   selectedReceiptDraftId,
@@ -28,9 +28,16 @@ export async function readOriginalReceipt(
           currency: string,
         ) => { preview: Preview } | null;
       };
+    const preview = parseDeviceReceipt(evidence, currency)?.preview;
+    if (!preview) return { evidence };
+    const items = pendingReceiptLines(preview.items, preview.total, evidence.primary.text);
+    if (items === preview.items) return { evidence, preview };
     return {
       evidence,
-      preview: parseDeviceReceipt(evidence, currency)?.preview,
+      preview: {
+        ...preview, items, requiresReview: true, itemAmountsNeedReview: true,
+        confidence: Math.min(40, preview.confidence),
+      },
     };
   } catch {
     // Preserve optical evidence and the original for the online reader.

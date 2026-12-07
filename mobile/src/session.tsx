@@ -44,7 +44,7 @@ import type { Bootstrap, Profile, Transaction } from "./types";
 import { removeUploadCopy, type SelectedFile } from "./upload";
 
 type Session = {
-  completeOnboarding: (choices: { experience: string; currency: string; locale: string; timeZone: string }) => Promise<void>;
+  completeOnboarding: (choices: { experience?: string; currency: string; locale: string; timeZone: string }) => Promise<void>;
   presentedHome: string | null;
   setPresentedHome: (path: string | null) => void;
   cached: <T>(path: string) => T | null;

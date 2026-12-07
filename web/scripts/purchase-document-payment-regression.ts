@@ -6,12 +6,17 @@ import assert from "node:assert/strict";
 import { classifyUnsettledPurchaseDocument, type UnsettledPurchaseDocument } from "../lib/purchase-document-payment";
 import { assessFinancialUploadScope } from "../lib/financial-upload-scope";
 
+const reordered = "Tax Invoice\nTOTAL\nQTY ITEM\n1 Soup 7.00\n1 Tea 4.00\nSubtotal 11.00\nTake-Out Total (incl GST) 11.00\nEFTPOS 11.00\nTotal includes GST of 1.00";
 const examples: [string, UnsettledPurchaseDocument | null][] = [
   ["PREPAY CHIT NUMBER 17\nTHIS IS NOT A RECEIPT\nCASH RM 50.00", "provisional_fuel_slip"],
   ["PRE-AUTHORISATION\nTotal RM 60.00\nThis is not the final fiscal receipt", "provisional_fuel_slip"],
   ["Tax Invoice / Adjustment Note\nCash Inv No.: A18\nTotal payable: 32.10\nReceived above goods in good order", "unverified_invoice"],
   ["Tax Invoice\nTotal RM 50.00\nCash tendered RM 50.00\nPrevious pre-authorisation released", null],
   [columnReceipt, null],
+  [reordered, null],
+  [reordered.replace("Soup 7.00","Soup 8.00"), "unverified_invoice"],
+  [reordered.replace("EFTPOS 11.00","EFTPOS 10.00"), "unverified_invoice"],
+  [reordered+"\nTOTAL 12.00", "unverified_invoice"],
   ["Sales Invoice\nTotal PHP 120.00\nTotal Paid PHP120.00", null],
   ["Sales Invoice\nTotal PHP 120.00\nTotal Paid USD120.00", "unverified_invoice"],
   ["Sales Invoice\nTotal PHP 120.00\nTotal Paid PHP20.00", "unverified_invoice"],

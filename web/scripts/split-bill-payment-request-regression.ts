@@ -272,3 +272,11 @@ void requestRouteRegression().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+{
+  const bag = {description:"Paper bag",amount:"0.00"};
+  const free = {...dinner,receipt:{...receipt,items:[...receipt.items,bag]},reviewedItems:[...dinner.reviewedItems,bag]};
+  assert.equal(mobileSplitBillPayload(mobileSplitBillInput.parse(free)).items.length,4);
+  assert.equal(mobileSplitBillInput.safeParse({...free,receipt}).success,false);
+  assert.equal(mobileSplitBillInput.safeParse({...free,reviewedItems:[...free.reviewedItems,bag]}).success,false);
+}

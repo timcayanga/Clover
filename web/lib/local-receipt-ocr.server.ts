@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { encodeLocalReceiptOcr } from "./local-receipt-ocr-envelope";
 
 export type LocalReceiptOcrTimings = {
+  outcome?: "read" | "empty" | "busy" | "timeout" | "unavailable" | "failed";
   threads?: number;
   runtimeInitMs?: number;
   modelInitMs?: number;
@@ -85,11 +86,17 @@ export async function readLocalReceiptImage(
       timeoutMs -= Date.now() - queuedAt;
     }
   }
-  if (timeoutMs <= 0 || busy || inFlight || retiring || Date.now() < cooldownUntil) return null;
+  if (timeoutMs <= 0 || busy || inFlight || retiring || Date.now() < cooldownUntil) {
+    if (timings) timings.outcome = timeoutMs <= 0 ? "timeout" : busy || inFlight ? "busy" : "unavailable";
+    return null;
+  }
   const startedAt = Date.now();
   try {
     const current = prepareLocalReceiptOcr();
-    if (!current) return null;
+    if (!current) {
+      if (timings) timings.outcome = "unavailable";
+      return null;
+    }
     busy = true;
     let acknowledge!: () => void;
     inFlight = new Promise<void>(resolve => { acknowledge = resolve; });
@@ -102,6 +109,7 @@ export async function readLocalReceiptImage(
         }
         if (!failed && !inFlight) current.unref();
         if (returned) return;
+        if (timings) timings.outcome = failed ? "failed" : text ? "read" : inFlight ? "timeout" : "empty";
         returned = true;
         clearTimeout(timer);
         console.info("[receipt-local-ocr]", {
@@ -144,6 +152,7 @@ export async function readLocalReceiptImage(
     });
   } catch {
     cooldownUntil = Date.now() + 60000;
+    if (timings) timings.outcome = "failed";
     await shutdownLocalReceiptOcr();
     return null;
   } finally {

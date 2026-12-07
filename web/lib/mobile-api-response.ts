@@ -109,7 +109,23 @@ export function mobileApiResponse(operation: string, value: unknown) {
   // Upload start/part/cancel all use the same endpoint as the final preview.
   if (operation === "split-receipt-preview" && !data.preview)
     return pick(data, ["ok", "binaryParts", "binaryPartsPerRequest", "originalTransfer"]);
-  if (operation === "split-receipt-preview") return { ...pick(data, ["draftId","attemptId","refining","readyForReviewableBill"]), reliableForScopedSplit: data.reliableForScopedSplit === true, receiptStorageKey: data.receiptStorageKey, preview: pick(data.preview, ["merchantName", "billDate", "currency", "total", "receiptText", "confidence", "requiresReview", "itemAmountsNeedReview", "currencyWarning", "serviceCharge", "items"]) };
+  if (operation === "split-receipt-preview") {
+    // The offline queue checks the same printed adjustments as the server.
+    // Losing one here can turn a balanced scan into an empty or disputed bill.
+    const source=record(data.preview);
+    return {
+      ...pick(data, ["draftId","attemptId","refining","readyForReviewableBill"]),
+      reliableForScopedSplit:data.reliableForScopedSplit===true,
+      receiptStorageKey:data.receiptStorageKey,
+      preview:{
+        ...pick(source, ["merchantName","billDate","currency","total","receiptText","confidence",
+          "requiresReview","itemAmountsNeedReview","currencyWarning","localizedTotalNeedsReview",
+          "serviceCharge","tax","tip","rounding","discount","discountParts","items"]),
+        ...(Array.isArray(source.reviewOnlyItems)
+          ? {reviewOnlyItems:rows(source.reviewOnlyItems,["description","amount"])} : {}),
+      },
+    };
+  }
   if (operation === "adviser-chat") return {
     ...pick(data, ["reply", "degraded", "scopeRejected", "answerSource"]),
     ...(parseAdviserChart(data.visualization) ? {visualization:parseAdviserChart(data.visualization)} : {}),

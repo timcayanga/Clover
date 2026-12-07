@@ -30,8 +30,8 @@ function readAmount(raw: string) {
   return Number.isSafeInteger(cents) ? (negative ? -cents : cents) : null;
 }
 
-const cardTender = /^(?:credit card|debit card|card|visa|mastercard|amex|jcb)(?:\s+(?:payment|paid))?(?![\p{L}])/iu;
-const walletTender = /^(?:e[- ]?wallet|wallet|gcash|maya|paymaya|grabpay|gopay|ovo|dana|qris|apple pay|google pay)(?:\s+(?:payment|paid))?(?![\p{L}])/iu;
+const cardTender = /^(?:credit card|debit card|card|visa|mastercard|amex|jcb)(?:\s+(?:payment|paid|tender(?:ed)?))?(?![\p{L}])/iu;
+const walletTender = /^(?:e[- ]?wallet|wallet|gcash|maya|paymaya|grabpay|gopay|ovo|dana|qris|apple pay|google pay)(?:\s+(?:payment|paid|tender(?:ed)?))?(?![\p{L}])/iu;
 const otherTender = /^(?:gift card|voucher)(?![\p{L}])/iu;
 const tenderLabels = [["cash", tender], ["card", cardTender], ["wallet", walletTender], ["other", otherTender], ["change", change]] as const;
 

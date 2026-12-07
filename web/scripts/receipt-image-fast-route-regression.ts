@@ -27,12 +27,12 @@ assert.match(
 );
 assert.match(
   parserSource,
-  /const maxOutputTokens = isReceiptMode[\s\S]*?\? 2_600[\s\S]*?: 1_600/,
+  /const maxOutputTokens = compactPhoto \? 8192 : isReceiptMode[\s\S]*?\? 2_600[\s\S]*?: 1_600/,
   "Ordinary receipts must use the compact response budget while hard receipts retain headroom."
 );
 assert.match(
   parserSource,
-  /const receiptReasoningEffort = isReceiptMode[\s\S]*?"none"/,
+  /const receiptReasoningEffort = compactPhoto \? "none" : isReceiptMode[\s\S]*?"none"/,
   "Ordinary receipt extraction must avoid unsupported reasoning effort and use the fastest valid setting."
 );
 assert.match(

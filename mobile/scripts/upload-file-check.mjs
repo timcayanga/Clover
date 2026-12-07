@@ -8,7 +8,7 @@ function load(path, dependencies, Decoder = TextDecoder) {
   const code = ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
+  vm.runInNewContext(code, { FormData, exports, Error, URL, URLSearchParams, setTimeout, clearTimeout, TextDecoder: Decoder, require: name => {
     assert(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   } });
@@ -197,6 +197,20 @@ console.log("PASS selected photo reuses complete Android OCR and retries partial
 const { stageReceipt } = load('../../shared/receipt-upload.ts', { './native-upload': limits });
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 const receiptFile = { name: 'receipt.jpg', mimeType: 'image/jpeg', size: limits.NATIVE_UPLOAD_PART_SIZE * 4 };
+for (const [size,slots] of [[7*1024*1024,3],[9*1024*1024,2]]) {
+  let release;
+  const barrier = new Promise(resolve=>{release=resolve});
+  const ranges = [];
+  const pending = stageReceipt('bounded', {...receiptFile,size},async()=>assert.fail('unexpected base64'),
+    async()=>({binaryParts:true,binaryPartsPerRequest:2}),undefined,
+    async(index,length)=>{ranges.push([index,length]);await barrier});
+  await nextTurn();
+  assert.equal(ranges.length,slots);
+  release();
+  await pending;
+  assert.deepEqual(ranges.map(([index])=>index),[0,2,4]);
+  assert.equal(ranges.reduce((sum,[,length])=>sum+length,0),size);
+}
 for (const fail of [false, true]) {
   const events = [];
   const progress = [];
@@ -237,7 +251,8 @@ for (const platform of ['ios', 'android']) {
       options.onProgress({bytesSent:bytes.length,totalBytes:bytes.length});
       return {status:200,headers:{ETag:etag}};
     }
-    get size() { return bytes.length; }
+    constructor(uri) { this.uri=uri; }
+    get size() { return this.uri?.endsWith("small.jpg") ? 500000 : bytes.length; }
     open(mode) {
       assert.equal(mode, 'read');
       openHandles++;
@@ -268,6 +283,25 @@ for (const platform of ['ios', 'android']) {
       '../../shared/import-format-policies': load('../../shared/import-format-policies.ts', {}),
     }),
   });
+  {
+    const evidence={sha256:"a".repeat(64),primary:{text:"Coffee"}};
+    const path="split-bill-receipts/preview?deviceFirst=1&progressive=1";
+    const file={uri:"file:///cache/small.jpg",name:"small.jpg",mimeType:"image/jpeg",size:bytes.length};
+    let calls=0;
+    await native.uploadSelectedFile(path,async (url,options)=>{
+      calls++;
+      assert.equal(url,path);
+      assert.equal(typeof options.onUploadProgress, platform === "android" ? "undefined" : "function");
+      assert.deepEqual(JSON.parse(options.body.get("opticalEvidence")),evidence);
+      assert.ok(options.body.has("file"));
+    },file,()=>{},undefined,evidence);
+    assert.equal(calls,1);
+    // An oversized transcript must use the part protocol without truncation.
+    await assert.rejects(native.uploadSelectedFile(path,async url=>{
+      assert.match(url,/action=start/);
+      throw Error("part protocol");
+    },file,()=>{},undefined,{primary:{text:"x".repeat(270000)}}),/part protocol/);
+  }
   for (const binaryPartsPerRequest of [undefined, 2]) {
     const received = [];
     const result = await native.uploadSelectedFile('/preview?scope=main', async (path, options) => {
@@ -353,7 +387,10 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     keys: async prefix => [...records.keys()].filter(key=>key.startsWith(prefix)),
   };
   const preview = {merchantName:'Cafe',currency:'PHP',billDate:'2026-11-19',total:'88.00',
-    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',receiptText:'source',confidence:80};
+    items:[{description:'Coffee',amount:'80.00'}],serviceCharge:'8.00',
+    // A rejected OCR alternative with the same month and day must never
+    // replace the final year. The original envelope still goes to storage.
+    receiptText:'[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\n{"alternatives":[{"text":"11/19/20"}]}\n[[OCR_TEXT]]\nCafe',confidence:80};
   const seed = {file:{id:'scan',workspaceId:'qa',name:'receipt.jpg',size:4,mimeType:'image/jpeg'},
     participants:[{name:'Alex'}],currency:'PHP',date:'2026-12-04'};
   let rows=[], reads=0, uploads=0, attempts=0, saved=0, persisted;
@@ -368,6 +405,7 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
       attempts++;
       assert.equal(body.title,'Edited offline');
       assert.equal(body.billDate,'2026-11-19');
+      assert.equal(body.receipt.text,preview.receiptText);
       assert.equal(body.reviewedItems.length,2);
       assert.equal(body.reviewedItems[0].description,'Iced coffee');
       assert.equal(body.reviewedItems[1].amount,'8.00');
@@ -514,11 +552,24 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   queue=new SplitReceiptQueue(store,services);await queue.restore();
   const assigned={...rows[0],remote:{preview:capture,reliableForScopedSplit:true}};
   assert.equal(issue(assigned),"");
+  assert.equal(issue({...assigned,participants:seed.participants,fields:{...assigned.fields,total:"",items:[]}}),"Enter the receipt amount");
   assert.equal(needsApproval(assigned),true);
+  const disputedCurrency={...assigned,participants:[{name:"A"}],edited:{},inferredFee:false,remote:{...assigned.remote,preview:{...assigned.remote.preview,currencyWarning:"Check the currency"}}};
+  assert.equal(needsApproval(disputedCurrency),true);
+  assert.equal(needsApproval({...disputedCurrency,approved:true}),false);
+  assert.equal(needsApproval({...disputedCurrency,edited:{currency:true}}),false);
   assert.deepEqual(structuredClone(saveBody(assigned).reviewedItems[0]),{description:expected[0],amount:"595.00",participantIndexes:[1],splitMethod:"exact",allocations:[{participantIndex:1,value:"595"}]});
   assert.equal(saveBody(assigned).receipt.items.length,8);
   assert.ok(issue({...assigned,participants:seed.participants}));
   await queue.close();records.clear();
+  for(const localized of [true,false]){
+    const foreign={...preview,merchantName:"Market",receiptText:"SUMA PLN 7,50",currency:"PLN",currencyWarning:"Check payable",localizedTotalNeedsReview:localized,total:"7.50",items:[{description:"Bread",amount:"7.50"}],requiresReview:true,itemAmountsNeedReview:true};
+    queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:foreign,evidence:null})});
+    await queue.add({...seed,currency:"PHP"},async()=>"photo");await settle();
+    assert.equal(rows[0].fields.currency,localized?"PLN":"PHP");
+    assert.equal(needsApproval({...rows[0],participants:[{name:"A"},{name:"B"}],remote:{preview:foreign,reliableForScopedSplit:true}}),true);
+    await queue.close();records.clear();
+  }
   for(const [patch,count,inferred] of [[{receiptText:"Service Charge 174.57"},6,false],[{merchantName:"Another Cafe"},8,false],[{total:"2619.57"},8,false],[{receiptText:"Service Charge 125.00"},8,false]]){
     queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,...patch},evidence:null})});
     await queue.add(seed,async()=>"photo");await settle();
@@ -576,6 +627,70 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(records.size,0);
   await queue.close();
   console.log("PASS eight detected rows reconcile to six, retained edits, weaker sync and restart");
+  // A single payment/placeholder can balance while erasing the basket.
+  for (const label of ["Unitemized amount","GCASH_HT","Replacement meal"]) {
+    let body;
+    const first={...preview,merchantName:"Cafe",currency:"PHP",total:"90.00",serviceCharge:null,
+      items:[{description:"Tea",amount:"30.00"},{description:"Toast",amount:"60.00"}]};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"summary",receiptStorageKey:"source",reliableForScopedSplit:true,
+        preview:{...first,items:[{description:label,amount:"90.00"}]}}),
+      save:async(_,value)=>{body=value;return {...value,id:"one",items:value.reviewedItems}}});
+    await queue.add({...seed,currency:"PHP",participants:[{name:"Me"}]},async()=>"photo",
+      Promise.resolve({preview:first,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.deepEqual(Array.from(body.reviewedItems,i=>i.description),label==="Replacement meal"?[label]:["Tea","Toast"]);
+    if(label!=="Replacement meal")assert.equal(body.receipt.needsReview,true);
+    await queue.close();records.clear();
+  }
+  // Gross purchases, two printed credits and a fee must survive reconnect.
+  // A balanced shared receipt still needs approval before allocating credits.
+  {
+    const sale={...preview,total:"78.00",discount:"10.00",discountParts:["3.00","7.00"]};
+    let saves=0;
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"sale",receiptStorageKey:"source",preview:sale,reliableForScopedSplit:true}),
+      save:async()=>{saves++;throw Error("Unexpected automatic split");}});
+    await queue.add({...seed,participants:[{name:"Alex"},{name:"Sam"}]},async()=>"photo",
+      Promise.resolve({preview:sale,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(saves,0);
+    assert.equal(issue(rows[0]),"");
+    assert.equal(needsApproval(rows[0]),true);
+    const body=saveBody(rows[0]);
+    assert.deepEqual(Array.from(body.reviewedItems,i=>i.amount),["80.00","8.00","-3.00","-7.00"]);
+    assert.deepEqual(Array.from(body.receipt.discountParts),sale.discountParts);
+    await queue.close();records.clear();
+  }
+  {
+    const disputed={...preview,items:[],reviewOnlyItems:[{description:"Coffee",amount:"60.00"},{description:"Toast",amount:"20.00"}],
+      itemAmountsNeedReview:true,requiresReview:true};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"disputed",receiptStorageKey:"source",preview:disputed})});
+    await queue.add({...seed,participants:[{name:"Alex"},{name:"Sam"}]},async()=>"photo",
+      Promise.resolve({preview:disputed,evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(rows[0].fields.items.length,2);
+    assert.match(issue(rows[0]),/printed total/);
+    assert.equal(needsApproval(rows[0]),true);
+    assert.equal(saveBody(rows[0]).receipt.items.length,2);
+    await queue.close();records.clear();
+  }
+  {
+    let submitted;
+    const disputed={...preview,items:[],serviceCharge:null,reviewOnlyItems:[{description:"Coffee",amount:"79.00"}],
+      itemAmountsNeedReview:true,requiresReview:true};
+    queue=new SplitReceiptQueue(store,{...services,
+      upload:async()=>({attemptId:"solo-review",receiptStorageKey:"source",preview:disputed}),
+      save:async(_,body)=>{submitted=body;return {...body,id:"review",items:[]};}});
+    await queue.add(seed,async()=>"photo",Promise.resolve({preview:{...preview,total:null,serviceCharge:null,
+      items:[{description:"Noise",amount:"1.00"}]},evidence:null}));
+    await settle();queue.connect(true);await settle();
+    assert.equal(submitted.receipt.needsReview,true);
+    assert.equal(submitted.receipt.items[0].description,"Coffee");
+    assert.ok(!submitted.reviewedItems?.length);
+    await queue.close();records.clear();
+  }
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),

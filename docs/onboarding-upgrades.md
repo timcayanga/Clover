@@ -2,7 +2,7 @@
 
 Figma: https://www.figma.com/design/eMYZz1h88TR3Vv40WAV6Mz?node-id=2-2
 
-On web, accepting the terms opens Set up Clover directly. Users can upload, enter a transaction, or choose Connect a bank. Plus and Pro are offered in the bank path only, with two and five linked bank accounts respectively. The default currency can be changed on the setup screen. The web flow leaves any saved financial-experience preference intact.
+On web and native, accepting the terms opens Set up Clover directly. Users can upload, enter a transaction, or choose Connect a bank. Plus and Pro are offered in the bank path only, with two and five linked bank accounts respectively. The default currency can be changed on the setup screen. The flow leaves any saved financial-experience preference intact.
 
 The first-action screen presents Connect a bank and Upload documents, with manual entry retained. Free users selecting bank connection see both paid offers inside onboarding; they can still upload or skip. Verified upgrades unlock the bank action without completing onboarding. The bank API remains responsible for enforcing current access.
 
@@ -14,6 +14,4 @@ Plan view, selection, checkout preparation, checkout start and outcomes retain o
 
 Checks include actual component lifecycle/provider callback tests, native onboarding return paths, SSR, approved regional pricing, and a real isolated database API test. Database QA verifies approval-pending versus paid, both tiers and store products, identity isolation, expiry, incomplete onboarding preservation, and exact confirmed transaction/account snapshots.
 
-Release is web/backend plus native source only. No new IPA/AAB is created. Existing installed native apps require a future verified binary while OTA updates are disabled.
-
-The web bank handoff enters `/accounts/new?onboarding=connect` directly. This preserves the Sync intent on both desktop and mobile; the older `/accounts?add=1` conversion dropped that intent before the account form mounted. The regression clicks through the actual Free-to-Plus first-action component and checks the creation hook at both viewport sizes.
+Native direct setup ships in 1.3.1. Older clients may still submit the optional experience preference.

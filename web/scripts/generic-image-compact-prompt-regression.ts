@@ -11,12 +11,12 @@ assert.match(
 );
 assert.match(
   source,
-  /const userPrompt = isSinglePageGenericImage && inputText\.trim\(\)\.length === 0[\s\S]*?buildCompactGenericImageInputPayload/,
+  /:\s*isSinglePageGenericImage && inputText\.trim\(\)\.length === 0\s*\?\s*buildCompactGenericImageInputPayload/,
   "Only textless, single-page generic images may use the compact prompt."
 );
 assert.match(
   source,
-  /text:\s*\{[\s\S]*?schema: isReceiptMode \? openAIReceiptJsonSchema : openAIJsonSchema/,
+  /strict:\s*true,\s*schema:\s*compactPhoto\s*\?\s*photoSchema\s*:\s*isReceiptMode\s*\?\s*useReceiptCoreOnly\s*\?\s*openAIReceiptCoreJsonSchema\s*:\s*openAIReceiptJsonSchema\s*:\s*openAIJsonSchema/,
   "The compact path must retain the strict full response schema."
 );
 

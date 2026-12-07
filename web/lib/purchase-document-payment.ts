@@ -1,3 +1,4 @@
+import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readReceiptSettlementEvidence, readReceiptTenders } from "./receipt-settlement-evidence";
 import { readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { joinReceiptColumnSettlement } from "./receipt-column-settlement";
@@ -31,6 +32,32 @@ function invoiceMoneyKey(raw: string) {
   const amount = match[2].includes(",") && match[2].at(-3) === ","
     ? match[2].replace(/\./g, "").replace(",", ".") : match[2].replace(/,/g, "");
   return (prefix ?? suffix ?? "") + (amount.includes(".") ? amount : amount + ".00");
+}
+
+// Some tax invoices are completed register sales. Only recognize a single
+// adjacent tender with a corroborating subtotal or an exact net + GST recap.
+function matchedRegisterTender(text: string) {
+  // A right-aligned TOTAL column heading may sort immediately above QTY ITEM.
+  // Only rejoin it before a complete priced table. A second payable still vetoes.
+  const normalized = text.replace(/[ \t]+/g, " ");
+  const rows = normalized.replace(
+    /^TOTAL\nQTY ITEM\n(?=((?:[1-9]\d? [^\n]{1,90} \d{1,9}\.\d\d\n){1,100})Subtotal (\d{1,9}\.\d\d)\n(?:Take-Out|Dine-In) Total \(incl GST\) \2\nEFTPOS \2\nTotal includes GST of (\d{1,9}\.\d\d)$)/im,
+    (header, table:string, subtotal:string, tax:string) => {
+      const sum = table.trim().split("\n").reduce((n,row)=>n+Number(row.split(" ").pop()!.replace(".","")),0);
+      return sum===Number(subtotal.replace(".","")) && Math.round(sum/11)===Number(tax.replace(".",""))
+        ? "QTY ITEM TOTAL\n" : header;
+    },
+  );
+  if (!/^tax invoice$/im.test(rows) || /\b(?:refund|void|reversal|declined|failed|pending|deposit|outstanding|balance|due|unpaid|cancelled|change|voucher|credit|debit|visa|mastercard|paid|tendered|payment|card)\b/i.test(rows) ||
+      readPrintedReceiptCurrency(rows)?.kind === "conflict") return false;
+  const cents = (s: string) => Number(s.replace(".", ""));
+  const terminal = /^subtotal (\d{1,9}\.\d\d)\n(?:(?:take-out|dine-in) )?total \(incl GST\) \1\nEFTPOS \1\ntotal includes GST of (\d{1,9}\.\d\d)$/im.exec(rows);
+  const otherPayment = (match: RegExpExecArray) =>
+    /^(?:eftpos|cash|grand total|sub ?total|tot[a4][li]|take-out total|dine-in total|net total|pay|amount payable)\b/im.test(rows.replace(match[0], ""));
+  if (terminal) return !otherPayment(terminal) && cents(terminal[1]) > cents(terminal[2]);
+  // Negative cash is a balancing credit only in this closed register layout.
+  const cash = /^tota[li] RM including GST \d+% (\d{1,9}\.\d\d)\nrounding adj\.? 0\.00\ntotal rounded \1\ncash -\1\nGST SR \d+% \1 (\d{1,9}\.\d\d)\namt\.? excl\.? GST (\d{1,9}\.\d\d)\nno\. of items [1-9]\d*$/im.exec(rows);
+  return !!cash && !otherPayment(cash) && cents(cash[3]) > 0 && cents(cash[1]) === cents(cash[2]) + cents(cash[3]);
 }
 
 export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurchaseDocument | null {
@@ -77,6 +104,8 @@ export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurc
     if (expected && !outstanding && [...settled, ...billed].every(row => invoiceMoneyKey(row[1]) === expected)) return null;
     return amountPaid && outstanding ? "unpaid_invoice" : "unverified_invoice";
   }
+  if (!settled.length && !billed.length && cashlessGstTable(source)) return null;
+  if (!settled.length && !billed.length && matchedRegisterTender(text)) return null;
   // A ringgit register can label change as “Cash Change”. Bind the final
   // total to its own payment rows before accepting this invoice as settled.
   const cashRegister = /^(?:rounded total[ \t]*\(RM\)[ \t]*:[ \t]*\d+\.\d{2}\ncash[ \t]+\d+\.\d{2}\ncash change[ \t]+\d+\.\d{2}|total incl gst[ \t]+\d+\.\d{2}\npay cash[ \t]+\d+\.\d{2}\nchange[ \t]+\d+\.\d{2})$/im.test(text);

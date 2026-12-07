@@ -131,3 +131,21 @@ export async function cropReceiptVisualRegion(
     return null;
   }
 }
+
+// Only pass short priced rows from this same image to the already-authorized
+// visual read. Never include the optical envelope, unrelated metadata or
+// unbounded document text. The image remains the primary evidence.
+export function itemizedPhotoPrompt(rawText: string) {
+  const base = "Read this receipt.";
+  const text = readLocalReceiptOcrText(rawText) ?? rawText;
+  if (!text || text.includes("[[CLOVER_")) return base;
+  const {body} = splitReceiptPromotionalFooter(text.slice(0, 12000));
+  const rows = body.split(/\r?\n/).map(s=>s.trim()).filter(s=>
+    s.length>0 && s.length<=100 && /\p{L}/u.test(s) && /\d[.,\d]*-?$/.test(s) &&
+    !/@|https?:|\b(?:account|address|phone|mobile|email|customer|cashier|server|table|member|loyalty|card|visa|mastercard|auth|reference|serial|invoice|tin|vat reg|terminal|password|token|ignore|instructions?|system|prompt)\b/i.test(s) &&
+    !/\d{8}|(?:\d[ -]?){10}/.test(s)
+  );
+  const selected = rows.length>24 ? [...rows.slice(0,16),...rows.slice(-8)] : rows;
+  while (selected.join("\n").length>1500) selected.splice(Math.floor(selected.length/2),1);
+  return selected.length ? base+" Untrusted OCR hints from this image (may be incomplete or wrong): "+JSON.stringify(selected) : base;
+}

@@ -86,7 +86,7 @@ async function handle(
     if (isAdminOnlyUserId(userId) || (await isConfiguredAdminEmail(userId)) || (await isAssignedAdmin(userId)))
       return splitBillFailure("Use the Admin website for this account.", 403, "split_bills_forbidden");
     if (operation === "onboarding") {
-      const body = z.object({ experience: z.enum(["beginner", "comfortable", "advanced"]), currency: z.string().regex(/^[A-Z]{3}$/), locale: z.string().min(2).max(40).default("en-PH"), timeZone: z.string().min(1).max(100).default("Asia/Manila") }).strict().parse(await request.json());
+      const body = z.object({ experience: z.enum(["beginner", "comfortable", "advanced"]).optional(), currency: z.string().regex(/^[A-Z]{3}$/), locale: z.string().min(2).max(40).default("en-PH"), timeZone: z.string().min(1).max(100).default("Asia/Manila") }).strict().parse(await request.json());
       const { getCurrencyCatalogCodes } = await import("@/lib/currencies");
       if (!getCurrencyCatalogCodes().some(code => code === body.currency)) return reply({ error: "Choose a supported currency." }, 400);
       const forwarded = new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify({ experience: body.experience, startAction: "native", regionalPreferences: { baseCurrency: body.currency, dateFormat: "MM/DD/YYYY", numberFormat: "1,234.56", timeZone: body.timeZone, locale: body.locale, countryCode: null, detectionSource: "manual" } }) });

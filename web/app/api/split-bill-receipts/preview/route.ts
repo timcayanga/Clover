@@ -1,3 +1,32 @@
+import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
+import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
+import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
+import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
+import { pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
+import { recoverPairedDue } from "@/lib/receipt-paired-due";
+import { pairedTakeout } from "@/lib/receipt-paired-takeout";
+import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
+import { restorePackSizes, recoverRoundedTaxTable } from "@/lib/receipt-priced-labels";
+import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
+import { pairedInclusiveGrid, pairedServiceColumns, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
+import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
+import { retailTender } from "@/lib/receipt-retail-recap";
+import { pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
+import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
+import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
+import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
+import { recoverAmountDue, recoverInclusiveFee, recoverPostTenderTip, recoverTimedCheck } from "@/lib/receipt-amount-due";
+import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
+import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
+import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
+import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
+import { corroboratedRegisterDay } from "@/lib/receipt-date-evidence";
+import { pairedHeader, reviewFaintHeading, reviewDamagedHeading } from "@/lib/receipt-paired-header";
+import { recoverPricedProof } from "@/lib/receipt-priced-proof";
+import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
+import { pairedDiningOrder, pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
+import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
@@ -6,7 +35,7 @@ import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
 import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
-import { needsReceiptPhotoBackup } from "@/lib/device-receipt";
+import { needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
 import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
@@ -22,7 +51,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, reconciledDeviceBill, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { invertedPhoneReceipt, orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -42,11 +71,17 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-async function receiptPhotoPage(bytes: Uint8Array) {
-  const {data,width,height} = await getBoundedImportImagePreview(bytes);
+async function receiptPhotoPage(bytes: Uint8Array, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+  const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
-  const jpeg = await sharp(data,{raw:{width,height,channels:3}})
-    .resize({width:1800,height:1800,fit:"inside",withoutEnlargement:true}).jpeg({quality:90}).toBuffer();
+  // Keep the original upload intact. On small scans, give the single
+  // vision request a clearer view of faint header and receipt text.
+  const edge = Math.max(width,height);
+  const image = sharp(data,{raw:{width,height,channels:3}});
+  const size = edge < 512 ? Math.min(768,edge*2) : 1800;
+  image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
+  if (edge < 512) image.normalise().sharpen({sigma:0.7});
+  const jpeg = await image.jpeg({quality:90}).toBuffer();
   return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
 }
 
@@ -57,9 +92,19 @@ const tryReceiptBackup = async (params: {
   receiptText: string;
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
+  onVisual?: (v:Record<string,unknown>)=>void;
+  onRoute?: (reason: string) => void;
+  phone?: ReceiptPreviewResult | null;
+  spelling?: ReceiptPreviewResult | null;
+  oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
+
 }) => {
+  const keepLocal = (reason: string) => {
+    params.onRoute?.(reason);
+    return params.preview;
+  };
   const pdf = isReceiptPdf(params.file);
-  if ((!pdf && !isUploadPhoto(params.file.name,params.file.type)) || !process.env.OPENAI_API_KEY?.trim()) return params.preview;
+  if ((!pdf && !isUploadPhoto(params.file.name,params.file.type)) || !process.env.OPENAI_API_KEY?.trim()) return keepLocal("disabled");
   const reconciled = pdf
     ? !assessReceiptPreviewQuality(params.preview).issues.length ||
       ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
@@ -70,24 +115,27 @@ const tryReceiptBackup = async (params: {
     imageImport: !pdf, allowPhotoBackup: !pdf,
     receiptEvidence: reconciled ? "reconciled" : "needs_review",
   });
-  if (!route.shouldRenderPageImages) return params.preview;
+  if (!route.shouldRenderPageImages) return keepLocal("skipped");
 
   try {
-    if (!(await mayUseImportCloudAi(params.consentUserId))) return params.preview;
+    if (!(await mayUseImportCloudAi(params.consentUserId))) return keepLocal("allowance");
     const { bytes } = params;
-    const pageImages = pdf
-      ? await (await import("@/lib/import-file-text.server")).renderReceiptPdfPagesForVision(bytes)
-      : await receiptPhotoPage(bytes);
+    // Load the provider while preparing the image, after routing and consent.
+    const [pageImages, { parseImportTextWithOpenAIFallback }] = await Promise.all([
+      pdf
+        ? import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
+        : receiptPhotoPage(bytes,params.oriented),
+      import("@/lib/openai-import-parser"),
+    ]);
     if (pageImages.length === 0) {
-      return params.preview;
+      return keepLocal("no_image");
     }
-    const { parseImportTextWithOpenAIFallback } = await import("@/lib/openai-import-parser");
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
-      forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf,
+      forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
       parsedRows: [],
       pageImages,
@@ -96,22 +144,55 @@ const tryReceiptBackup = async (params: {
       timeoutMs: 25_000,
       onUsage: params.onUsage,
     });
-    return result?.receiptDetails
-      ? mergeReceiptBackup(
-          params.preview,
-          result.receiptDetails as unknown as Record<string, unknown>,
-          result.receiptAccountMatch,
-          {
-            ...result.audit,
-            reason: typeof result.receiptDetails === "object" && result.receiptDetails
-              ? (result.receiptDetails.parser_evidence?.reason ?? null)
-              : null,
-          }
-        )
-      : params.preview;
+    if (!result?.receiptDetails) return keepLocal("no_result");
+    const merged = mergeReceiptBackup(
+      params.preview,
+      result.receiptDetails as unknown as Record<string, unknown>,
+      result.receiptAccountMatch,
+      {
+        ...result.audit, model: result.model, promptVersion: result.promptVersion,
+        reason: typeof result.receiptDetails === "object" && result.receiptDetails
+          ? (result.receiptDetails.parser_evidence?.reason ?? null)
+          : null,
+      }
+    );
+    const visual = result.receiptDetails as unknown as Record<string, unknown>;
+    const dated = corroboratePurchaseTimestamp(merged, params.phone, visual);
+    const named = corroborateMerchant(dated, params.phone, visual);
+    const taxed = corroboratedTaxCorrection(named, params.phone, visual);
+    const ordered = reconcileDetachedRegister(taxed, params.phone, visual);
+    const extended = reconcilePrintedExtensions(ordered, params.phone, visual);
+    const coded = recoverCodedBasket(recoverRegisterRecap(extended, params.phone, visual), visual);
+    const witnessed = recoverWitnessedSummary(coded, params.phone, visual);
+    const recap = recoverPricedProof(witnessed, params.phone, visual);
+    const priced = recoverExtendedCheck(recap, params.phone, visual);
+    const checked = recoverAmountDue(priced, params.phone, visual);
+    const inclusive = recoverInclusiveFee(checked, params.phone, visual);
+    const basket = recoverCountedGst(inclusive, params.phone, visual);
+    const labeled = corroborateRegisterLabels(basket, params.phone ?? params.spelling, visual);
+    const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone, visual.currency, visual), visual);
+    const departments = corroborateTaxDepartments(columns, params.phone, visual);
+    const tender = retailTender(departments, params.phone, visual);
+    const adjusted = recoverPostTenderTip(reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual), params.phone, visual);
+    const pricedTable = recoverCodedServiceTable(recoverOrderedCosts(adjusted, visual), params.phone, visual);
+    const rounded = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
+    const guest = recoverGuestCheck(rounded, params.phone, visual);
+    const faded = recoverFadedCheck(guest, params.phone, visual);
+    const column = recoverRegisterColumn(recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual), params.phone, visual);
+    const joined = recoverJoinedPrice(column, params.phone, visual);
+    const restored = backedMenuPrice(joined, params.phone, visual);
+    const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
+      ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
+      : null;
+    const final = registerDay && (!params.phone?.billDate || params.phone.billDate === registerDay)
+      ? {...restored,billDate:registerDay,requiresReview:true,confidence:Math.min(35,restored.confidence)} : restored;
+    params.onVisual?.(visual);
+    params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
+      final.total !== params.preview.total ? "total_recovered" : "review");
+    return final;
   } catch (error) {
-    console.warn("Receipt backup parser failed; keeping local preview", error);
-    return params.preview;
+    console.warn("Receipt backup parser failed; keeping local preview", error instanceof Error ? error.name : "unknown");
+    return keepLocal("failed");
   }
 };
 
@@ -212,9 +293,10 @@ export async function POST(request: Request) {
       return NextResponse.json({...cached, receiptStorageKey:attachmentFor(refineId), attemptId:billAttemptForReceipt(refineId,scope)});
     }
     const readStarted = performance.now();
+    const form = uploadId && workspace ? null : await request.formData();
     const file = uploadId && workspace
       ? await readReceiptUpload(uploadId, user.clerkUserId, workspace.id, prepare,params.get("directETag"))
-      : (await request.formData()).get("file");
+      : form?.get("file");
     if (uploadId && workspace) {
       after(() => nativeUploadRequest(request, uploadId, user.clerkUserId, workspace.id, "cancel").then(() => {}));
     }
@@ -266,52 +348,148 @@ export async function POST(request: Request) {
           }
           const ocrStarted = performance.now();
           const optical: LocalReceiptOcrTimings = {};
-          let devicePreview = null;
+          let deviceRead = null;
+          let backupMs = 0;
+          let backupRoute = "skipped";
           if (mobileContext && uploadId && (offlineSync || params.get("scope") === JSON.stringify(["","",""])) &&
               request.headers.get("content-type")?.startsWith("application/json")) {
             const input = await request.json().catch(() => null);
-            devicePreview = reconciledDeviceBill(input?.opticalEvidence, currency, validationInput.bytes);
+            deviceRead = deviceBillRead(input?.opticalEvidence, currency, validationInput.bytes);
           }
+          if (offlineSync && !uploadId) {
+            const encoded = form?.get("opticalEvidence");
+            if (typeof encoded === "string" && encoded.length <= 256 * 1024) {
+              let evidence: unknown;
+              try { evidence = JSON.parse(encoded); } catch { /* Read the photo normally. */ }
+              // Same byte hash, document checks and trust rules as a part upload.
+              deviceRead = deviceBillRead(evidence, currency, validationInput.bytes);
+            }
+          }
+          const devicePreview = paymentAsMerchant(deviceRead?.verified?.merchantName) ? null : deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
+          // The original bytes remain the storage and retry identity.
+          const oriented = !devicePreview
+            ? await orientedReceiptImage(validationInput.bytes, deviceRead?.suggestion ?? deviceRead?.spelling).catch(() => undefined)
+            : undefined;
           let preview: ReceiptPreviewResult | null = devicePreview;
           if (!preview) {
             try {
-              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical)).preview;
+              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented)).preview;
             } catch (error) {
               if (!offlineSync || error instanceof NonFinancialUploadError) throw error;
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
             }
           }
-          if (offlineSync && !devicePreview) {
-            const initial = preview ?? parseReceiptPhotoText("", currency);
-            const text = readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText;
-            const recovered = await tryReceiptBackup({
-              consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
-              receiptText: text, preview: initial, onUsage: recordUsage,
-            });
-            preview = recovered === initial ? initial : {...recovered,requiresReview:true};
+          // Compare independent reads before falling back to the phone suggestion.
+          // Otherwise a failed server OCR could let the phone corroborate itself.
+          if (preview && !devicePreview) preview = reconcilePrintedCost(preview);
+          const phone = deviceRead?.suggestion;
+          const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+            ? corroboratedGuestCheck(preview, phone)
+              ?? pairedFoodCheck(preview, phone)
+              ?? settledWarehouse(preview, phone)
+              ?? pairedCounterMeal(preview, phone)
+              ?? pairedUnitColumns(preview, phone)
+              ?? pairedMenuChoices(preview, phone)
+              ?? matchingPrintedBasket(preview, phone)
+              ?? matchingLevyReceipt(preview, phone)
+              ?? pairedRegisterPreview(preview, phone)
+              ?? pairedNetSale(preview, phone)
+              ?? pairedDiningOrder(preview, phone)
+              ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
+              ?? pairedMenuCheck(preview, phone)
+              ?? matchingSingleCardSale(preview, phone)
+              ?? matchingFeeSummary(preview, phone ?? deviceRead?.spelling)
+              ?? pairedCardRecap(preview, phone)
+              ?? pairedServiceMenu(preview, phone)
+              ?? pairedPrintedColumns(preview, phone)
+              ?? pairedBarcodeSale(preview, phone)
+              ?? pairedGstTable(preview, phone)
+              ?? pairedLeadingPrices(preview, phone)
+              ?? (invertedPhoneReceipt(phone ?? deviceRead?.spelling) ? pairedNumberedMeals(preview, phone ?? deviceRead?.spelling) : null)
+              ?? pairedMenuPrice(preview, phone)
+              ?? pairedServiceColumns(preview, phone)
+              ?? pairedSterlingStatement(preview, phone)
+              ?? pairedSterlingTable(preview, phone)
+              ?? pairedTakeout(preview, phone)
+              ?? pairedInclusiveGrid(preview, phone)
+              ?? pairedInclusiveVat(preview, phone)
+            : null;
+          if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
+          if (agreed) backupRoute = "cross_checked";
+          const initial = agreed ?? preview ?? parseReceiptPhotoText("", currency);
+          // Only persist after local file validation and non-financial rejection.
+          // Backup reads the same immutable bytes. Join both before publishing a draft.
+          const recognitionStarted = performance.now();
+          let corroboration: Record<string,unknown> | undefined;
+          const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
+            consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
+            receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
+            onVisual: v => { corroboration=v; }, preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+          }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
+          // With no optical evidence, avoid storing an empty web upload. Give
+          // the same consent-gated visual reader one opportunity to recover it.
+          if (!preview && !offlineSync) {
+            const recovered = await recognitionTask;
+            if (!recovered.backupParser?.schemaValidated || !recovered.total || !recovered.items.length) {
+              return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
+            }
           }
           const storageStarted = performance.now();
-          if (!preview) return NextResponse.json({error:"Clover couldn’t read this photo. Try again or enter the bill manually."}, {status:422});
+          const persist = async () => {
+            if ("persistOriginal" in selectedFile && selectedFile.persistOriginal) {
+              await selectedFile.persistOriginal(receiptStorageKey);
+            } else {
+              await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
+            }
+            return performance.now() - storageStarted;
+          };
+          const [original, recognition] = await Promise.allSettled([persist(), recognitionTask]);
+          if (original.status === "rejected") throw original.reason;
+          if (recognition.status === "rejected") throw recognition.reason;
+          preview = recognition.value === initial ? initial : {...recognition.value, requiresReview:true};
+          if (offlineSync) preview = recoverDeviceItems(preview, deviceRead?.suggestion, deviceRead?.spelling);
+          preview = restorePrintedDescriptions(recoverOrderedColumns(singleTakeout(preview), deviceRead?.suggestion));
+          preview = recoverQuantityTable(preview, deviceRead?.suggestion);
+          preview = reconcilePrintedCost(recoverTimedCheck(preview));
+          preview = recoverGrossPriceTable(preview);
+          preview = recoverSingleRegisterTotal(preview, deviceRead?.suggestion);
+          preview = alignLastMenuPrice(preview, deviceRead?.suggestion);
+          preview = preservePrintedCharges(preview, deviceRead?.suggestion);
+          preview = retainMenuModifiers(preview, deviceRead?.suggestion);
+          preview = pairedMenuSpelling(recoverBoundedBasket(retainPrintedCounts(trimImpossibleHeader(preview))), deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restorePackSizes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = simplifyMenuIndexes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restoreMenuCounts(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restoreMenuDetails(preview, phone ?? deviceRead?.spelling);
+          preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
+          preview = reviewRegisterNumbers(preview);
+          preview = supportedShop(preview, initial.receiptText, corroboration);
+          preview = pairedShopLines(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
+          preview = pairedMenuQualifiers(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
+          preview = repeatedRegisterLabels(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
+          preview = separateMenuExtensions(preview, initial.receiptText);
+          if (paymentAsMerchant(preview.merchantName)) {
+            preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
+          }
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
-          if ("persistOriginal" in selectedFile && selectedFile.persistOriginal) {
-            await selectedFile.persistOriginal(receiptStorageKey);
-          } else {
-            await uploadObject(receiptStorageKey, validationInput.bytes, selectedFile.type || "application/octet-stream");
-          }
           const draft = prefix && draftId
             ? { ...result, draftId, attemptId:billAttemptForReceipt(draftId,scope), refining:false }
             : null;
+          const draftStarted = performance.now();
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
-            "receipt_device;desc=" + (devicePreview ? "accepted" : "server"),
+            `receipt_backup;dur=${backupMs.toFixed(1)};desc=${backupRoute}`,
+            "receipt_device;desc=" + (devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
             "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
-            `receipt_ocr;dur=${(storageStarted - ocrStarted).toFixed(1)}`,
-            `receipt_storage;dur=${(performance.now() - storageStarted).toFixed(1)}`,
+            `receipt_ocr;dur=${(Math.max(0, recognitionStarted - ocrStarted)).toFixed(1)}`,
+            `receipt_storage;dur=${(original.value + performance.now() - draftStarted).toFixed(1)}`,
+            `receipt_finalize_parallel;dur=${(draftStarted - recognitionStarted).toFixed(1)}`,
           ];
+          if (optical.outcome) timings.push(`receipt_worker;desc="${optical.outcome}"`);
           if (optical.localOcrMs !== undefined && optical.threads !== undefined) {
             timings.push(`receipt_recognition;dur=${optical.localOcrMs.toFixed(1)};desc="${optical.threads} threads"`);
           }

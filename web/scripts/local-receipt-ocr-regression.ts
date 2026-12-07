@@ -238,3 +238,30 @@ assert.equal(suggestedDateYear(bestYear, weakerYear, bestYear), true);
 assert.equal(suggestedDateYear(bestYear, weakerYear, weakerYear), false);
 assert.equal(suggestedDateYear(bestYear, {...weakerYear,text:"11/18/26 10:12 PM"}, bestYear), false);
 assert.equal(suggestedDateYear(bestYear, {...weakerYear,confidence:.99}, bestYear), false);
+
+const {fragmentedPage,usableGrouping}=require("../lib/receipt-ocr-worker.cjs");
+const regions=(count:number,width:number)=>Array.from({length:count},(_,i)=>{
+  const y=1000*i/count;
+  return [[0,y],[width,y],[width,y+20],[0,y+20]];
+});
+const page={width:600,height:1500};
+assert.equal(fragmentedPage(regions(120,20),page),true);
+assert.equal(fragmentedPage(regions(120,180),page),false);
+assert.equal(fragmentedPage(regions(18,20),page),false);
+assert.equal(usableGrouping(regions(120,20),regions(20,150)),true);
+assert.equal(usableGrouping(regions(120,20),regions(20,150).slice(5)),false);
+assert.equal(usableGrouping(regions(120,20),regions(20,20)),false);
+
+for (const [input, expected] of [["Qty Item Amount < Egg Sandwich", "Egg Sandwich"],
+  ["Qty Item Amount 1Iced Tea", "Iced Tea"], ["Qty Item Amount 12 Eggs", "12 Eggs"], ["Qty Item Amount 1Liter Milk", "1Liter Milk"],
+  ["Item Amount Cake", "Item Amount Cake"]]) {
+  assert.equal(refineReceiptItemWords(input, [{description:input}])[0].description, expected);
+}
+for (const [input, alternate, confidence, expected] of [
+  ["Übe Latte", "Ube Latte", .99, "Ube Latte"],
+  ["Übe Latte", "Ube Latte", .72, "Übe Latte"],
+  ["Café Latte", "Cafe Latte", .99, "Café Latte"],
+] as const) {
+  const primary = { ...best, text:input };
+  assert.equal(corroborateWords(primary, primary, {text:alternate,confidence}, new Map()).text, expected);
+}

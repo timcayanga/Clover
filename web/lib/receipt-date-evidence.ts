@@ -34,7 +34,15 @@ const toIsoDate = (year: number, month: number, day: number) => {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 };
 
+export const normalizePrintedMonth = (sourceText: string) => {
+  // Correct a zero inside a printed month only in a complete date.
+  // The month dictionary and calendar check still reject invalid dates.
+  return sourceText.replace(/\b(\d{1,2}[ \t]+)([a-z0]{3,9})(?=,?[ \t]+20\d{2}\b)/gi,
+    (_, day: string, month: string) => day + month.replace(/0/g, "o"));
+};
+
 export const getExplicitEvidenceDates = (sourceText: string) => {
+  sourceText = normalizePrintedMonth(sourceText);
   const dates = new Set<string>();
   const add = (year: number, month: number, day: number) => {
     const iso = toIsoDate(year, month, day);
@@ -235,3 +243,164 @@ export const repairReceiptDateFromEvidence = <T extends ReceiptDateDetails>(
     transaction_date: uniqueMatch,
   };
 };
+
+// A US merchant address can disambiguate a single month-first sale date.
+// The account currency alone is weak evidence, particularly for travelers.
+export function suggestedUSPurchaseDate(text: string, corroborated = false) {
+  const header = text.split(/\r?\n/).slice(0, 14).join("\n");
+  const stateZip =
+    /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY),?[ \t]+\d{5}(?:-\d{4})?\b/i;
+  const hasState = header.split(/\r?\n/).some((line) => {
+    const match = stateZip.exec(line);
+    return (
+      match &&
+      (/^[A-Z]{2}/.test(match[0]) || /, *$/.test(line.slice(0, match.index)))
+    );
+  });
+  const phone = /\b[2-9]\d{2}\)?[ .-]+\d{3}[ .-]+\d{4}\b/;
+  const street =
+    /\b\d{1,6}[ \t]+[^\n]{1,55}\b(?:st|street|ave|avenue|rd|road|blvd|drive|dr|hwy|lane|ln)\b/i;
+  const address = street.test(header);
+  const phoneNumber = phone.test(header);
+  const strong = hasState && (phoneNumber || address);
+  // Weaker regional clues are usable only if a second reader agrees.
+  const supported =
+    corroborated &&
+    ((hasState && /\b\d{2,6} +[a-z]/i.test(header)) ||
+      (address && phoneNumber && /(?:^|\n)\d{5}(?:\n|$)/.test(header)) ||
+      (address &&
+        /, *[A-Z]{2}\.? *$/m.test(header) &&
+        /\b(?:table|guests?)\b/i.test(header)));
+  if (!strong && !supported) return null;
+  const dates = validNumericReceiptDates(text);
+  if (
+    !dates.length ||
+    !hasOnlyAmbiguousNumericDates(text, dates) ||
+    dates.some((match) => match[0] !== dates[0][0]) ||
+    (dates.length > 1 && (!corroborated || !hasState))
+  )
+    return null;
+  const [token, month, separator, day, year] = dates[0];
+  if (!["/", "-"].includes(separator) || /\bdd[/-]mm\b/i.test(text))
+    return null;
+  const row = text
+    .split(/\r?\n/)
+    .filter((line) => line.includes(token))
+    .join("\n");
+  if (
+    !row ||
+    otherDateLabel.test(row) ||
+    /\b(?:expiry|expires|valid until|birth|reprint|due date)\b/i.test(row)
+  )
+    return null;
+  if (getExplicitEvidenceDates(text.split(token).join(" ")).length) return null;
+  const iso = toIsoDate(
+    Number(year) + (year.length === 2 ? 2000 : 0),
+    Number(month),
+    Number(day),
+  );
+  return iso ? iso + "T00:00:00.000Z" : null;
+}
+// POS printers often omit the space after a comma or use hyphens
+// between a day and a spelled-out month.
+export function singlePrintedPurchaseDate(text: string) {
+  const normalized = text
+    // Thermal apostrophes can look like degree signs. Require a timestamp.
+    .replace(/\b([a-z]{3,9} *\d{1,2})[°’'] *(\d{2})(?=\s+\d{1,2}:\d{2})/gi, "$1'$2")
+    .replace(/\b([a-z]{3,9} \d{1,2}),(?=20\d\d\b)/gi, "$1, ")
+    .replace(/\b(\d{1,2})-([a-z]{3,9})-(20\d{2})(?=\b)/gi, "$1 $2 $3");
+  const dates = getExplicitEvidenceDates(normalized);
+  const clocks = normalized.matchAll(
+    /\b(?:(\d{1,2})[ -]?([a-z]{3,9})[ -]|([a-z]{3,9})[ ]?(\d{1,2})['’/])(\d{2})(?=\s+(?:[01]?\d|2[0-3]):[0-5]\d)/gi,
+  );
+  // Register timestamps can put the clock before a compact month stamp.
+  for (const line of normalized.split(/\r?\n/)) {
+    if (!/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/.test(line)) continue;
+    for (const [, name, day, year] of line.matchAll(/\b([a-z]{3})\.(\d{1,2})['’](\d{2})\b/gi)) {
+      const month = monthIndexes.get(name.toLowerCase());
+      if (!month) continue;
+      const iso = toIsoDate(2000 + Number(year), month, Number(day));
+      if (iso && !dates.includes(iso)) dates.push(iso);
+    }
+  }
+  for (const [, dayFirst, monthLast, monthFirst, dayLast, year] of clocks) {
+    const month = monthIndexes.get((monthFirst ?? monthLast).toLowerCase());
+    if (!month) continue;
+    const iso = toIsoDate(
+      2000 + Number(year),
+      month,
+      Number(dayFirst ?? dayLast),
+    );
+    if (iso && !dates.includes(iso)) dates.push(iso);
+  }
+  if (dates.length !== 1 || otherDateLabel.test(normalized)) return null;
+  return dates[0] + "T00:00:00.000Z";
+}
+
+// A printed weekday can disambiguate month/day order without relying on
+// the user's currency. Both possible orders sometimes land on that weekday.
+export function weekdayRegisterDate(source: string) {
+  if (otherDateLabel.test(source) || /\b(?:expires?|reprint|reservation|delivery date)\b/i.test(source)) return null;
+  const stamps = [...source.matchAll(/^[ \t]*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[ \t]+(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)[ \t]+(?:[01]?\d|2[0-3]):[0-5]\d(?:[ap]m?)?[ \t]*$/gim)];
+  if (stamps.length !== 1) return null;
+  const [stamp, weekday, a, b, year] = stamps[0];
+  if (getExplicitEvidenceDates(source.replace(stamp, "")).length) return null;
+  const weekdayIndex = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday.toLowerCase());
+  const candidates = getExplicitEvidenceDates(a + "/" + b + "/" + year)
+    .filter(iso => new Date(iso).getUTCDay() === weekdayIndex);
+  return candidates.length === 1 ? candidates[0] + "T00:00:00.000Z" : null;
+}
+
+// Repair tightly printed month stamps only when two transcripts and the
+// visual date agree. The original strings remain available for review.
+export function corroboratedRegisterDay(
+  a: string,
+  b: string,
+  visual: unknown,
+): string | null {
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    typeof visual !== "string" ||
+    !/^20\d\d-\d\d-\d\d$/.test(visual)
+  )
+    return null;
+  const [year, month, day] = visual.split("-").map(Number);
+  if (
+    toIsoDate(year, month, day) !== visual ||
+    Date.parse(visual) > Date.now() + 86400000
+  )
+    return null;
+  function compact(text: string) {
+    const hits: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!/\b(?:[01]?\d|2[0-3]):[0-5]\d|\bREG[0O]\w*/i.test(line)) continue;
+      for (const m of line.matchAll(
+        /\b(?:([0-3O]?\d) *([a-z]{3})|([a-z]{3})\.? *([0-3O]?\d))['’" ] *(\d{2})\b/gi,
+      )) {
+        const mo = monthIndexes.get((m[2] || m[3]).toLowerCase());
+        if (mo)
+          hits.push(
+            toIsoDate(
+              2000 + Number(m[5]),
+              mo,
+              Number((m[1] || m[4]).replace(/o/i, "0")),
+            ) ?? "",
+          );
+      }
+    }
+    return hits.length === 1 && hits[0] === visual;
+  }
+  if (
+    [a, b].some(
+      (t) =>
+        otherDateLabel.test(t) ||
+        getExplicitEvidenceDates(t).some((d) => d !== visual),
+    )
+  )
+    return null;
+  if ([a, b].every((t) => !validNumericReceiptDates(t).length && compact(t)))
+    return visual + "T00:00:00.000Z";
+  return null;
+}

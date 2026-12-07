@@ -33,9 +33,13 @@ async function verify() {
     await assert.rejects(readFile(marker), { code: "ENOENT" });
     global.setTimeout = ((fn, ms, ...args) => realTimer(fn, ms === 25000 ? 10 : ms, ...args)) as typeof setTimeout;
     const image = { data: Buffer.alloc(3), width: 1, height: 1 };
-    assert.equal(await readLocalReceiptImage(image), null);
+    const firstTiming = {};
+    assert.equal(await readLocalReceiptImage(image, firstTiming), null);
+    assert.deepEqual(firstTiming, {outcome:"timeout"});
     await assert.rejects(readFile(marker), { code: "ENOENT" });
-    assert.equal(await readLocalReceiptImage(image), null);
+    const secondTiming = {};
+    assert.equal(await readLocalReceiptImage(image, secondTiming), null);
+    assert.deepEqual(secondTiming, {outcome:"busy"});
     global.setTimeout = realTimer;
     let next: string | null = null;
     for (let i = 0; i < 100 && !next; i++) {

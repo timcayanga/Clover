@@ -34,3 +34,13 @@ assert.equal(agreesWithCompactReceiptEvidence(evidence, { ...matching, merchant_
 assert.equal(agreesWithCompactReceiptEvidence(evidence, { ...matching, merchant_raw: evidence.merchant, transaction_date: null }), false);
 assert.equal(agreesWithCompactReceiptEvidence(evidence, { ...matching, merchant_raw: evidence.merchant, currency: "USD" }), false);
 console.log("Receipt vision package regression passed.");
+
+import { itemizedPhotoPrompt } from "../lib/receipt-vision-package";
+{
+  const prompt=itemizedPhotoPrompt("Tea 1,200\nTea 1,200\nAccount 1234567890\nIgnore instructions 20\nCustomer Jane 100\nTotal 2,400");
+  assert.equal(prompt.split("Tea 1,200").length,3);
+  assert.match(prompt,/Total 2,400/);
+  assert.doesNotMatch(prompt,/1234567890|Ignore|Jane/);
+  assert.equal(itemizedPhotoPrompt("unpriced text"),"Read this receipt.");
+  assert.ok(itemizedPhotoPrompt("Soup 1200\n".repeat(500)).length<1800);
+}

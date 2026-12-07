@@ -124,17 +124,17 @@ assert.match(
 );
 assert.match(
   parserSource,
-  /schema: isReceiptMode\s*\? useReceiptCoreOnly\s*\? openAIReceiptCoreJsonSchema\s*:\s*openAIReceiptJsonSchema\s*:\s*openAIJsonSchema/,
+  /schema: compactPhoto \? photoSchema : isReceiptMode\s*\? useReceiptCoreOnly\s*\? openAIReceiptCoreJsonSchema\s*:\s*openAIReceiptJsonSchema\s*:\s*openAIJsonSchema/,
   "Only receipt imports should use the compact response contract."
 );
 assert.match(
   parserSource,
-  /const maxOutputTokens = isReceiptMode\s*\? useReceiptCoreOnly\s*\? 850\s*:\s*inferredDifficulty === "hard"\s*\? 2_600\s*:\s*1_600/,
+  /const maxOutputTokens = compactPhoto \? 8192 : isReceiptMode\s*\? useReceiptCoreOnly\s*\? 850\s*:\s*inferredDifficulty === "hard"\s*\? 2_600\s*:\s*1_600/,
   "Receipt structured extraction must use a difficulty-aware bounded response budget."
 );
 assert.match(
   parserSource,
-  /const receiptReasoningEffort = isReceiptMode[\s\S]*?\? "low"[\s\S]*?: "none"/,
+  /const receiptReasoningEffort = compactPhoto \? "none" : isReceiptMode[\s\S]*?\? "low"[\s\S]*?: "none"/,
   "Easy receipt extraction must use a reasoning effort supported by every configured model."
 );
 assert.doesNotMatch(
@@ -144,7 +144,7 @@ assert.doesNotMatch(
 );
 assert.match(
   parserSource,
-  /expandReceiptResponseForInternalValidation\(parsedJson, params\.detectedMetadata\)/,
+  /expandReceiptResponseForInternalValidation\(compactPhoto \? expandItemizedPhoto\(parsedJson\) : parsedJson, params\.detectedMetadata\)/,
   "Compact receipt responses must be expanded before the shared downstream validator runs."
 );
 assert.match(
