@@ -4607,6 +4607,13 @@ import {
   const lower = {...bill(raw),backupParser:{...bill(raw).backupParser!,confidence:82}};
   const uncertain = {...visual,line_items:[{...visual.line_items[0],confidence_score:84},visual.line_items[1]]};
   assert.equal(recoverCountedGst(lower,phone,uncertain).items[0]?.amount,"6.00");
+  const drift={...uncertain,line_items:[uncertain.line_items[0],{description:"Tea",amount:8,unit_price:8,confidence_score:92}]};
+  const witness=bill(raw.replace("Tea 4.00","1 Tea 4.80"));
+  const restored=recoverCountedGst(lower,witness,drift);
+  assert.deepEqual(restored.items.map(i=>i.amount),["6.00","4.00"]);
+  assert.equal(restored.requiresReview,true);
+  for(const wrong of ["Tea 8.00","Tea 4.88","Milk 4.00","Tea 4.00 SR\nTea 4.00"])
+    assert.equal(recoverCountedGst(lower,bill(raw.replace("Tea 4.00",wrong)),drift),lower);
   const noCurrency = {...uncertain,currency:null};
   assert.equal(recoverCountedGst(lower,phone,noCurrency),lower);
   const local = {...lower,receiptText:opticalText(raw.replace("Oak Cafe","Oak Cafe\nTEL +60312345678"))};

@@ -97,7 +97,7 @@ export function mergeMobileBillEdit(
       const saved=original.get(item.id);
       if (bill.sourceType!=="receipt" || !saved || saved.amount==null ||
           Number(saved.amount)!==Number(item.amount) ||
-          (Number(item.amount)<0 && (item.description!=="Discount" || saved.description!=="Discount" ||
+          (Number(item.amount)<0 && (item.description!==saved.description ||
             item.splitMethod!=="equal" || item.allocations.length))) {
         throw new Error("Keep the original receipt credit or free item amount.");
       }

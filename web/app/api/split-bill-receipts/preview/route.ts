@@ -2,11 +2,12 @@ import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
 import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
+import { restorePackSizes, recoverRoundedTaxTable } from "@/lib/receipt-priced-labels";
 import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
 import { pairedInclusiveGrid, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
-import { pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
+import { pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
 import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
@@ -168,7 +169,7 @@ const tryReceiptBackup = async (params: {
     const tender = retailTender(departments, params.phone, visual);
     const adjusted = recoverPostTenderTip(reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual), params.phone, visual);
     const pricedTable = recoverCodedServiceTable(recoverOrderedCosts(adjusted, visual), params.phone, visual);
-    const restored = reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual);
+    const restored = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;
@@ -373,6 +374,7 @@ export async function POST(request: Request) {
           const phone = deviceRead?.suggestion;
           const agreed = offlineSync && !devicePreview && preview
             ? corroboratedGuestCheck(preview, phone)
+              ?? pairedMenuChoices(preview, phone)
               ?? matchingPrintedBasket(preview, phone)
               ?? matchingLevyReceipt(preview, phone)
               ?? pairedRegisterPreview(preview, phone)
@@ -435,6 +437,7 @@ export async function POST(request: Request) {
           preview = preservePrintedCharges(preview, deviceRead?.suggestion);
           preview = retainMenuModifiers(preview, deviceRead?.suggestion);
           preview = pairedMenuSpelling(recoverBoundedBasket(retainPrintedCounts(trimImpossibleHeader(preview))), deviceRead?.suggestion ?? deviceRead?.spelling);
+          preview = restorePackSizes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

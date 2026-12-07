@@ -495,14 +495,19 @@ export function pairedServiceMenu(
         typeof candidate.description !== "string"
       )
         return null;
-      const visualName = words(candidate.description.replace(
-        new RegExp("^" + m[1] + " +(?:[×x] +)?"), "",
-      ));
+      const visualName = words(
+        candidate.description.replace(
+          new RegExp("^" + m[1] + " +(?:[×x] +)?"),
+          "",
+        ),
+      );
       // Vision sometimes drops the serving size. Both optical labels must
       // still agree in full below. Never accept a different printed size.
       const sized = /^\d{2,4}m[l1] +([a-z].*)$/i.exec(m[2]);
-      if (visualName !== words(m[2]) &&
-          (!sized || visualName !== words(sized[1]) || visualName.length < 3))
+      if (
+        visualName !== words(m[2]) &&
+        (!sized || visualName !== words(sized[1]) || visualName.length < 3)
+      )
         return null;
     }
     const before = rest
@@ -543,5 +548,150 @@ export function pairedServiceMenu(
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(40, p.confidence),
+  };
+}
+
+// A register can put the drink choice below its price and print the
+// quantity only in the left margin. Compare the entire ordered table,
+// including unpriced continuations, before avoiding another image read.
+export function pairedMenuChoices(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.total ||
+    p.total !== h.total ||
+    p.currency !== "USD" ||
+    h.currency !== p.currency ||
+    !p.tax ||
+    p.tax !== h.tax ||
+    !p.subtotal ||
+    p.subtotal !== h.subtotal ||
+    !p.merchantName ||
+    !h.merchantName ||
+    p.items.length < 2 ||
+    p.items.length > 100 ||
+    p.items.length !== h.items.length ||
+    p.receiptText === h.receiptText ||
+    !/Item Count:/i.test(p.receiptText)
+  )
+    return null;
+  const clean = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const name = clean(p.merchantName),
+    other = clean(h.merchantName);
+  const diff = [...name].filter((c, i) => c !== other[i]);
+  if (
+    name.length !== other.length ||
+    (name !== other &&
+      (name.length < 12 ||
+        diff.length !== 1 ||
+        name.replace(/m/g, "n") !== other.replace(/m/g, "n")))
+  )
+    return null;
+  function read(x: Bill) {
+    const t = readLocalReceiptOcrText(x.receiptText)?.trim().replace(/\r/g, "");
+    if (
+      !t ||
+      clean(t.split("\n")[0]) !== clean(x.merchantName!) ||
+      x.currencyWarning ||
+      x.currencyMentions.some((c) => c !== "USD") ||
+      x.participants.length ||
+      x.splitAllocations.length ||
+      x.reviewOnlyItems?.length ||
+      [x.tip, x.serviceCharge, x.discount, x.rounding].some(Number) ||
+      classifyUnsettledPurchaseDocument(t) ||
+      /\b(?:void|refund|discount|deposit|balance|payment|cash|unpaid|gratuity|service|tip|change|partial|reversal)\b/i.test(
+        t,
+      )
+    )
+      return null;
+    const optics = readReceiptOpticalEvidence(x.receiptText);
+    if (
+      receiptDateDisagreements(optics).length ||
+      hasConflictingReceiptTotalReading(optics)
+    )
+      return null;
+    const parts = t.split(/^Item Count: *(\d+) *$/im);
+    if (
+      parts.length !== 3 ||
+      (Number(parts[1]) && Number(parts[1]) !== x.items.length) ||
+      /\$\d|^total\b/im.test(parts[0])
+    )
+      return null;
+    const end =
+      /^Subtotal(?: +|\nTax +)\$(\d+\.\d\d)\n(?:Tax +)?\$(\d+\.\d\d)\nGrand Total +\$(\d+\.\d\d)$/im.exec(
+        parts[2],
+      );
+    if (
+      !end ||
+      end[1] !== x.subtotal ||
+      end[2] !== x.tax ||
+      end[3] !== x.total ||
+      cents(end[1]) + cents(end[2]) !== cents(end[3]) ||
+      /\$|\d+\.\d\d|\btotal\b/i.test(parts[2].slice(end.index + end[0].length))
+    )
+      return null;
+    const lines = parts[2]
+      .slice(0, end.index)
+      .trim()
+      .replace(/\n(?=\$\d+\.\d\d(?:\n|$))/g, " ")
+      .split("\n");
+    const rows: {
+      label: string;
+      count: boolean;
+      amount: string;
+      choice: string;
+    }[] = [];
+    for (const line of lines) {
+      const m = /^(1 +)?([a-z][a-z '&.#*-]{1,90}) +\$(\d+\.\d\d)$/i.exec(line);
+      if (!m) {
+        const prev = rows.at(-1);
+        if (!prev || prev.choice || !/^\p{L}[\p{L} '&-]{1,55}$/u.test(line))
+          return null;
+        prev.choice = line;
+        continue;
+      }
+      const item = x.items[rows.length];
+      if (
+        !item ||
+        clean(item.description) !== clean(m[2]) ||
+        item.amount !== m[3] ||
+        !cents(m[3]) ||
+        (item.quantity != null && item.quantity !== 1)
+      )
+        return null;
+      rows.push({ label: m[2], count: !!m[1], amount: m[3], choice: "" });
+    }
+    return rows.length === x.items.length &&
+      rows.reduce((s, r) => s + cents(r.amount), 0) === cents(end[1])
+      ? rows
+      : null;
+  }
+  const a = read(p),
+    b = read(h);
+  if (
+    !a ||
+    !b ||
+    !a.some((r) => r.choice) ||
+    a.some(
+      (r, i) =>
+        !(r.count || b[i].count) ||
+        r.amount !== b[i].amount ||
+        clean(r.label) !== clean(b[i].label) ||
+        clean(r.choice) !== clean(b[i].choice),
+    )
+  )
+    return null;
+  const items = a.map((r) => ({
+    description: ("1 × " + r.label + " " + r.choice).trim(),
+    amount: r.amount,
+  }));
+  return {
+    ...p,
+    items,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
   };
 }

@@ -371,6 +371,9 @@ import { pairedSterlingTable } from "../lib/receipt-sterling-table";
 }
 {
   const read=(s:string)=>retainPrintedCounts(withText(s)).items[0].description;
+  // Keep parenthesized unit calculations in the raw receipt, outside the product name.
+  assert.equal(read("Soup (2 @3.00) 6.00"),"Soup");
+  assert.equal(read("Soup (2 @4.00) 6.00"),"Soup");
   assert.equal(read("2x Soup 6.00"),"2 × Soup");
   assert.equal(read("Soup £3.00 2 £6.00"),"Soup · 2 × 3.00");
   assert.equal(read("123456789 Soup\n2 pc 3.00 6.00 SR"),"Soup · 2 × 3.00");
@@ -690,4 +693,49 @@ import { recoverPairedDue } from "../lib/receipt-paired-due";
     assert.equal(cashlessGstTable(bad), null);
     assert.ok(settlementState(bad));
   }
+}
+
+import { pairedMenuChoices } from "../lib/receipt-paired-columns";
+import { recoverRoundedTaxTable, restorePackSizes } from "../lib/receipt-priced-labels";
+{
+  const sale = {...register,total:"11.00",subtotal:"10.00",tax:"1.00",items:[
+    {description:"Tea",amount:"4.00"},{description:"Cake",amount:"6.00"}
+  ]};
+  const table = "Oak Cafe\nItem Count: 2\n1 Tea $4.00\nJasmine\nCake $6.00\nSubtotal $10.00\nTax $1.00\nGrand Total $11.00";
+  const other = table.replace("Cake","1 Cake").replace("Tea $","Tea\n$");
+  const scan = (text:string)=>({...sale,receiptText:optical(text)});
+  const joined = pairedMenuChoices(scan(table),scan(other));
+  assert.equal(joined?.items[0].description,"1 × Tea Jasmine");
+  assert.equal(joined?.requiresReview,true);
+  for(const bad of [other.replace("Jasmine","Mint"),other.replace("1 Cake","2 Cake"),other.replace("$6","$7"),other+"\nRefund"]) {
+    assert.equal(pairedMenuChoices(scan(table),scan(bad)),null);
+  }
+  const pack=scan("Tea 12 0Z\nCake");
+  assert.equal(restorePackSizes(pack,scan("4.00\nTea 12 OZ")).items[0].description,"Tea 12 OZ");
+  for(const bad of ["5.00\nTea 12 OZ","4.00\nTea 10 OZ","4.00\nTea 12 OZ\nTea 12 OZ"])
+    assert.equal(restorePackSizes(pack,scan(bad)),pack);
+}
+{
+  const text="Item Qty Price Amt\nTea 2.66667 2.6TT\nCake 4.00 4.00T\nSubtotal\n$6.67\nTax\n$0 33\nTotal\n$7.00";
+  const source={...register,receiptText:optical(text)};
+  const phone={...source,receiptText:optical(text.replace("2.6TT","2.67T"))};
+  const visual={currency:"USD",subtotal:6.67,tax:0.33,total:7,line_items:[
+    {description:"Tea",unit_price:2.66667,amount:2.67,parser_evidence:{source_text:"Tea 2.66667 2.67T"}},
+    {description:"Cake",unit_price:4,amount:4}
+  ]};
+  const result=recoverRoundedTaxTable(source,phone,visual);
+  assert.equal(result.total,"7.00");
+  assert.equal(result.items[0].amount,"2.67");
+  assert.equal(result.requiresReview,true);
+  assert.equal(recoverRoundedTaxTable(source,source,visual),source);
+  const half=text.replace("2.66667 2.6TT","1.005 1.01T").replace("6.67","5.01").replace("7.00","5.34");
+  const rounded=recoverRoundedTaxTable(
+    {...source,receiptText:optical(half)},
+    {...phone,receiptText:optical(half.replace("$0 33","$0.33"))},
+    {...visual,subtotal:5.01,total:5.34,line_items:[{description:"Tea",unit_price:1.005,amount:1.01},visual.line_items[1]]},
+  );
+  assert.equal(rounded.items[0]?.amount,"1.01");
+  assert.equal(recoverRoundedTaxTable(source,{...phone,total:"8.00"},visual),source);
+  for(const bad of [{...visual,total:8},{...visual,currency:"CAD"},{...visual,tip:1}])
+    assert.equal(recoverRoundedTaxTable(source,phone,bad),source);
 }

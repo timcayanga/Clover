@@ -189,7 +189,8 @@ export function issue(row: PendingBill) {
   if (!total && row.participants.length > 1)
     return "Enter the amount before splitting";
   if (total && !positive(total)) return "Check the amount";
-  if (!receiptCreditsMatch(items,(row.remote?.preview ?? row.devicePreview)?.discount, (row.remote?.preview ?? row.devicePreview)?.discountParts) ||
+  const sourcePreview = row.remote?.preview ?? row.devicePreview;
+  if (!receiptCreditsMatch(items,sourcePreview?.discount,sourcePreview?.discountParts,sourcePreview?.receiptText) ||
       items.some((i) => !i.description.trim() || (!positive(i.amount) && !printedFreeItem(i) && !i.amount.startsWith("-"))) ||
       !freeItemsMatchSource(items,row.remote?.preview.items ?? row.devicePreview?.items ?? []) ||
       (items.length > 0 && !positive(total)))

@@ -153,7 +153,7 @@ export const mobileSplitBillInput = z
     }
     const credits=value.reviewedItems?.filter(item=>item.amount.startsWith("-")) ?? [];
     if (credits.length && (!value.expense?.splitOnly || !value.receipt || !(Number(value.total)>0) ||
-        !receiptCreditsMatch(value.reviewedItems!,value.receipt.discount,value.receipt.discountParts) ||
+        !receiptCreditsMatch(value.reviewedItems!,value.receipt.discount,value.receipt.discountParts,value.receipt.text) ||
         !nonnegativeReceiptShares(value.participants.length,value.reviewedItems!) ||
         credits.some(item=>(item.splitMethod ?? "equal")!=="equal" || item.allocations?.length))) {
       ctx.addIssue({code:"custom",path:["reviewedItems"],message:"Check the printed discount and its split."});

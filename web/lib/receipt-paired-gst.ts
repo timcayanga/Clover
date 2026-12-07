@@ -271,6 +271,7 @@ export function recoverCountedGst(
   if (rows.length !== visual.line_items.length) return bill;
   const items: Bill["items"] = [];
   let correction: string | null = null;
+  let disputedWhole = false;
   for (const [index, row] of rows.entries()) {
     const candidate = visual.line_items[index];
     if (
@@ -314,17 +315,29 @@ export function recoverCountedGst(
         cents(String(candidate.unit_price)) * quantity !== cents(String(price)))
     )
       return bill;
-    const amount = price.toFixed(2);
+    let amount = price.toFixed(2);
     if (amount !== priced[2]) {
-      if (
-        correction ||
-        amount.split(".")[0] !== priced[2].split(".")[0] ||
-        [...amount].filter((c, i) => c !== priced[2][i]).length !== 1 ||
-        (candidate.confidence_score ?? 0) < (witnessedTax ? 80 : 90)
-      )
-        return bill;
-      correction =
-        "One item price differs between reads. Check it against the printed subtotal.";
+      const differsByOne = (a: string, b: string) =>
+        a.length === b.length && [...a].filter((c, i) => c !== b[i]).length === 1;
+      if (!differsByOne(amount, priced[2]) ||
+          (candidate.confidence_score ?? 0) < (witnessedTax ? 80 : 90)) return bill;
+      if (amount.split(".")[0] !== priced[2].split(".")[0]) {
+        // A provider can misread a whole digit. Keep the printed extension
+        // only if the phone agrees on the same unique product and whole part.
+        // A separate cents disagreement cannot offset a whole-unit difference.
+        if (disputedWhole || quantity !== 1 || !witnessedTax) return bill;
+        const matches = witness.split("\n").flatMap(line => {
+          const m = /^(?:1 +)?(.+?) +(\d+\.\d\d) SR$/i.exec(line.trim());
+          return m && key(m[1]) === key(printed.replace(/^1 +/, "")) ? [m[2]] : [];
+        });
+        if (matches.length !== 1 || matches[0].split(".")[0] !== priced[2].split(".")[0] ||
+            (matches[0] !== priced[2] && !differsByOne(matches[0], priced[2]))) return bill;
+        disputedWhole = true;
+        amount = priced[2];
+      } else {
+        if (correction) return bill;
+        correction = "One item price differs between reads. Check it against the printed subtotal.";
+      }
     }
     items.push({ description: printed, quantity, amount });
   }
@@ -361,7 +374,7 @@ export function recoverCountedGst(
     confidence: Math.min(40, bill.confidence),
     backupParser: {
       ...bill.backupParser,
-      reason: correction ?? "Item count, tax summary and rounded total agree.",
+      reason: disputedWhole ? "Item prices differ between reads. Check the suggested amounts against the receipt." : correction ?? "Item count, tax summary and rounded total agree.",
     },
   };
 }

@@ -106,29 +106,32 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
 
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
-// Keep the standard Tax label for ordinary sales tax. A jurisdiction or
-// specifically priced service rate adds useful information when supported.
+// Preserve a printed rate only when it explains the exact adjustment.
 function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
   if (!text || (kind!=="Tax" && kind!=="Service Charge") || !Number.isSafeInteger(base) || base<=0) return kind;
   const marker="\n[[OCR_TEXT]]\n";
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
-  const prefix=kind==="Tax" ? /^(?:[A-Z]{2} )?Sales Tax\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
+  const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
   const rows=body.split(/\r?\n/).map(s=>s.trim());
   const lines=rows.flatMap((s,i)=>{
     if(!prefix.test(s)) return [];
     const next=rows[i+1] ?? "";
     return [/%\)?$/.test(s) && /^[$£€₱]?\d+\.\d\d$/.test(next) ? s+" "+next : s];
   });
-  if (lines.length!==1 || (kind==="Tax" && !/^[A-Z]{2} Sales Tax\b/i.test(lines[0]))) return kind;
+  if (lines.length!==1) return kind;
   const suffix=lines[0].replace(prefix,"");
-  const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(suffix);
+  // Some registers omit the percent sign on decimal sales tax rates.
+  const bare = kind==="Tax" && /^Sales Tax +\d{1,2}\.\d{1,3} +[$£€₱]? *\d+\.\d\d$/i.test(lines[0]);
+  if (kind==="Tax" && /^Sales Tax/i.test(lines[0]) && !bare) return kind;
+  const rateText = bare ? suffix.replace(/^( +[\d.]+)/,"$1%") : suffix;
+  const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(rateText);
   if (!match || !!match[1]!==!!match[3] || match[5]!==amount) return kind;
   const milliPercent=Math.round(Number(match[2])*1000);
   const numerator=base*milliPercent;
   if (!Number.isSafeInteger(numerator) || Math.round(numerator/100000)!==Math.round(Number(amount)*100)) return kind;
-  return lines[0].slice(0,-match[4].length);
+  return lines[0].slice(0,-match[4].length).replace(/^</,"");
 }
 
 export function receiptAdjustmentItems(items: readonly {description:string; amount:string}[], p: {
@@ -154,10 +157,35 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   }
   return [];
 }
+// Use only the primary transcript. A matching price alone is insufficient:
+// require an explicit negative row and a unique, non-payment description.
+function printedCreditNames(source?: string | null) {
+  const names = new Map<number, string | null>();
+  if (!source) return names;
+  const marker = "\n[[OCR_TEXT]]\n";
+  const offset = source.indexOf(marker);
+  if (offset < 0 && source.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return names;
+  const body = offset < 0 ? source : source.slice(offset + marker.length);
+  for (const raw of body.split(/\r?\n/)) {
+    if (raw.length > 160) continue;
+    const m = /^(?:1\s+)?(.+?)\s+(?:\([$£€₱]?(\d+\.\d\d)\)|-[$£€₱]?(\d+\.\d\d)|[$£€₱]?(\d+\.\d\d)-)$/.exec(raw.trim());
+    if (!m) continue;
+    const value = Math.round(Number(m[2] ?? m[3] ?? m[4]) * 100);
+    let label = m[1].trim();
+    const face = /\s+[$£€₱](\d+(?:\.\d\d)?)$/.exec(label);
+    if (face && Math.round(Number(face[1]) * 100) === value) label = label.slice(0, face.index);
+    if (names.has(value) || !/^[\p{L}\d][\p{L}\d &'’%:./-]{1,79}$/u.test(label) ||
+        !/\p{L}/u.test(label) || /\b(?:cash|gcash|paypal|card|visa|mastercard|tender|payment|paid|change|total|subtotal|tax|balance|refund|void|deposit|rounding)(?![a-z])/i.test(label)) {
+      names.set(value, null);
+    } else names.set(value, label);
+  }
+  return names;
+}
+
 // Keep gross purchases intact. A printed discount is a signed adjustment,
 // never an inferred difference or a second deduction from already-net prices.
 export function receiptDiscountItems(items: readonly {description:string; amount:string}[], p: {
-  total:string|null; discount?:string|null; discountParts?:string[]; serviceCharge?:string|null; tax?:string|null;
+  total:string|null; receiptText?:string|null; discount?:string|null; discountParts?:string[]; serviceCharge?:string|null; tax?:string|null;
   tip?:string|null; rounding?:string|null;
 }) {
   if (!p.discount || !/^-?\d+(?:\.\d{1,2})?$/.test(p.discount) ||
@@ -176,17 +204,27 @@ export function receiptDiscountItems(items: readonly {description:string; amount
   const parts=p.discountParts ?? [(discount/100).toFixed(2)];
   if (sum!==gross || parts.some(v=>!/^\d+(?:\.\d{1,2})?$/.test(v) || Number(v)<=0) ||
       parts.reduce((n,v)=>n+Math.round(Number(v)*100),0)!==discount) return [];
-  return [...charges,...parts.map(v=>({description:"Discount",amount:(-Number(v)).toFixed(2)}))];
+  const names = printedCreditNames(p.receiptText);
+  const values = parts.map(v=>Math.round(Number(v)*100));
+  return [...charges,...values.map(value=>({
+    description: values.indexOf(value) === values.lastIndexOf(value) ? names.get(value) || "Discount" : "Discount",
+    amount: (-value/100).toFixed(2),
+  }))];
 }
 
-export function receiptCreditsMatch(items:readonly ReceiptPrice[], discount?:string|null, parts?:readonly string[]) {
+export function receiptCreditsMatch(items:readonly ReceiptPrice[], discount?:string|null, parts?:readonly string[], source?:string|null) {
   const credits=items.filter(i=>i.amount?.startsWith("-"));
   if (!credits.length) return true;
   const expected=(parts ?? [String(Math.abs(Number(discount)))]).map(v=>Math.round(Number(v)*100)).sort((a,b)=>a-b);
   const actual=credits.map(i=>-Math.round(Number(i.amount)*100)).sort((a,b)=>a-b);
   if (expected.length!==actual.length || expected.some((n,i)=>!Number.isSafeInteger(n) || n!==actual[i])) return false;
-  return credits.every(credit=>credit.description.trim()==="Discount" &&
-    /^-\d+(?:\.\d{1,2})?$/.test(credit.amount ?? "") && Number(credit.amount)<0) &&
+  const names = printedCreditNames(source);
+  return credits.every(credit=>{
+    const value = -Math.round(Number(credit.amount)*100);
+    return (credit.description.trim()==="Discount" ||
+      (actual.indexOf(value)===actual.lastIndexOf(value) && credit.description.trim()===names.get(value))) &&
+    /^-\d+(?:\.\d{1,2})?$/.test(credit.amount ?? "") && Number(credit.amount)<0;
+  }) &&
     credits.reduce((n,c)=>n+Math.round(Number(c.amount)*100),0)===-Math.abs(Math.round(Number(discount)*100));
 }
 

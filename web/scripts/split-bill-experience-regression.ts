@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  receiptAdjustmentItems,
   splitItemTotals,
   suggestBillCategory,
   paymentRequestMessage,
@@ -241,3 +242,28 @@ assert.equal(pricedTitle("aaaaa 12,500", [{description:"Tea",amount:"500.00"}]),
 assert.equal(suggestBillCategory("Receipt", ["Soup", "Mineral Water"])?.name, "Food & Dining");
 assert.equal(suggestBillCategory("Receipt", ["Bottled Water"]), null);
 assert.equal(suggestBillCategory("City Water", ["Monthly bill"])?.name, "Utilities");
+
+// A named credit needs one exact signed row in the primary transcript.
+// Legacy generic credits still work, including offline retries.
+{
+  const credit = {description:"Online Offer",amount:"-20"};
+  const named = (text:string) => ({
+    ...discounted, receipt:{...discounted.receipt,text}, reviewedItems:[...basket,credit]
+  });
+  const text = "[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\n{}\n[[OCR_TEXT]]\nOnline Offer (20.00)";
+  assert.equal(mobileSplitBillInput.safeParse(named(text)).success,true);
+  assert.equal(receiptDiscountItems(basket,{...sale,receiptText:text})[1].description,credit.description);
+  for (const invalid of ["Online Offer 20.00","Online Offer (21.00)",text+"\nComp -20.00","Cash -20.00","[[CLOVER_LOCAL_RECEIPT_OCR_V1]]\nOnline Offer (20.00)"]) {
+    assert.equal(mobileSplitBillInput.safeParse(named(invalid)).success,false);
+    assert.equal(receiptDiscountItems(basket,{...sale,receiptText:invalid})[1].description,"Discount");
+  }
+  assert.equal(receiptDiscountItems(basket,{...sale,receiptText:"Birthday $20 20.00-"})[1].description,"Birthday");
+}
+
+{
+  const charge=(receiptText:string)=>receiptAdjustmentItems([{description:"Lunch",amount:"20.00"}],{total:"21.70",tax:"1.70",receiptText})[0]?.description;
+  assert.equal(charge("<VAT 8.5% 1.70"),"VAT 8.5%");
+  assert.equal(charge("Sales Tax 8.5 $1.70"),"Sales Tax 8.5");
+  assert.equal(charge("Sales Tax 8.6 $1.70"),"Tax");
+  assert.equal(charge("VAT 8.5% 1.70\nVAT 8.5% 1.70"),"Tax");
+}
