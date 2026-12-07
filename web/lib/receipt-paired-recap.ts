@@ -1,4 +1,4 @@
-import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
+import { inferReceiptLocationCurrency, readPrintedReceiptCurrency, receiptLocationCandidates } from "./receipt-currency-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readLocalReceiptOcrText,
@@ -225,15 +225,21 @@ export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: u
     (transcript(x) ?? "").replace(/^(Tel\.? *:? *\+?6)O(?=\d{8,10}\b)/gim, (_, prefix) => prefix + "0"),
   )?.currency;
   const reported = String(visualCurrency ?? "").trim().toUpperCase();
-  // A bare payable is not evidence for a different currency. Only ignore
-  // such a guess when the quoted transcript also locates the same region.
+  // A bare payable cannot override two matching local regions. Reject
+  // conflicting quoted locations and require a matching summary if absent.
   const evidence=visual?.parser_evidence as {source_text?:unknown}|undefined;
   const quoted=typeof evidence?.source_text==="string"?evidence.source_text:"";
   const payable=/^(?:please pay|amount due|total)\s*:?\s*(\d+\.\d\d)$/i.exec(String(visual?.currency_source_text??"").trim());
+  const locations=receiptLocationCandidates(quoted);
+  const lines=quoted.split(/\r?\n/).map(s=>s.trim());
+  const matchingSummary=visual?.transaction_date===p.billDate?.slice(0,10) &&
+    visual?.total===Number(a.proof.total) &&
+    lines.some(s=>s.toLowerCase()===(payable?.[0]??"").toLowerCase()) &&
+    lines.some(s=>/^net total +/i.test(s) && s.endsWith(" "+a.proof.subtotal));
   const bareGuess=!!payable && payable[1]===a.proof.total &&
     /^[A-Z]{3}$/.test(reported) && !new RegExp("\\b"+reported+"\\b","i").test(quoted) &&
     !/[€£₱$¥]/.test(quoted) && !readPrintedReceiptCurrency(quoted) &&
-    inferReceiptLocationCurrency(quoted)?.currency===p.currency;
+    (locations.length ? locations.every(m=>m.currency===p.currency) : matchingSummary);
   const agreedRegion = p.currencySource === "receipt_location" &&
     (h.currencySource === "user_default" || h.currency === p.currency) &&
     (["", "ISO 4217", p.currency].includes(reported) || bareGuess) &&
