@@ -51,7 +51,7 @@ export function reconcilePrintedExtensions(
     !visual ||
     !p.total ||
     !p.backupParser?.schemaValidated ||
-    (p.backupParser.confidence ?? 0) < 90 ||
+    (p.backupParser.confidence ?? 0) < 80 ||
     !p.itemAmountsNeedReview ||
     editableReceiptItems(p).length > 0 ||
     (p.currency !== phone.currency &&
@@ -77,6 +77,19 @@ export function reconcilePrintedExtensions(
     return p;
   const source = readLocalReceiptOcrText(p.receiptText),
     device = readLocalReceiptOcrText(phone.receiptText);
+  // A fluctuating visual score must not discard an independently balanced
+  // inventory table. Only this reviewed path may use the lower score.
+  if ((p.backupParser.confidence ?? 0) < 90) {
+    if (!source || !device || source === device || visual.discount ||
+        p.currency !== "MYR" || phone.currency !== "MYR" ||
+        [source,device].some(t => classifyUnsettledPurchaseDocument(t) ||
+          /\b(?:void|refund|unpaid|reversal|deposit|partial|USD|SGD|EUR)\b/i.test(t))) return p;
+    const payments = [...device.matchAll(/^Cash +-(\d+\.\d\d)$/gim)];
+    const gross = [...device.matchAll(/^Total RM Including GST \d+% +(\d+\.\d\d)$/gim)];
+    if (payments.length !== 1 || gross.length !== 1 ||
+        payments[0][1] !== p.total || gross[0][1] !== p.total) return p;
+    return inclusiveInventory(p,phone,visual,source) ?? p;
+  }
   const coded =
     source && device && barcodeCash(p, phone, visual, source, device);
   if (coded) return coded;
@@ -745,6 +758,22 @@ export function recoverRegisterRecap(
     )
       return p;
   } else if (bands) {
+    // A missing provider denomination must not turn inclusive VAT bands
+    // into extra purchases. Require matching French registration and locality
+    // before replacing profile defaults, then prove every gross band below.
+    if (!v.currency && [p, phone].every(b =>
+      b.currencySource === "user_default" && !b.currencyMentions.length
+    ) && !/[$£₱¥]|\b(?:USD|GBP|CHF|CAD|AUD|SGD|PHP)\b/i.test(text + "\n" + device)) {
+      const registration = (t: string) => {
+        const place = [...t.matchAll(/^([0-9]{5} +[A-Z][A-Z .-]{2,40}) *$/gim)];
+        const ids = [...t.matchAll(/^RCS\.? *([0-9 ]+) *$/gim)];
+        const id = ids[0]?.[1].replace(/ /g, "");
+        return place.length === 1 && ids.length === 1 && id?.length === 14
+          ? key(place[0][1]) + id : null;
+      };
+      const id = registration(text);
+      if (id && id === registration(device)) currency = "EUR";
+    }
     if (
       currency !== "EUR" ||
       !/^\d{5} [A-Z][A-Z .-]{2,40}$/im.test(head) ||

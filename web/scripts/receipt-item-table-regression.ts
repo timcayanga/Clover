@@ -3903,6 +3903,11 @@ import {
       { description: "Cakes", quantity: 2, unit_price: 3.3, amount: 6.6 },
     ],
   };
+  const lower = {...sale,backupParser:{...sale.backupParser!,confidence:87}};
+  const other = {...sale,receiptText:opticalText("Shop\n"+receipt)};
+  assert.equal(reconcilePrintedExtensions(lower,other,basket).items.length,2);
+  assert.equal(reconcilePrintedExtensions(lower,lower,basket),lower);
+  assert.equal(reconcilePrintedExtensions(lower,{...other,receiptText:opticalText(receipt.replace("-10.60","-10.50"))},basket),lower);
   const recovered = reconcilePrintedExtensions(sale, sale, basket);
   assert.equal(recovered.items.length, 2);
   assert.equal(recovered.tax, null);
@@ -4000,6 +4005,16 @@ import {
   };
   const bill = recoverRegisterRecap(pending, pending, visual);
   assert.equal(bill.currency, "EUR");
+  const omitted = {...visual, currency:null};
+  const defaults = {...pending,currency:"USD",currencySource:"user_default" as const,currencyMentions:[]};
+  const second = {...defaults,receiptText:opticalText(raw.replace("Cafe","CAFE"))};
+  const inferred = recoverRegisterRecap(defaults,second,omitted);
+  assert.equal(inferred.currency,"EUR");
+  assert.equal(inferred.items.length,2);
+  assert.equal(inferred.requiresReview,true);
+  for (const other of [raw.replace("69001","69002"),raw.replace("12345","12346"),raw+"\nCHF"]) {
+    assert.equal(recoverRegisterRecap(defaults,{...second,receiptText:opticalText(other)},omitted),defaults);
+  }
   const faded = { ...pending, receiptText: opticalText(raw.replace("Lunch", "Uine")) };
   const corrected = { ...visual, line_items: [visual.line_items[0], { description: "Vine", amount: 12 }] };
   assert.equal(recoverRegisterRecap(faded, faded, corrected).items[1]?.description, "Vine");
@@ -4592,6 +4607,11 @@ import {
   const lower = {...bill(raw),backupParser:{...bill(raw).backupParser!,confidence:82}};
   const uncertain = {...visual,line_items:[{...visual.line_items[0],confidence_score:84},visual.line_items[1]]};
   assert.equal(recoverCountedGst(lower,phone,uncertain).items[0]?.amount,"6.00");
+  const noCurrency = {...uncertain,currency:null};
+  assert.equal(recoverCountedGst(lower,phone,noCurrency),lower);
+  const local = {...lower,receiptText:opticalText(raw.replace("Oak Cafe","Oak Cafe\nTEL +60312345678"))};
+  assert.equal(recoverCountedGst(local,phone,noCurrency).items[0]?.amount,"6.00");
+  assert.equal(recoverCountedGst(local,phone,{...uncertain,currency:"USD"}),local);
   assert.equal(recoverCountedGst(lower,bill(raw.replace("GST 06%: 0.60","GST 06%: 0.61")),uncertain),lower);
   const damaged={...lower,merchantName:"GARLEN CAF",receiptText:opticalText(raw.replace("Oak Cafe","GARLEN CAF"))};
   const other={...phone,merchantName:"GAREN CAR",receiptText:phone.receiptText.replace("Oak Cafe","GAREN CAR")};

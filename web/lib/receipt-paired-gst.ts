@@ -172,7 +172,7 @@ export function recoverCountedGst(
   if (
     !phone ||
     bill.currency !== "MYR" ||
-    !["RM", "MYR"].includes(String(visual.currency)) ||
+    (visual.currency != null && !["RM", "MYR"].includes(String(visual.currency))) ||
     !bill.backupParser?.schemaValidated ||
     (bill.backupParser.confidence ?? 0) < 80 ||
     !Array.isArray(visual.line_items) ||
@@ -228,6 +228,9 @@ export function recoverCountedGst(
   const summary =
     /^SR:[^\n]*? +(\d+(?:\.\d+)?)% +(\d+\.\d\d) +(\d+\.\d\d)$/im.exec(footer);
   if (
+    // A missing model currency is acceptable only with the printed RM
+    // column above, Malaysian phone prefix and independent tax evidence.
+    (visual.currency == null && !/\+60\d/.test(raw)) ||
     !summary ||
     Number(summary[1]) !== Number(rate) ||
     summary[2] !== subtotal ||
@@ -263,6 +266,7 @@ export function recoverCountedGst(
   const witnessedTax = witness.split("\n").some(line =>
     /^GST /i.test(line.trim()) && line.trim().endsWith(" " + tax)) &&
     witness.split("\n").filter(line => / \d+\.\d\d SR *$/i.test(line)).length === Number(count);
+  if (visual.currency == null && !witnessedTax) return bill;
   if ((bill.backupParser.confidence ?? 0) < 90 && !witnessedTax) return bill;
   if (rows.length !== visual.line_items.length) return bill;
   const items: Bill["items"] = [];
