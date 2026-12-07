@@ -5013,3 +5013,28 @@ import { reviewDamagedHeading } from "../lib/receipt-paired-header";
  assert.equal(reviewDamagedHeading(p,h,{...v,total:14}),p);
  assert.equal(reviewDamagedHeading(p,{...h,receiptText:opticalText("Different Restaurant")},v),p);
 }
+
+import { receiptUpsideDown } from "../lib/receipt-progressive.server";
+{
+  const line = (text: string, x: number, y: number) => ({
+    text,
+    box: [x, y, x + 0.12, y + 0.02] as [number, number, number, number],
+    confidence: 0.95,
+  });
+  const inverted = [
+    line("THANK YOU", 0.3, 0.01),
+    line("Change", 0.6, 0.08),
+    line("Total", 0.6, 0.15),
+    line("Tax", 0.6, 0.22),
+    line("Server 42", 0.5, 0.84),
+    ...[0.08, 0.15, 0.22, 0.36, 0.45, 0.56].map((y) => line("3.00", 0.2, y)),
+  ];
+  assert.equal(receiptUpsideDown(inverted), true);
+  assert.equal(receiptUpsideDown(inverted.slice(1)), false);
+  assert.equal(
+    receiptUpsideDown(
+      inverted.map((l) => line(l.text, 1 - l.box[2], 1 - l.box[3])),
+    ),
+    false,
+  );
+}

@@ -2,7 +2,7 @@ import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -51,7 +51,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { invertedPhoneReceipt, orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -406,6 +406,7 @@ export async function POST(request: Request) {
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedLeadingPrices(preview, phone)
+              ?? (invertedPhoneReceipt(phone ?? deviceRead?.spelling) ? pairedNumberedMeals(preview, phone ?? deviceRead?.spelling) : null)
               ?? pairedMenuPrice(preview, phone)
               ?? pairedServiceColumns(preview, phone)
               ?? pairedSterlingStatement(preview, phone)

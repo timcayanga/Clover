@@ -961,3 +961,126 @@ export function recoverJoinedPrice(
     confidence: Math.min(30, p.confidence),
   };
 }
+
+// The phone may recognize the words on an inverted till slip in reverse
+// reading order. After orienting the source, verify both item columns and
+// the tender before offering a reviewable meal breakdown.
+export function pairedNumberedMeals(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    p.currency !== h.currency ||
+    !p.merchantName ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length,
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![...lines(b)].some((l) => key(l) === key(p.merchantName!)) ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        /\b(?:refund|void|coupon|discount|deposit|tip|service charge)\b/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const stamp =
+    /\b(SUN|MON|TUE|WED|THU|FRI|SAT) ([A-Z]{3}) (\d\d?) \d\d:\d\d:\d\d (\d{4})\b/i.exec(
+      a,
+    );
+  if (!stamp || !b.includes(stamp[0])) return null;
+  const month = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC"
+    .split(" ")
+    .indexOf(stamp[2].toUpperCase());
+  const date = new Date(Date.UTC(+stamp[4], month, +stamp[3]));
+  if (
+    month < 0 ||
+    date.getUTCDate() !== +stamp[3] ||
+    date.toUTCString().slice(0, 3).toUpperCase() !== stamp[1].toUpperCase() ||
+    date.getTime() > Date.now()
+  )
+    return null;
+  const tail =
+    /^TAX [A-Z] (\d+\.\d\d)\n(?:\d+ +)?Total(?: +[A-Z0-9-]+)? +(\d+\.\d\d)\nCREDIT \2\nCHANGE 0\.00$/im.exec(
+      a,
+    );
+  if (
+    !tail ||
+    !b.includes(tail[1]) ||
+    b.split(tail[2]).length !== 3 ||
+    !b.includes("CREDIT")
+  )
+    return null;
+  const [, tax, total] = tail,
+    iso = date.toISOString();
+  if (
+    [p, h].some(
+      (x) =>
+        (x.total && x.total !== total) ||
+        (x.billDate && x.billDate.slice(0, 10) !== iso.slice(0, 10)),
+    )
+  )
+    return null;
+  const menu = lines(a.slice(stamp.index + stamp[0].length, tail.index)),
+    items: Bill["items"] = [];
+  const witness = key(b);
+  for (const line of menu) {
+    const m = /^1 +#\d+\/? +(.+?) +(\d+\.\d\d)$/.exec(line);
+    if (m) {
+      if (
+        !/[a-z]/i.test(m[1]) ||
+        !witness.includes(key(m[1])) ||
+        !b.includes(m[2]) ||
+        !cents(m[2])
+      )
+        return null;
+      items.push({ description: m[1], amount: m[2], quantity: 1 });
+    } else if (items.length) {
+      const option = line.replace(/^> */, "");
+      if (
+        !/^[a-z][a-z &/-]{1,39}$/i.test(option) ||
+        !witness.includes(key(option))
+      )
+        return null;
+      items[items.length - 1].description += " · " + option;
+    } else if (
+      !/\b(?:server|cashier|order|table|check)\b/i.test(line) ||
+      /\d\.\d\d/.test(line)
+    )
+      return null;
+  }
+  const sum = items.reduce((s, i) => s + cents(i.amount), 0);
+  if (items.length < 2 || sum + cents(tax) !== cents(total)) return null;
+  const expected = items
+    .map((i) => i.amount)
+    .concat([tax, total, total, "0.00"])
+    .sort();
+  if (
+    JSON.stringify((b.match(/\b\d+\.\d\d\b/g) ?? []).sort()) !==
+    JSON.stringify(expected)
+  )
+    return null;
+  return {
+    ...p,
+    items,
+    subtotal: (sum / 100).toFixed(2),
+    total,
+    tax,
+    billDate: iso,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}

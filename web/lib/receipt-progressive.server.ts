@@ -494,6 +494,46 @@ export function receiptQuarterTurn(
     return 270;
   return 0;
 }
+// Some phone recognizers read upside-down text but return boxes in the
+// original image coordinates. Require a reversed footer, a matching
+// settlement column, and multiple product prices below the total.
+export function receiptUpsideDown(
+  lines: ReturnType<typeof readReceiptOpticalEvidence>,
+) {
+  const y = (l: (typeof lines)[number]) => (l.box[1] + l.box[3]) / 2;
+  const right = lines.filter((l) => l.box[0] > 0.45);
+  const totals = right.filter((l) => /^total\b/i.test(l.text.trim()));
+  if (totals.length !== 1 || y(totals[0]) > 0.35) return false;
+  const total = y(totals[0]);
+  const prices = lines.filter(
+    (l) => l.box[2] < 0.45 && /^[$£€₱]?\d+[.,]\d\d$/.test(l.text.trim()),
+  );
+  const aligned = (l: (typeof lines)[number]) =>
+    prices.some((p) => Math.abs(y(p) - y(l)) < 0.035);
+  return (
+    aligned(totals[0]) &&
+    right.some((l) => /^tax\b/i.test(l.text) && y(l) > total && aligned(l)) &&
+    right.some(
+      (l) =>
+        /^(?:change|cash|credit|paid)\b/i.test(l.text) &&
+        y(l) < total &&
+        aligned(l),
+    ) &&
+    prices.filter((l) => y(l) > total + 0.1).length >= 3 &&
+    lines.some((l) => y(l) < total && /\bthank (?:you|u)\b/i.test(l.text)) &&
+    lines.some(
+      (l) =>
+        y(l) > 0.65 && /\b(?:server|cashier|order|table|check)\b/i.test(l.text),
+    )
+  );
+}
+
+export function invertedPhoneReceipt(phone?: ReceiptPreviewResult | null) {
+  if (!phone) return false;
+  const lines = readReceiptOpticalEvidence(phone.receiptText);
+  return !receiptQuarterTurn(lines) && receiptUpsideDown(lines);
+}
+
 export async function orientedReceiptImage(
   bytes: Uint8Array,
   phone?: ReceiptPreviewResult | null,
@@ -502,7 +542,8 @@ export async function orientedReceiptImage(
   // its worker, so the consent-gated image fallback can reuse the pixels.
   const image = await getBoundedImportImagePreview(bytes);
   if (!phone) return image;
-  const angle = receiptQuarterTurn(readReceiptOpticalEvidence(phone.receiptText));
+  const lines = readReceiptOpticalEvidence(phone.receiptText);
+  const angle = receiptQuarterTurn(lines) || (receiptUpsideDown(lines) ? 180 : 0);
   if (!angle) return image;
   const { data, width, height } = image;
   const { default: sharp } = await import("sharp");
@@ -510,5 +551,5 @@ export async function orientedReceiptImage(
     .rotate(angle)
     .raw()
     .toBuffer();
-  return { data: pixels, width: height, height: width };
+  return angle === 180 ? { data: pixels, width, height } : { data: pixels, width: height, height: width };
 }

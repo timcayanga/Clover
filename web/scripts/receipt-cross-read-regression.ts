@@ -739,3 +739,33 @@ import { pairedServiceColumns } from "../lib/receipt-sterling-table";
   ])
     assert.equal(pairedServiceColumns(server, bill(bad)), null);
 }
+
+import { pairedNumberedMeals } from "../lib/receipt-cross-read";
+{
+  const stamp = "SUN JUN 24 20:49:53 2018";
+  const a = {
+    ...scan(
+      "Oak Cafe\n" +
+        stamp +
+        "\nServer 1\n1 #4 Soup 4.00\nHot\n1 #4 Soup 4.00\nMild\nTAX A 0.80\nTotal 8.80\nCREDIT 8.80\nCHANGE 0.00",
+    ),
+    merchantName: "Oak Cafe",
+  };
+  const reverse =
+    "0.00 CHANGE\n8.80 CREDIT\n8.80 Total\n0.80 TAX\nMild\n4.00 Soup\nHot\n4.00 Soup\n" +
+    stamp +
+    "\nOak Cafe";
+  const got = pairedNumberedMeals(a, scan(reverse));
+  assert.deepEqual(
+    got?.items.map((i) => i.description),
+    ["Soup · Hot", "Soup · Mild"],
+  );
+  assert.equal(got?.billDate, "2018-06-24T00:00:00.000Z");
+  assert.equal(got?.requiresReview, true);
+  for (const s of [
+    reverse.replace("8.80", "9.80"),
+    reverse.replace("Mild", "Cold"),
+    reverse.replace("2018", "2019"),
+  ])
+    assert.equal(pairedNumberedMeals(a, scan(s)), null);
+}
