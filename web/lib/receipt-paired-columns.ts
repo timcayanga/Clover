@@ -450,7 +450,7 @@ export function pairedServiceMenu(
         candidate?.quantity !== Number(m[1]) ||
         candidate.amount !== Number(m[3]) ||
         typeof candidate.description !== "string" ||
-        words(candidate.description) !== words(m[2])
+        words(candidate.description.replace(new RegExp("^"+m[1]+" +(?:[×x] +)?"), "")) !== words(m[2])
       )
         return null;
     }

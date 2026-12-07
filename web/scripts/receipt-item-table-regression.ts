@@ -4460,6 +4460,11 @@ import {pairedCardRecap,reviewCurrencyRecap} from "../lib/receipt-paired-recap";
   assert.equal(read(net).total,"11.00");
   assert.equal(read(net).items[0].amount,"10.00");
   assert.ok(read(net).currencyWarning);
+  const located = {...service("07000 Langkawi\nTel: 60123456789\n"+net),currency:"MYR",currencySource:"receipt_location" as const};
+  const localPhone = {...service("07000 Langkaw1\nTel: 6O123456789\n"+net),currency:"USD",currencySource:"user_default" as const};
+  assert.equal(reviewCurrencyRecap(located,localPhone,"ISO 4217").currencyWarning,null);
+  assert.ok(reviewCurrencyRecap(located,localPhone,"IDR").currencyWarning);
+  assert.equal(reviewCurrencyRecap(located,localPhone,"MYR").requiresReview,true);
   assert.equal(read(net).requiresReview,true);
   for(const bad of [net.replace("2 Tea","3 Tea"),net.replace("10%","15%"),net+"\nPaid USD 11.00"])assert.equal(read(bad),p);
 }

@@ -1,3 +1,4 @@
+import { inferReceiptLocationCurrency } from "./receipt-currency-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readLocalReceiptOcrText,
@@ -199,7 +200,7 @@ function serviceRead(x: Bill) {
   items.push({ description: "S.CHRG " + rate + "%", amount: fee });
   return { mark, proof: { items, subtotal: sub, total, serviceCharge: fee } };
 }
-export function reviewCurrencyRecap(p: Bill, h?: Bill | null): Bill {
+export function reviewCurrencyRecap(p: Bill, h?: Bill | null, visualCurrency?: unknown): Bill {
   if (
     !h ||
     p === h ||
@@ -219,12 +220,22 @@ export function reviewCurrencyRecap(p: Bill, h?: Bill | null): Bill {
     JSON.stringify(a.proof) !== JSON.stringify(b.proof)
   )
     return p;
+  // A format label such as ISO 4217 supplies no currency. Use a regional
+  // suggestion only when both readings identify it and no provider disagrees.
+  const region = (x: Bill) => inferReceiptLocationCurrency(
+    (transcript(x) ?? "").replace(/^(Tel\.? *:? *\+?6)O(?=\d{8,10}\b)/gim, (_, prefix) => prefix + "0"),
+  )?.currency;
+  const reported = String(visualCurrency ?? "").trim().toUpperCase();
+  const agreedRegion = p.currencySource === "receipt_location" &&
+    (h.currencySource === "user_default" || h.currency === p.currency) &&
+    ["", "ISO 4217", p.currency].includes(reported) &&
+    region(p) === p.currency && region(h) === p.currency;
   return {
     ...p,
     ...a.proof,
     tax: null,
     deviceItemEvidence: h.receiptText,
-    currencyWarning: "Check the currency before splitting this bill.",
+    currencyWarning: agreedRegion ? null : "Check the currency before splitting this bill.",
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(35, p.confidence),
