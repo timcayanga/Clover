@@ -204,3 +204,171 @@ export function recoverAmountDue(
     confidence: Math.min(40, p.confidence),
   };
 }
+
+// Some registers include the percentage service fee in Sub/Ttl. A single
+// disputed row can be recovered if both readers agree on the subtotal, tax, tender and fee rate
+// and exactly one observed price makes the pre-fee basket balance.
+export function recoverInclusiveFee(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown>,
+): Bill {
+  if (
+    !phone ||
+    phone === p ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    visual.currency !== "USD" ||
+    visual.tip ||
+    visual.discount ||
+    visual.rounding ||
+    !Array.isArray(visual.line_items)
+  )
+    return p;
+  const total = cents(visual.total),
+    sub = cents(visual.subtotal),
+    fee = cents(visual.service_charge),
+    tax = cents(visual.tax);
+  if (!(total === sub + tax && tax > 0 && sub > fee && fee > 0)) return p;
+
+  function read(b: Bill) {
+    if (
+      b.currency !== "USD" ||
+      b.currencyWarning ||
+      b.participants.length ||
+      b.splitAllocations.length ||
+      b.reviewOnlyItems?.length ||
+      [b.discount, b.tip, b.rounding].some(Number) ||
+      (b.total && cents(b.total) !== total) ||
+      hasConflictingReceiptTotalReading(
+        readReceiptOpticalEvidence(b.receiptText),
+      )
+    )
+      return null;
+    const t = readLocalReceiptOcrText(b.receiptText)
+      ?.trim()
+      .replace(/(\d),(\d\d)\b/g, "$1.$2");
+    if (
+      !t ||
+      classifyUnsettledPurchaseDocument(t) ||
+      hasConflictingCashSettlement(t) ||
+      /\b(?:refund|void|change|tip|discount|deposit|partial|balance|reversal)\b|[-−(] *\$?\d+\.\d\d/i.test(
+        t,
+      )
+    )
+      return null;
+    const end =
+      /^serv(?:ice)?[. ]+charge\((\d+(?:\.\d+)?)([%X])\) (\d+\.\d\d)\nsub(?:\/tt[l1]| *total) (\d+\.\d\d)\ntax (\d+\.\d\d)\n\*?(?:drv thru|total|take out|dine in) (\d+\.\d\d)\ncash (\d+\.\d\d)$/im.exec(
+        t,
+      );
+    if (
+      !end ||
+      end.index + end[0].length !== t.length ||
+      cents(end[4]) !== sub ||
+      cents(end[5]) !== tax ||
+      cents(end[6]) !== total ||
+      cents(end[7]) !== total ||
+      Math.round(((sub - fee) * Number(end[1])) / 100) !== fee
+    )
+      return null;
+    const rows = [...t.slice(0, end.index).matchAll(/^(.+?) +(\d+\.\d\d)$/gm)];
+    return {
+      rows,
+      rate: Number(end[1]),
+      confirmed: end[2] === "%" && cents(end[3]) === fee,
+    };
+  }
+  const a = read(p),
+    b = read(phone);
+  if (
+    !a ||
+    !b ||
+    a.rate !== b.rate ||
+    !a.confirmed ||
+    a.rows.length !== b.rows.length
+  )
+    return p;
+  const priced = visual.line_items.filter((i) => i?.amount != null);
+  if (
+    !priced.length ||
+    priced.length !== a.rows.length ||
+    visual.line_items.some(
+      (i) =>
+        !i ||
+        i.participant_allocations?.length ||
+        (i.amount == null &&
+          (i.unit_price || /\d+\.\d\d/.test(String(i.description)))),
+    )
+  )
+    return p;
+  const items: Bill["items"] = [];
+  let disputed = 0,
+    sum = 0;
+  const clean = (s: string) => s.replace(/\*/g, "").replace(/^1 +/, "").trim();
+  function sameLabel(raw: string, label: string) {
+    const observed = key(clean(raw)),
+      expected = key(label);
+    if (observed === expected) return true;
+    if (
+      expected.length < 6 ||
+      observed.length !== expected.length ||
+      observed.replace(/\D/g, "") !== expected.replace(/\D/g, "")
+    )
+      return false;
+    return [...expected].filter((c, i) => c !== observed[i]).length === 1;
+  }
+  for (const [i, row] of priced.entries()) {
+    if (
+      typeof row.description !== "string" ||
+      Number(row.quantity ?? 1) !== 1 ||
+      (row.unit_price != null && cents(row.unit_price) !== cents(row.amount))
+    )
+      return p;
+    const label = clean(row.description),
+      left = cents(a.rows[i][2]),
+      right = cents(b.rows[i][2]);
+    if (
+      !key(label) ||
+      /\b(?:payment|tax|cash|charge|total|subtotal|tender|fee)\b/i.test(
+        label,
+      ) ||
+      !sameLabel(a.rows[i][1], label) ||
+      cents(row.amount) !== left ||
+      !(right > 0 && left > 0)
+    )
+      return p;
+    if (left !== right) {
+      if (
+        !sameLabel(b.rows[i][1], label) ||
+        String(left).length !== String(right).length ||
+        [...String(left)].filter((digit, j) => digit !== String(right)[j])
+          .length !== 1
+      )
+        return p;
+      disputed++;
+    }
+    // The visual and server readings already agree. Use a different phone
+    // price only when their basket fails and this is the sole disagreement.
+    items.push({ description: label, amount: format(right), quantity: 1 });
+    sum += right;
+  }
+  if (disputed !== 1 || sum + fee !== sub) return p;
+  const merchantName =
+    typeof visual.merchant_raw === "string" &&
+    phone.merchantName === visual.merchant_raw
+      ? phone.merchantName
+      : p.merchantName;
+  return {
+    ...p,
+    merchantName,
+    items,
+    subtotal: format(sum),
+    serviceCharge: format(fee),
+    tax: format(tax),
+    total: format(total),
+    deviceItemEvidence: phone.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}

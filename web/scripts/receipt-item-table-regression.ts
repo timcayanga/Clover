@@ -4751,3 +4751,60 @@ import { pairedBarcodeSale } from "../lib/receipt-paired-gst";
   const invalid = raw.replace("3931", "3932");
   assert.equal(pairedBarcodeSale(bill(invalid), bill(invalid.replace("Shop", "Store"))), null);
 }
+
+{
+  const visual = { transaction_date: "2018-03-18" };
+  const read = (server: string, phone: string) => corroboratePurchaseTimestamp(
+    { ...registerRead, billDate: null, receiptText: opticalText(server),
+      backupParser: { ...registerRead.backupParser!, schemaValidated: true, confidence: 92 } },
+    { ...registerRead, billDate: null, receiptText: opticalText(phone) },
+    visual,
+  );
+  const stamp = "Mar09'18 8:20PM";
+  const corrected = read(stamp, "MARO9 18 8:20PM");
+  assert.equal(corrected.billDate?.slice(0, 10), "2018-03-09");
+  assert.equal(corrected.requiresReview, true);
+  assert.equal(read("29FEB 20 8:20PM", "29FEB 20 8:20PM").billDate?.slice(0, 10), "2020-02-29");
+  for (const other of ["Mar08 18 8:20PM", "Mar09 18 8:21PM", "Expires\n" + stamp, stamp + "\n04/15/2018"]) {
+    assert.equal(read(stamp, other).billDate, null);
+  }
+  for (const invalid of ["29FEB 19 8:20PM", "MARO9 18 8:20PM", "Mar09 18"]) {
+    assert.equal(read(invalid, invalid).billDate, null);
+  }
+}
+
+import { recoverInclusiveFee } from "../lib/receipt-amount-due";
+{
+  const text = "Cafe\nBurger 5.90\nTea 4.00\nServ.Charge(2%) 0.20\nSub/Ttl 10.20\nTax 0.80\nTotal 11.00\nCash 11.00";
+  const phone = text.replace("5.90", "6.00");
+  const read = (t: string) => ({ ...registerRead, total: null, receiptText: opticalText(t) });
+  const visual = {
+    currency: "USD", total: 11, subtotal: 10.2, service_charge: 0.2, tax: 0.8,
+    line_items: [{ description: "Burger", amount: 6.10 }, { description: "Tea", amount: 4 }],
+  };
+  const first = read(text.replace("5.90", "6.10"));
+  const recovered = recoverInclusiveFee(first, read(phone), visual);
+  assert.equal(recovered.total, "11.00");
+  assert.equal(recovered.items[0].amount, "6.00");
+  assert.equal(recovered.subtotal, "10.00");
+  assert.equal(recovered.serviceCharge, "0.20");
+  assert.equal(recovered.itemAmountsNeedReview, true);
+  for (const wrong of ["6.01", "6.10", "5.99"]) {
+    assert.equal(recoverInclusiveFee(first, read(phone.replace("6.00", wrong)), visual), first);
+  }
+  for (const bad of [phone.replace("Burger", "Cake"), phone.replace("Cash 11", "Cash 12"),
+    phone.replace("2%", "5%"), phone.replace("4.00", "4.01")]) {
+    assert.equal(recoverInclusiveFee(first, read(bad), visual), first);
+  }
+}
+
+import { weekdayRegisterDate } from "../lib/receipt-date-evidence";
+{
+  const stamp = "Sat 2/09/19 5:30pm";
+  assert.equal(weekdayRegisterDate(stamp)?.slice(0, 10), "2019-02-09");
+  assert.equal(weekdayRegisterDate("SAT 09/2/2019 5:30p")?.slice(0, 10), "2019-02-09");
+  assert.equal(weekdayRegisterDate("Wed 2/09/19 5:30pm"), null);
+  assert.equal(weekdayRegisterDate("Tue 1/7/25 5:30pm"), null);
+  assert.equal(weekdayRegisterDate(stamp + "\n12/15/19"), null);
+  assert.equal(weekdayRegisterDate("Expires\n" + stamp), null);
+}

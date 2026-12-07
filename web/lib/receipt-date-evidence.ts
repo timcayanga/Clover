@@ -336,3 +336,17 @@ export function singlePrintedPurchaseDate(text: string) {
   if (dates.length !== 1 || otherDateLabel.test(normalized)) return null;
   return dates[0] + "T00:00:00.000Z";
 }
+
+// A printed weekday can disambiguate month/day order without relying on
+// the user's currency. Both possible orders sometimes land on that weekday.
+export function weekdayRegisterDate(source: string) {
+  if (otherDateLabel.test(source) || /\b(?:expires?|reprint|reservation|delivery date)\b/i.test(source)) return null;
+  const stamps = [...source.matchAll(/^[ \t]*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[ \t]+(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)[ \t]+(?:[01]?\d|2[0-3]):[0-5]\d(?:[ap]m?)?[ \t]*$/gim)];
+  if (stamps.length !== 1) return null;
+  const [stamp, weekday, a, b, year] = stamps[0];
+  if (getExplicitEvidenceDates(source.replace(stamp, "")).length) return null;
+  const weekdayIndex = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday.toLowerCase());
+  const candidates = getExplicitEvidenceDates(a + "/" + b + "/" + year)
+    .filter(iso => new Date(iso).getUTCDay() === weekdayIndex);
+  return candidates.length === 1 ? candidates[0] + "T00:00:00.000Z" : null;
+}

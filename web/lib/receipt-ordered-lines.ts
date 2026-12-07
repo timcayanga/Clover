@@ -1,4 +1,4 @@
-import { suggestedUSPurchaseDate } from "./receipt-date-evidence";
+import { singlePrintedPurchaseDate, suggestedUSPurchaseDate, weekdayRegisterDate } from "./receipt-date-evidence";
 import { readGuestCheck } from "./receipt-tax-columns";
 import type { ReceiptPreviewResult } from "./split-bill";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
@@ -1944,11 +1944,60 @@ export function includedVatRecap(
 // Recover only an absent date. Both optical reads and the visual date
 // must agree. A US register may drop the month separator. Day-first
 // order additionally needs UK location evidence when ambiguous.
+// Compact register clocks sometimes fool the visual reader into using the
+// year twice (e.g. Sep30'17 becomes September 17). Require matching clocks
+// in both optical reads and at least one literal day reading.
+function registerClock(text: string) {
+  if (!text ||
+      /\b(?:expiry|expires?|valid until|birth|due date|reprint|reservation|delivery date)\b/i.test(text)) return null;
+  const stamp = /^[ \t]*(?:([a-z]{3})([0O]?\d|[12]\d|3[01])|(\d{1,2})([a-z]{3}))(?:['’°] *| +)(\d\d) +((?:[01]?\d|2[0-3]):[0-5]\d(?:[AP][MH])?)[ \t]*$/gim;
+  const matches = [...text.matchAll(stamp)];
+  if (matches.length !== 1) return null;
+  const [, month, day, firstDay, lastMonth, year, time] = matches[0];
+  const digits = (day ?? firstDay).replace(/O/i, "0");
+  const normalized = digits + (month ?? lastMonth) + " " + year + " " + time;
+  const date = singlePrintedPurchaseDate(normalized);
+  if (!date || date !== singlePrintedPurchaseDate(text.replace(stamp, normalized))) return null;
+  return { date, time: time.toUpperCase(), literal: !/O/i.test(day ?? firstDay) };
+}
+
+function pairedRegisterDate(p: Bill, phone: Bill) {
+  if ([p, phone].some(read =>
+    receiptDateDisagreements(readReceiptOpticalEvidence(read.receiptText)).length
+  )) return null;
+  const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  const deviceText = readLocalReceiptOcrText(phone.receiptText) ?? "";
+  const server = registerClock(text);
+  if (!server) {
+    const weekday = !p.billDate && weekdayRegisterDate(text);
+    return weekday && weekday === weekdayRegisterDate(deviceText) ? weekday : null;
+  }
+  const device = registerClock(deviceText);
+  if (!device || device.date !== server.date || device.time !== server.time ||
+      (!server.literal && !device.literal)) return null;
+  const repeatedYear = p.billDate?.slice(0, 7) === server.date.slice(0, 7) &&
+    p.billDate.slice(8, 10) === server.date.slice(2, 4);
+  return !p.billDate || repeatedYear ? server.date : null;
+}
+
 export function corroboratePurchaseTimestamp(
   p: Bill,
   phone: Bill | null | undefined,
   visual: Record<string, unknown>,
 ): Bill {
+  if (phone && phone !== p && p.backupParser?.schemaValidated &&
+      (p.backupParser.confidence ?? 0) >= 80) {
+    const printed = pairedRegisterDate(p, phone);
+    if (printed && printed !== p.billDate && (!phone.billDate || phone.billDate === printed)) {
+      return {
+        ...p,
+        billDate: printed,
+        deviceItemEvidence: phone.receiptText,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+    }
+  }
   const iso = visual.transaction_date;
   if (
     !phone ||

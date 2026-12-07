@@ -1,6 +1,6 @@
 import { pairedInclusiveVat } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
-import { recoverAmountDue } from "@/lib/receipt-amount-due";
+import { recoverAmountDue, recoverInclusiveFee } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
 import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
@@ -143,7 +143,8 @@ const tryReceiptBackup = async (params: {
     const recap = recoverPricedProof(witnessed, params.phone, visual);
     const priced = recoverExtendedCheck(recap, params.phone, visual);
     const checked = recoverAmountDue(priced, params.phone, visual);
-    const basket = recoverCountedGst(checked, params.phone, visual);
+    const inclusive = recoverInclusiveFee(checked, params.phone, visual);
+    const basket = recoverCountedGst(inclusive, params.phone, visual);
     const labeled = corroborateRegisterLabels(basket, params.phone ?? params.spelling, visual);
     const final = reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
