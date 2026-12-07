@@ -403,3 +403,271 @@ export function reviewRegisterNumbers(p: Bill): Bill {
     confidence: Math.min(30, p.confidence),
   };
 }
+
+function linesIncludeTotal(text: string, total: string) {
+  return text.split(/\s+/).includes(total);
+}
+
+// Long register tapes can have a slanted price column. Match the ordered
+// extensions independently of the OCR line breaks. Never solve an unknown
+// amount by subtracting other items from the total.
+export function recoverRegisterColumn(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  if (
+    !h ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 80 ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length < 5 ||
+    v.line_items.length > 160 ||
+    !exact(v.total) ||
+    !exact(v.subtotal) ||
+    !(v.tax === 0 || exact(v.tax)) ||
+    v.currency !== "USD" ||
+    [v.discount, v.tip, v.rounding, v.service_charge].some(Number) ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "USD" ||
+        x.currencyWarning ||
+        [x.tip, x.discount, x.rounding, x.serviceCharge].some(Number) ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        (x.total && cents(x.total) !== cents(v.total)),
+    )
+  )
+    return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    classifyUnsettledPurchaseDocument(a) ||
+    classifyUnsettledPurchaseDocument(b) ||
+    /\b(?:discount|refund|coupon|void|return|deposit)\b/i.test(a)
+  )
+    return p;
+  if (
+    p.items.length &&
+    p.items.every((i) => exact(Number(i.amount))) &&
+    p.items.reduce((s, i) => s + cents(i.amount), 0) === cents(v.subtotal) &&
+    cents(p.tax) === cents(v.tax) &&
+    cents(p.total) === cents(v.total)
+  )
+    return p;
+  const parts = a.split(/^SUBTOTAL +(\d+\.\d\d) *$/im);
+  if (parts.length !== 3 || cents(parts[1]) !== cents(v.subtotal)) return p;
+  const [body, , footer] = parts;
+  const total = [...footer.matchAll(/^TOTAL +(\d+\.\d\d) *$/gim)];
+  const taxes = [
+    ...footer.matchAll(
+      /^(?:TOTAL )?TAX +(?:(?:\d+ +)?\d+\.\d+ *% +)?(\d*\.\d\d) *$/gim,
+    ),
+  ];
+  if (
+    total.length !== 1 ||
+    cents(total[0][1]) !== cents(v.total) ||
+    !taxes.length ||
+    taxes.reduce((s, m) => s + cents(m[1]), 0) !== cents(v.tax) ||
+    cents(v.subtotal) + cents(v.tax) !== cents(v.total)
+  )
+    return p;
+  const visual = v.line_items;
+  if (
+    visual.some(
+      (i) =>
+        !i ||
+        typeof i.description !== "string" ||
+        !key(i.description) ||
+        !exact(i.amount) ||
+        i.participant_allocations?.length,
+    )
+  )
+    return p;
+  type Entry = { amount: number; code?: string };
+  let prices: Entry[] = [];
+  const foodStamps = /\bFS$/im.test(body);
+  if (foodStamps) {
+    if (
+      !linesIncludeTotal(b, total[0][1]) ||
+      (body.match(/\b\d{9,13}\b/g) ?? []).length !== visual.length
+    )
+      return p;
+    prices = Array.from(
+      body.matchAll(/(?:^|[ \n])(\d*\.\d\d)\s+FS *$/gim),
+      (m) => ({ amount: cents(m[1]) }),
+    );
+    if (prices.length !== visual.length) return p;
+  } else {
+    // Mixed tax flags. Require the phone to repeat every extension in order,
+    // including a coded product omitted by the visual reader.
+    const tender = /^CASH TEND +(\d+\.\d\d)\nCHANGE DUE +(\d+\.\d\d)$/im.exec(
+      footer,
+    );
+    if (!tender || cents(tender[1]) - cents(tender[2]) !== cents(v.total))
+      return p;
+    for (const line of body.split("\n")) {
+      const m = /(?:^| )(\d+\.\d\d)(?: +[RXY])? *$/.exec(line);
+      if (!m) continue;
+      const code = /^(\d{8,14}) +\d{10,14} +[A-Z] +/.exec(line)?.[1];
+      prices.push({ amount: cents(m[1]), code });
+    }
+    if (
+      prices.length !== visual.length + 1 ||
+      prices.filter((i) => i.code).length !== 1
+    )
+      return p;
+    if (
+      !b.split(/\s+/).includes(prices.find((x) => x.code)!.code!) ||
+      !b.includes(parts[1]) ||
+      !b.includes(tender[1]) ||
+      !b.includes(tender[2])
+    )
+      return p;
+    const stream = Array.from(
+      b
+        .split(/^SUBTOTAL /im)[0]
+        .matchAll(/(?:^| )(\d+\.\d\d)(?: +[RXY])? *$/gm),
+      (m) => cents(m[1]),
+    );
+    if (
+      !stream.some((_, i) => prices.every((x, j) => x.amount === stream[i + j]))
+    )
+      return p;
+  }
+  if (
+    prices.some((x) => x.amount <= 0) ||
+    prices.reduce((s, x) => s + x.amount, 0) !== cents(v.subtotal)
+  )
+    return p;
+  // Product names and price columns drift vertically on long tapes.
+  // Require one optical label per extension and ordered agreement at
+  // neighboring positions before preferring a complete printed label.
+  const labels = foodStamps
+    ? body
+        .split("\n")
+        .map((line) =>
+          line
+            .replace(/\b\d{9,13}\b.*$/, "")
+            .replace(/(?:^| )\d*\.\d\d(?: +FS)? *$/i, "")
+            .replace(/^FS$/i, "")
+            .trim(),
+        )
+        .filter((line) => /[A-Za-z]/.test(line))
+        .slice(-prices.length)
+    : [];
+  const similar = (a: string, b: string) => {
+    const grams = (s: string) =>
+      Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2));
+    const x = grams(key(a)),
+      y = grams(key(b));
+    return (
+      x.length > 0 &&
+      y.length > 0 &&
+      x.filter((g) => y.includes(g)).length >=
+        Math.max(x.length, y.length) * 0.45
+    );
+  };
+  const ordered =
+    labels.length === visual.length &&
+    labels.filter((s, i) => similar(s, visual[i].description)).length >=
+      labels.length * 0.85;
+  const items: Bill["items"] = [];
+  let changed = 0,
+    index = 0,
+    matched = 0;
+  const words = key(body),
+    phoneWords = key(b);
+  for (const { amount, code } of prices) {
+    if (code) {
+      items.push({ description: code, quantity: 1, amount: money(amount) });
+      continue;
+    }
+    const row = visual[index++];
+    if (
+      !row ||
+      (row.quantity != null &&
+        (!Number.isFinite(row.quantity) || row.quantity <= 0))
+    )
+      return p;
+    if (words.includes(key(row.description))) matched++;
+    if (amount !== cents(row.amount)) {
+      const left = money(amount),
+        right = money(cents(row.amount));
+      if (
+        !foodStamps ||
+        ++changed > 1 ||
+        left.length !== right.length ||
+        [...left].filter((c, i) => c !== right[i]).length !== 1 ||
+        Number(row.quantity ?? 1) !== 1
+      )
+        return p;
+    }
+    let description = row.description;
+    if (ordered) {
+      const i = index - 1;
+      const label = labels[i].replace(/\\/g, "/").replace(/\b0(?=[A-Z])/g, "O");
+      const anchored =
+        labels.length >= 8 &&
+        i > 0 &&
+        i + 1 < labels.length &&
+        similar(labels[i - 1], visual[i - 1].description) &&
+        similar(labels[i + 1], visual[i + 1].description);
+      if (
+        (similar(label, description) || anchored) &&
+        label.length <= 80 &&
+        !/\d{5}|\b(?:tax|subtotal|cash|total)\b/i.test(label)
+      ) {
+        description =
+          key(label).replace(/0/g, "o") ===
+            key(description).replace(/0/g, "o") && label.includes("0")
+            ? description
+            : label;
+      }
+    } else if (!foodStamps) {
+      const matches = body
+        .split("\n")
+        .filter((line) => line.includes(money(amount)))
+        .map((line) => /^([A-Z][A-Z /-]+) +\d{10,14}\b/.exec(line)?.[1]?.trim())
+        .filter(
+          (label): label is string =>
+            !!label &&
+            phoneWords.includes(key(label)) &&
+            Math.abs(key(label).length - key(description).length) <= 2 &&
+            key(label).slice(0, 2) === key(description).slice(0, 2),
+        );
+      if (matches.length === 1) description = matches[0];
+    }
+    items.push({
+      description,
+      quantity: row.quantity ?? 1,
+      amount: money(amount),
+    });
+  }
+  if (index !== visual.length || matched < visual.length * 0.55) return p;
+  const date = typeof v.transaction_date === "string" ? v.transaction_date : "";
+  const us = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date);
+  const stamp = us && us[2] + "/" + us[3] + "/" + us[1].slice(2);
+  const supported =
+    stamp &&
+    a.includes(stamp) &&
+    b.includes(stamp) &&
+    (!h.billDate || h.billDate.slice(0, 10) === date) &&
+    new Date(date + "T00:00:00Z").toJSON()?.startsWith(date);
+  return {
+    ...p,
+    items,
+    billDate: p.billDate ?? (supported ? date + "T00:00:00.000Z" : null),
+    subtotal: parts[1],
+    tax: cents(v.tax) ? money(cents(v.tax)) : null,
+    total: total[0][1],
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(30, p.confidence),
+  };
+}

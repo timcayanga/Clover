@@ -538,3 +538,142 @@ export function recoverCodedServiceTable(
     confidence: Math.min(35, p.confidence),
   };
 }
+
+// An unpaid restaurant statement can still supply editable items. The VAT
+// recap is inclusive. Keep the original unpaid evidence and require review.
+function statementTable(text: string) {
+  if (
+    !/DRAFT RECEIPT/i.test(text) ||
+    !/No payment received/i.test(text) ||
+    /\b(?:refund|void|discount|deposit|partial|credit|cash|change)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const stamp = /^Statement (\d\d)\/(\d\d)\/(\d{4}) \d\d:\d\d$/im.exec(text);
+  const section = text.split(/^.*\bTable +\d+ *$/im);
+  if (!stamp || section.length !== 2) return null;
+  const date = stamp[3] + "-" + stamp[2] + "-" + stamp[1] + "T00:00:00.000Z";
+  if (new Date(date).toJSON() !== date) return null;
+  const recap =
+    /^SU[B8]-TOTAL (\d+\.\d\d)\nService charge (\d+(?:\.\d+)?)% (\d+\.\d\d) A\nAmount due £(\d+\.\d\d)\nNo payment received\nA Tax Exempt on (\d+\.\d\d) : £0\.00 \(\3\)\nB VAT (\d+)% on (\d+\.\d\d) : £(\d+\.\d\d) \(\1\)$/im.exec(
+      section[1],
+    );
+  if (!recap) return null;
+  const [, subtotal, rate, fee, total, exempt, vat, base, tax] = recap;
+  if (
+    fee !== exempt ||
+    Number(rate) > 30 ||
+    Math.round((cents(subtotal) * Number(rate)) / 100) !== cents(fee) ||
+    cents(subtotal) + cents(fee) !== cents(total) ||
+    cents(base) + cents(tax) !== cents(subtotal) ||
+    Math.round((cents(base) * Number(vat)) / 100) !== cents(tax)
+  )
+    return null;
+  const items: Bill["items"] = [];
+  let pending = "";
+  for (const line of section[1].slice(0, recap.index).trim().split("\n")) {
+    const row = /^(.+?) +(?:(\d+\.\d\d) +)?(\d+\.\d\d) [B8]$/.exec(line);
+    if (!row) {
+      if (pending || /\d[.,]\d\d/.test(line) || !/[a-z]/i.test(line))
+        return null;
+      pending = line + " ";
+      continue;
+    }
+    const label = pending + row[1];
+    pending = "";
+    const quantity = row[2] ? cents(row[3]) / cents(row[2]) : 1;
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 99 ||
+      !cents(row[3]) ||
+      /\d[.,]\d\d/.test(label)
+    )
+      return null;
+    const description = label.startsWith(quantity + " ")
+      ? label.slice(String(quantity).length + 1)
+      : label;
+    if (!/[a-z]/i.test(description)) return null;
+    items.push({ description, quantity, amount: row[3] });
+  }
+  if (
+    pending ||
+    !items.length ||
+    items.reduce((s, i) => s + cents(i.amount!), 0) !== cents(subtotal)
+  )
+    return null;
+  return {
+    date,
+    items,
+    subtotal,
+    fee,
+    rate,
+    total,
+    merchant: text.trim().split("\n")[0],
+  };
+}
+
+export function pairedSterlingStatement(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "GBP" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length,
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (!a || !b || a === b || !a.includes("Amount due £")) return null;
+  const x = statementTable(a),
+    y = statementTable(b);
+  if (
+    !x ||
+    !y ||
+    key(x.merchant) !== key(y.merchant) ||
+    !key(x.merchant) ||
+    x.date !== y.date ||
+    x.total !== y.total ||
+    x.rate !== y.rate ||
+    x.fee !== y.fee ||
+    x.items.length !== y.items.length ||
+    [p, h].some(
+      (r) =>
+        (r.total && r.total !== x.total) ||
+        (r.billDate && r.billDate.slice(0, 10) !== x.date.slice(0, 10)),
+    )
+  )
+    return null;
+  const comparable = (s: string) => key(s).replace(/[il1]/g, "l");
+  if (
+    x.items.some(
+      (i, j) =>
+        i.amount !== y.items[j].amount ||
+        i.quantity !== y.items[j].quantity ||
+        comparable(i.description) !== comparable(y.items[j].description),
+    )
+  )
+    return null;
+  return {
+    ...p,
+    merchantName: x.merchant,
+    billDate: x.date,
+    total: x.total,
+    subtotal: x.subtotal,
+    items: [
+      ...x.items,
+      { description: "Service Charge " + x.rate + "%", amount: x.fee },
+    ],
+    tax: null,
+    tip: null,
+    serviceCharge: null,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}

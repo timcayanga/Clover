@@ -811,3 +811,153 @@ export function reviewFinalRead(
       }
     : result;
 }
+
+// A price can run into the end of a product name. Prefer the longer
+// printed price only with an independent label, a unique row, and the
+// printed subtotal and tax. Never infer the missing digits from the sum.
+export function recoverJoinedPrice(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  if (
+    !h ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 85 ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length < 3 ||
+    v.line_items.length > 100 ||
+    !positive(v.total) ||
+    !positive(v.subtotal) ||
+    !positive(v.tax) ||
+    cents(v.subtotal) + cents(v.tax) !== cents(v.total) ||
+    [v.tip, v.discount, v.service_charge, v.rounding].some(Number) ||
+    [p, h].some(
+      (x) =>
+        x.currency !== v.currency ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.reviewOnlyItems?.length ||
+        (x.total && cents(x.total) !== cents(v.total)) ||
+        [x.tip, x.discount, x.serviceCharge, x.rounding].some(Number),
+    )
+  )
+    return p;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        /\b(?:refund|void|coupon|discount|deposit|tip)\b/i.test(t),
+    )
+  )
+    return p;
+  const recap = [
+    ...a.matchAll(
+      /^SUBTOT(?:AL)? +(\d+\.\d\d)\nTAX +(\d+\.\d\d)\nTOTAL +(\d+\.\d\d)$/gim,
+    ),
+  ];
+  if (recap.length !== 1) return p;
+  const [, subtotal, tax, total] = recap[0];
+  if (
+    cents(subtotal) !== cents(v.subtotal) ||
+    cents(tax) !== cents(v.tax) ||
+    cents(total) !== cents(v.total) ||
+    !b.includes(subtotal) ||
+    !b.includes(tax) ||
+    !b.replace(/(\d)-(\d\d)\b/g, "$1.$2").includes(total)
+  )
+    return p;
+  if (
+    p.items.length &&
+    p.items.every((i) => positive(Number(i.amount))) &&
+    p.items.reduce((s, i) => s + cents(i.amount), 0) === cents(subtotal)
+  )
+    return p;
+  const printed = a.slice(0, recap[0].index),
+    items: Bill["items"] = [];
+  const serverKey = key(printed),
+    phoneKey = key(b);
+  let repairs = 0,
+    anchors = 0;
+  const joined = lines(b)
+    .map((s) => /^([A-Za-z][A-Za-z '’-]{6,})(\d+\.\d\d)$/.exec(s))
+    .filter((m): m is RegExpExecArray => !!m);
+  for (const row of v.line_items) {
+    if (
+      !row ||
+      typeof row.description !== "string" ||
+      !key(row.description) ||
+      !positive(row.amount) ||
+      row.participant_allocations?.length ||
+      (row.quantity != null &&
+        (!Number.isSafeInteger(row.quantity) || row.quantity <= 0))
+    )
+      return p;
+    let description = row.description,
+      amount = Number(row.amount).toFixed(2);
+    const candidates = joined.filter(
+      ([, name, price]) =>
+        price.length > amount.length &&
+        price.endsWith(amount) &&
+        key(description).startsWith(key(name)) &&
+        serverKey.includes(key(name)) &&
+        key(name).length >= 8,
+    );
+    if (candidates.length) {
+      if (
+        candidates.length !== 1 ||
+        ++repairs > 1 ||
+        Number(row.quantity ?? 1) !== 1
+      )
+        return p;
+      [, description, amount] = candidates[0];
+    }
+    if (
+      serverKey.includes(key(description)) ||
+      phoneKey.includes(key(description))
+    )
+      anchors++;
+    items.push({ description, amount, quantity: row.quantity ?? 1 });
+  }
+  if (
+    repairs !== 1 ||
+    anchors < items.length * 0.75 ||
+    items.reduce((s, i) => s + cents(i.amount), 0) !== cents(subtotal)
+  )
+    return p;
+  let merchantName = p.merchantName;
+  if (
+    /^restaurant$/i.test(merchantName ?? "") &&
+    typeof v.merchant_raw === "string" &&
+    / restaurant$/i.test(v.merchant_raw)
+  ) {
+    const name = key(v.merchant_raw.replace(/ restaurant$/i, ""));
+    if (
+      name.length >= 8 &&
+      [a, b].every((t) =>
+        lines(t)
+          .slice(0, 4)
+          .some((l) => receiptEditDistance(key(l), name) <= 2),
+      )
+    )
+      merchantName = v.merchant_raw;
+  }
+  return {
+    ...p,
+    merchantName,
+    items,
+    subtotal,
+    tax,
+    total,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(30, p.confidence),
+  };
+}

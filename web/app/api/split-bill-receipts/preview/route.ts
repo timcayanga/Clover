@@ -1,14 +1,14 @@
-import {recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
+import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
 import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed-cost";
 import { restorePackSizes, recoverRoundedTaxTable } from "@/lib/receipt-priced-labels";
 import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
-import { pairedInclusiveGrid, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
+import { pairedInclusiveGrid, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
@@ -177,7 +177,8 @@ const tryReceiptBackup = async (params: {
     const rounded = recoverRoundedTaxTable(reviewDamagedHeading(recoverPairedDue(pricedTable, params.phone, visual), params.phone, visual),params.phone,visual);
     const guest = recoverGuestCheck(rounded, params.phone, visual);
     const faded = recoverFadedCheck(guest, params.phone, visual);
-    const restored = recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual);
+    const column = recoverRegisterColumn(recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual), params.phone, visual);
+    const restored = recoverJoinedPrice(column, params.phone, visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;
@@ -403,6 +404,7 @@ export async function POST(request: Request) {
               ?? pairedBarcodeSale(preview, phone)
               ?? pairedGstTable(preview, phone)
               ?? pairedLeadingPrices(preview, phone)
+              ?? pairedSterlingStatement(preview, phone)
               ?? pairedSterlingTable(preview, phone)
               ?? pairedTakeout(preview, phone)
               ?? pairedInclusiveGrid(preview, phone)

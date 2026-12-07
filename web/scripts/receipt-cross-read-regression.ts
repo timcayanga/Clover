@@ -516,3 +516,136 @@ import {
   assert.equal(read(bundle, bundle.replace("salad", "bread")), "Lunch");
 }
 console.log("Cross-read receipt checks passed");
+
+import { recoverRegisterColumn } from "../lib/receipt-register-savings";
+import { pairedSterlingStatement } from "../lib/receipt-sterling-table";
+{
+  const names = ["Pears", "Apples", "Apples", "Milk", "Bread"];
+  const raw = [
+    "Market",
+    ...names.map((n, i) => n + " " + (1000000000 + i) + " 2.00 FS"),
+    "SUBTOTAL 10.00",
+    "TOTAL TAX .00",
+    "TOTAL 10.00",
+  ].join("\n");
+  const a = scan(raw),
+    b = scan("Market\nTOTAL 10.00");
+  const provider = {
+    ...v,
+    total: 10,
+    tax: 0,
+    line_items: names.map((description, i) => ({
+      description,
+      amount: i === 0 ? 2.8 : 2,
+    })),
+  };
+  const result = recoverRegisterColumn(a, b, provider);
+  assert.deepEqual(
+    result.items.map((i) => i.description),
+    names,
+  );
+  assert.equal(result.items[0].amount, "2.00");
+  assert.equal(result.itemAmountsNeedReview, true);
+  assert.equal(recoverRegisterColumn(a, scan("TOTAL 11.00"), provider), a);
+  assert.equal(recoverRegisterColumn(a, b, { ...provider, total: 9 }), a);
+  const missing = scan(raw.replace("Milk 1000000003 2.00 FS", ""));
+  assert.equal(recoverRegisterColumn(missing, b, provider), missing);
+}
+{
+  const raw = [
+    "Corner Cafe",
+    "DRAFT RECEIPT",
+    "Statement 04/03/2024 12:00",
+    "Bar Table 1",
+    "Soup 4.00 B",
+    "2 Tea 3.00 6.00 B",
+    "SUB-TOTAL 10.00",
+    "Service charge 10% 1.00 A",
+    "Amount due £11.00",
+    "No payment received",
+    "A Tax Exempt on 1.00 : £0.00 (1.00)",
+    "B VAT 20% on 8.33 : £1.67 (10.00)",
+  ].join("\n");
+  const bill = (t: string) => ({ ...scan(t), currency: "GBP" });
+  const other = raw.replace("SUB-TOTAL", "SU8-TOTAL");
+  const result = pairedSterlingStatement(bill(raw), bill(other));
+  assert.equal(result?.billDate, "2024-03-04T00:00:00.000Z");
+  assert.deepEqual(
+    result?.items.map((i) => i.amount),
+    ["4.00", "6.00", "1.00"],
+  );
+  assert.equal(result?.requiresReview, true);
+  assert.equal(result?.itemAmountsNeedReview, true);
+  for (const wrong of [
+    other.replace("Tea", "Coffee"),
+    other.replace("6.00", "7.00"),
+    other.replace("04/03", "03/04"),
+    other.replace("No payment received", "Paid"),
+  ])
+    assert.equal(pairedSterlingStatement(bill(raw), bill(wrong)), null);
+}
+
+import { recoverJoinedPrice } from "../lib/receipt-cross-read";
+{
+  const paper = scan(
+    "Bistro\nTea 3.00\nGarden SaladZ5.00\nSoup 2.00\nSubtotal 30.00\nTax 3.00\nTotal 33.00",
+  );
+  const witness =
+    "Bistro\nTea 3.00\nGarden Salad25.00\nSoup 2.00\nSubtotal 30.00\nTax 3.00\nTotal 33.00";
+  const visual = {
+    ...v,
+    total: 33,
+    tax: 3,
+    subtotal: 30,
+    line_items: [
+      { description: "Tea", amount: 3 },
+      { description: "Garden Salad", amount: 5 },
+      { description: "Soup", amount: 2 },
+    ],
+  };
+  const result = recoverJoinedPrice(paper, scan(witness), visual);
+  assert.equal(result.items[1]?.amount, "25.00");
+  assert.equal(result.itemAmountsNeedReview, true);
+  for (const t of [
+    witness.replace("25.00", "5.00"),
+    witness.replace("25.00", "35.00"),
+    witness + "\nGarden Salad25.00",
+    witness.replace("Salad", "Burger"),
+  ])
+    assert.equal(recoverJoinedPrice(paper, scan(t), visual), paper);
+}
+{
+  const names = ["Apple", "Orange", "Pear", "Milk", "Eggs"];
+  const rows = names.map((n) => n + " 123456789012 F 2.00 Y");
+  rows.splice(2, 0, "12345678901 012345678901 F 3.00 Y");
+  const paper = scan(
+    [
+      ...rows,
+      "SUBTOTAL 13.00",
+      "TAX 5.000 % 0.65",
+      "TOTAL 13.65",
+      "CASH TEND 15.65",
+      "CHANGE DUE 2.00",
+    ].join("\n"),
+  );
+  const phone = ["Store", ...rows, "SUBTOTAL 13.00", "15.65", "2.00"].join(
+    "\n",
+  );
+  const visual = {
+    ...v,
+    subtotal: 13,
+    total: 13.65,
+    tax: 0.65,
+    line_items: names.map((description) => ({ description, amount: 2 })),
+  };
+  assert.equal(
+    recoverRegisterColumn(paper, scan(phone), visual).items[2]?.description,
+    "12345678901",
+  );
+  for (const bad of [
+    phone.replace("3.00 Y", "2.00 Y"),
+    phone.replace("12345678901 ", "98765432109 "),
+    phone.replace("15.65", "16.65"),
+  ])
+    assert.equal(recoverRegisterColumn(paper, scan(bad), visual), paper);
+}
