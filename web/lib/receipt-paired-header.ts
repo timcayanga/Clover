@@ -22,11 +22,20 @@ function title(current: string, visual: string, a: string[], b: string[]) {
   // Greetings sometimes outrank a broken-up logo. Replace one only
   // when both headers print the proposed business on the next line.
   const opticalKey = (s: string) => key(s).replace(/[i1]/g, "l");
-  if (/^welcometo/.test(opticalKey(current)) && usable(visual) && key(visual).length >= 5 &&
-      [a,b].every(rows => rows.some((row,i) =>
-        /^welcometo/.test(opticalKey(row)) &&
-        opticalKey((rows[i+1] ?? "").replace(/^0 +/,"")) === opticalKey(visual)
-      ))) return visual;
+  if (
+    /^welcometo/.test(opticalKey(current)) &&
+    usable(visual) &&
+    key(visual).length >= 5 &&
+    [a, b].every((rows) =>
+      rows.some(
+        (row, i) =>
+          /^welcometo/.test(opticalKey(row)) &&
+          opticalKey((rows[i + 1] ?? "").replace(/^0 +/, "")) ===
+            opticalKey(visual),
+      ),
+    )
+  )
+    return visual;
   const first = a[0] ?? "",
     second = b[0] ?? "";
   // Keep branch numbers in the original evidence. Only remove a suffix if the
@@ -416,5 +425,79 @@ export function pairedHeader(
     deviceItemEvidence: h.receiptText,
     requiresReview: true,
     confidence: Math.min(45, p.confidence),
+  };
+}
+
+// A damaged short heading can survive the merge even when the visual
+// transcript contains a longer, better reading. Offer it only for review.
+export function reviewFaintHeading(
+  p: Bill,
+  h: Bill | null | undefined,
+  v: Record<string, unknown>,
+): Bill {
+  const name = String(v.merchant_raw ?? "").trim();
+  if (
+    !h ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 95 ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.currencyWarning ||
+    !usable(name) ||
+    !p.total ||
+    Number(p.total) !== v.total ||
+    !p.billDate ||
+    p.billDate.slice(0, 10) !== v.transaction_date ||
+    h.billDate !== p.billDate ||
+    p.items.some((i) => key(i.description) === key(name))
+  )
+    return p;
+  const a = header(readLocalReceiptOcrText(p.receiptText) ?? "");
+  const b = header(readLocalReceiptOcrText(h.receiptText) ?? "");
+  const evidence = v.parser_evidence as { source_text?: unknown } | undefined;
+  const quoted = header(String(evidence?.source_text ?? ""));
+  const old = key(p.merchantName ?? ""),
+    proposed = key(name);
+  if (
+    old.length < 9 ||
+    old.length >= proposed.length ||
+    proposed.length > old.length * 1.6 ||
+    key(a[0] ?? "") !== old ||
+    key(quoted[0] ?? "") !== proposed ||
+    old[0] !== proposed[0]
+  )
+    return p;
+  const line = readReceiptOpticalEvidence(p.receiptText).find(
+    (l) => key(l.text) === old,
+  );
+  if (!line || line.confidence == null || line.confidence >= 0.65) return p;
+  const district = (s: string) =>
+    s.match(/^\d{5} +[a-z]{5}/i)?.[0].toLowerCase();
+  if (
+    !quoted.some(
+      (s) =>
+        district(s) &&
+        [a, b].every((rows) => rows.some((r) => district(r) === district(s))),
+    )
+  )
+    return p;
+  // Compare letters in order, allowing dropped or misread characters.
+  const matches = Array<number>(proposed.length + 1).fill(0);
+  for (const c of old) {
+    let diagonal = 0;
+    for (let j = 1; j <= proposed.length; j++) {
+      const prior = matches[j];
+      matches[j] =
+        c === proposed[j - 1] ? diagonal + 1 : Math.max(prior, matches[j - 1]);
+      diagonal = prior;
+    }
+  }
+  if (matches[proposed.length] * 4 < old.length * 3) return p;
+  return {
+    ...p,
+    merchantName: name,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    confidence: Math.min(35, p.confidence),
   };
 }

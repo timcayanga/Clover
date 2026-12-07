@@ -4912,3 +4912,21 @@ import { pendingReceiptLines } from "../../shared/split-bill-experience";
   assert.equal(read("We lcome to breakfast\nOak GriIl").merchantName,"Oak Grill");
   assert.equal(read("Welcome to breakfast\nOak Cafe").merchantName,p.merchantName);
 }
+import { reviewFaintHeading } from "../lib/receipt-paired-header";
+{
+ const title="OLD ORCHRD CFE",district="12345 Lakeside",name="Old Orchard Cafe Bar";
+ const p={...registerRead,merchantName:title,total:"12.00",billDate:"2024-03-12T00:00:00.000Z",currencyWarning:null,
+   backupParser:{...registerRead.backupParser!,schemaValidated:true,confidence:97},
+   receiptText:encodeLocalReceiptOcr({text:title+"\n"+district,opticalLines:[{...dateLine,text:title,confidence:.5}]})};
+ const h={...p,receiptText:opticalText(district)};
+ const visual={merchant_raw:name,total:12,transaction_date:"2024-03-12",parser_evidence:{source_text:name+"\n"+district}};
+ const found=reviewFaintHeading(p,h,visual);
+ assert.equal(found.merchantName,name);
+ assert.equal(found.requiresReview,true);
+ assert.equal(found.receiptText,p.receiptText);
+ assert.equal(reviewFaintHeading(p,h,{...visual,total:13}),p);
+ assert.equal(reviewFaintHeading(p,h,{...visual,parser_evidence:{source_text:name}}),p);
+ assert.equal(reviewFaintHeading(p,{...h,receiptText:opticalText("99999 Other")},visual),p);
+ const clear={...p,receiptText:encodeLocalReceiptOcr({text:title+"\n"+district,opticalLines:[{...dateLine,text:title,confidence:.95}]})};
+ assert.equal(reviewFaintHeading(clear,h,visual),clear);
+}

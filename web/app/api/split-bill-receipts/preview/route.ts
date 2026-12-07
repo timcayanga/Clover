@@ -10,7 +10,7 @@ import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
 import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
-import { pairedHeader } from "@/lib/receipt-paired-header";
+import { pairedHeader, reviewFaintHeading } from "@/lib/receipt-paired-header";
 import { recoverPricedProof } from "@/lib/receipt-priced-proof";
 import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
 import { pairedDiningOrder, pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
@@ -160,7 +160,7 @@ const tryReceiptBackup = async (params: {
     const columns = corroboratePrintedColumns(reviewCurrencyRecap(pairedHeader(labeled, params.phone, visual), params.phone, visual.currency, visual), visual);
     const departments = corroborateTaxDepartments(columns, params.phone, visual);
     const tender = retailTender(departments, params.phone, visual);
-    const final = pairedServiceMenu(tender, params.phone, visual) ?? tender;
+    const final = reviewFaintHeading(pairedServiceMenu(tender, params.phone, visual) ?? tender, params.phone, visual);
     params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
