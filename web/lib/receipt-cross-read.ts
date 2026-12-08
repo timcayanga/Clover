@@ -1,8 +1,10 @@
 import { receiptMetadataLine } from "../../shared/split-bill-experience";
-import { pairedBrokenDate, pairedTicketDate } from "./receipt-date-evidence";
+import { suggestedUSPurchaseDate, pairedBrokenDate, pairedTicketDate } from "./receipt-date-evidence";
 import { printedBusinessHeader } from "./receipt-business-header";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
+  headingWitness,
+  refineReceiptItemWords,
   readLocalReceiptOcrText,
   receiptDateDisagreements,
   readReceiptOpticalEvidence,
@@ -715,6 +717,226 @@ export function restoreMenuCounts(p: Bill, h?: Bill | null): Bill {
 
 // Recheck the final list, since device recovery can replace the merged items.
 // A provider may corroborate printed spelling, but must never change the price.
+// Prefer a reviewable printed date to the upload day when an independent
+// visual transcript confirms every digit and the phone differs by one day
+// digit. Never replace an existing date or authorize a split on this basis.
+function disputedRegisterDate(
+  raw: string,
+  a: string,
+  b: string,
+  v: Record<string, unknown>,
+) {
+  const visual = (v.parser_evidence as { source_text?: unknown } | undefined)
+    ?.source_text;
+  if (typeof visual !== "string" || typeof v.transaction_date !== "string")
+    return;
+  const stamp = (text: string) => {
+    const hits = [
+      ...text.matchAll(
+        /^\s*Date:\s*(\d\d\/\d\d\/\d{2}(?:\d{2})?)\s+Ti[mn]e:\s*(\d{1,2}:\d\d)/gim,
+      ),
+    ];
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  const local = stamp(a),
+    device = stamp(b),
+    seen = stamp(visual);
+  if (
+    !local ||
+    !device ||
+    !seen ||
+    local[1] !== seen[1] ||
+    local[2] !== seen[2] ||
+    device[2] !== local[2] ||
+    local[1].slice(0, 3) !== device[1].slice(0, 3) ||
+    local[1].slice(5) !== device[1].slice(5) ||
+    [...local[1]].filter((c, i) => c !== device[1][i]).length !== 1
+  )
+    return;
+  const iso = suggestedUSPurchaseDate(a, true);
+  if (
+    !iso ||
+    iso.slice(0, 10) !== v.transaction_date ||
+    Date.parse(iso) > Date.now() + 86400000 ||
+    suggestedUSPurchaseDate(visual, true) !== iso
+  )
+    return;
+  const evidence = readReceiptOpticalEvidence(raw);
+  if (receiptDateDisagreements(evidence).length) return;
+  const boxes = evidence.filter(
+    (x) => x.text.replace(/ /g, "").toLowerCase() === "date:" + local[1],
+  );
+  if (
+    boxes.length === 1 &&
+    boxes[0].dateDigitsClear &&
+    (boxes[0].minimumCharacterConfidence ?? 0) >= 0.99
+  )
+    return iso;
+}
+
+// Some registers print the extended price even for multiple servings.
+// A visual model can multiply that price again and cause the entire table
+// to be discarded. Only recover if both complete printed sequences balance.
+function recoverExtendedMenu(
+  p: Bill,
+  a: string,
+  b: string,
+  phone: string,
+  visual: unknown[],
+) {
+  if (
+    p.items.length ||
+    !p.subtotal ||
+    !p.tax ||
+    !p.total ||
+    p.currencyWarning ||
+    visual.length < 2 ||
+    visual.length > 60 ||
+    [p.serviceCharge, p.tip, p.discount, p.rounding].some(Number) ||
+    cents(p.subtotal) + cents(p.tax) !== cents(p.total)
+  )
+    return;
+  const table = (text: string) => {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(?:refund|discount|void|gratuity|deposit|service charge)\b/i.test(text)
+    )
+      return;
+    const rows = lines(text.replace(/\n *(?=\d+\.\d\d *(?:\n|$))/g, " "));
+    const sub = rows.findIndex((x) => /^subtotal\s/i.test(x));
+    if (
+      sub < 0 ||
+      rows.filter((x) => /^total(?: due)?\s/i.test(x)).length !== 1
+    )
+      return;
+    const summary = rows
+      .slice(sub, sub + 3)
+      .join("|")
+      .match(
+        /^subtotal +(\d+\.\d\d)\|tax +(\d+\.\d\d)\|total(?: due)? +(\d+\.\d\d)$/i,
+      );
+    if (
+      !summary ||
+      [p.subtotal, p.tax, p.total].some(
+        (v, i) => cents(v) !== cents(summary[i + 1]),
+      )
+    )
+      return;
+    const items = [];
+    for (const row of rows.slice(0, sub)) {
+      const m = /^([1-9]\d?) +([a-z][a-z0-9 '&/-]{1,70}) +(\d+\.\d\d)$/i.exec(
+        row,
+      );
+      if (m)
+        items.push({ qty: Number(m[1]), name: m[2], amount: m[3], detail: "" });
+      else if (items.length) {
+        const prev = items[items.length - 1];
+        if (
+          prev.detail ||
+          !/\b(?:with|w\/)$/i.test(prev.name) ||
+          !/^[1-9]\d? (?:glasses|glass|cups?|plates?|bowls?|straws?|forks?|spoons?)$/i.test(
+            row,
+          )
+        )
+          return;
+        prev.detail = row;
+      }
+    }
+    return items.length === visual.length &&
+      items.reduce((sum, i) => sum + cents(i.amount), 0) === cents(p.subtotal)
+      ? items
+      : undefined;
+  };
+  const left = table(a),
+    right = table(b);
+  if (!left || !right) return;
+  let multiplied = false;
+  const items = [];
+  for (const [j, row] of left.entries()) {
+    const other = right[j],
+      v = visual[j] as {
+        description?: unknown;
+        quantity?: unknown;
+        amount?: unknown;
+        unit_price?: unknown;
+        parser_evidence?: { source_text?: unknown };
+      } | null;
+    if (
+      !v ||
+      typeof v.description !== "string" ||
+      v.description.length > 100 ||
+      v.quantity !== row.qty ||
+      !positive(v.amount) ||
+      row.amount !== other.amount ||
+      row.qty !== other.qty ||
+      row.detail !== other.detail
+    )
+      return;
+    const detail = row.detail ? " " + row.detail : "";
+    if (!v.description.endsWith(detail)) return;
+    const name = v.description.slice(0, v.description.length - detail.length);
+    if (
+      !/^[a-z][a-z0-9 '&/-]{1,70}$/i.test(name) ||
+      v.parser_evidence?.source_text !==
+        row.qty +
+          " " +
+          name +
+          " " +
+          row.amount +
+          (row.detail ? "\n" + row.detail : "")
+    )
+      return;
+    const words = key(name),
+      l = key(row.name),
+      r = key(other.name);
+    if (
+      words !== l &&
+      words !== r &&
+      !name
+        .split(/ +/)
+        .every((word) =>
+          [row.name, other.name].some((label) =>
+            label.toLowerCase().split(/ +/).includes(word.toLowerCase()),
+          ),
+        )
+    )
+      return;
+    if (
+      [l, r].some(
+        (w) =>
+          w !== words &&
+          (words.length < 7 || receiptEditDistance(w, words) !== 1),
+      ) ||
+      (l === r && words !== l) ||
+      [l, r].some((w) => w.replace(/\D/g, "") !== words.replace(/\D/g, ""))
+    )
+      return;
+    if (cents(v.amount) !== cents(row.amount)) {
+      if (
+        row.qty < 2 ||
+        !positive(v.unit_price) ||
+        cents(v.unit_price) !== cents(row.amount) ||
+        cents(v.amount) !== row.qty * cents(row.amount)
+      )
+        return;
+      multiplied = true;
+    }
+    items.push({
+      description: (row.qty > 1 ? row.qty + " × " : "") + name + detail,
+      amount: row.amount,
+    });
+  }
+  if (multiplied)
+    return {
+      ...p,
+      items,
+      deviceItemEvidence: phone,
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+      confidence: Math.min(45, p.confidence),
+    };
+}
+
 export function reviewFinalRead(
   p: Bill,
   original: string,
@@ -733,6 +955,18 @@ export function reviewFinalRead(
     b = readLocalReceiptOcrText(phone);
   if (!a || !b || a === b) return p;
   let result = p;
+  if (!p.billDate && !p.currencyWarning && p.currency === "USD") {
+    const billDate = disputedRegisterDate(original, a, b, v);
+    if (billDate) {
+      result = {
+        ...p,
+        billDate,
+        deviceItemEvidence: phone,
+        requiresReview: true,
+        confidence: Math.min(40, p.confidence),
+      };
+    }
+  }
   // A single symbol between a quantity and price can be a damaged glyph.
   // Preserve the original evidence and ask before assigning conflicting money.
   if (
@@ -759,6 +993,8 @@ export function reviewFinalRead(
     p.items.length > 120
   )
     return result;
+  const extended = recoverExtendedMenu(result, a, b, phone, v.line_items);
+  if (extended) return extended;
   const recovered = disputedCurrencyItems(result, b, v);
   if (recovered) return recovered;
   const visual = v.line_items,
@@ -766,6 +1002,33 @@ export function reviewFinalRead(
     device = lines(b);
   const items = p.items.map((item) => {
     const price = cents(item.amount);
+    // Several dishes can share a price. A split inside one word is
+    // recoverable when the full priced label identifies just one dish.
+    if (
+      price > 0 &&
+      /^[a-z]+ [a-z]+$/i.test(item.description) &&
+      Number(item.quantity ?? 1) === 1
+    ) {
+      const name = item.description.replace(" ", "");
+      const amount = (price / 100).toFixed(2);
+      const quote = "1 " + name + " " + amount;
+      if (
+        name.length >= 6 &&
+        printed.includes(quote) &&
+        device.includes("1 " + item.description + " " + amount) &&
+        p.items.filter((i) => key(i.description) === key(name)).length === 1 &&
+        visual.filter(
+          (row) =>
+            row?.quantity === 1 &&
+            row.description === name &&
+            positive(row.amount) &&
+            cents(row.amount) === price &&
+            row.parser_evidence?.source_text === quote,
+        ).length === 1
+      ) {
+        return { ...item, description: name };
+      }
+    }
     if (
       price <= 0 ||
       p.items.filter((i) => cents(i.amount) === price).length !== 1
@@ -1475,6 +1738,20 @@ export function pairedMenuQualifiers(
       key(right[at].detail) !== key(detail)
     )
       return i;
+    // A hanging "with" can continue below the price. Only attach an
+    // unpriced serving count when both transcripts agree on its placement.
+    if (
+      /\b(?:with|w\/)$/i.test(label) &&
+      /^[1-9]\d? (?:glasses|glass|cups?|plates?|bowls?|straws?|forks?|spoons?)$/i.test(
+        detail,
+      ) &&
+      right[at].amount === cents(i.amount) &&
+      right[at].detail.toLowerCase() === detail.toLowerCase() &&
+      !counts.has(clean(detail))
+    ) {
+      changed = true;
+      return { ...i, description: label + " " + detail };
+    }
     if (!/^[a-z][a-z '-]{1,28}$/i.test(detail) || counts.has(clean(detail)))
       return i;
     if (
@@ -1504,11 +1781,59 @@ export function pairedMenuQualifiers(
     : p;
 }
 
+// A city in a shop heading can be split by the phone reader. Keep the
+// original boundaries and state. Require two independent votes for each
+// changed letter, with no guesses about a city from a state alone.
+function corroboratedHeading(raw: string, first: string, phone: string) {
+  const heading = /^([A-Za-z &'-]+) ([A-Za-z]{6,24}), *([A-Z]{2})$/.exec(first);
+  if (!heading || !phone.startsWith(heading[1] + " ")) return;
+  const other = /^([a-z]+(?: [a-z]+)*)[.,] *[A-Z]{2}$/i.exec(
+    phone.slice(heading[1].length + 1),
+  );
+  if (!other) return;
+  const city = other[1].replace(/ /g, "").toLowerCase();
+  if (
+    city.length !== heading[2].length ||
+    receiptEditDistance(city, heading[2].toLowerCase()) !== 1
+  )
+    return;
+  const value = headingWitness(raw, first);
+  if (!value) return;
+  const proposed =
+    heading[1] +
+    " " +
+    city[0].toUpperCase() +
+    city.slice(1) +
+    ", " +
+    heading[3];
+  const witness = value.replace(/ /g, "").toLowerCase();
+  const target = proposed.replace(/ /g, "").toLowerCase();
+  const agrees =
+    witness.length === target.length &&
+    [...witness].every(
+      (c, i) => c === target[i] || (c === "1" && /[il]/.test(target[i])),
+    );
+  if (agrees) return proposed;
+}
+
 // Preserve the complete printed heading when both OCR engines independently
 // see a split business name. Do not append arbitrary slogans or addresses.
 export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
   const a = readLocalReceiptOcrText(raw),
     b = phone && readLocalReceiptOcrText(phone);
+  // A fallback can rebuild the items from uncorrected OCR. Carry the
+  // same-image spelling evidence through that route, preserving amounts.
+  if (raw.includes('"itemWordCorrections":')) {
+    const items = refineReceiptItemWords(raw, p.items);
+    if (items.some((item, i) => item.description !== p.items[i].description)) {
+      p = {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(65, p.confidence),
+      };
+    }
+  }
   if (!a || !b || !p.merchantName) return p;
   const left = lines(a).slice(0, 6),
     right = lines(b).slice(0, 6);
@@ -1520,6 +1845,11 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
     requiresReview: true,
     confidence: Math.min(65, p.confidence),
   });
+  const city =
+    left[0] === p.merchantName &&
+    right[0] &&
+    corroboratedHeading(raw, left[0], right[0]);
+  if (city) return reviewed(city);
   const heading = printedBusinessHeader(a, b, p.merchantName);
   if (heading) return reviewed(heading);
   // Preserve an explicit branch heading when both readers see it,
@@ -1544,7 +1874,8 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
     };
     return confirmed(left) && confirmed(right);
   });
-  if (branches.length === 1) return branches[0] === p.merchantName ? p : reviewed(branches[0]);
+  if (branches.length === 1)
+    return branches[0] === p.merchantName ? p : reviewed(branches[0]);
   // A food modifier can outrank the heading when OCR joins a promotion
   // to the store number. Require the same branch and street in both reads.
   if (/^(?:no|add|extra|without|hold) +/i.test(p.merchantName)) {

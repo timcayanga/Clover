@@ -479,6 +479,71 @@ function rows(lines) {
 }
 // Only resolve competing alphabetic words. Numerical fields keep their
 // separate optical disagreement checks. Never invent a word from a dictionary.
+// Learn a directional initial-letter confusion only for this image. Fiscal
+// labels supply known spellings. A second reader plus another printed box
+// can also establish the same error in a repeated word.
+function pageInitialConfusions(readings, printed) {
+  const pairs = new Set();
+  const reliable = readings.filter(([a]) => a.confidence >= 0.92);
+  if (
+    reliable.some(([a]) => /\bPARTITA\s+IUA\s+\d{11}\b/i.test(a.text)) &&
+    reliable.some(([a]) => /^UIA\s+\p{L}/iu.test(a.text))
+  )
+    pairs.add("uv");
+  for (const [a, b, c] of reliable) {
+    if (!b || !c || Math.min(b.confidence, c.confidence) < 0.9) continue;
+    const words = (x) => x.text.toLowerCase().match(/[a-z]{6,}/g) || [];
+    const left = words(a),
+      right = words(b),
+      third = words(c);
+    if (left.length !== right.length || right.length !== third.length) continue;
+    left.forEach((word, i) => {
+      const alt = right[i];
+      if (
+        word === alt ||
+        alt !== third[i] ||
+        word.slice(1) !== alt.slice(1) ||
+        printed.has(word) ||
+        ![...(printed.get(alt) || [])].some((box) => box !== a.box)
+      )
+        return;
+      const pair = word[0] + alt[0];
+      if (/^(?:hm|mh|mn|nm|uv|vu|il|li|ce|ec)$/.test(pair)) pairs.add(pair);
+    });
+  }
+  return pairs;
+}
+
+function supportedInitial(best, others, pairs) {
+  const text = best.text.trim();
+  if (
+    !pairs.size ||
+    best.confidence < 0.9 ||
+    !/^[A-Za-z]{6,}(?: [A-Za-z]+)*$/.test(text)
+  )
+    return best;
+  const compact = (s) => s.toLowerCase().replace(/ /g, "");
+  const choices = new Map();
+  for (const alt of others) {
+    if (
+      !alt ||
+      alt.confidence < 0.93 ||
+      best.confidence - alt.confidence > 0.04
+    )
+      continue;
+    const word = compact(alt.text);
+    const pair = compact(text)[0] + word[0];
+    if (
+      !pairs.has(pair) ||
+      pairs.has(pair[1] + pair[0]) ||
+      word.slice(1) !== compact(text).slice(1)
+    )
+      continue;
+    const initial = /^[A-Z]/.test(text) ? word[0].toUpperCase() : word[0];
+    choices.set(initial, { ...alt, text: initial + text.slice(1) });
+  }
+  return choices.size === 1 ? [...choices.values()][0] : best;
+}
 function corroborateWords(best, other, independent, printedElsewhere) {
   if (!other || !independent || independent.confidence < 0.7 || /[0-9]/.test(best.text)) return best;
   // Accept one omitted space or interior letter when two other readings
@@ -814,40 +879,105 @@ async function run(preview, timings) {
   const itemWordCorrections = [];
   const dateCorrections = [];
   const timestamp = language === "latin" ? await timestampSuggestion(cv,image,latin,lineImages) : null;
-  const lines = first.map((line) => {
+  const readings = first.map((line) => {
     const other = alternateByBox.get(line.box);
     const best = other?.confidence > line.confidence ? other : line;
     const runnerUp = best === line ? other : line;
     const witness = independentByBox.get(line.box);
+    return [best, runnerUp, witness];
+  });
+  const pairs =
+    language === "latin"
+      ? pageInitialConfusions(readings, printedWords)
+      : new Set();
+  // Keep location evidence separate from numeric alternatives used for money and dates.
+  const headingWitnesses = readings
+    .flatMap(([best, , witness]) =>
+      /^[A-Za-z &'-]{8,56}, *[A-Z]{2}$/.test(best.text) &&
+      witness?.confidence >= 0.9 &&
+      /^[A-Za-z1 &'-]{8,60}, *[A-Z]{2}$/.test(witness.text) &&
+      witness.text !== best.text
+        ? [
+            {
+              original: best.text,
+              text: witness.text,
+              confidence: witness.confidence,
+            },
+          ]
+        : [],
+    )
+    .slice(0, 6);
+  const lines = readings.map(([best, runnerUp, witness]) => {
     // A letter in the year is invalid. Use a full timestamp from the
     // independent recognizer only when every other character agrees.
-    const malformedYear = /^\d{1,2}\/\d{1,2}\/\db \d{1,2}:\d{2} [AP]M$/i.test(best.text) &&
-      runnerUp?.text === best.text && witness?.text === best.text.replace(/b /i,"6 ") &&
-      witness.confidence >= .95 && witness.minConfidence >= .8;
-    const date = malformedYear ? {...witness, weakDigits:[],dateDigitsCorroborated:true} : strongerDateReading(best, runnerUp, witness);
+    const malformedYear =
+      /^\d{1,2}\/\d{1,2}\/\db \d{1,2}:\d{2} [AP]M$/i.test(best.text) &&
+      runnerUp?.text === best.text &&
+      witness?.text === best.text.replace(/b /i, "6 ") &&
+      witness.confidence >= 0.95 &&
+      witness.minConfidence >= 0.8;
+    const date = malformedYear
+      ? { ...witness, weakDigits: [], dateDigitsCorroborated: true }
+      : strongerDateReading(best, runnerUp, witness);
     if (date) {
-      dateCorrections.push({ original: best.text, corrected: date.text, box: best.box,
-        primaryConfidence: best.confidence, witnessConfidence: date.confidence });
+      dateCorrections.push({
+        original: best.text,
+        corrected: date.text,
+        box: best.box,
+        primaryConfidence: best.confidence,
+        witnessConfidence: date.confidence,
+      });
       return { ...date, alternatives: [] };
     }
-    const supported = corroborateWords(best, runnerUp, language === "latin" ? independentByBox.get(line.box) : null, printedWords);
+    const agreed = corroborateWords(
+      best,
+      runnerUp,
+      language === "latin" ? witness : null,
+      printedWords,
+    );
+    const supported =
+      agreed === best
+        ? supportedInitial(best, [runnerUp, witness], pairs)
+        : agreed;
     if (supported !== best && best.confidence >= 0.5) {
-      itemWordCorrections.push({ original: best.text.trim(), corrected: supported.text.trim() });
+      itemWordCorrections.push({
+        original: best.text.trim(),
+        corrected: supported.text.trim(),
+        confidence: supported.confidence,
+        reason: agreed === best ? "same-page-initial" : "word-corroboration",
+      });
     }
     return {
       ...best,
       dateYearSuggested: suggestedDateYear(best, runnerUp, witness),
       dateDigitsCorroborated: corroboratedTimestamp(best, runnerUp, witness),
-      alternatives: [runnerUp, witness].filter(candidate => candidate && /\d/.test(best.text) &&
-        candidate.text.trim() !== best.text.trim() && (candidate === runnerUp ||
-          (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(best.text) && candidate.minConfidence >= 0.85 &&
-           candidate.text.replace(/\d/g, "#") === best.text.replace(/\d/g, "#")) ||
-          (/^\d+\.\d{2}$/.test(best.text) && /^\d+\.\d{2}$/.test(candidate.text) &&
-           best.minConfidence < .75 && candidate.confidence >= .8 && candidate.text.length === best.text.length &&
-           [...best.text].filter((ch,i) => ch !== candidate.text[i]).length === 1) ||
-          (candidate.minConfidence >= 0.93 && best.minConfidence < 0.85 &&
-           best.text.replace(/\d/g, "#") === candidate.text.replace(/\d/g, "#"))))
-        .map(candidate => ({ text:candidate.text, confidence:candidate.confidence })),
+      alternatives: [runnerUp, witness]
+        .filter(
+          (candidate) =>
+            candidate &&
+            /\d/.test(best.text) &&
+            candidate.text.trim() !== best.text.trim() &&
+            (candidate === runnerUp ||
+              (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(best.text) &&
+                candidate.minConfidence >= 0.85 &&
+                candidate.text.replace(/\d/g, "#") ===
+                  best.text.replace(/\d/g, "#")) ||
+              (/^\d+\.\d{2}$/.test(best.text) &&
+                /^\d+\.\d{2}$/.test(candidate.text) &&
+                best.minConfidence < 0.75 &&
+                candidate.confidence >= 0.8 &&
+                candidate.text.length === best.text.length &&
+                [...best.text].filter((ch, i) => ch !== candidate.text[i])
+                  .length === 1) ||
+              (candidate.minConfidence >= 0.93 &&
+                best.minConfidence < 0.85 &&
+                best.text.replace(/\d/g, "#") ===
+                  candidate.text.replace(/\d/g, "#"))),
+        )
+        .map((candidate) => ({
+          text: candidate.text,
+          confidence: candidate.confidence,
+        })),
     };
   });
   // Narrow single digits often sit by themselves in a quantity column.
@@ -887,13 +1017,14 @@ async function run(preview, timings) {
     text,
     opticalLines,
     ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
+    ...(headingWitnesses.length ? { headingWitnesses } : {}),
     ...(itemWordCorrections.length ? { itemWordCorrections } : {}),
     ...(dateCorrections.length ? {dateCorrections} : {}),
     lines: lines.map(({weakDigits, ...line}) => line),
     confidence: score(lines),
   };
 }
-module.exports = { fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

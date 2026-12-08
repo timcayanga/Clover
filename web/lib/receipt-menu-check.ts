@@ -886,3 +886,128 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
       }
     : p;
 }
+
+// A table/guest line can get glued to the first purchase in both parsers.
+// Retry the row boundaries using the printed table, without paying for a
+// third read. Require two complete, independently balanced item sequences.
+export function pairedGuestTable(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.merchantName ||
+    !h.merchantName ||
+    key(p.merchantName) !== key(h.merchantName) ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.currency ||
+    p.currency !== h.currency ||
+    p.receiptText === h.receiptText ||
+    p.items.length < 2 ||
+    p.items.length !== h.items.length
+  )
+    return null;
+  const parse = (bill: Bill) => {
+    if (
+      !bill.total ||
+      !bill.tax ||
+      !bill.subtotal ||
+      bill.currencyWarning ||
+      [bill.discount, bill.tip, bill.serviceCharge, bill.rounding].some(Number)
+    )
+      return null;
+    const text = readLocalReceiptOcrText(bill.receiptText);
+    const guests = /^table\s*:\s*\d+\s+guests\s*:\s*\d+\b/i;
+    if (
+      !text ||
+      !guests.test(bill.items[0].description) ||
+      /\b(?:void|refund|discount|tip|service charge|gratuity|deposit|balance|partial|change)\b/i.test(
+        text,
+      ) ||
+      classifyUnsettledPurchaseDocument(text) ||
+      hasConflictingCashSettlement(text)
+    )
+      return null;
+    const evidence = readReceiptOpticalEvidence(bill.receiptText);
+    if (
+      receiptDateDisagreements(evidence).length ||
+      hasConflictingReceiptTotalReading(evidence)
+    )
+      return null;
+    const rows = text
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const at = rows.findIndex(
+      (s) => guests.test(s) && /^table\s*:\s*\d+\s+guests\s*:\s*\d+$/i.test(s),
+    );
+    if (
+      at < 0 ||
+      key(rows[0]) !== key(bill.merchantName!) ||
+      rows.filter((s) => /^total\b/i.test(s)).length !== 1
+    )
+      return null;
+    const end = at + 1 + bill.items.length;
+    const sums = rows
+      .slice(end, end + 3)
+      .map((s) => s.replace(/\s/g, ""))
+      .join("|")
+      .match(
+        /^subtotal:?(\d+\.\d\d)\|tax\d?:?(\d+\.\d\d)\|total:?\$?(\d+\.\d\d)$/i,
+      );
+    if (
+      !sums ||
+      cents(sums[1]) !== cents(bill.subtotal) ||
+      cents(sums[2]) !== cents(bill.tax) ||
+      cents(sums[3]) !== cents(bill.total) ||
+      cents(bill.subtotal) + cents(bill.tax) !== cents(bill.total)
+    )
+      return null;
+    const items = [];
+    for (const [i, item] of bill.items.entries()) {
+      const m = rows[at + 1 + i]?.match(
+        /^1\s+((?:\([a-z]{1,4}\)\s*)?[a-z][a-z '&-]{2,48})\s+(\d+\.\d\d)$/i,
+      );
+      if (
+        !m ||
+        !item.amount ||
+        cents(item.amount) !== cents(m[2]) ||
+        cents(item.amount) <= 0 ||
+        !key(item.description).endsWith(key(m[1]))
+      )
+        return null;
+      items.push({
+        ...item,
+        amount: item.amount,
+        description: m[1].replace(/\)\s*/, ") "),
+        quantity: 1,
+        unitPrice: item.amount,
+        wrapped: false,
+      });
+    }
+    return items.reduce((sum, i) => sum + cents(i.amount), 0) ===
+      cents(bill.subtotal)
+      ? items
+      : null;
+  };
+  const a = parse(p),
+    b = parse(h);
+  if (
+    !a ||
+    !b ||
+    a.some(
+      (item, i) =>
+        item.description.toLowerCase() !== b[i].description.toLowerCase() ||
+        cents(item.amount) !== cents(b[i].amount),
+    ) ||
+    p.tax !== h.tax ||
+    p.total !== h.total
+  )
+    return null;
+  return {
+    ...p,
+    items: a,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(60, p.confidence),
+  };
+}

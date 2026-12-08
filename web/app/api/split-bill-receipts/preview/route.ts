@@ -19,7 +19,7 @@ import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclus
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
 import { recoverAmountDue, recoverInclusiveFee, recoverPostTenderTip, recoverTimedCheck } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
-import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
+import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedGuestTable, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { corroboratedRegisterDay } from "@/lib/receipt-date-evidence";
@@ -402,6 +402,7 @@ export async function POST(request: Request) {
               ?? pairedNetSale(preview, phone)
               ?? pairedDiningOrder(preview, phone)
               ?? pairedInclusiveGst(preview, phone ?? deviceRead?.spelling)
+              ?? pairedGuestTable(preview, phone)
               ?? pairedMenuCheck(preview, phone)
               ?? matchingSingleCardSale(preview, phone)
               ?? matchingFeeSummary(preview, phone ?? deviceRead?.spelling)

@@ -265,3 +265,49 @@ for (const [input, alternate, confidence, expected] of [
   const primary = { ...best, text:input };
   assert.equal(corroborateWords(primary, primary, {text:alternate,confidence}, new Map()).text, expected);
 }
+
+// A same-page font substitution needs optical support for this exact item.
+{
+  const {
+    pageInitialConfusions,
+    supportedInitial,
+  } = require("../lib/receipt-ocr-worker.cjs");
+  const read = (text: string, confidence = 0.97) => ({
+    text,
+    confidence,
+    box: [],
+  });
+  const pairs = pageInitialConfusions(
+    [
+      [read("PARTITA IUA 12345678901")],
+      [read("UIA Roma")],
+      [read("Harina"), read("Marina"), read("Marina")],
+    ],
+    new Map([["marina", new Set([{}])]]),
+  );
+  const change = (first: string, alt: string, confidence = 0.97) =>
+    supportedInitial(read(first), [read(alt, confidence)], pairs).text;
+  assert.equal(change("Uerdure fresche", "Verdure fresche"), "Verdure fresche");
+  assert.equal(change("Hozzarella", "Mozza rella"), "Mozzarella");
+  assert.equal(change("Uerdure fresche", "Verdure fritte"), "Uerdure fresche");
+  assert.equal(change("Uerdure 2", "Verdure 2"), "Uerdure 2");
+  assert.equal(change("Hozzarella", "Mozzarella", 0.6), "Hozzarella");
+  assert.equal(change("Harina", "Marina"), "Marina");
+  assert.equal(
+    supportedInitial(read("Harina"), [read("Marina")], new Set()).text,
+    "Harina",
+  );
+}
+
+{
+  const source = encodeLocalReceiptOcr({
+    engine: "ppocr-v5-local",
+    text: "Soup",
+    itemWordCorrections: [
+      { original: "Soup", corrected: "Soap" },
+      { original: "Soap", corrected: "Soak" },
+    ],
+  });
+  const once = refineReceiptItemWords(source, [{ description: "Soup" }]);
+  assert.deepEqual(refineReceiptItemWords(source, once), once);
+}

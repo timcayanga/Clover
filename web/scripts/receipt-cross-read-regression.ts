@@ -1,3 +1,4 @@
+import { pairedGuestTable } from "../lib/receipt-menu-check";
 import { pairedBrokenDate, pairedTicketDate } from "../lib/receipt-date-evidence";
 import { pairedGuestPrices, pricedTicket } from "../lib/receipt-unit-columns";
 import { recoverNumberedCoupon, recoverPrintedFees, pairedServiceSummary, reviewedRegisterPreview } from "../lib/receipt-service-summary";
@@ -1639,4 +1640,181 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     1,
   );
 }
+
+{
+  const merchantName = "River Cafe PortIand, OR";
+  const source = encodeLocalReceiptOcr({
+    engine: "ppocr-v5-local",
+    text: merchantName,
+    headingWitnesses: [
+      {
+        original: merchantName,
+        text: "River Cafe Port1and,OR",
+        confidence: 0.96,
+      },
+    ],
+    itemWordCorrections: [{ original: "Uerdure", corrected: "Verdure" }],
+  });
+  const original = {
+    ...scan(""),
+    merchantName,
+    items: [{ description: "Uerdure", amount: "4.00", quantity: 1 }],
+  };
+  const phone = (text: string) => encodeLocalReceiptOcr({ text });
+  const fixed = pairedShopLines(
+    original,
+    source,
+    phone("River Cafe Port land. OH"),
+  );
+  assert.equal(fixed.merchantName, "River Cafe Portland, OR");
+  assert.equal(fixed.items[0].description, "Verdure");
+  assert.equal(fixed.items[0].amount, "4.00");
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(original.items[0].description, "Uerdure");
+  assert.equal(
+    pairedShopLines(original, source, phone("River Cafe Port sand. OH"))
+      .merchantName,
+    merchantName,
+  );
+  assert.equal(
+    pairedShopLines(
+      original,
+      source.replace("Port1and", "Portsand"),
+      phone("River Cafe Portland, OR"),
+    ).merchantName,
+    merchantName,
+  );
+}
+{
+  const wrap = (text: string) => encodeLocalReceiptOcr({ text });
+  const page =
+    "Oak Cafe\nTable: 1 Guests: 2\n1 (S)Soup 4.00\n1 Rice 6.00\nSubtotal: 10.00\nTax: 1.00\nTotal: $11.00";
+  const a = {
+    ...scan(""),
+    receiptText: wrap(page),
+    billDate: day,
+    subtotal: "10.00",
+    tax: "1.00",
+    total: "11.00",
+    items: [
+      { description: "Table: 1 Guests: 2 1 (S)Soup", amount: "4.00" },
+      { description: "Rice", amount: "6.00" },
+    ],
+  };
+  const b = { ...a, receiptText: wrap(page.replace("(S)Soup", "(S) Soup")) };
+  const paired = pairedGuestTable(a, b);
+  assert.deepEqual(
+    paired?.items.map((i) => i.description),
+    ["(S) Soup", "Rice"],
+  );
+  assert.equal(paired?.requiresReview, true);
+  assert.equal(pairedGuestTable(a, a), null);
+  for (const text of [
+    page.replace("6.00", "8.00"),
+    page.replace("Rice", "Cake"),
+    page + "\nTotal: 12.00",
+    page + "\nRefund",
+    page.replace("1 Rice", "2 Rice"),
+  ]) {
+    assert.equal(pairedGuestTable(a, { ...b, receiptText: wrap(text) }), null);
+  }
+  const drink = {
+    ...a,
+    items: [{ description: "Tea pot w/", amount: "4.00" }],
+  };
+  const first = wrap("1 Tea pot w/ 4.00\n2 Cups\nTax");
+  const second = wrap("Tea pot w/ 4.00\n2 Cups");
+  assert.equal(
+    pairedMenuQualifiers(drink, first, second).items[0].description,
+    "Tea pot w/ 2 Cups",
+  );
+  assert.equal(
+    pairedMenuQualifiers(drink, first, second.replace("2 Cups", "3 Cups")),
+    drink,
+  );
+}
+
+{
+  const text =
+    "Oak Cafe\n125 River St\nAlbany, NY 12207\nDate: 05/04/22 Time: 09:18";
+  const source = encodeLocalReceiptOcr({
+    text,
+    opticalLines: [
+      {
+        text: "Date:05/04/22",
+        box: [0, 0, 0.5, 0.1],
+        confidence: 0.999,
+        minimumCharacterConfidence: 0.995,
+        dateDigitsClear: true,
+      },
+    ],
+  });
+  const phone = encodeLocalReceiptOcr({ text: text.replace("05/04", "05/01") });
+  const visual = {
+    total: 12,
+    transaction_date: "2022-05-04",
+    parser_evidence: { source_text: text },
+  };
+  const bill = { ...scan(""), total: "12.00" };
+  const reviewed = reviewFinalRead(bill, source, phone, visual);
+  assert.equal(reviewed.billDate, "2022-05-04T00:00:00.000Z");
+  assert.equal(reviewed.requiresReview, true);
+  assert.equal(reviewed.deviceItemEvidence, phone);
+  assert.equal(
+    reviewFinalRead({ ...bill, billDate: day }, source, phone, visual).billDate,
+    day,
+  );
+  assert.equal(
+    reviewFinalRead(bill, source.replace("0.995", "0.85"), phone, visual)
+      .billDate,
+    null,
+  );
+  assert.equal(
+    reviewFinalRead(bill, source, phone, {
+      ...visual,
+      transaction_date: "2022-05-01",
+    }).billDate,
+    null,
+  );
+  assert.equal(
+    reviewFinalRead(bill, source, phone.replace("09:18", "10:11"), visual)
+      .billDate,
+    null,
+  );
+}
+
+{
+  const source = encodeLocalReceiptOcr({ text: "1 Cheesecake 5.00\n1 Coffee 5.00" });
+  const phone = source.replace("Cheesecake", "Cheesec ake");
+  const bill = { ...scan(""), total: "10.00", items: [
+    { description: "Cheesec ake", amount: "5.00" },
+    { description: "Coffee", amount: "5.00" },
+  ] };
+  const visual = { total: 10, line_items: [{
+    quantity: 1, description: "Cheesecake", amount: 5,
+    parser_evidence: { source_text: "1 Cheesecake 5.00" },
+  }] };
+  assert.equal(reviewFinalRead(bill, source, phone, visual).items[0].description, "Cheesecake");
+  assert.equal(reviewFinalRead(bill, source, phone.replace("5.00", "6.00"), visual).items[0].description, "Cheesec ake");
+}
+
+{
+  const text = "Oak Cafe\n2 Green Tea 6.00\n1 Soup 4.00\nSubtotal 10.00\nTax 1.00\nTotal Due 11.00";
+  const source = encodeLocalReceiptOcr({ text });
+  const phone = encodeLocalReceiptOcr({ text: text.replace("Soup 4", "Soup\n4") });
+  const bill = { ...scan(""), subtotal: "10.00", tax: "1.00", total: "11.00", items: [] };
+  const visual = { total: 11, line_items: [
+    { description: "Green Tea", quantity: 2, unit_price: 6, amount: 12, parser_evidence: { source_text: "2 Green Tea 6.00" } },
+    { description: "Soup", quantity: 1, amount: 4, parser_evidence: { source_text: "1 Soup 4.00" } },
+  ] };
+  const recovered = reviewFinalRead(bill, source, phone, visual);
+  assert.deepEqual(recovered.items, [
+    { description: "2 × Green Tea", amount: "6.00" },
+    { description: "Soup", amount: "4.00" },
+  ]);
+  assert.equal(recovered.requiresReview, true);
+  assert.deepEqual(reviewFinalRead(bill, source, phone.replace("6.00", "8.00"), visual).items, []);
+  assert.deepEqual(reviewFinalRead(bill, source, phone.replace("Subtotal", "Refund"), visual).items, []);
+}
+
 console.log("Cross-read receipt checks passed");

@@ -48,3 +48,7 @@ Carry printed multi-unit quantities into the saved description when the storage 
 A scale barcode can resemble a price. Verify weight times unit price, the item count, discount, subtotal, tender and change. A fully reconciled independent pair may skip backup while remaining editable for review. Keep disputed charges and uncertain dates in review. A footer policy date must not override a corroborated sale timestamp.
 
 Score each image once against frozen references. Record missing evidence, contradictory labels and failed saves separately. Preserve real provider timing separately from replay timing. A successful readback alone cannot establish complete accuracy.
+
+Use alternate spellings from the same image only with corroboration. Keep character substitutions specific to that page. Preserve a printed serving count when both readers attach it to the same priced item. Carry supported spelling corrections through fallback reconciliation without chaining corrections or changing prices.
+
+When table and guest metadata runs into the first dish, consider skipping backup only if both independent transcripts yield the same complete purchase sequence, subtotal, tax and payable. Keep uncertain fields editable and require review before splitting. If a labeled US register date conflicts with one phone digit, a clear optical reading corroborated by the visual transcript can supply a review suggestion. Preserve the conflicting evidence and any existing date.

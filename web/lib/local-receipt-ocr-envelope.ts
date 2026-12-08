@@ -47,6 +47,38 @@ export function readReceiptOpticalEvidence(source: string): OpticalTextLine[] {
   }
 }
 
+export function headingWitness(
+  source: string,
+  original: string,
+): string | undefined {
+  if (!source.startsWith(PREFIX) || !source.includes('"headingWitnesses":'))
+    return;
+  const end = source.indexOf(SEPARATOR, PREFIX.length);
+  if (end < 0) return;
+  try {
+    const evidence = JSON.parse(source.slice(PREFIX.length, end));
+    const rows = evidence.headingWitnesses;
+    if (
+      evidence.engine !== "ppocr-v5-local" ||
+      !Array.isArray(rows) ||
+      rows.length > 6
+    )
+      return;
+    const matches = rows.filter((row) => row?.original === original);
+    const row = matches[0];
+    if (
+      matches.length === 1 &&
+      Number.isFinite(row.confidence) &&
+      row.confidence >= 0.9 &&
+      typeof row.text === "string" &&
+      row.text.length <= 65
+    )
+      return row.text;
+  } catch {
+    return;
+  }
+}
+
 export function readReceiptOpticalLines(source: string, lines = readReceiptOpticalEvidence(source)): OpticalTextLine[] {
   const text = readLocalReceiptOcrText(source);
   if (!text) return [];
@@ -168,6 +200,10 @@ export function receiptWordReplacements(source: string) {
     // Conflicting suggestions for the same printed phrase must go to review.
     replacements.set(entry.original, replacements.has(entry.original) && replacements.get(entry.original) !== entry.corrected ? "" : entry.corrected);
   }
+  // A later reconciliation can revisit a rebuilt list. Never allow a
+  // proposed spelling to become the source of a second substitution.
+  const targets = new Set(replacements.values());
+  for (const phrase of targets) replacements.delete(phrase);
   return replacements;
 }
 
