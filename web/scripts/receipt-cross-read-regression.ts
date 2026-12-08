@@ -1,3 +1,5 @@
+import { restorePrintedBrand } from "../lib/receipt-cross-read";
+import { pairedTimedCheck } from "../lib/receipt-quantity-table";
 import { pairedVenueBasket } from "../lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "../lib/receipt-pickup-table";
 import { recoverFrenchRegister } from "../lib/receipt-inclusive-vat";
@@ -2611,4 +2613,82 @@ import { partialRegisterItems } from "../lib/receipt-cross-read";
     assert.equal(pairedVenueBasket(a,read(shorter.replace(before,after))),null);
   assert.equal(pairedVenueBasket(a,{...read(shorter),currency:"CAD"}),null);
 }
+{
+  const text =
+    "Oak Cafe\nChk 42\nJun23'24 04:22PM\n3 Water 0.00\n2 Tea @ 3.00 6.00\nSubtotal 6.00\nTax 0.60\n05:14PM Total 6.60";
+  const read = (t: string) => ({
+    ...scan(t),
+    billDate: "2024-06-23T00:00:00.000Z",
+    subtotal: "6.00",
+    tax: "0.60",
+  });
+  const other = text.replace("@", "8");
+  const a = read(text);
+  const recovered = pairedTimedCheck(a, read(other));
+  assert.equal(recovered?.total, "6.60");
+  assert.deepEqual(
+    recovered?.items.map((i) => i.description),
+    ["3 × Water", "2 × Tea @ 3.00"],
+  );
+  assert.equal(recovered?.requiresReview, true);
+  assert.equal(pairedTimedCheck(a, a), null);
+  for (const [from, to] of [
+    ["42", "43"],
+    ["Tea", "Milk"],
+    ["2 Tea", "3 Tea"],
+    ["3.00", "4.00"],
+    ["6.60", "6.61"],
+    ["Jun23", "Jun22"],
+    ["Oak Cafe", "Other Cafe"],
+    ["Water", "Refund"],
+    ["Tax", "Tip"],
+  ])
+    assert.equal(pairedTimedCheck(a, read(other.replace(from, to))), null);
+  assert.equal(pairedTimedCheck(a, { ...read(other), currency: "CAD" }), null);
+  const beer = {
+    ...a,
+    items: [{ description: "2 Draft Beer", amount: "9.00" }],
+  };
+  const left = scan("2 Draft Beer 9.00\nAmber Tap\n1 Soup 4.00").receiptText;
+  const right = scan("9,00\n2 Draft Beer\nAmber Tap.\n1 Soup 4.00").receiptText;
+  assert.equal(
+    pairedMenuQualifiers(beer, left, right).items[0].description,
+    "2 Draft Beer · Amber Tap",
+  );
+  assert.equal(
+    pairedMenuQualifiers(beer, left, right.replace("Amber", "Pale")),
+    beer,
+  );
+  assert.equal(
+    pairedMenuQualifiers(beer, left, right.replace("9,00", "8,00")),
+    beer,
+  );
+}
+{
+  const raw = scan("PINE Central\n123456 TINE Bread 2.50 SR").receiptText;
+  const phone = scan("PINE Central\nOther\n123456 TINE Bread 2.50 SR").receiptText;
+  const bill = {...scan(""),merchantName:"PINE Central",items:[{description:"TINE Bread",amount:"2.50"}]};
+  const item = {description:"PINE Bred",amount:2.5,confidence_score:91};
+  const v = {merchant_raw:"PINE Central",line_items:[item]};
+  assert.equal(restorePrintedBrand(bill,raw,phone,v).items[0].description,"PINE Bread");
+  for(const other of [{...item,amount:3},{...item,confidence_score:20},{...item,description:"PINE Beans"}])
+    assert.equal(restorePrintedBrand(bill,raw,phone,{...v,line_items:[other]}),bill);
+  assert.equal(restorePrintedBrand(bill,raw,phone,{...v,line_items:[item,item]}),bill);
+  assert.equal(restorePrintedBrand(bill,raw,raw,v),bill);
+  assert.equal(restorePrintedBrand(bill,raw,phone,{...v,merchant_raw:"Other"}),bill);
+}
 console.log("Cross-read receipt checks passed");
+{
+  const header = "Market Holdings Ltd\n(12345)\nPine Central\nNo 2A Garden Lane";
+  const raw = scan(header).receiptText;
+  const bill = { ...scan(""), merchantName: "Market Holdings Ltd", currency: "USD", total: "8.00", billDate: day };
+  const visual = { merchant_raw: "Pine Central", total: 8, currency: "USD",
+    parser_evidence: { source_text: "Pine Central No 2A Garden Lane Total 8.00" } };
+  const result = supportedShop(bill, raw, visual);
+  assert.equal(result.merchantName, "Pine Central");
+  assert.equal(result.requiresReview, true);
+  assert.deepEqual(result.items, bill.items);
+  for (const conflict of [{ total: 9 }, { currency: "EUR" }, { transaction_date: "1990-01-01" },
+    { parser_evidence: { source_text: "Pine Central Another Street" } }])
+    assert.equal(supportedShop(bill, raw, { ...visual, ...conflict }), bill);
+}

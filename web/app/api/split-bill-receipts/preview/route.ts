@@ -8,7 +8,7 @@ import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverInclusiveRegister,recoverShiftedRegister,recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { partialRegisterItems, pairedOpenFood, receiptNonMerchant, pairedSaleDetails, pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { restorePrintedBrand, partialRegisterItems, pairedOpenFood, receiptNonMerchant, pairedSaleDetails, pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -16,7 +16,7 @@ import { reconcilePrintedCost, recoverOrderedCosts } from "@/lib/receipt-printed
 import { restorePackSizes, recoverRoundedTaxTable } from "@/lib/receipt-priced-labels";
 import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
 import { pairedInclusiveGrid, pairedServiceColumns, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
-import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
+import { pairedTimedCheck, recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { recoverCounterChoices, pairedMealBundles, pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
@@ -399,6 +399,7 @@ export async function POST(request: Request) {
               ?? pairedDiscountTable(preview, phone)
               ?? pairedPickupTable(preview, phone)
               ?? pairedVenueBasket(preview, phone)
+              ?? pairedTimedCheck(preview, phone)
               ?? pairedOpenFood(preview, phone)
               ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)
@@ -506,6 +507,7 @@ export async function POST(request: Request) {
           preview = pairedNetPrices(preview, initial.receiptText, secondText) ?? preview;
           preview = partialRegisterItems(preview, initial.receiptText);
           preview = restoreRegisterSpelling(preview, initial.receiptText, secondText);
+          preview = restorePrintedBrand(preview, initial.receiptText, secondText, corroboration);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };

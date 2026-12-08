@@ -107,3 +107,11 @@ When table and guest metadata runs into the first dish, consider skipping backup
 Apply the PostgreSQL expression index migration for direct-entry attempts before rolling out the lookup. It builds concurrently and must run outside a transaction block. Both save and mobile recovery use the same literal JSON key so PostgreSQL can use the index. Keep the user lock and verify the workspace on retries. Test by dropping a committed response, fetching by attempt in the correct and wrong workspace, and retrying the same save. Expect the original ID, no disclosure in the wrong workspace, and one persisted bill.
 
 When the server explicitly marks a disputed sale date, mobile sync must preserve manual edits and otherwise use the capture-day fallback. Never reintroduce the disputed OCR fragment as a confirmed date.
+
+### Timestamped totals and branded products
+
+- A clock before Total can make a checkout total look like a purchase. Skip the backup only when the two distinct reads agree on the named shop, ticket, sale date, currency, item sequence, quantities, tax and final arithmetic. Keep printed free items. Require an explicit unit marker on at least one read before treating a misread marker as a unit price. Keep the result reviewable.
+- For a draft drink, retain the tap selection when both reads place the same unpriced selection between the matching purchase and the next priced item. A detached price still has to agree to the cent.
+- A visual reader may corroborate the first letter of a product brand only when the shop heading, both product rows and unique price also support the correction. Keep the remaining printed label intact. Never expand a truncated name from the answer key.
+
+When a legal operator precedes a storefront, suggest the storefront for review only when the visual heading agrees with the printed shop and street address, currency and total agree, and dates do not conflict. Keep the original text.

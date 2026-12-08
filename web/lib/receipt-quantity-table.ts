@@ -3,7 +3,12 @@ import {
   readPrintedReceiptCurrency,
 } from "./receipt-currency-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
-import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
+import {
+  hasConflictingReceiptTotalReading,
+  readReceiptOpticalEvidence,
+  readLocalReceiptOcrText,
+} from "./local-receipt-ocr-envelope";
+import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
 
@@ -150,4 +155,179 @@ export function recoverQuantityTable(p: Bill, h?: Bill | null): Bill {
     confidence: Math.min(40, p.confidence),
   };
   return editableReceiptItems(result).length ? result : p;
+}
+
+// Some registers prefix the grand total with the checkout time. A generic
+// item reader can then treat the entire bill as one more purchase.
+function timedCheck(p: Bill) {
+  const text = readLocalReceiptOcrText(p.receiptText)?.trim();
+  if (
+    !text ||
+    !p.billDate ||
+    !p.merchantName ||
+    p.currencyWarning ||
+    p.currencyMentions.some((c) => c !== p.currency) ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.reviewOnlyItems?.length ||
+    [p.serviceCharge, p.tip, p.discount, p.rounding].some(Number) ||
+    classifyUnsettledPurchaseDocument(text) ||
+    /\b(?:void|refund|discount|tip|gratuity|deposit|reversal|partial|balance|cash|change)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const lines = text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (
+    lines[0].toLowerCase() !== p.merchantName.toLowerCase() ||
+    !/[a-z]{3}/i.test(lines[0]) ||
+    /^(?:restaurant|receipt|cafe|store)$/i.test(lines[0])
+  )
+    return null;
+  if (
+    hasConflictingCashSettlement(text) ||
+    hasConflictingReceiptTotalReading(readReceiptOpticalEvidence(p.receiptText))
+  )
+    return null;
+  const printedCurrency = readPrintedReceiptCurrency(text, p.currency);
+  if (
+    printedCurrency &&
+    (printedCurrency.kind !== "printed" ||
+      printedCurrency.currency !== p.currency)
+  )
+    return null;
+  if (/\b\d{1,4}[-/]\d{1,2}[-/]\d{2,4}\b/.test(text)) return null;
+  const ticket = [...text.matchAll(/\bChk +([0-9]+)\b/gi)];
+  const date = [
+    ...text.matchAll(/\b([A-Z]{3})(\d\d?)'(\d\d) +\d{1,2}:\d\d[AP]M\b/gi),
+  ];
+  if (ticket.length !== 1 || date.length !== 1) return null;
+  const month =
+    "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC"
+      .split(" ")
+      .indexOf(date[0][1].toUpperCase()) + 1;
+  if (
+    !month ||
+    p.billDate.slice(0, 10) !==
+      [
+        "20" + date[0][3],
+        String(month).padStart(2, "0"),
+        date[0][2].padStart(2, "0"),
+      ].join("-")
+  )
+    return null;
+  const start = lines.findIndex((l) => /\d+\.\d\d/.test(l));
+  const end = lines.findIndex((l) => /^subtotal /i.test(l));
+  if (
+    start < 1 ||
+    lines.slice(0, start).some((l) => /\b(?:total|subtotal|tax)\b/i.test(l)) ||
+    end - start < 2 ||
+    end - start > 120
+  )
+    return null;
+  const recap =
+    /^Subtotal (\d+\.\d\d)\nTax (\d+\.\d\d)\n(\d{1,2}:\d\d[AP]M) Total (\d+\.\d\d)$/i.exec(
+      lines.slice(end, end + 3).join("\n"),
+    );
+  if (
+    !recap ||
+    lines.slice(end + 3).some((l) => /\d+[.,]\d\d|\btotal\b/i.test(l))
+  )
+    return null;
+  const [, subtotal, tax, time, total] = recap;
+  if (
+    !cents(total) ||
+    cents(subtotal) + cents(tax) !== cents(total) ||
+    (p.total && cents(p.total) !== cents(total)) ||
+    (p.subtotal && cents(p.subtotal) !== cents(subtotal)) ||
+    (p.tax && cents(p.tax) !== cents(tax))
+  )
+    return null;
+  const rows = [];
+  for (const line of lines.slice(start, end)) {
+    const m = /^([1-9]\d?) +(.+?) +(\d{1,7}\.\d\d)$/.exec(line);
+    if (!m) return null;
+    const [, q, label, amount] = m;
+    const rate = /^(.+?) +(@|8) +(\d+\.\d\d)$/.exec(label);
+    const name = (rate?.[1] ?? label).replace(/^\*+|\*+$/g, "").trim();
+    if (
+      !/[a-z]/i.test(name) ||
+      /[0-9][.,][0-9]|\b(?:total|subtotal|tax|paid|payment|tender|credit)\b/i.test(
+        name,
+      ) ||
+      (rate && Number(q) * cents(rate[3]) !== cents(amount))
+    )
+      return null;
+    rows.push({
+      name,
+      q,
+      amount,
+      unit: rate?.[3],
+      explicit: rate?.[2] === "@",
+    });
+  }
+  if (rows.reduce((sum, r) => sum + cents(r.amount), 0) !== cents(subtotal))
+    return null;
+  return { rows, total, subtotal, tax, time, id: ticket[0][1] };
+}
+
+export function pairedTimedCheck(a: Bill, b?: Bill | null): Bill | null {
+  if (
+    !b ||
+    readLocalReceiptOcrText(a.receiptText)?.trim() ===
+      readLocalReceiptOcrText(b.receiptText)?.trim() ||
+    a.currency !== b.currency ||
+    a.billDate !== b.billDate ||
+    a.merchantName?.toLowerCase() !== b.merchantName?.toLowerCase()
+  )
+    return null;
+  const x = timedCheck(a),
+    y = timedCheck(b);
+  if (
+    !x ||
+    !y ||
+    x.id !== y.id ||
+    x.time !== y.time ||
+    x.total !== y.total ||
+    x.tax !== y.tax ||
+    x.rows.length !== y.rows.length
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (const [i, r] of x.rows.entries()) {
+    const s = y.rows[i];
+    if (
+      r.name.toLowerCase() !== s.name.toLowerCase() ||
+      r.q !== s.q ||
+      r.amount !== s.amount ||
+      r.unit !== s.unit ||
+      (r.unit && !r.explicit && !s.explicit)
+    )
+      return null;
+    items.push({
+      description:
+        (r.q === "1" ? "" : r.q + " × ") +
+        r.name +
+        (r.unit ? " @ " + r.unit : ""),
+      amount: r.amount,
+    });
+  }
+  const result: Bill = {
+    ...a,
+    items,
+    total: x.total,
+    subtotal: x.subtotal,
+    tax: x.tax,
+    deviceItemEvidence: b.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(a.confidence, 40),
+  };
+  return editableReceiptItems(result).length ===
+    items.filter((i) => Number(i.amount) > 0).length + Number(cents(x.tax) > 0)
+    ? result
+    : null;
 }

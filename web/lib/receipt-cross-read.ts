@@ -1458,6 +1458,23 @@ export function supportedShop(
   )
     name = v;
   else if (header.some((x) => key(x) === current)) {
+    // A legal operator can precede the storefront and its street address.
+    // Require the visual heading to independently corroborate both lines.
+    const operator = header.findIndex((line) => key(line) === current);
+    const shop = header.findIndex((line) => key(line) === target);
+    const address = header[shop + 1] ?? "";
+    const evidence = visual?.parser_evidence as { source_text?: unknown } | undefined;
+    if (
+      /\b(?:sdn\.? bhd|pte\.? ltd|inc|llc|limited|ltd)\.?$/i.test(p.merchantName) &&
+      operator >= 0 && shop > operator && shop <= operator + 2 &&
+      /^(?:no\.?\s*)?\d+[a-z]?\s+\p{L}{3}/iu.test(address) &&
+      typeof evidence?.source_text === "string" &&
+      key(evidence.source_text).startsWith(target + key(address)) &&
+      visual?.currency === p.currency && positive(visual?.total) &&
+      cents(visual.total) === cents(p.total) &&
+      (!p.billDate || !visual.transaction_date || visual.transaction_date === p.billDate.slice(0, 10))
+    ) name = v;
+
     // A clipped logo may retain only a damaged prefix. Use the visual
     // spelling as an editable suggestion when two distinct brand words
     // also appear on separate purchases and the amount and date agree.
@@ -1831,11 +1848,15 @@ export function pairedMenuQualifiers(
     const k = clean(label),
       at = seen.get(k) ?? 0;
     seen.set(k, at + 1);
-    if (i.amount && cents(i.amount) > 0 && counts.get(k) === 1 &&
-        /^[A-Za-z][\w '&-]{1,44}$/.test(label)) {
+    if (
+      i.amount &&
+      cents(i.amount) > 0 &&
+      counts.get(k) === 1 &&
+      /^[A-Za-z][\w '&-]{1,44}$/.test(label)
+    ) {
       const id = key(label) + ":" + cents(i.amount);
-      const hits = tiers.map(index => index.get(id));
-      if (hits.every(hit => hit != null) && hits.some(Boolean)) {
+      const hits = tiers.map((index) => index.get(id));
+      if (hits.every((hit) => hit != null) && hits.some(Boolean)) {
         changed = true;
         return { ...i, description: label + " Regular Price" };
       }
@@ -1879,6 +1900,37 @@ export function pairedMenuQualifiers(
       if (options.length === 1) {
         changed = true;
         return { ...i, description: label + " · " + options[0] };
+      }
+    }
+    // A register can place the price above the drink on one read and
+    // beside it on the other. Require both quantities, prices and the
+    // unpriced tap selection, followed by a new priced order.
+    if (counts.get(k) === 1 && /\b(?:beer|draft|draught)\b/i.test(label)) {
+      const tap = (text: string) => {
+        const page = lines(text);
+        const hits = page.flatMap((line, j) => {
+          const inline = /^(.+?) +\$?(\d+[.,]\d\d)$/.exec(line);
+          const price =
+            inline?.[2] ?? /^\$?(\d+[.,]\d\d)$/.exec(page[j - 1] ?? "")?.[1];
+          const name = inline?.[1] ?? line;
+          const detail = (page[j + 1] ?? "").replace(/\.$/, "");
+          if (
+            !price ||
+            cents(price.replace(",", ".")) !== cents(i.amount) ||
+            key(name) !== key(label) ||
+            !/^[a-z][a-z '&-]{1,30} tap$/i.test(detail) ||
+            counts.has(clean(detail)) ||
+            !/^\d+ +.+ +\d+\.\d\d$/.test(page[j + 2] ?? "")
+          )
+            return [];
+          return [detail];
+        });
+        return hits.length === 1 ? hits[0] : null;
+      };
+      const selection = tap(a);
+      if (selection && selection.toLowerCase() === tap(b)?.toLowerCase()) {
+        changed = true;
+        return { ...i, description: label + " · " + selection };
       }
     }
     if (left.length !== counts.get(k) || right.length !== left.length) return i;
@@ -3386,4 +3438,99 @@ export function partialRegisterItems(p: Bill, raw: string): Bill {
     itemAmountsNeedReview: true,
     confidence: Math.min(35, p.confidence),
   };
+}
+
+// A faded initial can corrupt the shop's own brand on one product. Use
+// the visual read for that word only. Never replace the rest of the label
+// with a weaker transcription, or infer a product from the merchant alone.
+export function restorePrintedBrand(
+  p: Bill,
+  raw: string,
+  phone?: string,
+  visual?: Record<string, unknown>,
+): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  const shop = p.merchantName?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !shop ||
+    typeof visual?.merchant_raw !== "string" ||
+    visual.merchant_raw.toLowerCase() !== shop.toLowerCase() ||
+    !Array.isArray(visual.line_items)
+  )
+    return p;
+  const brand = shop.split(/\s+/)[0];
+  if (
+    !/^[A-Z]{4,14}$/.test(brand) ||
+    /^(?:CAFE|SHOP|STORE|MARKET|FOOD|RESTAURANT|HOTEL|FRESH|SUPER)$/.test(brand)
+  )
+    return p;
+  const reads = [lines(a), lines(b)];
+  if (
+    !reads.every((rows) =>
+      rows.slice(0, 10).some((s) => s.toLowerCase() === shop.toLowerCase()),
+    )
+  )
+    return p;
+  const visualItems = visual.line_items;
+  let changed = false;
+  const items = p.items.map((item) => {
+    const m = /^([A-Z]{4,14}) ([a-z][a-z -]{3,50})$/i.exec(item.description);
+    if (
+      !m ||
+      m[1] === brand ||
+      m[1].slice(1) !== brand.slice(1) ||
+      !item.amount ||
+      !Number(item.amount)
+    )
+      return item;
+    const amount = cents(item.amount);
+    if (
+      p.items.filter((i) => i.amount && cents(i.amount) === amount).length !== 1
+    )
+      return item;
+    const matches = visualItems.filter(
+      (v) =>
+        v &&
+        typeof v.amount === "number" &&
+        Math.round(v.amount * 100) === amount,
+    );
+    if (matches.length !== 1) return item;
+    const v = matches[0];
+    if (
+      typeof v.description !== "string" ||
+      !v.description.startsWith(brand + " ") ||
+      !(v.confidence_score >= 80) ||
+      receiptEditDistance(key(v.description.slice(brand.length)), key(m[2])) > 1
+    )
+      return item;
+    if (
+      !reads.every(
+        (rows) =>
+          rows.filter((line) => {
+            const row = /^\d{5,14} +(.+?) +(\d+\.\d\d)(?: +[A-Z]{1,3})?$/.exec(
+              line,
+            );
+            return (
+              row && row[1] === item.description && cents(row[2]) === amount
+            );
+          }).length === 1,
+      )
+    )
+      return item;
+    changed = true;
+    return { ...item, description: brand + " " + m[2] };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        deviceItemEvidence: phone,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
 }
