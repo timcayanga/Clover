@@ -1005,6 +1005,102 @@ async function reversedRegisterDate(lines, images) {
   return { box: cell.box, raw: a.text };
 }
 
+// Narrow thermal labels can lose a T crossbar or turn OZ into 0Z.
+// Reuse the existing crops and models. Never change the original transcript.
+async function widenedProductHints(readings, images) {
+  const codes = readings.filter(([r]) => /^\d{10,14}[A-Z]?$/.test(r.text));
+  if (codes.length < 4) return [];
+  const byBox = new Map(images.map((c) => [c.box, c]));
+  const selected = readings
+    .map(([r]) => r)
+    .filter((r) => {
+      if (
+        !/^[A-Z][A-Z0-9 ]{4,30}$/.test(r.text) ||
+        !(
+          /\b[1-9]\d?0Z\b/.test(r.text) ||
+          (r.minConfidence < 0.84 && /[A-Z]I[A-Z]/.test(r.text))
+        )
+      )
+        return false;
+      const c = byBox.get(r.box);
+      if (!c || c.width > 360) return false;
+      const right = r.box[1],
+        height = Math.abs(r.box[2][1] - right[1]);
+      return codes.some(
+        ([k]) =>
+          k.box[0][0] >= right[0] - height * 0.35 &&
+          Math.abs(k.box[0][1] - right[1]) < height * 0.45,
+      );
+    })
+    .slice(0, 4);
+  if (!selected.length) return [];
+  const cropsWide = await Promise.all(
+    selected.flatMap((r) => {
+      const c = byBox.get(r.box);
+      return [1.75, 2.25, 2.5].map(async (scale) => {
+        const width = Math.round(c.width * scale);
+        return {
+          box: c.box.slice(),
+          width,
+          data: await sharp(c.data, {
+            raw: { width: c.width, height: 48, channels: 3 },
+          })
+            .resize(width, 48, { fit: "fill" })
+            .raw()
+            .toBuffer(),
+        };
+      });
+    }),
+  );
+  const latin = await recognize(cropsWide, "latin"),
+    other = await recognize(cropsWide, "korean");
+  return selected.flatMap((r, i) => {
+    const keys = new Set(cropsWide.slice(i * 3, i * 3 + 3).map((c) => c.box));
+    const a = latin.filter((t) => keys.has(t.box)),
+      b = other.filter((t) => keys.has(t.box));
+    const unit = r.text.replace(/\b([1-9]\d?)0Z\b/, "$1OZ");
+    if (unit !== r.text) {
+      if (
+        b.filter((t) => t.text === unit && t.confidence >= 0.85).length < 2 ||
+        !a.some((t) => t.text === r.text)
+      )
+        return [];
+      return [
+        {
+          original: r.text,
+          corrected: unit,
+          confidence: 0.65,
+          reason: "printed-unit",
+        },
+      ];
+    }
+    const strong = a.find((t) => t.minConfidence >= 0.88 && t.text !== r.text);
+    if (
+      !strong ||
+      a.filter((t) => t.text === strong.text).length < 2 ||
+      b.filter((t) => t.text === strong.text && t.minConfidence >= 0.75)
+        .length < 2
+    )
+      return [];
+    if (
+      ![...r.text].some(
+        (c, j) =>
+          c === "I" &&
+          r.text.slice(0, j) + "T" + r.text.slice(j + 1) === strong.text,
+      )
+    )
+      return [];
+    return [
+      {
+        original: r.text,
+        corrected: strong.text,
+        confidence: 0.8,
+        reason: "printed-letter",
+      },
+    ];
+  });
+}
+
 async function timestampSuggestion(cv, image, latin, lineImages) {
   const dates = latin.filter(l => /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(l.text));
   if (dates.length !== 1) return null;
@@ -1299,6 +1395,11 @@ async function run(preview, timings) {
         : [],
     )
     .slice(0, 6);
+  const glyphStart = performance.now();
+  const productGlyphs = language === "latin"
+    ? await widenedProductHints(readings, lineImages).catch(() => [])
+    : [];
+  if (timings) timings.textRecognitionMs += performance.now() - glyphStart;
   const lines = readings.map(([best, runnerUp, witness]) => {
     // A letter in the year is invalid. Use a full timestamp from the
     // independent recognizer only when every other character agrees.
@@ -1411,6 +1512,7 @@ async function run(preview, timings) {
     opticalLines,
     ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
     ...(headingWitnesses.length ? { headingWitnesses } : {}),
+    ...(productGlyphs.length ? {productGlyphs} : {}),
     ...(itemWordCorrections.length ? { itemWordCorrections } : {}),
     ...(dateCorrections.length ? {dateCorrections} : {}),
     lines: lines.map(({weakDigits, ...line}) => line),

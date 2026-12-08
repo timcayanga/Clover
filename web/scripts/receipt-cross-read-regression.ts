@@ -3830,3 +3830,63 @@ import {
     wings.items,
   );
 }
+
+// Thermal product corrections must be tied to one priced row, never a SKU.
+import { reviewProductGlyphs } from "../lib/receipt-printed-details";
+{
+  const text = [
+    "SMALL 80Z CUP 123456789012 3.00 X",
+    "GREEN IEA 223456789012 4.00 N",
+    "BAG 323456789012 1.00 X",
+    "MILK 423456789012 2.00 N",
+  ].join("\n");
+  const hints = [
+    {
+      original: "SMALL 80Z CUP",
+      corrected: "SMALL 8OZ CUP",
+      reason: "printed-unit",
+      confidence: 0.65,
+    },
+    {
+      original: "GREEN IEA",
+      corrected: "GREEN TEA",
+      reason: "printed-letter",
+      confidence: 0.8,
+    },
+  ];
+  const raw = (productGlyphs: unknown, source = text) =>
+    encodeLocalReceiptOcr({
+      engine: "ppocr-v5-local",
+      text: source,
+      productGlyphs,
+    });
+  const p = {
+    ...scan(text),
+    items: [
+      { description: "SMALL 80Z CUP", amount: "3.00" },
+      { description: "GREEN IEA", amount: "4.00" },
+    ],
+  };
+  const fixed = reviewProductGlyphs(p, raw(hints));
+  assert.deepEqual(
+    fixed.items.map((i) => i.description),
+    ["SMALL 8OZ CUP", "GREEN TEA"],
+  );
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(fixed.total, p.total);
+  assert.equal(
+    reviewProductGlyphs(p, raw([hints[0]], text.replace("3.00", "9.00"))),
+    p,
+  );
+  assert.equal(reviewProductGlyphs(p, raw([hints[0], hints[0]])), p);
+  assert.equal(
+    reviewProductGlyphs(p, raw([{ ...hints[0], corrected: "SMALL 9OZ CUP" }])),
+    p,
+  );
+  assert.equal(
+    reviewProductGlyphs(p, raw([{ ...hints[1], confidence: 0.1 }])),
+    p,
+  );
+  const allocated = { ...p, participants: ["Sam"] };
+  assert.equal(reviewProductGlyphs(allocated, raw(hints)), allocated);
+}

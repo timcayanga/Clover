@@ -651,3 +651,78 @@ function suggestedCheckDay(p: Bill, h: Bill, a: string, b: string) {
     return null;
   return date.toISOString();
 }
+
+// Apply crop suggestions only to a unique, exactly priced product row.
+// A code, price, or other numeric field must never be rewritten.
+export function reviewProductGlyphs(p: Bill, raw: string): Bill {
+  if (
+    !raw.includes('"productGlyphs":') ||
+    p.participants.length ||
+    p.splitAllocations.length
+  )
+    return p;
+  const text = readLocalReceiptOcrText(raw);
+  if (!text) return p;
+  let meta;
+  try {
+    meta = JSON.parse(raw.split("\n", 2)[1]);
+  } catch {
+    return p;
+  }
+  if (
+    meta?.engine !== "ppocr-v5-local" ||
+    !Array.isArray(meta.productGlyphs) ||
+    meta.productGlyphs.length > 4
+  )
+    return p;
+  const rows = text
+    .split(/\r?\n/)
+    .map((t) =>
+      /^(.{1,64}?) +\d{10,14}[A-Z]? +(\d+\.\d\d)(?: +[A-Z0-9])?$/.exec(t),
+    )
+    .filter((t) => t !== null);
+  if (rows.length < 4) return p;
+  let changed = false;
+  const items = p.items.map((item) => {
+    const s = item.description;
+    if (
+      !/^[A-Z][A-Z0-9 ]{4,30}$/.test(s) ||
+      p.items.filter((i) => i.description === s).length !== 1
+    )
+      return item;
+    const matches = rows.filter((r) => r[1] === s);
+    if (matches.length !== 1 || Number(matches[0][2]) !== Number(item.amount))
+      return item;
+    const hints = meta.productGlyphs.filter(
+      (h: { original?: string } | null) => h?.original === s,
+    );
+    if (hints.length !== 1) return item;
+    const { corrected, reason, confidence } = hints[0];
+    if (
+      typeof corrected !== "string" ||
+      corrected === s ||
+      !Number.isFinite(confidence) ||
+      confidence < 0.65
+    )
+      return item;
+    const valid =
+      reason === "printed-unit"
+        ? s.replace(/\b([1-9]\d?)0Z\b/, "$1OZ") === corrected
+        : reason === "printed-letter" &&
+          [...s].some(
+            (c, j) =>
+              c === "I" && s.slice(0, j) + "T" + s.slice(j + 1) === corrected,
+          );
+    if (!valid) return item;
+    changed = true;
+    return { ...item, description: corrected };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}

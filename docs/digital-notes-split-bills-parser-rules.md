@@ -176,3 +176,5 @@ a suggestion. Leave it in review. Never infer a missing multi-unit price.
 - Preserve a printed gratuity or separate local taxes only when the printed intermediate amounts and final payable reconcile. Consume any summary charge moved into the item list exactly once.
 - A labeled numeric date on a US-style guest check is a suggestion when month and day can be reversed. Require matching printed dates and local context. Preserve disputes and user edits.
 - Keep the original benchmark separate from photo transcription reviews. Report saved metadata separately when the displayed item omits quantities or options. Include failed saves and distinguish local transport timings from production camera performance.
+
+For narrow thermal product labels, Clover may widen up to four existing crops beside stock codes and compare local character readings. Keep the original transcript. A suggested I/T or ounce-unit correction must match one unique label and its price. Keep the correction reviewable, leave identifiers and amounts untouched, and skip this step for ordinary receipts without a stock column.
