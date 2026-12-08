@@ -1,3 +1,7 @@
+import {
+  clippedRegisterDay,
+  outstandingTable,
+} from "./receipt-printed-context";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readReceiptOpticalEvidence,
@@ -2190,7 +2194,7 @@ export function settlementPrint(p: Bill, source: string): Bill | null {
       });
     }
     if (items.reduce((s, i) => s + money(i.amount), 0) !== net) return null;
-    return review(p, {
+    const result = review(p, {
       merchantName: t.split("\n")[0],
       items: [
         ...items,
@@ -2206,6 +2210,16 @@ export function settlementPrint(p: Bill, source: string): Bill | null {
       reviewOnlyItems: [],
       itemAmountsNeedReview: true,
     });
+    if (kind)
+      result.invoiceSuggestion = {
+        currency: "SGD",
+        total: sg[9],
+        items: result.items.map((i) => ({
+          description: i.description,
+          amount: i.amount!,
+        })),
+      };
+    return result;
   }
   if (!safe(p, t)) return null;
   const ticket =
@@ -2322,6 +2336,24 @@ export function retainSaleEvidence(
       const vat = vatRegister(candidate, t, other, v);
       if (vat) return vat;
     }
+  }
+  if (
+    t &&
+    other &&
+    !p.total &&
+    !p.discount &&
+    !p.tip &&
+    !p.serviceCharge &&
+    !p.rounding &&
+    !p.currencyMentions.some((c) => c !== "AUD") &&
+    (p.currency === "AUD" || p.currencySource === "user_default") &&
+    !p.participants.length &&
+    !p.splitAllocations.length &&
+    !p.currencyWarning &&
+    classifyUnsettledPurchaseDocument(t) === "unpaid_invoice"
+  ) {
+    const invoiceSuggestion = outstandingTable(t, other);
+    if (invoiceSuggestion) return review(p, { invoiceSuggestion });
   }
   if (t && v && other && safe(p, t)) {
     const paired =
@@ -2948,6 +2980,7 @@ function departmentPair(
     if (label.length !== 1) return null;
     items.push({ ...i, description: label[0] });
   }
+  if (!billDate) billDate = clippedRegisterDay(t, other, v.transaction_date);
   return review(r, { items, billDate });
 }
 
@@ -3238,7 +3271,12 @@ function vatRegister(
     p.tip ||
     p.currencyMentions.some((c) => c !== "GBP") ||
     (p.currency !== "GBP" && p.currencySource !== "user_default") ||
-    v.currency !== "GBP" ||
+    (v.currency !== "GBP" &&
+      !(
+        v.currency == null &&
+        /^TEL *: *0\d{10}$/im.test(t) &&
+        /england\.coop\b/i.test(t)
+      )) ||
     !Array.isArray(v.line_items) ||
     typeof v.merchant_raw !== "string" ||
     !p.total ||
@@ -3289,18 +3327,21 @@ function vatRegister(
       typeof i.description !== "string" ||
       i.description.length > 75 ||
       money(i.amount) !== money(r[2]) ||
-      receiptEditDistance(key(i.description), key(r[1])) >
-        Math.min(
-          6,
-          Math.ceil(
-            key(r[1]).length *
-              (percentConfidence(i.confidence_score) >= 90 ? 0.34 : 0.25),
-          ),
-        ) ||
-      /\b(?:total|change|cash|paid|tax|discount)\b/i.test(i.description)
+      /\b(?:total|change|cash|paid|tax|discount)\b/i.test(
+        i.description + " " + r[1],
+      )
     )
       return null;
-    items.push({ description: i.description, amount: r[2] });
+    // Never discard the rest of a balanced basket over a spelling
+    // disagreement. Fall back to the printed row for review.
+    const close =
+      receiptEditDistance(key(i.description), key(r[1])) <=
+      Math.min(6, Math.ceil(key(r[1]).length * 0.34));
+    const description =
+      close && percentConfidence(i.confidence_score) >= 70
+        ? i.description
+        : r[1];
+    items.push({ description, amount: r[2] });
   }
   return basket(
     {

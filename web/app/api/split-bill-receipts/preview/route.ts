@@ -1,3 +1,4 @@
+import {printedContext} from "@/lib/receipt-printed-context";
 import { withTableDetail } from "@/lib/receipt-heading.server";
 import { needsStrongerPhotoRead, retainSaleEvidence, sidewaysTender, printedSummary, printedMenu, pairedMenuPrint, reviewInvoice, incompleteOrder, pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
 import { slantedRegister } from "@/lib/receipt-slanted-register";
@@ -57,7 +58,7 @@ import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUpl
 import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
 import { needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
 import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
-import { readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
+import { readReceiptOpticalEvidence, readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
 import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
@@ -109,6 +110,22 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   if (smallPrint) image.sharpen({sigma:0.55});
   else if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : edge < 400 && width < 200 ? 0.45 : 0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
+  // Enlarge a damaged timestamp within the same request. The original
+  // remains visible so the reader can distinguish a sale from a deadline.
+  const optical=readReceiptOpticalEvidence(evidence);
+  const stamps=optical.filter(l=>/\b\d\d?\/\d\d?\/\d{3}\b|\b[a-z]{3}\d\d?['’]\d[a-z]\b/i.test(l.text));
+  if(!ink&&edge<=960&&stamps.length===1){
+    try {
+    const [x,y,right,bottom]=stamps[0].box;
+    const left=Math.max(0,Math.floor((x-.04)*width)),top=Math.max(0,Math.floor((y-.018)*height));
+    const w=Math.min(width-left,Math.ceil((right-x+.08)*width)),h=Math.min(height-top,Math.ceil((bottom-y+.036)*height));
+    if(w>h&&h>=6){
+      const detail=await sharp(data,{raw:{width,height,channels:3}}).extract({left,top,width:w,height:h}).greyscale().normalise().resize({width:Math.min(info.width,850)}).png().toBuffer({resolveWithObject:true});
+      const page=await sharp(original).extend({top:detail.info.height+12,bottom:0,left:0,right:0,background:"white"}).composite([{input:detail.data,left:0,top:0}]).jpeg({quality:94}).toBuffer();
+      return [{page:1,dataUrl:"data:image/jpeg;base64,"+page.toString("base64")}];
+    }
+    } catch { /* A bad crop must not prevent reading the intact photo. */ }
+  }
   const jpeg = edge <= 960
     ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
     : original;
@@ -592,7 +609,7 @@ export async function POST(request: Request) {
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
-          preview = printedSummary(preview, initial.receiptText);
+          preview = printedContext(printedSummary(preview, initial.receiptText), initial.receiptText, secondText, corroboration);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

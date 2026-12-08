@@ -1,3 +1,4 @@
+import {printedContext} from "./receipt-printed-context";
 import { departments, sidewaysTender, contactHeading, inclusiveCash, printedMenu, reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
 import { stationMenu } from "./receipt-station-menu";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
@@ -542,6 +543,11 @@ function printedServiceBreakdown(
 }
 
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
+  const result=readDeviceReceipt(evidence,currency);
+  if(!result?.preview||result.reliable)return result;
+  return {...result,preview:printedContext(result.preview,result.preview.receiptText,undefined,undefined,true)};
+}
+function readDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
   if (!primary?.text) return null;

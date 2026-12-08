@@ -376,6 +376,7 @@ console.log('PASS iOS and Android binary receipt transfer using bounded file ran
 
 const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/split-receipts.ts', {
   '../../../shared/native-upload': limits,
+  '../../../shared/receipt-product': load('../../shared/receipt-product.ts', {}),
   '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
 });
 {
@@ -573,6 +574,10 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(issue({...assigned,participants:seed.participants,fields:{...assigned.fields,total:"",items:[]}}),"Enter the receipt amount");
   assert.equal(needsApproval(assigned),true);
   const disputedCurrency={...assigned,participants:[{name:"A"}],edited:{},inferredFee:false,remote:{...assigned.remote,preview:{...assigned.remote.preview,currencyWarning:"Check the currency"}}};
+  const invoice={...disputedCurrency,remote:{...assigned.remote,preview:{...assigned.remote.preview,invoiceSuggestion:{currency:"USD",total:"8.00",items:[]}}}};
+  assert.equal(needsApproval(invoice),true);
+  assert.throws(() => saveBody(invoice), /confirm/i);
+  assert.equal(needsApproval({...invoice,approved:true}),false);
   assert.equal(needsApproval(disputedCurrency),true);
   assert.equal(needsApproval({...disputedCurrency,approved:true}),false);
   assert.equal(needsApproval({...disputedCurrency,edited:{currency:true}}),false);

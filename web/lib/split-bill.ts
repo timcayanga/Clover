@@ -122,6 +122,7 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;
   deviceItemEvidence?: string;
   discountParts?: string[];

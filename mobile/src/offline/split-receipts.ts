@@ -13,6 +13,7 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;
   merchantName: string | null;
   billDate: string | null;
@@ -238,6 +239,7 @@ export function issue(row: PendingBill) {
   return "";
 }
 export function needsApproval(row: PendingBill) {
+  if(row.remote?.preview.invoiceSuggestion && !row.approved)return true;
   return (
     !!row.remote &&
     !row.deferred &&
@@ -272,6 +274,9 @@ function plausibleScanDate(value: string | null, upload: string) {
 }
 
 function merge(row: PendingBill, p: Preview): PendingBill {
+  // Present the printed invoice amount without treating it as payment.
+  // Keep the original preview on the queue so even solo saves need approval.
+  if(p.invoiceSuggestion)p={...p,...p.invoiceSuggestion,tax:null,serviceCharge:null,tip:null,requiresReview:true,itemAmountsNeedReview:true};
   // Shared bills need the disputed breakdown in the editor before anyone
   // can approve a split. Solo bills can sync the payable with review evidence.
   const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
@@ -397,6 +402,9 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   };
 }
 export function saveBody(row: PendingBill) {
+  if (row.remote?.preview.invoiceSuggestion && !row.approved) {
+    throw new Error("Confirm this invoice before saving it as a bill.");
+  }
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
   const { title, total, currency, date, items } = row.fields;
   const transcript = printedText(p.receiptText) || "";
