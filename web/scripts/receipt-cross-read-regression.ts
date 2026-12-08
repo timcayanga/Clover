@@ -4529,4 +4529,38 @@ import {
   );
 }
 
+
+
+// A net tax recap must never replace a printed gross extension.
+import { pairedInclusiveProduct } from "../lib/receipt-verified-basket";
+{
+  const text =
+    "Oak Supply\n28/06/2024\nItem Qty S/Price Amount Tax\n510 1 10.60 10.60 SR\nGarden Soil\nTotal Qty: 1 10.60\nTotal Sales (Excluding GST) : 10.00\nDiscount : 0.00\nTotal GST : 0.60\nRounding : 0.00\nTotal Sales (Inclusive of GST) : 10.60\nCASH : 10.60\nChange : 0.00";
+  const p = {
+    ...scan(text),
+    billDate: "2024-06-28T00:00:00.000Z",
+    currency: "MYR",
+    merchantName: "Oak Supply",
+    total: "10.60",
+    discount: "0.00",
+    rounding: "0.00",
+  };
+  const phone = (value: string) =>
+    encodeLocalReceiptOcr({ text: value + "\nThank you" });
+  assert.deepEqual(pairedInclusiveProduct(p, phone(text))?.items, [
+    { description: "Garden Soil", amount: "10.60" },
+  ]);
+  assert.equal(
+    pairedInclusiveProduct(
+      p,
+      phone(text.replace("0.60\nRounding", "0.50\nRounding")),
+    ),
+    null,
+  );
+  assert.equal(
+    pairedInclusiveProduct({ ...p, discount: "1.00" }, phone(text)),
+    null,
+  );
+}
+
 console.log("Cross-read receipt checks passed");

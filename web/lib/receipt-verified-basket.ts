@@ -248,10 +248,7 @@ export function reviewVerifiedBasket(
   // A table identifier such as T-04 can be misread as a credit.
   const tableNumber = /^Table *: *T-(\d{1,4}) *$/im.exec(a);
   if (protectedBasket(p, Number(tableNumber?.[1]))) return p;
-  const single =
-    /^Item Qty S\/Price Amount Tax\n\d+ 1 (\d+\.\d\d) \1 [A-Z]+\n([^\n]{3,100})\nTotal Qty: 1 \1\nTotal Sales \(Excluding GST\) : (\d+\.\d\d)\nDiscount : 0\.00\nTotal GST : (\d+\.\d\d)\nRounding : 0\.00\nTotal Sales \(Inclusive of GST\) : \1\nCASH : \1\nChange : 0\.00$/im.exec(
-      a,
-    );
+  const single = singleInclusiveRow(a);
   if (
     (p.backupParser.confidence ?? 0) >= 80 &&
     single &&
@@ -2741,5 +2738,77 @@ export function pairedEuroTable(p: Bill, secondary?: string): Bill | null {
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(35, p.confidence),
+  };
+}
+
+function singleInclusiveRow(a: string) {
+  return /^Item Qty S\/Price Amount Tax\n\d+ 1 (\d+\.\d\d) \1 [A-Z]+\n([^\n]{3,100})\nTotal Qty: 1 \1\nTotal Sales \(Excluding GST\) : (\d+\.\d\d)\nDiscount : 0\.00\nTotal GST : (\d+\.\d\d)\nRounding : 0\.00\nTotal Sales \(Inclusive of GST\) : \1\nCASH : \1\nChange : 0\.00$/im.exec(
+    a,
+  );
+}
+
+// Keep the printed tax-inclusive product price when the independent net
+// and GST recap also reconciles. The recap is not a second purchase.
+export function pairedInclusiveProduct(
+  p: Bill,
+  secondary?: string,
+): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    !p.merchantName ||
+    !p.billDate ||
+    p.disputedSaleDate ||
+    p.currency !== "MYR" ||
+    p.tip ||
+    p.serviceCharge ||
+    Number(p.discount ?? 0) !== 0 ||
+    Number(p.rounding ?? 0) !== 0
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![a, b].every(
+      (t) =>
+        printedDay(p.billDate!.slice(0, 10), t) &&
+        !classifyUnsettledPurchaseDocument(t) &&
+        !/(refund|unpaid|voided|partial payment)/i.test(t),
+    )
+  )
+    return null;
+  const row = singleInclusiveRow(a);
+  if (
+    !row ||
+    !b.split("\n").includes(row[2]) ||
+    cents(+row[3]) + cents(+row[4]) !== cents(+row[1]) ||
+    cents(Number(p.total)) !== cents(+row[1]) ||
+    !(+row[1] > 0)
+  )
+    return null;
+  const clean = b.replace(/ *: */g, " ").split("\n");
+  if (
+    ![
+      "Total Qty 1 " + row[1],
+      "Total Sales (Excluding GST) " + row[3],
+      "Total GST " + row[4],
+      "Total Sales (Inclusive of GST) " + row[1],
+      "CASH " + row[1],
+      "Change 0.00",
+    ].every((t) => clean.includes(t))
+  )
+    return null;
+  return {
+    ...p,
+    items: [{ description: row[2], amount: row[1] }],
+    subtotal: row[1],
+    tax: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
   };
 }
