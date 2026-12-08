@@ -178,3 +178,23 @@ a suggestion. Leave it in review. Never infer a missing multi-unit price.
 - Keep the original benchmark separate from photo transcription reviews. Report saved metadata separately when the displayed item omits quantities or options. Include failed saves and distinguish local transport timings from production camera performance.
 
 For narrow thermal product labels, Clover may widen up to four existing crops beside stock codes and compare local character readings. Keep the original transcript. A suggested I/T or ounce-unit correction must match one unique label and its price. Keep the correction reviewable, leave identifiers and amounts untouched, and skip this step for ordinary receipts without a stock column.
+
+## Reconciling photographed registers
+
+Keep the original image and optical transcript separate from editable suggestions.
+Compare the phone and server reads before requesting a visual fallback. A matched
+discount ledger can use printed net extensions when quantity, savings, tax, date
+and payable reconcile. Do not subtract those discounts again.
+
+When a visual read is available, check individual prices as well as the sum.
+Preserve repeated products and distinguish wrapped preparation notes, store
+numbers, tender, tax and service charges. Count each charge once. Leave assigned
+items and confident complete previews alone. A computed total from a cropped slip
+or a suspected repeated digit error needs explicit review before allocation.
+Keep conflicting printed evidence available in the raw transcript. Never use a
+reference label, image identity or previous saved bill as extraction evidence.
+
+Run the cross-read regression script for arithmetic and negative cases. For device
+benchmarks freeze references before intake, retain failed saves in the denominator,
+and report first scans, full reruns and targeted retries separately. Inspect label
+disputes against the original and record them separately from the frozen score.

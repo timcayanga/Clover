@@ -1472,7 +1472,7 @@ Read units in context (oz for ounces, Btl for bottle). Preserve digits in produc
 Transcribe its storefront heading from top to bottom. Inspect small lettering above or inside
 the largest logo word, especially leading articles, initials and possessives. Include those words
 when legible. Do not complete blurry text from familiar brands. Check spelling against
-repeated branding on the receipt. Keep articles and distinctive short words. Never substitute
+repeated branding on the receipt. Omit slogans, cuisine taglines and store numbers. Keep articles and distinctive short words. Never substitute
 a city, postal address, staff name, survey, legal operator or branch number for an unreadable brand.
 When the logo is unreadable and no other printed name identifies the shop, return null for merchant_raw.
 Read the purchase date beside the sale time in YYYY-MM-DD. Ignore expiry and card dates.
@@ -1488,6 +1488,7 @@ Cross-check repeated brand words in products against the header. Inspect faint f
 in model numbers. Keep truncated names as printed. A clock before Total still marks a total, not an item.
 score = integer confidence percent. quote = shortest verbatim row fragment supporting name and price.
 Exclude headings, identifiers, category summaries, tax recaps, tenders, loyalty points and change.
+Keep each priced row, including repeated items. Attach unpriced modifiers to the matching item. Never duplicate a charge for a wrapped description.
 Use gross prices and subtotal before separate discounts. Sum separate taxes once, excluding repeated
 recaps. Record service, discount and actual tip separately. Ignore suggested tips. Use printed payable.
 Check handwritten tips and final amounts. Flag conflicts and never infer a tip from an unlabeled number.
@@ -4083,7 +4084,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v11" : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v12" : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

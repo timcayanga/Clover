@@ -3890,3 +3890,306 @@ import { reviewProductGlyphs } from "../lib/receipt-printed-details";
   const allocated = { ...p, participants: ["Sam"] };
   assert.equal(reviewProductGlyphs(allocated, raw(hints)), allocated);
 }
+
+// Independent price evidence must survive a balanced but incorrect visual read.
+import {
+  reviewVerifiedBasket,
+  pairedNetExtensions,
+  reviewRegisterFields,
+  reviewPrintedLedger,
+} from "../lib/receipt-verified-basket";
+{
+  const text =
+    "Oak Cafe\n2024-06-03\nApple Pie 6.00\nLemon Tea 4.00\nTax 1.00\nTotal 11.00";
+  const bill = scan(text);
+  const visual = {
+    ...v,
+    line_items: [
+      { description: "Apple Pie", amount: 6 },
+      { description: "Lemon Tea", amount: 4 },
+    ],
+  };
+  const read = (candidate = visual, source = text) =>
+    reviewVerifiedBasket(bill, scan(source).receiptText, undefined, candidate);
+  const result = read();
+  assert.equal(result.total, "11.00");
+  assert.equal(result.requiresReview, true);
+  assert.equal(result.itemAmountsNeedReview, true);
+  assert.equal(result.receiptText, bill.receiptText);
+  assert.deepEqual(
+    result.items.map((i) => i.amount),
+    ["6.00", "4.00"],
+  );
+  assert.equal(
+    read({
+      ...visual,
+      line_items: [
+        { description: "Apple Pie", amount: 4 },
+        { description: "Lemon Tea", amount: 6 },
+      ],
+    }),
+    bill,
+  );
+  assert.equal(read(visual, text.replace("6.00", "")), bill);
+  assert.equal(read(visual, text + "\nTotal 12.00"), bill);
+  assert.equal(read(visual, text + "\nRefund -2.00"), bill);
+  assert.equal(read({ ...visual, currency: "EUR" }), bill);
+  assert.equal(read({ ...visual, tax: 2 }), bill);
+  assert.equal(read(visual, text + "\n2024-08-15").billDate, null);
+  const allocated = {
+    ...bill,
+    items: [{ description: "Assigned", amount: "2.00", participantIds: ["p"] }],
+  };
+  assert.equal(
+    reviewVerifiedBasket(allocated, bill.receiptText, undefined, visual),
+    allocated,
+  );
+  const repeated = read(
+    {
+      ...visual,
+      line_items: [
+        { description: "Apple Pie", amount: 5 },
+        { description: "Apple Pie", amount: 5 },
+      ],
+    },
+    text.replace("6.00", "5.00").replace("Lemon Tea 4.00", "Apple Pie 5.00"),
+  );
+  assert.equal(repeated.items.length, 2);
+  const service = text.replace("Tax 1.00", "Subtotal 10.00\nSvc.C 10% 1.00");
+  const charge = reviewRegisterFields(
+    result,
+    scan(service).receiptText,
+    scan(service + "\nThank you").receiptText,
+  );
+  assert.equal(charge.tax, null);
+  assert.equal(charge.items.at(-1)?.amount, "1.00");
+  assert.equal(charge.total, "11.00");
+}
+{
+  const net = [
+    "Oak Cafe",
+    "2024-06-03",
+    "GREEN TEA 9.00 T",
+    "123 01 1 @ 10.00",
+    "Trans. Discount 10% -1.00",
+    "RED TEA 18.00 T",
+    "124 02 1 @ 20.00",
+    "Trans. Discount 10% -2.00",
+    "Total Discount",
+    "Subtotal 27.00",
+    "T1 Taxable Amount 27.00",
+    "T1 (10%) Tax 2.70",
+    "Total Tax 2.70",
+    "Total 29.70",
+  ].join("\n");
+  const primary = { ...scan(net), billDate: day };
+  const phone = scan(net + "\nSavings 3.00");
+  const result = pairedNetExtensions(primary, phone);
+  assert.equal(result?.total, "29.70");
+  assert.equal(result?.discount, null);
+  assert.deepEqual(
+    result?.items.map((i) => i.amount),
+    ["9.00", "18.00", "2.70"],
+  );
+  assert.equal(result?.requiresReview, true);
+  assert.equal(pairedNetExtensions(primary, primary), null);
+  assert.equal(
+    pairedNetExtensions(primary, { ...phone, total: "30.00" }),
+    null,
+  );
+  assert.equal(
+    pairedNetExtensions(
+      {
+        ...primary,
+        receiptText: scan(net.replace("-2.00", "-1.00")).receiptText,
+      },
+      phone,
+    ),
+    null,
+  );
+}
+{
+  const menu =
+    "Oak Cafe\nITEM QTY PRICE\nSteak 1 $12.00\nMedium\nSide Mods * Spicy\nSide Mods ADD - Sauce $1.00\nSubtotal $13.00\nTotal Taxes $1.30\nGrand Total $14.30";
+  const bill = { ...scan(menu), billDate: day };
+  const visual = {
+    currency: "USD",
+    total: 14.3,
+    tax: 1.3,
+    line_items: [
+      { description: "Steak", amount: 12 },
+      { description: "Side Mods ADD - Sauce", amount: 1 },
+    ],
+  };
+  const result = reviewPrintedLedger(bill, bill.receiptText, visual);
+  assert.deepEqual(
+    result.items.map((i) => i.description),
+    ["Steak - Medium", "Side Mods * Spicy * Side Mods ADD - Sauce"],
+  );
+  assert.equal(
+    reviewPrintedLedger(
+      bill,
+      scan(menu.replace("Medium", "Mystery")).receiptText,
+      visual,
+    ),
+    bill,
+  );
+}
+
+// A repeated damaged digit is an estimate only, even with exact balancing.
+{
+  const source = [
+    "Oak Cafe",
+    "06/03/2024",
+    "12345 BLUE TEA",
+    "10.00/ 2 10.00 20.00",
+    "12346 RED TEA",
+    "5.00/ 1 5.00 5.00",
+    "SUB TOTAL 25.00",
+    "SALES TAX 2.00",
+    "TOTAL SALE 87.00",
+    "CASH 89.00",
+    "CHANGE 2.00",
+    "3 TOTAL UNITS",
+  ].join("\n");
+  const bill = scan(source);
+  const visual = {
+    ...v,
+    total: 87,
+    subtotal: 25,
+    tax: 2,
+    line_items: [
+      { description: "BLUE TEA", quantity: 2, amount: 20 },
+      { description: "RED TEA", quantity: 1, amount: 5 },
+    ],
+  };
+  const read = (s: string) =>
+    reviewVerifiedBasket(
+      bill,
+      scan(s).receiptText,
+      scan(source + "\nEND").receiptText,
+      visual,
+    );
+  const result = read(source);
+  assert.equal(result.total, "27.00");
+  assert.equal(result.localizedTotalNeedsReview, true);
+  assert.equal(result.requiresReview, true);
+  assert.equal(result.itemAmountsNeedReview, true);
+  assert.equal(result.receiptText, bill.receiptText);
+  assert.equal(read(source.replace("3 TOTAL UNITS", "4 TOTAL UNITS")), bill);
+  assert.equal(read(source.replace("89.00", "88.00")), bill);
+  const explicit = { ...bill, total: "87.00" };
+  assert.equal(
+    reviewVerifiedBasket(
+      explicit,
+      bill.receiptText,
+      scan(source + "\nEND").receiptText,
+      visual,
+    ),
+    explicit,
+  );
+}
+{
+  const text = [
+    "Oak Cafe - #123 DATE",
+    "06/03/2024",
+    "001 123456 (001) T0 $ 5.00",
+    "Apple Pie",
+    "002 123457 (001) T1 $ 5.00",
+    "Lemon Tea",
+    "Subtotal $ 10.00",
+    "Sales Tax (T1) $ 1.00",
+  ].join("\n");
+  const bill = { ...scan(text), billDate: day };
+  const visual = { ...v, total: null };
+  const read = (other: string) =>
+    reviewVerifiedBasket(
+      bill,
+      bill.receiptText,
+      scan(other).receiptText,
+      visual,
+    );
+  const estimated = read("Receipt\n" + text);
+  assert.equal(estimated.total, "11.00");
+  assert.equal(estimated.requiresReview, true);
+  assert.equal(estimated.localizedTotalNeedsReview, true);
+  assert.equal(read(text), bill);
+  assert.equal(read(text.replace("1.00", "2.00")), bill);
+}
+
+// An OCR table identifier is not a discount. A real credit still blocks repair.
+{
+  const text = [
+    "River Kitchen",
+    "Restaurant",
+    "Table : T-05",
+    "1 4.00",
+    "Green Tea",
+    "1 6.00",
+    "Apple Pie",
+    "Line : 2 Total : $10.00",
+    "$10.00",
+  ].join("\n");
+  const bill = {
+    ...scan(text),
+    items: [{ description: "Table", amount: "-5.00" }],
+  };
+  const visual = {
+    merchant_raw: "River Kitchen Restaurant",
+    currency: "USD",
+    total: 10,
+    line_items: [
+      { description: "Green Tea", amount: 4 },
+      { description: "Apple Pie", amount: 6 },
+    ],
+  };
+  const second = scan(text + "\nEnd").receiptText;
+  const result = reviewVerifiedBasket(bill, bill.receiptText, second, visual);
+  assert.equal(result.total, "10.00");
+  assert.equal(result.requiresReview, true);
+  const credit = {
+    ...bill,
+    items: [{ description: "Coupon", amount: "-5.00" }],
+  };
+  assert.equal(
+    reviewVerifiedBasket(credit, bill.receiptText, second, visual),
+    credit,
+  );
+  assert.equal(
+    reviewVerifiedBasket(bill, bill.receiptText, second, {
+      ...visual,
+      line_items: visual.line_items.slice(0, 1),
+    }),
+    bill,
+  );
+}
+{
+  const text = "Oak Cafe\n1 Noodles 6.00\nx chili\nTotal 6.00";
+  const bill = {
+    ...scan(text),
+    total: "6.00",
+    items: [{ description: "Noodles", amount: "6.00" }],
+  };
+  const result = reviewRegisterFields(
+    bill,
+    bill.receiptText,
+    scan(text + "\nEnd").receiptText,
+  );
+  assert.equal(result.items[0].description, "Noodles x chili");
+  assert.equal(
+    reviewRegisterFields(
+      result,
+      bill.receiptText,
+      scan(text + "\nEnd").receiptText,
+    ).items[0].description,
+    "Noodles x chili",
+  );
+  assert.equal(
+    reviewRegisterFields(
+      bill,
+      bill.receiptText,
+      scan(text.replace("chili", "lime")).receiptText,
+    ),
+    bill,
+  );
+}

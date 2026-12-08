@@ -4,6 +4,7 @@ import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receip
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
 import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
 import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
+import { reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
 import { pairedSeatCheck, pairedCounterMode, reviewPrintedCharges, reviewProductGlyphs, reviewPrintedDetails } from "@/lib/receipt-printed-details";
 import { reviewMerchantPosition, reviewBottleUnit } from "@/lib/receipt-register-spelling";
 import { pairedOptionMenu } from "@/lib/receipt-register-recap";
@@ -419,6 +420,7 @@ export async function POST(request: Request) {
               ?? pairedTaxLadder(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterSubtotal(preview, phone)
               ?? corroboratedGuestCheck(preview, phone)
+              ?? pairedNetExtensions(preview, phone ?? deviceRead?.spelling)
               ?? pairedCanadianSale(preview, phone)
               ?? pairedDiscountTable(preview, phone)
               ?? pairedPickupTable(preview, phone)
@@ -550,6 +552,9 @@ export async function POST(request: Request) {
           preview = reviewCountedOptions(preview, initial.receiptText, secondText, corroboration);
           preview = reviewMerchantPosition(preview, initial.receiptText, secondText, corroboration);
           preview = reviewBottleUnit(preview, initial.receiptText);
+          preview = reviewVerifiedBasket(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewPrintedLedger(preview, initial.receiptText, corroboration);
+          preview = reviewRegisterFields(preview, initial.receiptText, secondText, corroboration);
           preview = reviewPrintedDetails(preview, initial.receiptText, secondText);
           preview = reviewProductGlyphs(preview, initial.receiptText);
           preview = reviewPrintedCharges(preview, initial.receiptText);
