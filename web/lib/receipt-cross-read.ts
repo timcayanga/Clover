@@ -3586,7 +3586,7 @@ export function recoverCompTable(
     !p.backupParser?.schemaValidated ||
     (p.backupParser.confidence ?? 0) < 90 ||
     !visual ||
-    visual.currency !== p.currency ||
+    (visual.currency != null && visual.currency !== p.currency) ||
     !positive(visual.subtotal) ||
     !positive(visual.discount) ||
     visual.tax !== 0 ||
@@ -3606,11 +3606,17 @@ export function recoverCompTable(
     visual.line_items.length > 80
   )
     return p;
-  const gross = cents(visual.subtotal),
-    credit = cents(visual.discount),
+  // Some readers report the post-credit subtotal. Both optical tables
+  // must still prove gross, credit and net and every matching item price.
+  const credit = cents(visual.discount);
+  const gross = visual.line_items.reduce(
+      (sum, row) => sum + (positive(row?.amount) ? cents(row.amount) : 0),
+      0,
+    ),
     net = gross - credit;
   if (
     net <= 0 ||
+    ![gross, net].includes(cents(visual.subtotal)) ||
     (p.total && cents(p.total) !== net) ||
     (p.discount && Math.abs(cents(p.discount)) !== credit)
   )
@@ -3642,7 +3648,11 @@ export function recoverCompTable(
   const items: Bill["items"] = [];
   let sum = 0,
     matches = 0;
-  for (const row of visual.line_items) {
+  for (const entry of visual.line_items) {
+    const row =
+      entry?.quantity === 1 && entry.unit_price == null
+        ? { ...entry, unit_price: entry.amount }
+        : entry;
     if (
       !row ||
       typeof row.description !== "string" ||

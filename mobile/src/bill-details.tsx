@@ -1,3 +1,4 @@
+import { receiptGridLine } from "../../shared/receipt-product";
 import { billWriter } from "./bill-autosave";
 import {Alert} from "react-native";
 import {issue,needsApproval,type PendingBill,type SplitReceiptQueue} from "./offline/split-receipts";
@@ -21,6 +22,7 @@ import { useSession } from "./session";
 import { CategoryMark, Body, Button, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
 import { PlanAction } from "./plan-ui";
 export type BillItem = {
+  pricedDescription?: string;
   id: string;
   description: string;
   amount: string;
@@ -291,7 +293,7 @@ export function BillDetails({
               })),
               ...patch,
               addedParticipants: added,
-            }),
+            }, (key,value)=>key==="pricedDescription"?undefined:value),
           },
         );
         if (!result.bill) throw Error("Clover could not verify this change.");
@@ -463,13 +465,13 @@ export function BillDetails({
                   ?.avatarUrl,
         }))}
         onAddPerson={() => setAddingPerson(true)}
-        items={items}
+        items={items.map(i=>receiptGridLine(i,originalItems))}
         adjustment={reviewingLines || local ? 0 : adjustment}
         amountsPending={amountsPending}
         currency={currency}
         onChange={(next) => {
             if(local) return void local.queue.update(bill.id,{items:next}).catch(report);
-            const rows=next.map((item,index)=>({...item,id:item.id??`new-${index}`,
+            const rows=next.map(i=>receiptGridLine(i,originalItems,true)).map((item,index)=>({...item,id:item.id??`new-${index}`,
               splitMethod:item.splitMethod??"equal",allocations:item.allocations??[]}));
             setItems(rows);
             void edit(reviewingLines ? {reviewItems:rows} : {items:rows},450).catch(report);

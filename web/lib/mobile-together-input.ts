@@ -1,3 +1,4 @@
+import { separateProducts } from "../../shared/receipt-product";
 import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -105,6 +106,7 @@ export const mobileSplitBillInput = z
                 amount: z.string().max(40),
                 // Older clients send null or partial OCR metadata. Keep the
                 // source line even when its optional unit breakdown is unusable.
+                separateProduct: z.boolean().optional(),
                 quantity: z.unknown().optional(),
                 unitPrice: z.unknown().optional(),
               })
@@ -246,6 +248,10 @@ export function mobileSplitBillPayload(
   const needsReview = input.receipt?.needsReview === true || unitemized || recovered.length > 0;
   const items: NonNullable<typeof input.reviewedItems> = input.reviewedItems ??
     (recovered.length ? recovered : input.total ? [{description:unitemized ? "Unitemized amount" : input.title,amount:input.total}] : []);
+  const source = input.receipt && separateProducts(
+    input.receipt.items, input.reviewedItems ?? [],
+    readLocalReceiptOcrText(input.receipt.text) ?? input.receipt.text,
+  );
   return {
     ...(input.transactionId ? { transactionId: input.transactionId } : {}),
     ...(input.expense?{expense:input.expense}:{}),
@@ -270,7 +276,7 @@ export function mobileSplitBillPayload(
             source: "native-receipt-review",
             receipt: {
               text: input.receipt.text,
-              items: input.receipt.items,
+              items: source,
               ...(input.receipt.discount ? {discount:input.receipt.discount,...(input.receipt.discountParts ? {discountParts:input.receipt.discountParts} : {})} : {}),
               confidence: input.receipt.confidence,
             },
@@ -282,8 +288,8 @@ export function mobileSplitBillPayload(
           },
         }
       : {}),
-    items: items.map((item) => ({
-      description: item.description,
+    items: items.map((item,index) => ({
+      description: source?.[index]?.productName ?? item.description,
       amount: item.amount,
       participantIds: ("participantIndexes" in item && item.participantIndexes
         ? item.participantIndexes

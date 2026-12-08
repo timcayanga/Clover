@@ -6,10 +6,11 @@
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared the 390px allocation frame 4285:5301 to the shared Bill Details source. The item grid, split controls and navigation are unchanged. A disputed currency uses the existing Notice and confirmation action. The frame does not depict that warning. OnePlus queue behavior tested separately. Native visual, theme and text scaling checks remain open.",
-    "digest": "149f33db9ed4324dc975ec62c9258b55deb4b84cd1c90b90836f3290a08f53b1",
+    "check": "Compared the existing allocation grid source with frame 4285:5301. The full printed label stays in the same item field. No layout or style changes. Contract tests cover display and edits. Desktop and native visual parity remain unverified.",
+    "digest": "d39f7f599e58f0f244265d29ac31696777fc114264a9c9f2eaa33082a55b062d",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
+    "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon",
+    "matchesDesign": true
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",

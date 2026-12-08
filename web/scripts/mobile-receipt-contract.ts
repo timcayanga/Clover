@@ -1,3 +1,4 @@
+import {pricedProduct,printedUnits,receiptGridLine,receiptLabels,separateProducts} from "../../shared/receipt-product";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mobileApiResponse } from "../lib/mobile-api-response";
@@ -83,10 +84,91 @@ async function checkScanDate(billDate: string, expected: string) {
     assert.equal(parsed.receipt?.items[0].unitPrice, "50.00");
     for (const quantity of [null, 3, "unknown"]) {
       const legacy = mobileSplitBillInput.parse({
-        ...parsed, receipt: { ...parsed.receipt, items: [{ ...parsed.receipt!.items[0], quantity }] },
+        ...parsed, receipt: { ...parsed.receipt, items: [{ description:"Coffee", amount:"100.00",unitPrice:"50.00", quantity }] },
       });
       assert.deepEqual(legacy.receipt?.items, [{ description: "Coffee", amount: "100.00" }]);
     }
+    const pair = {
+      description: "2 × Coffee",
+      quantity: 2,
+      unitPrice: "50.00",
+      amount: "100.00",
+      separateProduct: true,
+    };
+    const request = mobileSplitBillInput.parse({
+      ...parsed,
+      receipt: {
+        ...parsed.receipt,
+        items: [pair, ...parsed.receipt!.items.slice(1)],
+      },
+      reviewedItems: parsed.reviewedItems!.map((line, i) =>
+        i ? line : { ...line, description: pair.description },
+      ),
+    });
+    const stored = mobileSplitBillPayload(request);
+    assert.equal(stored.items[0].description, "Coffee");
+    const display = receiptLabels(stored.rawPayload);
+    assert.equal(display("Coffee", "100"), pair.description);
+    assert.equal(display("Coffee", "99"), undefined);
+    assert.equal(display("Tea", "100"), undefined);
+    const item = {
+      id: "item",
+      description: "Coffee",
+      amount: "100",
+      pricedDescription: display("Coffee", "100"),
+    };
+    const response = mobileApiResponse("split-bill", {
+      bill: { items: [item] },
+    }) as { bill: { items: (typeof item)[] } };
+    const savedRows = response.bill.items;
+    const shown = receiptGridLine(item, savedRows);
+    assert.equal(shown.description, pair.description);
+    assert.deepEqual(receiptGridLine(shown, savedRows, true), item);
+    assert.equal(
+      receiptGridLine({ ...shown, description: "Edited" }, savedRows, true)
+        .description,
+      "Edited",
+    );
+    assert.equal(
+      separateProducts([pair], [{ ...pair, description: "Edited" }], "")[0]
+        .productName,
+      undefined,
+    );
+    assert.equal(
+      separateProducts([pair, pair], [pair, pair], "")[0].productName,
+      undefined,
+    );
+    assert.equal(pricedProduct({ ...pair, unitPrice: "30.00" }), null);
+    assert.equal(pricedProduct({ ...pair, description: "2 Wing Combo" }), null);
+    assert.equal(pricedProduct({ ...pair, description: "16oz Coffee" }), null);
+    const missing = { description: pair.description, amount: pair.amount };
+    assert.equal(printedUnits(missing, "Coffee (2 @50.00) 100.00").quantity, 2);
+    assert.equal(
+      printedUnits(missing, "Coffee (2 @40.00) 100.00").quantity,
+      undefined,
+    );
+    const meal = {
+      description: "Curry medium",
+      amount: "12.00",
+      separateProduct: true,
+    };
+    assert.equal(
+      separateProducts([meal], [meal], "Curry 12.00\nmedium")[0].productName,
+      "Curry",
+    );
+    assert.equal(
+      separateProducts([meal], [meal], "Curry 10.00\nmedium")[0].productName,
+      undefined,
+    );
+    const order = { ...meal, description: "2 #13 Rice" };
+    const menu = "#11 Soup 4.00\n2 #13 Rice 12.00";
+    assert.equal(separateProducts([order], [order], menu)[0].productName, "#13 Rice");
+    assert.equal(separateProducts([order], [order], "")[0].productName, undefined);
+    const drink = { ...pair, description: "2 × Soda · (2)REG Cola" };
+    const slip = "Soda (2 @50.00) 100.00\n(2)REG Cola";
+    assert.equal(separateProducts([drink], [drink], slip)[0].productName, "Soda");
+    const legacyLine = { ...pair, separateProduct: false };
+    assert.equal(separateProducts([legacyLine], [pair], "")[0].productName, undefined);
     const payload = mobileSplitBillPayload(parsed);
     assert.deepEqual(
       payload.items.map((i) => [i.description, i.amount]),

@@ -149,3 +149,14 @@ When both reads show a quantity/item/amount header, remove a leaked staff or col
 - For slanted receipts, check the order and spacing of product, barcode and price columns separately. Require the printed count, subtotal, taxable sum, tender and total to reconcile. Keep repeated purchases. Fall through on disagreement.
 - Exclude prices on adjacent paper using the printed price column. Require another optical reading and an independently reconciled discount, tax, tip and final total before suggesting the handwritten payable.
 - When only starred items include tax, preserve the full printed tax in receipt evidence and allocate just the additional tax for review. Never add the entire tax twice. Do not invent balancing items or remove modifiers to match an incomplete label.
+
+### Printed item descriptions and product names
+
+Keep the full printed description for allocation, editing and payment requests.
+On a fresh, unedited mobile import, a product name may be stored separately
+when quantity and unit arithmetic agree or a preparation choice is identifiable.
+Keep the original on ambiguous collisions, mismatched prices and manual edits.
+A numbered menu code belongs to the product. Preserve the count alongside it.
+A complimentary item can produce two valid subtotals. Require both optical
+reads to support the gross, single credit, net and item prices before recovering
+a suggestion. Leave it in review. Never infer a missing multi-unit price.

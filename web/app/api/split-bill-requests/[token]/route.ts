@@ -1,3 +1,4 @@
+import { receiptLabels } from "../../../../../shared/receipt-product";
 import { paymentOptionBrand } from "@/lib/payment-option-brand";
 import { isSplitBillResolved } from "@/lib/split-bill-resolution";
 import { NextResponse } from "next/server";
@@ -62,6 +63,7 @@ export async function GET(
         select: publicRequestInclude.paymentProfile.select,
       })
     : [];
+  const label = receiptLabels(entry.bill.rawPayload);
   const paymentProfiles = [
     ...(entry.paymentProfile ? [entry.paymentProfile] : []),
     ...additional,
@@ -90,7 +92,7 @@ export async function GET(
             ),
         )
         .map((item) => ({
-          description: item.description,
+          description: label(item.description,item.amount.toString()) ?? item.description,
           amount: item.amount.toString(),
         })),
       bill: {

@@ -1,3 +1,4 @@
+import { printedUnits } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
   receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
@@ -398,6 +399,31 @@ function merge(row: PendingBill, p: Preview): PendingBill {
 export function saveBody(row: PendingBill) {
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
   const { title, total, currency, date, items } = row.fields;
+  const transcript = printedText(p.receiptText) || "";
+  const sourceItems = (p.items.length ? p.items : (p.reviewOnlyItems ?? []))
+    .map((item) => {
+      const quantity = "quantity" in item ? item.quantity : null;
+      const unitPrice = "unitPrice" in item ? item.unitPrice : null;
+      const priced =
+        typeof quantity === "number" &&
+        Number.isSafeInteger(quantity) &&
+        quantity > 0 &&
+        quantity <= 9999 &&
+        typeof unitPrice === "string" &&
+        /^\d{1,12}\.\d{2}$/.test(unitPrice) &&
+        cents(unitPrice) > 0 &&
+        quantity * cents(unitPrice) === cents(item.amount ?? "");
+      return {
+        description: item.description,
+        amount: item.amount ?? "",
+        ...(priced ? { quantity, unitPrice } : {}),
+      };
+    })
+    .map((raw) => printedUnits(raw, transcript))
+    .map((source) => ({
+      ...source,
+      ...(!row.edited.items ? { separateProduct: true } : {}),
+    }));
 
   return {
     expense: {
@@ -422,19 +448,7 @@ export function saveBody(row: PendingBill) {
       text: p.receiptText,
       ...(items.some(i=>i.amount.startsWith("-")) && p.discount ? {discount:p.discount,discountParts:p.discountParts} : {}),
       confidence: p.confidence,
-      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(item => {
-        const quantity = "quantity" in item ? item.quantity : null;
-        const unitPrice = "unitPrice" in item ? item.unitPrice : null;
-        const priced = typeof quantity === "number" && Number.isSafeInteger(quantity) &&
-          quantity > 0 && quantity <= 9999 && typeof unitPrice === "string" &&
-          /^\d{1,12}\.\d{2}$/.test(unitPrice) && cents(unitPrice) > 0 &&
-          quantity * cents(unitPrice) === cents(item.amount ?? "");
-        return {
-          description: item.description,
-          amount: item.amount ?? "",
-          ...(priced ? { quantity, unitPrice } : {}),
-        };
-      }),
+      items: sourceItems,
       dateSource:
         !row.edited.date && !plausibleScanDate(p.billDate, row.date) && date === row.date
           ? "upload"

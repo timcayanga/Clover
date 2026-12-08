@@ -1,3 +1,4 @@
+import { receiptLabels } from "../../shared/receipt-product";
 import { recoverPrintedColumns } from "./receipt-column-proof";
 import { containsPrintedAmount } from "./printed-payable";
 import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
@@ -274,6 +275,7 @@ export type SplitBillSerializedBill = {
   items: Array<{
     id: string;
     description: string;
+    pricedDescription?: string;
     amount: string;
     sortOrder: number;
     participantIds: string[];
@@ -4067,6 +4069,7 @@ export const serializeSplitBillRecord = (bill: {
   } | null;
 }): SplitBillSerializedBill => {
   const transferSettlements = bill.transferSettlements ?? [];
+  const label = receiptLabels(bill.rawPayload);
   const itemSplitMetadata = getSplitBillItemSplitMetadata(bill.rawPayload);
   const getItemSplitMethod = (itemId: string): SplitBillSplitMethod => {
     const splitMethod = itemSplitMetadata[itemId]?.splitMethod;
@@ -4148,6 +4151,7 @@ export const serializeSplitBillRecord = (bill: {
       .map((item) => ({
         id: item.id,
         description: item.description,
+        pricedDescription: label(item.description,item.amount.toString()),
         amount: item.amount.toString(),
         sortOrder: item.sortOrder,
         participantIds: item.participants.map((entry) => entry.participantId),

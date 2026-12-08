@@ -1,0 +1,235 @@
+// Keep the printed line intact for display. Only remove a quantity from
+// the product name when its independent unit price explains every cent.
+type Source = {
+  description: string;
+  amount: string;
+  quantity?: unknown;
+  unitPrice?: unknown;
+  separateProduct?: boolean;
+};
+const cents = (s: string) =>
+  /^\d{1,12}(?:\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : NaN;
+export function pricedProduct(row: Source): string | null {
+  const { quantity: q, unitPrice: u, description: d } = row;
+  if (
+    typeof q !== "number" ||
+    !Number.isSafeInteger(q) ||
+    q < 2 ||
+    q > 9999 ||
+    typeof u !== "string" ||
+    !(cents(u) > 0) ||
+    q * cents(u) !== cents(row.amount)
+  )
+    return null;
+  const suffix =
+    /^(.+?)\s*(?:\(\s*(\d+)\s*@\s*\$?(\d+\.\d\d)\s*\)|·\s*(\d+)\s*×\s*(\d+\.\d\d))$/u.exec(
+      d,
+    );
+  let name = "";
+  if (
+    suffix &&
+    Number(suffix[2] ?? suffix[4]) === q &&
+    cents(suffix[3] ?? suffix[5]) === cents(u)
+  )
+    name = suffix[1];
+  else if (d.startsWith(q + " × ")) name = d.slice(String(q).length + 3);
+  else if (d.endsWith(" × " + q)) name = d.slice(0, -(String(q).length + 3));
+  else if (
+    d.startsWith(q + " ") &&
+    !/^\d+\s+(?:up|oz|ml|kg|lb|pack|piece|pcs|inch|course|wings?|eggs?|slices?)\b/i.test(
+      d,
+    )
+  )
+    name = d.slice(String(q).length + 1);
+  name = name.trim();
+  return /\p{L}/u.test(name) && !/[×@]/.test(name) ? name : null;
+}
+
+type Line = {
+  id?: string;
+  description: string;
+  amount: string;
+  pricedDescription?: string;
+};
+// Never return arbitrary raw receipt text to a payer. Only the original
+// label whose product, amount and quantity still match can be displayed.
+export function receiptLabels(payload: unknown) {
+  const receipt = (
+    payload as { receipt?: { items?: unknown; text?: unknown } } | null
+  )?.receipt;
+  const labels = new Map<string, string | null>();
+  const text =
+    typeof receipt?.text === "string"
+      ? receipt.text.split("\n[[OCR_TEXT]]\n").pop()
+      : "";
+  if (Array.isArray(receipt?.items))
+    for (const row of receipt.items) {
+      if (
+        typeof row?.description !== "string" ||
+        typeof row.amount !== "string" ||
+        !row.productName ||
+        !(cents(row.amount) > 0) ||
+        productParts(row, text)?.productName !== row.productName
+      )
+        continue;
+      const k = JSON.stringify([row.productName, cents(row.amount)]);
+      labels.set(
+        k,
+        labels.has(k) && labels.get(k) !== row.description
+          ? null
+          : row.description,
+      );
+    }
+  return (description: string, amount: string) =>
+    labels.get(JSON.stringify([description, cents(amount)])) ?? undefined;
+}
+
+// Preserve canonical names on allocation edits. A changed name or price
+// belongs to the user and must never be restored from the scan.
+export function receiptGridLine<T extends Line>(
+  item: T,
+  saved: readonly Line[],
+  editing = false,
+): T {
+  const source = saved.find((s) => s.id && s.id === item.id);
+  if (!source?.pricedDescription || cents(source.amount) !== cents(item.amount))
+    return item;
+  const from = editing ? source.pricedDescription : source.description;
+  const to = editing ? source.description : source.pricedDescription;
+  return item.description === from ? { ...item, description: to } : item;
+}
+
+// Keep preparation instructions and size choices visible on the original
+// line. Do not turn them into additional purchases or merge equal dishes.
+export function productParts(
+  row: Source,
+  text = "",
+): { productName: string; selection?: string } | null {
+  const name = pricedProduct(row) ?? row.description;
+  // Numbered menus distinguish an order count from the printed dish code.
+  const numbered = /^([1-9]\d?) (#\d+ \p{L}.+)$/u.exec(name);
+  if (
+    numbered &&
+    (row.quantity == null || row.quantity === Number(numbered[1])) &&
+    /^#\d+\s+\p{L}/mu.test(text) &&
+    text.split(/\r?\n/).some((line) => {
+      const priced = /^(.+?)\s+\$?(\d+\.\d\d)$/.exec(line.trim());
+      return (
+        priced && priced[1] === name && cents(priced[2]) === cents(row.amount)
+      );
+    })
+  )
+    return { productName: numbered[2], selection: numbered[1] + " ×" };
+  const clean = name.replace(/^\?\s+/, "").replace(/ · \(\d+\)\s*/, " · ");
+  const split = separateChoice(clean, row.amount, text);
+  if (split) return split;
+  const size = /^\(([SML])\)\s*(\p{L}.+)$/u.exec(name);
+  if (size) return { productName: size[2], selection: "(" + size[1] + ")" };
+  const prep =
+    /^(.{3,}?) (?:· )?((?:well done|medium rare|medium well|(?:without) [\p{L} ·'-]{2,65}))$/iu.exec(
+      name,
+    );
+  const parts = name.split(" · ");
+  const choices =
+    parts.length > 1 &&
+    parts
+      .slice(1)
+      .every((s) =>
+        /^(?:(?:add|no|extra|without) [\p{L} '-]{2,48}|ground beef|grilled chicken|well done|medium rare|medium well)$/iu.test(
+          s,
+        ),
+      );
+  if (choices)
+    return { productName: parts[0], selection: parts.slice(1).join(" · ") };
+  if (prep) return { productName: prep[1], selection: prep[2] };
+  return name !== row.description ? { productName: name } : null;
+}
+
+// Recover an explicit count and unit price from the printed purchase row
+// when the OCR provider omitted one of its structured fields.
+export function printedUnits(row: Source, text: string) {
+  if (row.quantity != null && row.unitPrice != null) return row;
+  const match = /^(\d{1,3}) × (.+?)(?: · .+)?$/.exec(row.description);
+  if (!match || +match[1] < 2) return row;
+  const count = +match[1],
+    name = match[2];
+  if (row.quantity != null && row.quantity !== count) return row;
+  const lines = text
+    .split(/\r?\n/)
+    .filter((s) => s.toLowerCase().startsWith(name.toLowerCase() + " "));
+  if (lines.length !== 1) return row;
+  const detail =
+    /^\s*\((\d+)\s*@\s*[$£€]?(\d+\.\d\d)\)\s+[$£€]?(\d+\.\d\d)$/.exec(
+      lines[0].slice(name.length),
+    );
+  if (
+    !detail ||
+    (row.unitPrice != null && row.unitPrice !== detail[2]) ||
+    +detail[1] !== count ||
+    cents(detail[2]) * count !== cents(row.amount) ||
+    cents(detail[3]) !== cents(row.amount)
+  )
+    return row;
+  return { ...row, quantity: count, unitPrice: detail[2] };
+}
+
+// A kitchen choice on its own line after a priced dish is separate evidence.
+// Require the exact price, adjacent choice and one unambiguous occurrence.
+function separateChoice(name: string, amount: string, text: string) {
+  const choice =
+    /^(.+?) (?:· )?((?:medium|mild|hot|spicy|pollo|chicken|beef|pork|tofu|no [\p{L} -]+|reg [\p{L} -]+))$/iu.exec(
+      name,
+    );
+  if (!choice || !text || !(cents(amount) > 0)) return null;
+  const lines = text.toLowerCase().split(/\r?\n/);
+  const matches = lines.filter((line, i) => {
+    const priced =
+      /^(.+?)\s+(?:\(\d+\s*@\s*\$?\d+\.\d\d\)\s+)?\$?(\d+\.\d\d)$/.exec(
+        line.trim(),
+      );
+    return (
+      priced &&
+      cents(priced[2]) === cents(amount) &&
+      priced[1].replace(/^(?:\d+|\?)\s+/, "") === choice[1].toLowerCase() &&
+      lines[i + 1]?.trim().replace(/^\(\d+\)\s*/, "") ===
+        choice[2].toLowerCase()
+    );
+  });
+  return matches.length === 1
+    ? { productName: choice[1], selection: choice[2] }
+    : null;
+}
+export function separateProducts(
+  raw: readonly Source[],
+  reviewed: readonly Line[],
+  text: string,
+) {
+  const candidates = raw.map(({ separateProduct, ...row }, i) => {
+    const line = reviewed[i];
+    const parts =
+      separateProduct &&
+      line?.description === row.description &&
+      cents(line.amount) === cents(row.amount) &&
+      cents(row.amount) > 0
+        ? productParts(row, text)
+        : null;
+    return { ...row, ...parts };
+  });
+  return candidates.map(
+    (row, i): Source & { productName?: string; selection?: string } => {
+      if (
+        !row.productName ||
+        !reviewed.some(
+          (other, j) =>
+            i !== j &&
+            cents(other.amount) === cents(row.amount) &&
+            (other.description === row.productName ||
+              candidates[j]?.productName === row.productName),
+        )
+      )
+        return row;
+      const { productName, selection, ...original } = row;
+      return original;
+    },
+  );
+}

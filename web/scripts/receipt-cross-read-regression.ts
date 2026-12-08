@@ -2721,6 +2721,17 @@ console.log("Cross-read receipt checks passed");
     ],
   };
   const result = recoverCompTable(bill, raw, other, visual);
+  const netOnly = recoverCompTable(bill,raw,other,{
+    ...visual,subtotal:10,currency:null,
+    line_items:[visual.line_items[0], {...visual.line_items[1],unit_price:null}],
+  });
+  assert.deepEqual(netOnly.items,result.items);
+  assert.equal(netOnly.total,"10.00");
+  assert.equal(netOnly.requiresReview,true);
+  assert.equal(recoverCompTable(bill,raw,other,{...visual,subtotal:11}),bill);
+  assert.equal(recoverCompTable(bill,raw,other,{...visual,line_items:[
+    {...visual.line_items[0],unit_price:null},visual.line_items[1],
+  ]}),bill);
   assert.equal(result.total, "10.00");
   assert.equal(result.requiresReview, true);
   assert.equal(result.itemAmountsNeedReview, true);
