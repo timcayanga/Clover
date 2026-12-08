@@ -2683,7 +2683,7 @@ import { partialRegisterItems } from "../lib/receipt-cross-read";
   assert.equal(restorePrintedBrand(bill,raw,raw,v),bill);
   assert.equal(restorePrintedBrand(bill,raw,phone,{...v,merchant_raw:"Other"}),bill);
 }
-console.log("Cross-read receipt checks passed");
+
 {
   const header = "Market Holdings Ltd\n(12345)\nPine Central\nNo 2A Garden Lane";
   const raw = scan(header).receiptText;
@@ -4193,3 +4193,340 @@ import {
     bill,
   );
 }
+
+// Review-only optical recoveries must fail closed on contradictory evidence.
+import {
+  reviewCardRegister,
+  reviewDenseRegister,
+} from "../lib/receipt-verified-basket";
+import { reviewedCalendarDay } from "../lib/local-receipt-ocr-envelope";
+{
+  const text =
+    "Elm Market\n12 Main Road\nK1A 0B1\nHST: R123456789\n2024-06-03\nPRODUCT QTY PRICE AMOUNT\nMilk 1 3.00 3.00\nBread 1 2.00 2.00\nHST 13% 0.65\nTOTAL $ 5.65\nVISA ********1234\nInvoice # 123\nAuthorization # A12345";
+  const card = { ...scan(text), billDate: day };
+  const recovered = reviewCardRegister(card, card.receiptText!);
+  assert.equal(recovered.total, "5.65");
+  assert.equal(recovered.currency, "CAD");
+  assert.equal(recovered.requiresReview, true);
+  for (const bad of [
+    text + "\nDECLINED",
+    text.replace("0.65", "0.64"),
+    text.replace("Authorization", "Reference"),
+    text.replace("3.00", "-3.00"),
+  ])
+    assert.equal(
+      reviewCardRegister(card, encodeLocalReceiptOcr({ text: bad })),
+      card,
+    );
+  assert.equal(
+    reviewCardRegister({ ...card, total: "6.00" }, card.receiptText!).total,
+    "6.00",
+  );
+  const original = "06/18/2024",
+    previous = "2024-06-18T00:00:00.000Z";
+  const calendarReview = {
+    original,
+    day: "2024-06-15T00:00:00.000Z",
+    fullConfidence: 0.95,
+    cropConfidence: 0.98,
+  };
+  const calendar = (text: string, cropConfidence = 0.98) =>
+    reviewedCalendarDay(
+      encodeLocalReceiptOcr({
+        text,
+        calendarReview: { ...calendarReview, cropConfidence },
+      }),
+      previous,
+    );
+  assert.equal(calendar(original), calendarReview.day);
+  assert.equal(calendar(original, 0.6), previous);
+  assert.equal(calendar(original + " 06/19/2024"), previous);
+  const denseReview = {
+    merchant: "Oak",
+    day,
+    count: 30,
+    items: Array.from({ length: 30 }, () => ({
+      description: "Apples",
+      cents: 100,
+    })),
+    subtotal: 3000,
+    levy: 120,
+    payable: 3120,
+  };
+  const dense = (overrides: Partial<typeof denseReview>) =>
+    reviewDenseRegister(
+      scan("Oak"),
+      encodeLocalReceiptOcr({
+        text: "Oak",
+        denseReview: { ...denseReview, ...overrides },
+      }),
+    );
+  assert.equal(dense({})?.items.length, 30);
+  assert.equal(dense({})?.requiresReview, true);
+  assert.equal(dense({ count: 31 }), null);
+  assert.equal(dense({ payable: 3000 }), null);
+  assert.equal(dense({ subtotal: 2900, payable: 3020 }), null);
+}
+
+// Independent device and server evidence must agree before bypassing vision.
+import {
+  pairedTenderRegister,
+  pairedCashMenu,
+  reviewHeaderAndGlyphs,
+} from "../lib/receipt-verified-basket";
+{
+  const envelope = (text: string) => encodeLocalReceiptOcr({ text });
+  const register = (rows: string) =>
+    "River\nElm CA 90001\nST# 9 OP 3 TR# 1\n" +
+    rows +
+    "\nSUBTOTAL 5.00\nTAX 1 10.000 % 0.50\nTOTAL 5.50\nCARD TEND 5.50\nCHANGE DUE 0.00\n04/15/21 13:02:03\nITEMS SOLD 2\nriver.com/shop";
+  const left = scan(register("Tea 123456789012\nRice 234567890123"));
+  const phone = register("Tea 123456789012 2.00 X\nRice 234567890123 3.00 X");
+  const recovered = pairedTenderRegister(left, envelope(phone));
+  assert.equal(recovered?.total, "5.50");
+  assert.deepEqual(
+    recovered?.items.map((i) => i.description),
+    ["Tea", "Rice"],
+  );
+  for (const conflict of [
+    phone.replace("Tea", "Milk"),
+    phone.replace("2.00 X", "2.01 X"),
+    phone.replace("SOLD 2", "SOLD 3"),
+    phone.replace("04/15", "04/16"),
+    phone + "\nVOID",
+  ])
+    assert.equal(pairedTenderRegister(left, envelope(conflict)), null);
+  const menu = (rows: string) =>
+    "Harbor\nGarden Bistro\nTafel #8\n" +
+    rows +
+    "\nTotaal 5,00\nBtw laag 0,35\nContant 5,00\n11:20 18/04/22 1 Harbor\nDank Harbor";
+  const euro = {
+    ...scan(menu("1 x Tea 2,00\n1 x Rice 3,00")),
+    currency: "EUR",
+  };
+  const bands = menu("1 x Tea\n2,00\n1 x Rice\n3,00");
+  assert.equal(
+    pairedCashMenu(euro, envelope(bands))?.merchantName,
+    "Harbor Garden Bistro",
+  );
+  assert.equal(
+    pairedCashMenu(euro, envelope(bands.replace("Rice", "Soup"))),
+    null,
+  );
+  assert.equal(
+    pairedCashMenu(euro, envelope(bands.replace("1 x Tea", "2 x Tea"))),
+    null,
+  );
+  const header = "Blue\nHouse\nRiver Cafe\nBlue House North\n123 High Road";
+  const venue = {
+    ...scan(header),
+    merchantName: "River Cafe Blue House North",
+  };
+  assert.equal(
+    reviewHeaderAndGlyphs(venue, envelope(header)).merchantName,
+    "River Cafe",
+  );
+  assert.equal(
+    reviewHeaderAndGlyphs(
+      venue,
+      envelope(header.replace("Blue House North", "Different")),
+    ),
+    venue,
+  );
+}
+
+// A repeated trade name can supply the part missing from a short logo.
+{
+  const text = "GARDEN\nBakery & coffee shop\nThe Garden Bakery Cofiee Shop";
+  const short = { ...scan(text), merchantName: "GARDEN" };
+  assert.equal(
+    reviewHeaderAndGlyphs(short, short.receiptText!).merchantName,
+    "The Garden Bakery & Coffee Shop",
+  );
+  assert.equal(
+    reviewHeaderAndGlyphs(
+      short,
+      encodeLocalReceiptOcr({ text: text.replace("Cofiee", "Books") }),
+    ),
+    short,
+  );
+}
+import { reviewVerifiedBasket as countedReview } from "../lib/receipt-verified-basket";
+{
+  const text =
+    "Sunrise Garden\nRestaurant\n1 2.50\nFresh mango juice\n1 3.50\nGreen papaya salad\nLine : 2 Total : $6.00\n$6.00";
+  const phone = encodeLocalReceiptOcr({ text: text + "\nThank you" });
+  const p = scan(text);
+  p.backupParser.confidence = 76;
+  const visual = {
+    merchant_raw: "Sunrise Garden Restaurant",
+    currency: "USD",
+    total: 6,
+    line_items: [
+      { description: "Fresh mango juice", amount: 2.5 },
+      { description: "Green papaya salad", amount: 3.5 },
+    ],
+  };
+  const recovered = countedReview(p, p.receiptText!, phone, visual);
+  assert.equal(recovered.total, "6.00");
+  assert.equal(recovered.requiresReview, true);
+  assert.equal(recovered.itemAmountsNeedReview, true);
+  assert.equal(countedReview(p, p.receiptText!, p.receiptText!, visual), p);
+  assert.equal(
+    countedReview(p, p.receiptText!, phone, { ...visual, total: 7 }),
+    p,
+  );
+}
+
+// A modifier without a price must never consume the next product's amount.
+import { pairedStationMenu } from "../lib/receipt-verified-basket";
+{
+  const text =
+    "Oak Kitchen\nStation 1\nMON 6/3/24 2:10pm\n1 Burger 3.00\nNo onions\nCheese 0.50\n1 Burger 3.00\nSub/Ttl 6.50\nTax 0.50\nTotal 7.00";
+  const phone = text.replace("0.50", "0,50");
+  const p = { ...scan(text), total: "7.00" };
+  const result = pairedStationMenu(p, encodeLocalReceiptOcr({ text: phone }));
+  assert.deepEqual(
+    result?.items.map((i) => i.description),
+    ["Burger", "Cheese", "Burger"],
+  );
+  assert.equal(result?.billDate, day);
+  assert.equal(result?.requiresReview, true);
+  assert.equal(
+    pairedStationMenu(
+      p,
+      encodeLocalReceiptOcr({ text: phone.replace("0,50", "0,60") }),
+    ),
+    null,
+  );
+  const wrong = text.replace("MON", "SUN");
+  assert.equal(
+    pairedStationMenu(
+      { ...p, receiptText: encodeLocalReceiptOcr({ text: wrong }) },
+      encodeLocalReceiptOcr({ text: phone.replace("MON", "SUN") }),
+    ),
+    null,
+  );
+}
+
+// A city beneath the street is weaker evidence than a corroborated logo.
+{
+  const raw = encodeLocalReceiptOcr({
+    text: "GARDEN\na MARKET\nORCHARD\n123 Elm Rd.\nSpringfield, CA",
+  });
+  const phone = encodeLocalReceiptOcr({
+    text: "Garden\nMarket\nOrchard\n123 Elm Rd.",
+  });
+  const p = { ...scan(""), merchantName: "Springfield, CA", total: "8.00" };
+  const visual = { merchant_raw: "Orchard Garden Market", total: 8 };
+  assert.equal(
+    reviewHeaderAndGlyphs(p, raw, phone, visual).merchantName,
+    visual.merchant_raw,
+  );
+  assert.equal(
+    reviewHeaderAndGlyphs(p, raw, phone, {
+      ...visual,
+      merchant_raw: "Forest Garden Market",
+    }),
+    p,
+  );
+}
+import { registerInkBox } from "../lib/receipt-heading.server";
+{
+  const lines = [
+    "Store",
+    "ST# 17",
+    "111111111111",
+    "222222222222",
+    "ITEMS SOLD 2",
+    "CUSTOMER COPY",
+  ].map((text, i) => ({
+    text,
+    confidence: 0.98,
+    box: [0.26, 0.2 + i * 0.12, 0.72, 0.23 + i * 0.12],
+  }));
+  const source = (opticalLines: typeof lines) =>
+    encodeLocalReceiptOcr({ text: "Store", opticalLines });
+  assert.ok(registerInkBox(source(lines), 1600, 2400));
+  assert.equal(registerInkBox(source(lines.slice(0, -1)), 1600, 2400), null);
+  assert.equal(registerInkBox(source(lines), 400, 600), null);
+}
+
+// Keep ambiguous grocery typography review-only and require both prices.
+{
+  const raw =
+    "Market\nBREAO 123456789012 F 2.30 A\nSUBTOTAL 2.30\n# ITEMS SOLD 1";
+  const p = {
+    ...scan(raw),
+    total: "2.30",
+    requiresReview: true,
+    items: [{ description: "BREAO", amount: "2.30" }],
+  };
+  const phone = (text: string) => encodeLocalReceiptOcr({ text });
+  const result = reviewHeaderAndGlyphs(
+    p,
+    p.receiptText!,
+    phone(raw + "\nThank you"),
+  );
+  assert.equal(result.items[0].description, "BREAD");
+  assert.equal(result.requiresReview, true);
+  assert.equal(result.receiptText, p.receiptText);
+  assert.equal(
+    reviewHeaderAndGlyphs(
+      p,
+      p.receiptText!,
+      phone(raw.replace("2.30", "2.40")),
+    ),
+    p,
+  );
+  assert.equal(
+    reviewHeaderAndGlyphs(
+      p,
+      p.receiptText!,
+      phone(raw.replace("123456789012", "223456789012")),
+    ),
+    p,
+  );
+}
+
+
+
+// Cross-read routes must reject inconsistent tax, quantity or price evidence.
+import {
+  pairedBarcodeTaxes,
+  pairedEuroTable,
+} from "../lib/receipt-verified-basket";
+{
+  const raw =
+    "GREEN MARKET\nST# 8 TR# 1\nMILK 123456789012 1.00 A\nBREAD 222222222222 2.00 B\nSUBTOTAL 3.00\nTAX 1 5.000 % 0.05\nTAX 2 10.000 % 0.20\nTOTAL 3.25\nVISA TEND 3.25\nCHANGE DUE 0.00\n# ITEMS SOLD 2\n06/03/24";
+  const p = { ...scan(raw), total: "3.25", billDate: day };
+  const phone = (text: string) =>
+    encodeLocalReceiptOcr({ text: text + "\nThank you" });
+  assert.equal(pairedBarcodeTaxes(p, phone(raw))?.items.length, 4);
+  for (const bad of [
+    raw.replace("0.20", "0.21"),
+    raw.replace("SOLD 2", "SOLD 1"),
+    raw.replace("BREAD", "BERRY"),
+    raw.replace("222222222222", "222222222221"),
+  ])
+    assert.equal(pairedBarcodeTaxes(p, phone(bad)), null);
+  const table =
+    "Restaurant\nForest\n*****\nvom 18. 6. 2024\nTisch 2\nTea 2,00 €\nCake 3,00 €\nTotal 5,00 €\nNettoumsatz 4,50 €\ninkl. MwSt\nenth. MwSt 10% 0,50 €\nBar 5,00 €";
+  const bands =
+    "vom 18.6.2024\nTisch 2\n2,00 €\nTea\n3,00 €\nCake\nTotal\n5,00 €\n5,00 €\nBar";
+  const euro = { ...scan(table), total: "5.00", currency: "EUR" };
+  assert.equal(
+    pairedEuroTable(euro, phone(bands))?.merchantName,
+    "Restaurant Forest",
+  );
+  assert.equal(
+    pairedEuroTable(euro, phone(bands.replace("3,00", "4,00"))),
+    null,
+  );
+  assert.equal(
+    pairedEuroTable(euro, phone(bands.replace("18.6", "19.6"))),
+    null,
+  );
+}
+
+console.log("Cross-read receipt checks passed");

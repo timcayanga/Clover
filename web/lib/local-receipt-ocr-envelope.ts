@@ -273,3 +273,44 @@ export function applyVerifiedMarginReadings<T extends {description:string; amoun
     return items;
   }
 }
+
+// Only consume the server worker's suggestion alongside the original text.
+export function reviewedCalendarDay(source: string, previous: string | null) {
+  const text = readLocalReceiptOcrText(source);
+  if (!text || !previous) return previous;
+  try {
+    const hint = JSON.parse(
+      source.slice(PREFIX.length, source.indexOf(SEPARATOR)),
+    ).calendarReview;
+    if (
+      !hint ||
+      !(hint.fullConfidence >= 0.9 && hint.cropConfidence >= 0.94) ||
+      typeof hint.original !== "string" ||
+      typeof hint.day !== "string"
+    )
+      return previous;
+    const [m, d, y] = hint.original.split("/").map(Number);
+    const proposed = new Date(hint.day);
+    if (
+      d <= 12 ||
+      !/^\d{1,2}\/\d{2}\/20\d\d$/.test(hint.original) ||
+      !text.includes(hint.original) ||
+      new Set(text.match(/\b\d{1,2}\/\d{1,2}\/20\d\d\b/g)).size !== 1 ||
+      new Date(Date.UTC(y, m - 1, d)).getUTCDate() !== d ||
+      proposed.getTime() > Date.now() + 86400000 ||
+      (Math.floor(d / 10) !== Math.floor(proposed.getUTCDate() / 10) &&
+        d % 10 !== proposed.getUTCDate() % 10) ||
+      !previous.startsWith(
+        new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10),
+      ) ||
+      proposed.getUTCFullYear() !== y ||
+      proposed.getUTCMonth() !== m - 1 ||
+      proposed.getUTCDate() <= 12 ||
+      proposed.toISOString() !== hint.day
+    )
+      return previous;
+    return hint.day;
+  } catch {
+    return previous;
+  }
+}

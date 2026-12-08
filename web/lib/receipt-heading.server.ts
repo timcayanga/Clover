@@ -9,6 +9,34 @@ export function missingHeadingBox(raw: string, width: number, height: number) {
   // When OCR starts at a street address, preserve the unread logo above
   // it. Require a nearby domain and leave the complete price table visible.
   const first = [...evidence].sort((a, b) => a.box[1] - b.box[1])[0];
+  // A stylized logo can be entirely absent above a tagline. Include the
+  // website in the enlarged heading so the same visual read can check it.
+  const domain = evidence.find(
+    (r) => r.box[1] < 0.32 && /^www\.[a-z0-9.-]{5,50}$/i.test(r.text.trim()),
+  );
+  if (
+    first &&
+    domain &&
+    first.box[1] > 0.08 &&
+    first.box[1] < 0.2 &&
+    evidence.some(
+      (r) =>
+        r.box[1] < domain.box[1] &&
+        /^\d+ .+\b(?:road|street|avenue|blvd|drive)\b/i.test(r.text),
+    ) &&
+    !evidence.some(
+      (r) => r.box[1] < domain.box[3] && /\d[.,]\d\d\b/.test(r.text),
+    )
+  ) {
+    const middle = (domain.box[0] + domain.box[2]) / 2;
+    const left = Math.floor(width * Math.max(0, middle - 0.24));
+    return {
+      left,
+      top: 0,
+      width: Math.min(width - left, Math.ceil(width * 0.48)),
+      height: Math.min(height, Math.ceil(height * (domain.box[3] + 0.01))),
+    };
+  }
   if (
     first &&
     first.box[1] > 0.1 &&
@@ -77,7 +105,7 @@ export async function emphasizeMissingHeading(
   const box = missingHeadingBox(raw, width, height);
   if (!box) return jpeg;
   const { default: sharp } = await import("sharp");
-  if (box.top === 0 && box.width === width) {
+  if (box.top === 0 && width <= 1400) {
     const detail = await sharp(jpeg)
       .extract(box)
       .greyscale()
@@ -128,4 +156,40 @@ export async function emphasizeMissingHeading(
     ])
     .jpeg({ quality: 96 })
     .toBuffer();
+}
+
+// Remove large camera margins only for a complete register with the
+// store header, product identifiers, item count and customer-copy footer.
+// The audit source remains the untouched upload.
+export function registerInkBox(raw: string, width: number, height: number) {
+  if (height < 1500 || width < 900 || width >= height) return null;
+  const lines = readReceiptOpticalEvidence(raw);
+  if (
+    !lines.some((r) => /ITEMS SOLD/i.test(r.text)) ||
+    !lines.some((r) => /CUST[OU]MER COPY/i.test(r.text) && r.box[1] > 0.6) ||
+    !lines.some((r) => /^ST#/.test(r.text)) ||
+    lines.filter((r) => /\b\d{12}\b/.test(r.text)).length < 2
+  )
+    return null;
+  const x = Math.min(...lines.map((r) => r.box[0])),
+    y = Math.min(...lines.map((r) => r.box[1])),
+    right = Math.max(...lines.map((r) => r.box[2])),
+    bottom = Math.max(...lines.map((r) => r.box[3]));
+  if (
+    x < 0.12 ||
+    right > 0.88 ||
+    y < 0.08 ||
+    bottom > 0.95 ||
+    right - x < 0.25 ||
+    bottom - y < 0.45
+  )
+    return null;
+  const left = Math.floor((x - 0.06) * width),
+    top = Math.floor((y - 0.065) * height);
+  return {
+    left,
+    top,
+    width: Math.ceil((right + 0.06) * width) - left,
+    height: Math.min(height, Math.ceil((bottom + 0.05) * height)) - top,
+  };
 }

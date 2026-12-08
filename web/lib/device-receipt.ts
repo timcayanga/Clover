@@ -1,3 +1,4 @@
+import { stationMenu } from "./receipt-station-menu";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { weightedBasket } from "./receipt-weighted-basket";
 import { receiptBoilerplate } from "../../shared/split-bill-experience";
@@ -552,6 +553,8 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
+  const menu = stationMenu(original, text.trim());
+  if (menu) return { preview: menu, reliable: false };
   // An exact scale extension and cash change can recover a bad barcode
   // price offline. Keep it editable and require the independent server read.
   const basket = weightedBasket(text);

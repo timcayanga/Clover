@@ -1101,6 +1101,68 @@ async function widenedProductHints(readings, images) {
   });
 }
 
+// A damaged clock can change recognition of the adjacent day. Compare
+// an enhanced timestamp with a date-only crop in the other alphabet.
+// Retain the primary transcript and expose only a review suggestion.
+async function isolatedCalendarDay(readings, images) {
+  const candidates = readings
+    .map(([best]) => best)
+    .filter((l) => /^\d{1,2}\/\d{1,2}\/20\d\d +\d{1,2}:[6-9]\d/.test(l.text));
+  if (candidates.length !== 1) return null;
+  const line = candidates[0],
+    cell = images.find((c) => c.box === line.box);
+  if (!cell || cell.width < 150) return null;
+  const original = line.text.split(" ")[0];
+  const source = () =>
+    sharp(cell.data, { raw: { width: cell.width, height: 48, channels: 3 } });
+  const full = await source()
+    .sharpen({ sigma: 3 })
+    .linear(2, -140)
+    .raw()
+    .toBuffer();
+  const width = Math.round((cell.width * original.length) / line.text.length);
+  const data = await source()
+    .extract({ left: 0, top: 0, width, height: 48 })
+    .sharpen({ sigma: 1 })
+    .raw()
+    .toBuffer();
+  const [a] = await recognize([{ ...cell, data: full }], "latin");
+  const [b] = await recognize([{ ...cell, width, data }], "korean");
+  if (
+    !a ||
+    !b ||
+    a.confidence < 0.9 ||
+    b.confidence < 0.94 ||
+    b.minConfidence < 0.8 ||
+    a.text.split(" ")[0] !== b.text ||
+    !/^\d{1,2}\/\d{1,2}\/20\d\d$/.test(b.text)
+  )
+    return null;
+  const [m, d, y] = b.text.split("/").map(Number),
+    old = original.split("/");
+  if (
+    m < 1 ||
+    m > 12 ||
+    d <= 12 ||
+    d > 31 ||
+    +old[1] <= 12 ||
+    +old[0] !== m ||
+    +old[2] !== y ||
+    original.length !== b.text.length ||
+    [...original].filter((c, i) => c !== b.text[i]).length !== 1
+  )
+    return null;
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (day.getUTCMonth() !== m - 1 || day.getTime() > Date.now() + 86400000)
+    return null;
+  return {
+    original,
+    day: day.toISOString(),
+    fullConfidence: a.confidence,
+    cropConfidence: b.confidence,
+  };
+}
+
 async function timestampSuggestion(cv, image, latin, lineImages) {
   const dates = latin.filter(l => /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(l.text));
   if (dates.length !== 1) return null;
@@ -1249,6 +1311,42 @@ async function run(preview, timings) {
   // On cold workers the larger witness model may still be initializing.
   // Start Latin inference as soon as its own model and the crops are ready.
   const latin = await recognize(lineImages, "latin");
+  // Only skip secondary recognition after the complete printed count,
+  // subtotal, tax, tender and all extensions reconcile independently.
+  const denseReview =
+    latin.length >= 60
+      ? await require("./receipt-dense-register.cjs")
+          .denseRegister(image, latin, recognize, sharp)
+          .catch(() => null)
+      : null;
+  if (denseReview) {
+    const opticalLines = latin.map((line) => {
+      const xs = line.box.map((p) => p[0] / image.width),
+        ys = line.box.map((p) => p[1] / image.height);
+      return {
+        text: line.text,
+        confidence: line.confidence,
+        box: [
+          Math.min(...xs),
+          Math.min(...ys),
+          Math.max(...xs),
+          Math.max(...ys),
+        ].map((n) => Math.max(0, Math.min(1, n))),
+      };
+    });
+    if (timings) {
+      timings.textRecognitionMs = performance.now() - recognitionStarted;
+      timings.localOcrMs = performance.now() - ocrStarted;
+    }
+    return {
+      engine: "ppocr-v5-local",
+      language: "latin",
+      text: rows(latin),
+      opticalLines,
+      denseReview,
+    };
+  }
+
   for (const model of await models) {
     if (model.status === "rejected") throw model.reason;
   }
@@ -1396,6 +1494,7 @@ async function run(preview, timings) {
     )
     .slice(0, 6);
   const glyphStart = performance.now();
+  const calendarReview=language==="latin" ? await isolatedCalendarDay(readings,lineImages).catch(()=>null) : null;
   const productGlyphs = language === "latin"
     ? await widenedProductHints(readings, lineImages).catch(() => [])
     : [];
@@ -1510,6 +1609,7 @@ async function run(preview, timings) {
     language,
     text,
     opticalLines,
+    ...(calendarReview ? {calendarReview}:{}),
     ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
     ...(headingWitnesses.length ? { headingWitnesses } : {}),
     ...(productGlyphs.length ? {productGlyphs} : {}),

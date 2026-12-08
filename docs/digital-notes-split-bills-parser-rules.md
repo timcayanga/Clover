@@ -198,3 +198,12 @@ Run the cross-read regression script for arithmetic and negative cases. For devi
 benchmarks freeze references before intake, retain failed saves in the denominator,
 and report first scans, full reruns and targeted retries separately. Inspect label
 disputes against the original and record them separately from the frozen score.
+
+### First-read reconciliation for photographed registers
+
+- Keep the device transcript, server optical evidence, visual suggestion and saved result distinct. Record the route and compare the saved result with the original photo. Never use benchmark labels, image identities or previously corrected bills as extraction inputs.
+- A long sloping register can separate a product name from its price. Reconstruct local row bands, keep repeated products, and check the printed count, subtotal, tax, tender and payable in cents. Fall back to ordinary recognition when the evidence conflicts.
+- A second transcript may resolve shifted columns or wrapped menu names. Skip online vision only on supported layouts with independent agreement and balanced prices. Keep reconstructed rows editable and require review before allocating. An authorization printed beside an invoice number does not establish settlement.
+- A visual confidence cutoff can discard a correct counted basket. Moderate confidence may supply review suggestions only when both transcripts support the heading and total, each priced row has optical support, and the item count and arithmetic agree. Keep existing stricter thresholds outside that case.
+- A damaged timestamp can justify a small local crop check. Preserve the original date, require agreement on an unambiguous alternative, and retain disputed dates for review. Never resolve ambiguous numeric date order by choosing the benchmark answer.
+- Evaluate one cold input per image on one revision. Count missing saves, extra lines and timeouts. Report any label corrections separately, retain the original denominator, and distinguish persisted reload timing on an isolated API from production camera and screen timing.

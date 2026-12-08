@@ -1,5 +1,6 @@
+import {stationMenu,stationText} from "./receipt-station-menu";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
-import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
+import { reviewedCalendarDay, readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { receiptEditDistance } from "./receipt-paired-header";
 
@@ -217,7 +218,7 @@ export function reviewVerifiedBasket(
   if (
     !v ||
     !p.backupParser?.schemaValidated ||
-    (p.backupParser.confidence ?? 0) < 80 ||
+    (p.backupParser.confidence ?? 0) < 70 ||
     p.participants.length ||
     p.splitAllocations.length ||
     p.currencyWarning ||
@@ -252,6 +253,7 @@ export function reviewVerifiedBasket(
       a,
     );
   if (
+    (p.backupParser.confidence ?? 0) >= 80 &&
     single &&
     b !== a &&
     b.includes(single[2]) &&
@@ -303,6 +305,8 @@ export function reviewVerifiedBasket(
       : trade;
   if (
     count &&
+    b &&
+    b !== a &&
     Number(count[1]) === v.line_items.length &&
     v.currency === p.currency &&
     p.currency === "USD" &&
@@ -323,6 +327,7 @@ export function reviewVerifiedBasket(
       const lines = source.split("\n").slice(0, 5),
         target = key(heading);
       return lines.some((t, i) => {
+        if (key(t) === target) return true;
         const printed = key(t + (lines[i + 1] ?? ""));
         return (
           printed.startsWith(target.slice(0, 5)) &&
@@ -374,6 +379,7 @@ export function reviewVerifiedBasket(
       return {
         ...p,
         merchantName: heading,
+        billDate: p.disputedSaleDate ? p.billDate : reviewedCalendarDay(raw, p.billDate),
         items,
         total: fmt(sum),
         subtotal: fmt(sum),
@@ -384,6 +390,9 @@ export function reviewVerifiedBasket(
         confidence: Math.min(35, p.confidence),
       };
   }
+  // Moderate visual confidence can only supply the counted, independently
+  // priced review basket above. Keep the stricter gate everywhere else.
+  if ((p.backupParser.confidence ?? 0) < 80) return p;
   const cash = reviewCashGlyph(p, a, b, v);
   if (cash) return cash;
   const computed = reviewNumberedExtensions(p, a, b, v);
@@ -1258,6 +1267,7 @@ export function reviewPrintedLedger(
   p: Bill,
   raw: string,
   v?: Record<string, unknown>,
+  secondary?: string,
 ): Bill {
   if (
     protectedBasket(p) ||
@@ -1328,12 +1338,27 @@ export function reviewPrintedLedger(
   ) {
     const total = Number(euro[6]) * 100 + Number(euro[7]);
     const date = /^(\d\d)-(\d\d)-(20\d\d) +\d\d:\d\d$/m.exec(a);
-    const day = date && printedDay(date[3] + "-" + date[2] + "-" + date[1], a);
+    const phone = secondary && readLocalReceiptOcrText(secondary)?.trim();
+    const supported = !!(
+      date &&
+      phone &&
+      phone !== a &&
+      /^TOTALE EURO /m.test(phone) &&
+      phone.split("\n").includes(date[0].split(" ")[0])
+    );
+    const day =
+      date &&
+      printedDay(
+        date[3] + "-" + date[2] + "-" + date[1],
+        supported ? a + "\n" + phone : a,
+      );
     if (p.currencySource === "receipt_location" && p.currency !== "EUR")
       return p;
     if (
       !day ||
-      (p.billDate && !p.billDate.startsWith(day.slice(0, 10))) ||
+      (p.billDate &&
+        !p.billDate.startsWith(day.slice(0, 10)) &&
+        !(supported && v.transaction_date === p.billDate.slice(0, 10))) ||
       !agrees(total) ||
       cents(v.total) !== total ||
       !p.merchantName ||
@@ -1543,7 +1568,15 @@ function reviewNumberedExtensions(
     typeof v.merchant_raw !== "string"
   )
     return null;
-  const title = v.merchant_raw.trim();
+  const branch = /^(.+?) #([0-9]{3,8})$/.exec(v.merchant_raw.trim());
+  const title =
+    branch &&
+    a
+      .split("\n")
+      .slice(0, 4)
+      .some((t) => t.startsWith(branch[1] + " - #" + branch[2] + " "))
+      ? branch[1]
+      : v.merchant_raw.trim();
   if (
     !title ||
     !a
@@ -1584,22 +1617,28 @@ function reviewNumberedExtensions(
       at = prices.indexOf(cost);
     let description =
       typeof item?.description === "string" ? item.description : "";
-    // Repair a clipped initial only if both other reads agree on it,
-    // the optical forms differ solely by I/l, and the witness preserves
-    // punctuation on the same wrapped line.
+    // Prefer two matching printed descriptions over an expanded visual
+    // paraphrase. Anchor the phone line to the same row number and price.
     const fold = (t: string) => key(t).replace(/i/g, "l");
-    const witness = b
-      .split("\n")
-      .find(
-        (t) =>
-          /^[a-z]+['’][a-z]+ /i.test(t) && fold(m[3][0] + t) === fold(m[3]),
-      );
-    if (
-      witness &&
-      description[0]?.toLowerCase() === m[3][0].toLowerCase() &&
-      receiptEditDistance(fold(description), fold(m[3])) <= 1
-    )
-      description = m[3][0] + witness;
+    const phoneLines = b.split("\n");
+    const paired = phoneLines.flatMap((line, j) =>
+      line.startsWith(m[1] + " ") && amounts(line).includes(cost)
+        ? [phoneLines[j + 1] ?? ""]
+        : [],
+    );
+    if (paired.length === 1) {
+      const other = paired[0];
+      if (
+        fold(other) === fold(m[3]) &&
+        receiptEditDistance(key(description), key(m[3])) > 1
+      )
+        description = m[3];
+      if (
+        /^[a-z]+['’][a-z]+ /i.test(other) &&
+        fold(m[3][0] + other) === fold(m[3])
+      )
+        description = m[3][0] + other;
+    }
     if (
       Number(m[1]) !== i + 1 ||
       at < 0 ||
@@ -1744,5 +1783,963 @@ function reviewCashGlyph(
     requiresReview: true,
     confidence: Math.min(30, p.confidence),
     reviewOnlyItems: [],
+  };
+}
+
+// A card register can print "Invoice #" inside the tender block. Recover
+// editable products only. Keep invoice classification and payment review
+// intact, since an authorization alone cannot establish settlement.
+export function reviewCardRegister(p: Bill, raw: string): Bill {
+  if (
+    protectedBasket(p) ||
+    p.total ||
+    p.disputedSaleDate ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw)?.trim();
+  if (
+    !a ||
+    classifyUnsettledPurchaseDocument(a) !== "unverified_invoice" ||
+    /\b(?:unpaid|declined|pending|void|refund|deposit|partial|outstanding|pre.?auth\w*|balance due|estimate|reversal|USD)\b/i.test(
+      a,
+    )
+  )
+    return p;
+  const ledger =
+    /^PRODUCT QTY PRICE AMOUNT\n([\s\S]{1,3000}?)\nHST (\d{1,2})\.?% (\d+\.\d\d)\nTOTAL \$ *(\d+\.\d\d)\n(?:VISA|MASTERCARD|AMEX) [*X]{4,}\d{4}\nInvoice # \d+\nAuthori[sz]ation # (?=[A-Z0-9]*\d)[A-Z0-9]{5,12}$/im.exec(
+      a,
+    );
+  if (
+    !ledger ||
+    !/^HST: *R\d{9}\b/im.test(a) ||
+    !p.billDate ||
+    !printedDay(p.billDate.slice(0, 10), a) ||
+    (p.currencySource === "receipt_location" && p.currency !== "CAD")
+  )
+    return p;
+  const header = a.slice(0, ledger.index).split("\n");
+  const postal = header.findIndex((t) => /^[A-Z]\d[A-Z] ?\d[A-Z]\d$/i.test(t));
+  const address = header.findIndex((t) => /^\d+ +[a-z]/i.test(t));
+  if (address < 1 || postal <= address || postal > 10) return p;
+  const names = header
+    .slice(0, address)
+    .filter(
+      (t) =>
+        /^[A-Za-z][A-Za-z &.'/-]{4,70}$/.test(t) &&
+        !/invoice|receipt|terminal|welcome|product/i.test(t),
+    );
+  if (names.length !== 1) return p;
+  const items: Bill["items"] = [];
+  let sum = 0;
+  for (const line of ledger[1].split("\n")) {
+    const row = /^(.{2,100}?) +(?:(\d+) +)?(\d+\.\d\d) +\3$/.exec(line);
+    if (
+      !row ||
+      !/[a-z]/i.test(row[1]) ||
+      /\b(?:total|discount|change|cash|tax|payment)\b/i.test(row[1])
+    )
+      return p;
+    const price = cents(Number(row[3]));
+    if (!(price > 0)) return p;
+    // A noisy quantity is deliberately left unset. Both printed prices
+    // and the tax recap must support the extension independently.
+    items.push({ description: row[1], amount: row[3] });
+    sum += price;
+  }
+  const tax = cents(Number(ledger[3])),
+    total = cents(Number(ledger[4]));
+  if (
+    items.length < 2 ||
+    tax <= 0 ||
+    sum + tax !== total ||
+    Math.round((sum * Number(ledger[2])) / 100) !== tax
+  )
+    return p;
+  return {
+    ...p,
+    merchantName: names[0],
+    currency: "CAD",
+    currencySource: "receipt_location",
+    items: [
+      ...items,
+      { description: "HST " + ledger[2] + "%", amount: ledger[3] },
+    ],
+    subtotal: fmt(total),
+    tax: null,
+    total: fmt(total),
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}
+
+// Only called with the server worker result, never client-provided metadata.
+export function reviewDenseRegister(p: Bill, raw: string): Bill | null {
+  const text = readLocalReceiptOcrText(raw);
+  if (
+    !text ||
+    !raw.includes('"denseReview":') ||
+    !!(
+      Number(p.tip) ||
+      Number(p.serviceCharge) ||
+      Number(p.discount) ||
+      Number(p.rounding)
+    ) ||
+    protectedBasket(p) ||
+    p.disputedSaleDate ||
+    classifyUnsettledPurchaseDocument(text) ||
+    (p.currencySource === "receipt_location" && p.currency !== "USD")
+  )
+    return null;
+  try {
+    const d = JSON.parse(raw.split("\n")[1]).denseReview;
+    if (
+      !d ||
+      typeof d.merchant !== "string" ||
+      !d.merchant ||
+      !Array.isArray(d.items) ||
+      d.items.length !== d.count ||
+      d.count < 30 ||
+      d.count > 100 ||
+      !Number.isSafeInteger(d.levy) ||
+      d.levy <= 0 ||
+      !Number.isSafeInteger(d.subtotal) ||
+      d.payable !== d.subtotal + d.levy ||
+      (p.total && cents(Number(p.total)) !== d.payable) ||
+      (p.billDate && p.billDate.slice(0, 10) !== d.day.slice(0, 10)) ||
+      new Date(d.day).getTime() > Date.now() + 86400000 ||
+      new Date(d.day).toISOString() !== d.day
+    )
+      return null;
+    const items: Bill["items"] = [];
+    let sum = 0;
+    for (const i of d.items) {
+      if (
+        !i ||
+        typeof i.description !== "string" ||
+        !i.description.trim() ||
+        !Number.isSafeInteger(i.cents) ||
+        i.cents <= 0
+      )
+        return null;
+      items.push({ description: i.description, amount: fmt(i.cents) });
+      sum += i.cents;
+    }
+    if (sum !== d.subtotal) return null;
+    return {
+      ...p,
+      receiptText: raw,
+      merchantName: d.merchant,
+      billDate: d.day,
+      currency: "USD",
+      currencySource: "receipt_location",
+      items,
+      subtotal: fmt(sum),
+      tax: fmt(d.levy),
+      total: fmt(d.payable),
+      tip: null,
+      serviceCharge: null,
+      discount: null,
+      discountParts: [],
+      rounding: null,
+      reviewOnlyItems: [],
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+      confidence: Math.min(40, p.confidence),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// A US register may expose a clearer price column on the phone. Require
+// both independent recaps and every optical label before skipping vision.
+export function pairedTenderRegister(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    p.disputedSaleDate ||
+    p.currency !== "USD" ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    classifyUnsettledPurchaseDocument(a) ||
+    classifyUnsettledPurchaseDocument(b)
+  )
+    return null;
+  const name = a.split("\n")[0];
+  if (
+    !/^[A-Za-z]{4,30}$/.test(name) ||
+    ![a, b].every(
+      (t) =>
+        t.toLowerCase().includes(name.toLowerCase() + ".com/") &&
+        /\b[A-Z]{2} \d{5}\nST# /.test(t) &&
+        !/(?:refund|void|discount|coupon|declined|unpaid|\bCAD\b|\bMXN\b)/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const recap = (t: string) =>
+    /^SUBTOTAL (\d+\.\d\d)\nTAX \d+ [\d.]+ [%X] (\d+\.\d\d)\nTOTAL (\d+\.\d\d)\n[A-Z ]+ TEND \3\nCHANGE DUE 0\.00$/m.exec(
+      t,
+    );
+  const r = recap(a),
+    s = recap(b);
+  if (
+    !r ||
+    !s ||
+    r.slice(1).join() !== s.slice(1).join() ||
+    cents(+r[1]) + cents(+r[2]) !== cents(+r[3]) ||
+    (p.total && cents(+p.total) !== cents(+r[3]))
+  )
+    return null;
+  const dates = [a, b].map((t) =>
+    Array.from(
+      new Set(
+        Array.from(
+          t.matchAll(/^(\d\d\/\d\d\/\d\d) \d\d:\d\d:\d\d$/gm),
+          (x) => x[1],
+        ),
+      ),
+    ),
+  );
+  if (dates.some((d) => d.length !== 1 || d[0] !== dates[0][0])) return null;
+  const [m, d, y] = dates[0][0].split("/"),
+    day = printedDay("20" + y + "-" + m + "-" + d, a + "\n" + b);
+  if (!day || (p.billDate && p.billDate.slice(0, 10) !== day.slice(0, 10)))
+    return null;
+  const body = (t: string) =>
+    /^ST# .*TR# \d+\n([\s\S]{1,5000}?)\nSUBTOTAL /m.exec(t)?.[1].split("\n");
+  const left = body(a),
+    right = body(b);
+  if (
+    !left ||
+    !right ||
+    left.length !== right.length ||
+    ![a, b].every(
+      (t) => Number(/ITEMS SOLD (\d+)$/m.exec(t)?.[1]) === left.length,
+    )
+  )
+    return null;
+  const items: Bill["items"] = [];
+  let sum = 0;
+  for (const [i, line] of right.entries()) {
+    const match = /^(.+?) (\d+\.\d\d) [A-Z]$/.exec(line);
+    if (!match || !(+match[2] > 0) || /-\s*\d|\d-/.test(left[i])) return null;
+    const label = (v: string) =>
+      v
+        .replace(/^RX# \d+ D\d+ [Q0]TY .+$/, "RX")
+        .replace(/ \d{12,14}(?: .*)?$/, "")
+        .trim();
+    const description = label(match[1]);
+    if (
+      !/[a-z]/i.test(description) ||
+      description !== label(left[i]) ||
+      /RX#|TOTAL|TEND|PAYMENT|CHANGE|TAX/i.test(description)
+    )
+      return null;
+    items.push({ description, amount: match[2] });
+    sum += cents(+match[2]);
+  }
+  if (sum !== cents(+r[1])) return null;
+  return {
+    ...p,
+    merchantName: name,
+    billDate: day,
+    items,
+    subtotal: r[1],
+    tax: r[2],
+    total: r[3],
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// Preserve the storefront when vision joins the outlet and parent brand.
+// Only repair ambiguous vertical glyphs when a priced visual row supports it.
+export function reviewHeaderAndGlyphs(
+  p: Bill,
+  raw: string,
+  secondary?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  const a = readLocalReceiptOcrText(raw)?.trim(),
+    b = secondary && readLocalReceiptOcrText(secondary);
+  if (!a || protectedBasket(p)) return p;
+  const grocery = b && reviewRegisterType(p, a, b);
+  if (grocery) return grocery;
+  // Reading order can put a short logo after a two-line business type.
+  // A city/state line should not win over an independently read sign.
+  if (
+    b &&
+    p.backupParser?.schemaValidated &&
+    typeof v?.merchant_raw === "string" &&
+    p.total &&
+    cents(v.total) === cents(+p.total)
+  ) {
+    const name = v.merchant_raw.trim();
+    const words =
+      /^(?:(?:El|La|Le|The|Il) +)?([\p{L}]{5,22}) +([\p{L}]{3,20}) +(Food|Cafe|Restaurant|Market|Kitchen|Bakery|Grill|Bar)$/iu.exec(
+        name,
+      );
+    const beforeAddress = a.split(
+      /^\d+ +[A-Z].+\b(?:DR|RD|ST|AVE|BLVD|ROAD|STREET)\.?$/im,
+    );
+    const header = beforeAddress[0].split("\n");
+    if (
+      words &&
+      beforeAddress.length === 2 &&
+      header.length <= 9 &&
+      header.some((t) => key(t) === key(words[2])) &&
+      b
+        .split("\n")
+        .slice(0, 6)
+        .some((t) => key(t) === key(words[3])) &&
+      header.some((t) => key(t.replace(/^[a-z] +/, "")) === key(words[3])) &&
+      header.some((t) => receiptEditDistance(key(t), key(words[1])) <= 1) &&
+      b
+        .split("\n")
+        .slice(0, 6)
+        .some((t) => key(t).startsWith(key(words[1]).slice(0, 3))) &&
+      (!p.merchantName ||
+        beforeAddress[1].split("\n").slice(0, 4).includes(p.merchantName))
+    ) {
+      return {
+        ...p,
+        merchantName: name,
+        requiresReview: true,
+        confidence: Math.min(50, p.confidence),
+      };
+    }
+  }
+  // Optical reading A has the complete initial. B preserves punctuation
+  // but clips one leading letter. Require a unique price and matching suffix.
+  if (b && /^Sales[ _]Tax /im.test(a)) {
+    const fold = (s: string) => key(s).replace(/i/g, "l");
+    const numbered = [
+      ...a.matchAll(
+        /^\d{3} +\d+ +\(\d+\) +T[O0-9] *\$ *(\d+\.\d\d)\n([^\n]{6,100})$/gm,
+      ),
+    ];
+    let changed = false;
+    const items = p.items.map((item) => {
+      const rows = numbered.filter(
+        (m) => cents(+m[1]) === cents(Number(item.amount)),
+      );
+      if (rows.length !== 1) return item;
+      const label = rows[0][2];
+      if (
+        !/^[a-z]/i.test(label) ||
+        fold(label).slice(1) !== fold(item.description).slice(1)
+      )
+        return item;
+      const candidates = b
+        .split("\n")
+        .filter(
+          (t) =>
+            /^[a-z]+['’][a-z]+ /i.test(t) && fold(label[0] + t) === fold(label),
+        );
+      if (candidates.length !== 1) return item;
+      changed = true;
+      return { ...item, description: label[0] + candidates[0] };
+    });
+    if (changed)
+      return {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      };
+  }
+  // A short logo can repeat inside a longer printed trading name.
+  // Require both a supporting subtitle and the same business type on
+  // the full line. Never complete an unfamiliar brand from a dictionary.
+  const [logo, subtitle, full] = a.split("\n");
+  if (
+    /^[A-Z]{4,24}$/.test(logo) &&
+    full &&
+    key(full).startsWith("the" + key(logo)) &&
+    key(p.merchantName || "").includes(key(logo))
+  ) {
+    const parts = subtitle.match(
+      /^([a-z]{4,}) +&[a-z]? +(Coffee|Espresso|Wine|Juice|Cocktail) +(Bar|House|Shop)$/i,
+    );
+    const tail = full.match(
+      /^The +([a-z]+) +([a-z]+) +([a-z]+) +(Bar|House|Shop)$/i,
+    );
+    if (
+      parts &&
+      tail &&
+      key(tail[1]) === key(logo) &&
+      key(tail[4]) === key(parts[3]) &&
+      receiptEditDistance(key(parts[1]), key(tail[2])) <= 1 &&
+      key(parts[2])[0] === key(tail[3])[0] &&
+      key(parts[2]).slice(-1) === key(tail[3]).slice(-1) &&
+      receiptEditDistance(key(parts[2]), key(tail[3])) <=
+        Math.floor(parts[2].length / 2)
+    ) {
+      return {
+        ...p,
+        merchantName:
+          "The " +
+          tail[1] +
+          " " +
+          tail[2] +
+          " & " +
+          parts[2][0].toUpperCase() +
+          parts[2].slice(1) +
+          " " +
+          tail[4],
+        requiresReview: true,
+        confidence: Math.min(55, p.confidence),
+      };
+    }
+  }
+  const [brand, kind, outlet, parent, address] = a.split("\n");
+  if (
+    address &&
+    /^\d+ /.test(address) &&
+    /\b(?:cafe|restaurant|bar|grill|kitchen|bistro)$/i.test(outlet) &&
+    key(brand + kind).length >= 5 &&
+    key(parent).startsWith(key(brand + kind)) &&
+    key(p.merchantName || "") === key(outlet + parent)
+  )
+    return {
+      ...p,
+      merchantName: outlet,
+      requiresReview: true,
+      confidence: Math.min(65, p.confidence),
+    };
+  if (
+    !b ||
+    p.currency !== "EUR" ||
+    !/^Tisch /im.test(a) ||
+    !/^Total [\d, ]+ €$/m.test(a)
+  )
+    return p;
+  const printed = (t: string) =>
+    /^vom +(\d\d?)\. *(\d\d?)\. *(20\d\d)$/im.exec(t);
+  const dt = printed(a),
+    other = printed(b);
+  if (
+    !dt ||
+    !other ||
+    dt.slice(1).join() !== other.slice(1).join() ||
+    +dt[1] <= 12 ||
+    p.disputedSaleDate
+  )
+    return p;
+  const day = printedDay(
+    dt[3] + "-" + dt[2].padStart(2, "0") + "-" + dt[1],
+    a + "\n" + b,
+  );
+  if (!day || (p.billDate && p.billDate.slice(0, 10) !== day.slice(0, 10)))
+    return p;
+  const visual = Array.isArray(v?.line_items) ? v.line_items : [];
+  const items = p.items.map((i) => {
+    // Keep printed accents if the amount and all base letters match.
+    const accented = a
+      .split("\n")
+      .map((t) => /^(.+?) +(\d+,\d\d) €$/.exec(t))
+      .filter(
+        (m) =>
+          m &&
+          /\p{M}/u.test(m[1].normalize("NFD")) &&
+          key(m[1]) === key(i.description) &&
+          cents(Number(m[2].replace(",", "."))) === cents(Number(i.amount)),
+      );
+    if (accented.length === 1) return { ...i, description: accented[0]![1] };
+    const compact = (s: string) => s.replace(/\s/g, "").toLowerCase();
+    const matches = visual.filter(
+      (r) =>
+        typeof r?.description === "string" &&
+        cents(r.amount) === cents(Number(i.amount)) &&
+        /l$/i.test(r.description) &&
+        compact(r.description).slice(0, -1) ===
+          compact(i.description).slice(0, -1) &&
+        /(?:[a-z]!|\d[, .]\s*\d{1,2}1)$/i.test(i.description),
+    );
+    return matches.length === 1
+      ? { ...i, description: matches[0].description }
+      : i;
+  });
+  const [type, name, divider] = a.split("\n");
+  const visualName =
+    typeof v?.merchant_raw === "string" ? key(v.merchant_raw) : "";
+  const joined = type + " " + name;
+  const named =
+    /^(Restaurant|Cafe|Bistro|Hotel|Gasthaus)$/i.test(type) &&
+    /^[\p{L} '-]{4,35}$/u.test(name || "") &&
+    /^[*=~-]{4,}$/.test(divider || "") &&
+    visualName.startsWith(key(type)) &&
+    receiptEditDistance(visualName, key(joined)) <= 3;
+  return {
+    ...p,
+    items,
+    merchantName: named ? joined : p.merchantName,
+    billDate: day,
+    requiresReview: true,
+    confidence: Math.min(60, p.confidence),
+  };
+}
+
+// Some Dutch tills alternate quantity/name and price. The phone preserves
+// those bands even when the other reader joins the prices onto adjacent rows.
+export function pairedCashMenu(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    p.disputedSaleDate ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    /korting|retour|refund|void|EUR.*USD|\b(?:USD|GBP)\b|[-−] *\d+,\d\d/i.test(
+      a + b,
+    )
+  )
+    return null;
+  const m =
+    /^Tafel #\d+\n([\s\S]{1,1800}?)\nTotaal (\d+,\d\d)\nBtw [\s\S]{1,120}?\nContant \2\n\d\d:\d\d (\d\d)\/(\d\d)\/(\d\d) \d+ ([A-Za-z]{5,30})$/m.exec(
+      b,
+    );
+  if (
+    !m ||
+    +m[3] <= 12 ||
+    !a.includes("Totaal " + m[2]) ||
+    !a.includes("Contant " + m[2]) ||
+    !a.endsWith(" " + m[6]) ||
+    !b.endsWith(" " + m[6])
+  )
+    return null;
+  if (
+    (p.currencySource === "receipt_location" && p.currency !== "EUR") ||
+    classifyUnsettledPurchaseDocument(a) ||
+    classifyUnsettledPurchaseDocument(b)
+  )
+    return null;
+  const day = printedDay("20" + m[5] + "-" + m[4] + "-" + m[3], a + "\n" + b);
+  const kind = a.split("\n")[1];
+  if (
+    !day ||
+    (p.billDate && !p.billDate.startsWith(day.slice(0, 10))) ||
+    !kind ||
+    !/(?:Restaurant|Cafe|Bistro)$/i.test(kind) ||
+    b.split("\n")[1] !== kind ||
+    ![a, b].every(
+      (t) => receiptEditDistance(key(t.split("\n")[0]), key(m[6])) <= 2,
+    )
+  )
+    return null;
+  const money = (s: string) => cents(Number(s.replace(",", ".")));
+  const total = money(m[2]),
+    lines = m[1].split("\n"),
+    items: Bill["items"] = [];
+  if (
+    lines.length % 2 ||
+    lines.length > 120 ||
+    (p.total && cents(+p.total) !== total)
+  )
+    return null;
+  const table = a.split(/Tafel #\d+\n/)[1]?.split("\nTotaal ")[0];
+  if (!table) return null;
+  const prices = amounts(table);
+  let sum = 0;
+  if (prices.length !== lines.length / 2) return null;
+  for (let i = 0; i < lines.length; i += 2) {
+    const label = /^1 *[×x] +(.{2,70})$/.exec(lines[i]),
+      value = money(lines[i + 1]);
+    if (
+      !label ||
+      !/^\d+,\d\d$/.test(lines[i + 1]) ||
+      !(value > 0) ||
+      prices[i / 2] !== value
+    )
+      return null;
+    const names = table
+      .split("\n")
+      .map((t) =>
+        t.replace(/^(?:1 *)?[×x] +/, "").replace(/ +\d+[.,]\d\d$/, ""),
+      )
+      .filter((t) => key(t) === key(label[1]));
+    if (!names.length || !/\p{L}/u.test(names[0])) return null;
+    items.push({ description: names[0], amount: fmt(value) });
+    sum += value;
+  }
+  if (sum !== total) return null;
+  return {
+    ...p,
+    merchantName: m[6] + " " + kind,
+    billDate: day,
+    currency: "EUR",
+    currencySource: "receipt_location",
+    items,
+    subtotal: fmt(sum),
+    total: fmt(sum),
+    tax: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// Unpriced meal modifiers belong to their parent. Keep repeated priced
+// rows and require exact agreement on both transcripts and the weekday.
+export function pairedStationMenu(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    p.disputedSaleDate ||
+    p.currency !== "USD" ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (!a || !b || a === b || stationText(a) !== stationText(b)) return null;
+  return stationMenu(p, a);
+}
+// Thermal type often closes D into O. Only suggest a unique common grocery
+// word on a priced barcode row. Never change a known word, a multiword
+// brand or a confirmed purchase. Keep the optical spelling for review.
+const groceryWords = new Set(
+  `
+ALMONDS APPLES AVOCADO BACON BREAD BUTTER CANDY CEREAL CHEDDAR CHEESE
+CHICKEN CHOCOLATE CIDER COCOA COCONUT COFFEE COOKIES CORN CREAM DATES
+DRESSING DRINK DONUTS DOUGH FLOUR FUDGE GARLIC GINGER GRAPES HONEY
+LEMON MILK MUSTARD NOODLES OLIVES ONIONS ORANGES PASTA PEPPERS PICKLES
+POTATOES POWDER PUDDING RADISH RICE SALAD SODA SPREAD SUGAR TOMATOES
+VINEGAR WATER YOGURT
+`
+    .trim()
+    .split(/\s+/),
+);
+function reviewRegisterType(p: Bill, a: string, b: string): Bill | null {
+  if (
+    !/^# ITEMS SOLD \d+$/im.test(a) ||
+    !/^SUBTOTAL /im.test(a) ||
+    !p.total ||
+    !p.requiresReview ||
+    !b
+  )
+    return null;
+  let changed = false;
+  const items = p.items.map((item) => {
+    const word = item.description;
+    if (
+      !/^[A-Z]{5,12}$/.test(word) ||
+      groceryWords.has(word) ||
+      !word.includes("O")
+    )
+      return item;
+    const rows = a
+      .split("\n")
+      .filter(
+        (t) =>
+          t.startsWith(word + " ") &&
+          /^[A-Z]+ \d{12} (?:[A-Z] )?\d+\.\d\d [A-Z]$/.test(t) &&
+          amounts(t).includes(cents(+item.amount!)),
+      );
+    if (rows.length !== 1) return item;
+    const code = rows[0].split(" ")[1];
+    if (
+      !b
+        .split("\n")
+        .some(
+          (t) =>
+            t.startsWith(word + " " + code + " ") &&
+            amounts(t).includes(cents(+item.amount!)),
+        )
+    )
+      return item;
+    const candidates = [...groceryWords].filter(
+      (t) =>
+        t.length === word.length &&
+        t.includes("D") &&
+        t.replace(/D/g, "O") === word &&
+        receiptEditDistance(t, word) === 1,
+    );
+    if (candidates.length !== 1) return item;
+    changed = true;
+    return { ...item, description: candidates[0] };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(35, p.confidence),
+      }
+    : null;
+}
+
+// Multi-rate registers may wrap an extension below its UPC. Keep each
+// printed levy once. Validate every barcode, price, date and tender against
+// the independent transcript before avoiding a paid read.
+export function pairedBarcodeTaxes(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    !p.billDate ||
+    p.disputedSaleDate ||
+    p.currency !== "USD" ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const normalize = (s: string) =>
+    s.trim().replace(/(\d)[.,] *(\d\d)\b/g, "$1.$2");
+  const a = normalize(readLocalReceiptOcrText(p.receiptText) ?? ""),
+    b = normalize(readLocalReceiptOcrText(secondary) ?? "");
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![a, b].every(
+      (t) =>
+        printedDay(p.billDate!.slice(0, 10), t) &&
+        !classifyUnsettledPurchaseDocument(t) &&
+        !/(?:refund|void|discount|coupon|declined|unpaid|[-−] *\d+\.\d\d)/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const brand = a.split("\n")[0];
+  if (!/^[A-Z* -]{4,36}$/.test(brand) || b.split("\n")[0] !== brand)
+    return null;
+  const parse = (t: string) => {
+    const m =
+      /^ST# .*TR# \d+\n([\s\S]{1,4000}?)\nSUBTOTAL (\d+\.\d\d)\n((?:TAX \d+ [\d.]+ % \d+\.\d\d\n){2,6})TOTAL (\d+\.\d\d)\n[A-Z ]+ TEND \4$/im.exec(
+        t,
+      );
+    const count = /^# ITEMS SOLD (\d+)$/im.exec(t);
+    if (!m || !count || !/^CHANGE DUE 0\.00$/im.test(t)) return null;
+    const products = [];
+    let sum = 0;
+    const rows = m[1]
+      .replace(/\nX\n/g, "\n")
+      .replace(/\n(?=\d+\.\d\d(?: |\n|$))/g, " ")
+      .split("\n");
+    for (const line of rows) {
+      const r =
+        /^([A-Z0-9][A-Z0-9 &'-]{1,48}?) +(\d[\d ]{10,16}\d)(?: [A-Z])? (\d+\.\d\d)(?: [A-Z])?$/.exec(
+          line,
+        );
+      if (!r || !(+r[3] > 0) || r[2].replace(/ /g, "").length !== 12)
+        return null;
+      products.push({
+        description: r[1],
+        code: r[2].replace(/ /g, ""),
+        amount: r[3],
+      });
+      sum += cents(+r[3]);
+    }
+    if (products.length !== +count[1] || sum !== cents(+m[2])) return null;
+    const taxes = m[3]
+      .trim()
+      .split("\n")
+      .map((t) => ({
+        description: t.split(" ").slice(0, 2).join(" ").toUpperCase(),
+        amount: t.split(" ").pop()!,
+      }));
+    if (
+      sum + taxes.reduce((s, i) => s + cents(+i.amount), 0) !== cents(+m[4]) ||
+      cents(+m[4]) !== cents(Number(p.total))
+    )
+      return null;
+    return { products, taxes };
+  };
+  const x = parse(a),
+    y = parse(b);
+  if (
+    !x ||
+    !y ||
+    x.products.length !== y.products.length ||
+    JSON.stringify(x.taxes) !== JSON.stringify(y.taxes)
+  )
+    return null;
+  for (const [i, l] of x.products.entries()) {
+    const r = y.products[i],
+      fold = (s: string) => key(s).replace(/0/g, "o");
+    if (
+      l.code !== r.code ||
+      l.amount !== r.amount ||
+      !(
+        fold(l.description) === fold(r.description) ||
+        (a.includes("\nX\n") && r.description === l.description + " X")
+      )
+    )
+      return null;
+  }
+  const review = {
+    ...p,
+    merchantName: brand,
+    items: [
+      ...x.products.map(({ description, amount }) => ({ description, amount })),
+      ...x.taxes,
+    ],
+    subtotal: p.total,
+    tax: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+  return reviewRegisterType(review, a, b) ?? review;
+}
+
+// German table checks often print the volume suffix l like 1 and the
+// final lowercase l like !. Only propose a correction on a matched price
+// and a second matching label. Included VAT must not be added twice.
+export function pairedEuroTable(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    p.disputedSaleDate ||
+    p.currency !== "EUR" ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![a, b].every(
+      (t) =>
+        !classifyUnsettledPurchaseDocument(t) &&
+        !/(storno|rabatt|gutschein|refund|void|[-−] *\d+,)/i.test(t),
+    )
+  )
+    return null;
+  const heading =
+    /^(Restaurant|Cafe|Bistro|Gasthaus)\n([\p{L} '-]{4,35})\n[*=-]{4,}$/imu.exec(
+      a,
+    );
+  const date = /^vom +(\d\d)\. *(\d\d?)\. *(20\d\d)$/im.exec(a);
+  if (
+    !heading ||
+    !date ||
+    +date[1] <= 12 ||
+    !b
+      .replace(/ /g, "")
+      .toLowerCase()
+      .includes(date[0].replace(/ /g, "").toLowerCase())
+  )
+    return null;
+  const day = printedDay(
+    date[3] + "-" + date[2].padStart(2, "0") + "-" + date[1],
+    a + "\n" + b,
+  );
+  if (!day || (p.billDate && !p.billDate.startsWith(day.slice(0, 10))))
+    return null;
+  const table =
+    /^Tisch [^\n]+\n([\s\S]{1,1800}?)\nTotal (\d+,\d\d) €\nNettoumsatz (\d+,\d\d) €\n[^\n]+\nenth\. MwSt \d+% (\d+,\d\d) €\nBar \2 €$/im.exec(
+      a,
+    );
+  const money = (s: string) => cents(+s.replace(",", "."));
+  if (
+    !table ||
+    money(table[2]) !== cents(Number(p.total)) ||
+    money(table[3]) + money(table[4]) !== money(table[2])
+  )
+    return null;
+  const other = b
+    .replace(/, +/g, ",")
+    .split(/\nTisch [^\n]+\n/i)[1]
+    ?.split(/\nTotal\n/i);
+  if (
+    !other ||
+    other.length !== 2 ||
+    !(
+      other[1].startsWith(table[2] + " €\n") ||
+      other[0].endsWith("\n" + table[2] + " €")
+    ) ||
+    !other[1].includes("\n" + table[2] + " €\nBar")
+  )
+    return null;
+  const pairs = other[0]
+      .split("\n")
+      .filter((t, i, lines) => i !== lines.length - 1 || t !== table[2] + " €"),
+    items: Bill["items"] = [];
+  let sum = 0;
+  const rows = table[1].split("\n");
+  if (rows.length * 2 !== pairs.length) return null;
+  const volumes = rows.filter((t) =>
+    / 0, *\d{1,2}1 \d+,\d\d €$/.test(t),
+  ).length;
+  for (const [i, t] of rows.entries()) {
+    const row = /^(.+?) (\d+,\d\d) €$/.exec(t);
+    if (
+      !row ||
+      pairs[2 * i] !== row[2] + " €" ||
+      money(row[2]) <= 0 ||
+      receiptEditDistance(key(row[1]), key(pairs[2 * i + 1])) > 1
+    )
+      return null;
+    let description = row[1];
+    if (
+      volumes >= 2 &&
+      / 0, *\d{1,2}1$/.test(description) &&
+      /0,\d{1,2}1$/.test(pairs[2 * i + 1])
+    )
+      description = description.replace(/, +/g, ",").replace(/1$/, "l");
+    if (
+      volumes >= 2 &&
+      key(description) === key(pairs[2 * i + 1]) &&
+      /er!$/.test(description)
+    )
+      description = description.slice(0, -1) + "l";
+    items.push({ description, amount: fmt(money(row[2])) });
+    sum += money(row[2]);
+  }
+  if (sum !== money(table[2])) return null;
+  return {
+    ...p,
+    merchantName: heading[1] + " " + heading[2],
+    billDate: day,
+    items,
+    subtotal: p.total,
+    tax: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
   };
 }

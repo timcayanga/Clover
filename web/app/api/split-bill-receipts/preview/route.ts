@@ -2,9 +2,9 @@ import { slantedRegister } from "@/lib/receipt-slanted-register";
 import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
-import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
+import { emphasizeMissingHeading, registerInkBox } from "@/lib/receipt-heading.server";
 import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
-import { reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
+import { pairedBarcodeTaxes, pairedEuroTable, pairedStationMenu, pairedCashMenu, pairedTenderRegister, reviewHeaderAndGlyphs, reviewDenseRegister, reviewCardRegister, reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
 import { pairedSeatCheck, pairedCounterMode, reviewPrintedCharges, reviewProductGlyphs, reviewPrintedDetails } from "@/lib/receipt-printed-details";
 import { reviewMerchantPosition, reviewBottleUnit } from "@/lib/receipt-register-spelling";
 import { pairedOptionMenu } from "@/lib/receipt-register-recap";
@@ -96,9 +96,14 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   // vision request a clearer view of faint header and receipt text.
   const edge = Math.max(width,height);
   const image = sharp(data,{raw:{width,height,channels:3}});
-  const size = edge < 512 ? Math.min(768,edge*2) : 1800;
+  const ink = registerInkBox(evidence, width, height);
+  if (ink) image.extract(ink);
+  // Strong sharpening can distort clear small type. Reserve it for scans
+  // where a damaged timestamp already needed two independent crop reads.
+  const faded = evidence.includes('"calendarReview":');
+  const size = edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
   image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
-  if (edge < 512) image.normalise().sharpen({sigma:0.7});
+  if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : 0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
   const jpeg = edge <= 960
     ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
@@ -396,9 +401,12 @@ export async function POST(request: Request) {
             ? await orientedReceiptImage(validationInput.bytes, deviceRead?.suggestion ?? deviceRead?.spelling).catch(() => undefined)
             : undefined;
           let preview: ReceiptPreviewResult | null = devicePreview;
+          let dense: ReceiptPreviewResult | null = null;
           if (!preview) {
             try {
-              preview = (await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented)).preview;
+              const read = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented);
+              preview = read.preview;
+              if (preview && read.source) dense = reviewDenseRegister(preview, read.source);
             } catch (error) {
               if (!offlineSync || error instanceof NonFinancialUploadError) throw error;
               console.warn("Online receipt recognition unavailable", error instanceof Error ? error.name : "unknown");
@@ -412,7 +420,12 @@ export async function POST(request: Request) {
             preview = pairedShopLines(preview, preview.receiptText, phone.receiptText);
           }
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
-          const agreed = register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+          const witness = (phone ?? deviceRead?.spelling)?.receiptText;
+          const tender = offlineSync && !devicePreview && preview
+            ? pairedTenderRegister(preview, witness) ?? pairedCashMenu(preview, witness) ?? pairedStationMenu(preview, witness)
+              ?? pairedBarcodeTaxes(preview,witness) ?? pairedEuroTable(preview,witness)
+            : null;
+          const agreed = dense ?? tender ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterMode(preview, phone ?? deviceRead?.spelling)
@@ -510,7 +523,7 @@ export async function POST(request: Request) {
           preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration, currency);
           preview = reviewRegisterNumbers(preview);
           preview = supportedShop(preview, initial.receiptText, corroboration);
-          const secondText = (phone ?? deviceRead?.spelling)?.receiptText;
+          const secondText = witness;
           preview = pairedShopLines(preview, initial.receiptText, secondText);
           preview = pairedMenuQualifiers(preview, initial.receiptText, secondText);
           preview = repeatedRegisterLabels(preview, initial.receiptText, secondText);
@@ -552,13 +565,15 @@ export async function POST(request: Request) {
           preview = reviewCountedOptions(preview, initial.receiptText, secondText, corroboration);
           preview = reviewMerchantPosition(preview, initial.receiptText, secondText, corroboration);
           preview = reviewBottleUnit(preview, initial.receiptText);
+          preview = reviewCardRegister(preview, initial.receiptText);
           preview = reviewVerifiedBasket(preview, initial.receiptText, secondText, corroboration);
-          preview = reviewPrintedLedger(preview, initial.receiptText, corroboration);
+          preview = reviewPrintedLedger(preview, initial.receiptText, corroboration, secondText);
           preview = reviewRegisterFields(preview, initial.receiptText, secondText, corroboration);
           preview = reviewPrintedDetails(preview, initial.receiptText, secondText);
           preview = reviewProductGlyphs(preview, initial.receiptText);
           preview = reviewPrintedCharges(preview, initial.receiptText);
           preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
+          preview = dense ?? tender ?? reviewHeaderAndGlyphs(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
