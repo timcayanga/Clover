@@ -4583,4 +4583,31 @@ import { pairedServiceTax } from "../lib/receipt-verified-basket";
     assert.equal(pairedServiceTax(p, phone(bad)), null);
 }
 
+// URL evidence can corroborate a sign, never identify it alone.
+{
+  const merchantName = "Authentic Coastal Cuisine",
+    original = "www.marigoldl.com.uk";
+  const readings = [1, 2, 3].map(() => ({
+    text: "www.marigoldi.com.uk",
+    confidence: 0.91,
+  }));
+  const raw = () =>
+    encodeLocalReceiptOcr({
+      text: merchantName + "\n" + original,
+      domainReview: { original, readings },
+    });
+  const phone = encodeLocalReceiptOcr({ text: original });
+  const p = { ...scan(""), merchantName, total: "8.00" };
+  const visual = { merchant_raw: "Marigldi " + merchantName, total: 8 };
+  const pick = () => reviewHeaderAndGlyphs(p, raw(), phone, visual);
+  assert.equal(pick().merchantName, "Marigoldi");
+  assert.equal(pick().requiresReview, true);
+  visual.total = 9;
+  assert.equal(pick().merchantName, merchantName);
+  visual.total = 8;
+  readings[0].confidence = 0.4;
+  assert.equal(pick().merchantName, merchantName);
+  readings[0] = { text: original, confidence: 0.92 };
+  assert.equal(pick().merchantName, merchantName);
+}
 console.log("Cross-read receipt checks passed");

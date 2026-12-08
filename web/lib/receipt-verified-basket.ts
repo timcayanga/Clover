@@ -2070,6 +2070,92 @@ export function pairedTenderRegister(p: Bill, secondary?: string): Bill | null {
 
 // Preserve the storefront when vision joins the outlet and parent brand.
 // Only repair ambiguous vertical glyphs when a priced visual row supports it.
+// A descriptive tagline sometimes displaces a logo. Only repair the
+// spelling when the sign, both transcripts and the enhanced domain agree.
+function reviewedSign(
+  p: Bill,
+  raw: string,
+  a: string,
+  b: string,
+  v?: Record<string, unknown>,
+) {
+  if (
+    !raw.includes('"domainReview":') ||
+    !p.backupParser?.schemaValidated ||
+    typeof v?.merchant_raw !== "string" ||
+    !p.total ||
+    !cents(v.total) ||
+    cents(v.total) !== cents(+p.total) ||
+    (v.currency && v.currency !== p.currency)
+  )
+    return;
+  const sign =
+    /^([a-z]{3,24}(?: +[a-z]{2,15})?) +(Authentic\w* .{2,40} Cuisine)$/i.exec(
+      v.merchant_raw.trim(),
+    );
+  if (
+    !sign ||
+    !p.merchantName ||
+    key(p.merchantName) !== key(a.split("\n")[0]) ||
+    receiptEditDistance(key(sign[2]), key(p.merchantName)) >
+      key(sign[2]).length * 0.35
+  )
+    return;
+  try {
+    const d = JSON.parse(raw.split("\n", 2)[1]).domainReview;
+    const domain = (s: string) =>
+      /^www\.([a-z]{6,24})\.[a-z]{2,4}\.([a-z]{2})$/i.exec(s.toLowerCase());
+    const base = domain(d.original);
+    if (
+      !base ||
+      !a.split("\n").slice(0, 10).includes(d.original) ||
+      !Array.isArray(d.readings) ||
+      d.readings.length !== 3
+    )
+      return;
+    const votes = new Set<string>();
+    for (const t of d.readings) {
+      const m = domain(t.text);
+      if (
+        !m ||
+        m[2] !== base[2] ||
+        !Number.isFinite(t.confidence) ||
+        t.confidence < 0.85
+      )
+        return;
+      votes.add(m[1]);
+    }
+    const [stem] = votes,
+      brand = key(sign[1]);
+    if (
+      votes.size !== 1 ||
+      receiptEditDistance(base[1], stem) > 1 ||
+      !b
+        .split("\n")
+        .slice(0, 12)
+        .some((line) => {
+          const m = /^w{2,3}\.([a-z]{5,24})\.[a-z. ]+$/i.exec(line.trim());
+          if (!m) return false;
+          const observed = key(m[1]);
+          const distance = receiptEditDistance(observed, base[1]);
+          return distance <= 1 || (distance === 2 && base[1].length === observed.length + 2);
+        })
+    )
+      return;
+    if (brand === stem) return sign[1];
+    if (
+      !sign[1].includes(" ") &&
+      brand.length + 1 === stem.length &&
+      brand[0] === stem[0] &&
+      brand.endsWith(stem.slice(-1)) &&
+      receiptEditDistance(brand, stem) === 1
+    )
+      return stem[0].toUpperCase() + stem.slice(1);
+  } catch {
+    return;
+  }
+}
+
 export function reviewHeaderAndGlyphs(
   p: Bill,
   raw: string,
@@ -2079,6 +2165,8 @@ export function reviewHeaderAndGlyphs(
   const a = readLocalReceiptOcrText(raw)?.trim(),
     b = secondary && readLocalReceiptOcrText(secondary);
   if (!a || protectedBasket(p)) return p;
+  const sign = b && reviewedSign(p, raw, a, b, v);
+  if (sign) return { ...p, merchantName: sign, requiresReview: true, confidence: Math.min(40, p.confidence) };
   const grocery = b && reviewRegisterType(p, a, b);
   if (grocery) return grocery;
   // Reading order can put a short logo after a two-line business type.

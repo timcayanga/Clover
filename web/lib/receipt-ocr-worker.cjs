@@ -1101,9 +1101,73 @@ async function widenedProductHints(readings, images) {
   });
 }
 
+// A low-resolution domain can corroborate a stylized wordmark. Keep
+// alternate readings as evidence only and never infer a name from a URL alone.
+async function domainWitness(image, lines) {
+  const urls = lines.filter(
+    (r) =>
+      r.box[1] < 0.32 &&
+      /^www\.[a-z]{6,24}\.[a-z]{2,4}\.[a-z]{2}$/i.test(r.text),
+  );
+  if (urls.length !== 1 || Math.max(image.width, image.height) > 1400)
+    return null;
+  const line = urls[0],
+    [x, y, r, b] = line.box,
+    w = image.width,
+    h = image.height,
+    H = (b - y) * h;
+  if (H < 7 || H > 60 || line.minimumCharacterConfidence > 0.85) return null;
+  const inputs = [];
+  {
+    const pad = 0.25;
+    const left = Math.floor(x * w) - 1 - Math.ceil(H * pad),
+      top = Math.floor(y * h) - Math.round(H * pad),
+      width = Math.ceil(r * w) + Math.ceil(H * pad) - left,
+      height = Math.round(H) - 1 + 2 * Math.round(H * pad);
+    if (left < 0 || top < 0 || left + width > w || top + height > h)
+      return null;
+    for (const tilt of [0, -0.12, 0.12]) {
+      const out = await sharp(image.data, {
+        raw: { width: w, height: h, channels: 3 },
+      })
+        .extract({ left, top, width, height })
+        .toColourspace("srgb")
+        .resize(310, 48, { fit: "fill" })
+        .normalize()
+
+        .affine(
+          [
+            [1, tilt],
+            [0, 1],
+          ],
+          { background: "white" },
+        )
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      inputs.push({
+        width: out.info.width,
+        height: 48,
+        data: out.data,
+        box: [
+          [0, 0],
+          [out.info.width, 0],
+          [out.info.width, 48],
+          [0, 48],
+        ],
+      });
+    }
+  }
+  const readings = (await recognize(inputs, "latin"))
+    .filter((t) => t.confidence >= 0.82)
+    .map(({ text, confidence }) => ({ text, confidence }));
+  return { original: line.text, readings };
+}
+
 // A damaged clock can change recognition of the adjacent day. Compare
 // an enhanced timestamp with a date-only crop in the other alphabet.
 // Retain the primary transcript and expose only a review suggestion.
+
+
 async function isolatedCalendarDay(readings, images) {
   const candidates = readings
     .map(([best]) => best)
@@ -1229,7 +1293,7 @@ async function priceEvidence(image, lines) {
     const { data, info } = await sharp(image.data, {
       raw: { width: image.width, height: image.height, channels: 3 },
     })
-      .extract({ left, top, width, height })
+      .extract({ left, top, width, height }).toColourspace("srgb")
       .resize({ height: 48 })
       .threshold(185)
       .toColourspace("srgb")
@@ -1603,12 +1667,14 @@ async function run(preview, timings) {
   const correctedPrice = language === "latin"
     ? await priceEvidence(image, opticalLines).catch(() => undefined)
     : undefined;
+  const domainReview = await domainWitness(image, opticalLines).catch(() => null);
   if (timings) timings.localOcrMs = performance.now() - ocrStarted;
   return {
     engine: "ppocr-v5-local",
     language,
     text,
     opticalLines,
+    ...(domainReview ? { domainReview } : {}),
     ...(calendarReview ? {calendarReview}:{}),
     ...(correctedPrice ? { priceEvidence: correctedPrice } : {}),
     ...(headingWitnesses.length ? { headingWitnesses } : {}),
