@@ -514,6 +514,20 @@ export function receiptQuarterTurn(
     return 90;
   if (prices.every((l) => y(l) > 0.6) && labels.some((l) => y(l) < 0.45))
     return 270;
+  // A separate paid amount can be centered under the receipt. Accept one
+  // outlier only with Product and Price headings on opposite sides, a
+  // tightly aligned column and no price in the product column.
+  const column = (position: (line: (typeof lines)[number]) => number) => {
+    const band = prices.map(position).filter(n => n < 0.4);
+    return band.length >= 4 && band.length >= prices.length - 1 &&
+      Math.max(...band) - Math.min(...band) < 0.08 &&
+      prices.every(l => position(l) < 0.55) &&
+      labels.some(l => position(l) > 0.55) &&
+      vertical.some(l => /^product$/i.test(l.text.trim()) && position(l) > 0.55) &&
+      vertical.some(l => /^price$/i.test(l.text.trim()) && Math.abs(position(l) - band[0]) < 0.08);
+  };
+  if (column(y)) return 90;
+  if (column(l => 1 - y(l))) return 270;
   return 0;
 }
 // Some phone recognizers read upside-down text but return boxes in the

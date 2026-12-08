@@ -1,3 +1,4 @@
+import "./receipt-fresh-table-regression";
 import { pairedPrintedTable as menuRoute } from "../lib/receipt-verified-basket";
 import { suggestReversedDate } from "../lib/receipt-contact-date";
 import { pairedCounterSubtotal, reviewTrailingCredit, reviewDisplacedTable, normalizePricedSides, retainDisputedTax } from "../lib/receipt-reviewed-table";

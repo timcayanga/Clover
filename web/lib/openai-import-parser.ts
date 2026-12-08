@@ -1488,6 +1488,11 @@ Cross-check repeated brand words in products against the header. Inspect faint f
 in model numbers. Keep truncated names as printed. A clock before Total still marks a total, not an item.
 score = integer confidence percent. quote = shortest verbatim row fragment supporting name and price.
 Exclude headings, identifiers, category summaries, tax recaps, tenders, loyalty points and change.
+When a product title sits above a barcode, stock code or tax flag and its price, use the title.
+Group the title, stock row and quantity times price into one purchase with the extended amount.
+Keep model numbers inside names but omit separate bracketed barcodes. Check letters against digits in short words.
+A price beside multiple units may already be extended. Compare the printed row amounts with
+the subtotal before multiplying. Exclude savings recaps and original prices shown for comparison.
 Keep each priced row, including repeated items. Attach unpriced modifiers to the matching item. Never duplicate a charge for a wrapped description.
 Use gross prices and subtotal before separate discounts. Sum separate taxes once, excluding repeated
 recaps. Record service, discount and actual tip separately. Ignore suggested tips. Use printed payable.
@@ -4084,7 +4089,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v12" : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + "-itemized-v13" : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

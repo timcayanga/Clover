@@ -1,3 +1,4 @@
+import { pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
 import { slantedRegister } from "@/lib/receipt-slanted-register";
 import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
@@ -421,7 +422,8 @@ export async function POST(request: Request) {
           }
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
           const witness = (phone ?? deviceRead?.spelling)?.receiptText;
-          const paired = offlineSync && !devicePreview && preview ? pairedPrintedTable(preview, witness) : null;
+          const printed = !devicePreview && preview ? settledPrint(preview, readLocalReceiptOcrText(preview.receiptText) ?? "") : null;
+          const paired = printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
           const agreed = dense ?? paired ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
@@ -571,6 +573,7 @@ export async function POST(request: Request) {
           preview = reviewPrintedCharges(preview, initial.receiptText);
           preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
           preview = dense ?? paired ?? reviewHeaderAndGlyphs(preview, initial.receiptText, secondText, corroboration);
+          if (!agreed && !devicePreview) preview = crossCheckFresh(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

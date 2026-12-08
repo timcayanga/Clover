@@ -2924,6 +2924,13 @@ assert.equal(
 );
 assert.equal(receiptQuarterTurn(sideways.slice(0, 8)), 0);
 assert.equal(receiptQuarterTurn(tilted), 0);
+const offsetPayment = ["Product","Price","Total","Grand Total","1.00","2.00","3.00","6.00","6.00"].map((text,i)=>{
+  const y=i===8 ? .43 : i===1 || i>=4 ? .18 : .71;
+  return {text,confidence:.9,box:[i/10,y,i/10+.02,y+.12] as [number,number,number,number]};
+});
+assert.equal(receiptQuarterTurn(offsetPayment),90);
+assert.equal(receiptQuarterTurn(offsetPayment.map(l=>({...l,box:[l.box[0],1-l.box[3],l.box[2],1-l.box[1]]}))),270);
+assert.equal(receiptQuarterTurn(offsetPayment.slice(1)),0);
 assert.equal(
   verifiedTaxBasket(
     cooking,

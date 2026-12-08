@@ -1,3 +1,4 @@
+import { phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
 import { stationMenu } from "./receipt-station-menu";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { weightedBasket } from "./receipt-weighted-basket";
@@ -553,6 +554,8 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
+  const printed = settledPrint(original, text) ?? phoneSubtotal(original, text);
+  if (printed) return {preview: printed, reliable: false};
   const menu = stationMenu(original, text.trim());
   if (menu) return { preview: menu, reliable: false };
   // An exact scale extension and cash change can recover a bad barcode
@@ -608,7 +611,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
         return {preview:{...preview,billDate:date,requiresReview:true,confidence:Math.min(preview.confidence,45)},reliable:false};
     }
   }
-  return {preview,reliable};
+  return {preview: reliable ? preview : phonePrintHints(preview, text), reliable};
 }
 
 // Missing participants and an absent printed date can be resolved locally.
@@ -620,7 +623,9 @@ export function paymentAsMerchant(name?:string|null) {
 
 export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
-  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(text))) return false;
+  // A return policy below settlement is not a refund transaction.
+  const policyFree = withoutSurveyDisclaimer(text).replace(/^(?:strictly +)?no (?:cash )?refund[s]?[.! ]*$/gim, "");
+  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(policyFree)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
   if (paymentAsMerchant(preview.merchantName) || receiptNonMerchantText(preview.merchantName ?? null, text)) return true;
   // Skip the paid read only for an exact printed merchant and an

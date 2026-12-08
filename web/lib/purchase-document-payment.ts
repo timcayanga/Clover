@@ -88,6 +88,9 @@ export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurc
     /^(?:unpaid|overdue) invoice\b/im.test(text) ||
     hasPositiveAmount(text, "outstanding(?: balance| amount)?|balance due|remaining balance|remaining amount due");
   const zeroPaid = printedAmounts(text, "amount paid").some((amount) => !/[1-9]/.test(amount));
+  // Some till receipts show the pre-payment balance immediately before
+  // the matching cash and tender amounts. A later balance is still binding.
+  if (!zeroPaid && !labelledBalanceDue.test(text) && !unpaidStatus.test(text) && readSettledCashTable(text)) return null;
   if (explicitlyUnpaid || zeroPaid) return "unpaid_invoice";
 
   const paid = /^\s*(?:(?:payment\s+)?status\s*[:：]?\s*)?(?:paid(?: in full)?|payment (?:received|successful|approved|completed))\s*[.!]?$/im.test(text) ||
@@ -180,3 +183,55 @@ export const unsettledPurchaseDocumentMessage: Record<UnsettledPurchaseDocument,
   unpaid_invoice: "Unpaid invoice saved. Clover did not add an expense. Upload proof of payment after you pay.",
   unverified_invoice: "Invoice saved. Clover could not verify payment from this file. Upload the receipt or payment confirmation to record the expense.",
 };
+
+// A balance before cash settlement is payable only if the tender is missing
+// or inconsistent. Require the complete item table and reject conflicting evidence.
+export function readSettledCashTable(t: string) {
+  const m =
+    /^BALANCE DUE +([€£]) *(\d+\.\d\d)\nIncludes VAT\nCash +\2\nTENDERED +\1 *\2$/im.exec(
+      t,
+    );
+  if (
+    !m ||
+    !/^customer copy$/im.test(t) ||
+    t.match(/balance due/gi)?.length !== 1 ||
+    /\b(?:unpaid|overdue|outstanding|remaining|refund|void|reversed|declined|partial|pending|cancelled|failed|due date)\b/i.test(
+      t,
+    )
+  )
+    return null;
+  const footer = t
+    .slice(m.index + m[0].length)
+    .replace(/^minimum card transaction\s+(?:is +)?[e€£] *\d+\.\d\d$/im, "");
+  if (/\d[.,]\d{2}\b/.test(footer)) return null;
+  const rows = t
+    .slice(0, m.index)
+    .trim()
+    .split(/\nDate +[^\n]+\n/i);
+  if (rows.length !== 2) return null;
+  const items = [];
+  let cents = 0;
+  for (const row of rows[1].split("\n")) {
+    const r =
+      /^(?:1 +)?([A-Za-z0-9][A-Za-z0-9 /&'.-]{1,70}) +(\d+)[. ](\d\d)$/.exec(
+        row,
+      );
+    if (
+      !r ||
+      /^\d+ +|^(?:total|tax|cash|subtotal|change|deposit|discount)\b/i.test(
+        r[1],
+      ) ||
+      Number(r[2] + r[3]) <= 0
+    )
+      return null;
+    cents += Number(r[2] + r[3]);
+    items.push({ description: r[1], amount: r[2] + "." + r[3] });
+  }
+  return Number.isSafeInteger(cents) && cents === Number(m[2].replace(".", ""))
+    ? {
+        currency: m[1] === "€" ? ("EUR" as const) : ("GBP" as const),
+        items,
+        cents,
+      }
+    : null;
+}
