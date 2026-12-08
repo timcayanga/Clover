@@ -113,7 +113,9 @@ export function hasConflictingReceiptTotalReading(lines: OpticalTextLine[]) {
     // DUE is part of an amount label and can also look like a currency code.
     if (!total.test(label) && !total.test(label.replace(/(?:\b[A-Z]{3}\b|[₱$£€¥₩원])$/u, "").trim())) continue;
     if (line.alternatives?.some(candidate => {
-      const alternate = candidate.text.match(money);
+      // OCR can insert a space after the decimal separator. Reading only
+      // the trailing cents creates a fictitious competing whole amount.
+      const alternate = candidate.text.replace(/(\d[.,])[ \u00a0\u202f]+(?=\d{2}(?!\d))/gu, "$1").match(money);
       return alternate && cents(alternate[0]) !== cents(primary[0]) &&
         (line.confidence === undefined || candidate.confidence === undefined || line.confidence - candidate.confidence <= 0.2);
     })) return true;

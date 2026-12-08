@@ -1,3 +1,5 @@
+import { weightedBasket } from "./receipt-weighted-basket";
+import { receiptBoilerplate } from "../../shared/split-bill-experience";
 import {readUnitColumns} from "./receipt-unit-columns";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
@@ -549,6 +551,21 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
+  // An exact scale extension and cash change can recover a bad barcode
+  // price offline. Keep it editable and require the independent server read.
+  const basket = weightedBasket(text);
+  if (basket && original.total === basket.total && original.subtotal === basket.total &&
+      original.discount === basket.discount && !original.currencyWarning &&
+      !original.tax && !original.serviceCharge && !original.tip && !original.rounding &&
+      !original.participants.length && !original.splitAllocations.length && !original.reviewOnlyItems?.length) {
+    const heading = text.trim().split(/\r?\n/)[0];
+    const merchantName = receiptBoilerplate(original.merchantName) &&
+      /^[a-z][a-z *·&'.-]{3,48}$/i.test(heading) && !paymentAsMerchant(heading)
+      ? heading : original.merchantName;
+    return {preview:{...original, merchantName,
+      items:basket.items.map(({description,amount})=>({description,amount})),
+      requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,original.confidence)},reliable:false};
+  }
   const columns = readUnitColumns(original);
   if (columns) return {preview:columns,reliable:false};
   const preview = recoverWrappedDescriptions(original, lines);
@@ -594,7 +611,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
 // Spend a visual request only for unresolved purchase evidence.
 // A balanced tender slip can still have a payment label in place of the shop.
 export function paymentAsMerchant(name?:string|null) {
-  return /^(?:eft\s+)?(?:debit|credit)\s+(?:card|tend(?:er)?|pay(?:ment)?)\b|\b(?:debit|credit)\s+card[a-z]{0,2}$/i.test(name?.trim() ?? "");
+  return receiptBoilerplate(name) || /^(?:eft\s+)?(?:debit|credit)\s+(?:card|tend(?:er)?|pay(?:ment)?)\b|\b(?:debit|credit)\s+card[a-z]{0,2}$/i.test(name?.trim() ?? "");
 }
 
 export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {

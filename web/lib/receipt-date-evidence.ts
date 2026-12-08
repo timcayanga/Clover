@@ -404,3 +404,80 @@ export function corroboratedRegisterDay(
     return visual + "T00:00:00.000Z";
   return null;
 }
+
+// A policy effective date in the footer is unrelated to a sale timestamp
+// immediately above a ticket number. Require the same timestamp in both
+// reads and a matching YYMMDD prefix on the independently printed ticket.
+export function pairedTicketDate(a: string, b: string) {
+  const stamp = (text: string) => {
+    if (otherDateLabel.test(text)) return null;
+    const rows = text
+      .trim()
+      .split(/\r?\n/)
+      .map((row) => row.trim());
+    const tickets = rows.flatMap((row, i) =>
+      /^ticket *: *\d{9,14}$/i.test(row) ? [i] : [],
+    );
+    if (tickets.length !== 1 || tickets[0] < 1 || tickets[0] > 12) return null;
+    const index = tickets[0];
+    const time = rows[index - 1].replace(
+      /^([A-Za-z]{2,6}) +([a-z]{1,5})(?= +\d)/,
+      "$1$2",
+    );
+    if (
+      !/^[a-z]{3,9} +\d{1,2}, +20\d\d +\d{1,2}:[0-5]\d(?: *[ap]m)?$/i.test(time)
+    )
+      return null;
+    const date = singlePrintedPurchaseDate(time);
+    const ticket = rows[index].replace(/\D/g, "");
+    if (!date || !ticket.startsWith(date.slice(2, 10).replace(/-/g, "")))
+      return null;
+    return { date, ticket, time: time.toLowerCase() };
+  };
+  const left = stamp(a),
+    right = stamp(b);
+  return left &&
+    right &&
+    left.ticket === right.ticket &&
+    left.time === right.time
+    ? left.date
+    : null;
+}
+
+// Two optical reads sometimes disagree only on the second slash of a
+// timestamp. Require an unambiguous day, the same nearby clock, different
+// replacement glyphs and no competing printed date. Suggest for review.
+export function pairedBrokenDate(a: string, b: string) {
+  const read = (text: string) => {
+    if (
+      otherDateLabel.test(text) ||
+      validNumericReceiptDates(text).length ||
+      getExplicitEvidenceDates(text).length
+    )
+      return null;
+    const found = [
+      ...text
+        .replace(/\b[il](?=[0-2]:[0-5]\d *[ap]m\b)/gi, "1")
+        .matchAll(
+          /\b(0?[1-9]|1[012])\/(1[3-9]|2\d|3[01])(\d)(20\d\d)\b[^\n]{0,40}\n[^\n]{0,42}?\b((?:0?[1-9]|1[0-2]):[0-5]\d *[AP]M)\b/gi,
+        ),
+    ];
+    if (found.length !== 1) return null;
+    const [, month, day, separator, year, time] = found[0];
+    const date =
+      year + "-" + month.padStart(2, "0") + "-" + day + "T00:00:00.000Z";
+    return Number.isFinite(Date.parse(date)) &&
+      new Date(date).toISOString() === date
+      ? { date, time, separator }
+      : null;
+  };
+  const x = read(a),
+    y = read(b);
+  return x &&
+    y &&
+    x.date === y.date &&
+    x.time === y.time &&
+    x.separator !== y.separator
+    ? x.date
+    : null;
+}

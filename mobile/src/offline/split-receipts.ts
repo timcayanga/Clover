@@ -1,6 +1,6 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
+  receiptMetadataLine, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
   receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
@@ -273,8 +273,9 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   // Shared bills need the disputed breakdown in the editor before anyone
   // can approve a split. Solo bills can sync the payable with review evidence.
   const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
+  const source = printedText(p.receiptText) || row.evidence?.primary?.text || "";
   const items = (evidence ?? p.items)
-    .filter((i) => i.description && (positive(i.amount ?? "") || printedFreeItem(i)))
+    .filter((i) => i.description && !receiptMetadataLine(i.description, source, i.amount) && (positive(i.amount ?? "") || printedFreeItem(i)))
     .map(({ description, amount }) => ({ description, amount: amount! }));
   const credits = p.items.length===items.length ? receiptDiscountItems(items,p) : [];
   const adjustments = evidence ? [] : credits.length ? credits : receiptAdjustmentItems(items, p);
@@ -347,6 +348,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   // payable or become allocations. Keep edits and balanced first reads.
   const disputedSolo = row.participants.length === 1 && positive(p.total ?? "") &&
     !p.items.length && !!p.reviewOnlyItems?.length && !edited.total;
+  const previousItems = edited.items ? old.items : old.items.filter(i => !receiptMetadataLine(i.description, text, i.amount));
   const retain = edited.items || (!cleaned.length && !disputedSolo);
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
@@ -360,12 +362,12 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     /^(?:unitemized amount|bill total|grand total|total amount|amount paid|payment|gcash(?:_ht)?)$/i.test(cleaned[0].description.trim());
   const keep =
     cents(old.total) === cents(total) &&
-    balances(old.items, old.total) &&
-    (!balances(cleaned, total) || (summaryOnly && old.items.length > 1 && old.currency === p.currency));
+    balances(previousItems, old.total) &&
+    (!balances(cleaned, total) || (summaryOnly && previousItems.length > 1 && old.currency === p.currency));
   const fields = {
     title: edited.title ? old.title :
-      (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
-        isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
+      (p.merchantName && !receiptBoilerplate(p.merchantName) && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
+        receiptBoilerplate(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
       : printedDate ||
@@ -381,7 +383,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           ? old.currency
           : p.currency,
     total,
-    items: retain || keep ? old.items : cleaned,
+    items: retain || keep ? previousItems : cleaned,
   };
   return {
     ...row,

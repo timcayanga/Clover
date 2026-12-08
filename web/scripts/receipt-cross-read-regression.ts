@@ -1,7 +1,8 @@
+import { pairedBrokenDate, pairedTicketDate } from "../lib/receipt-date-evidence";
 import { pairedGuestPrices, pricedTicket } from "../lib/receipt-unit-columns";
-import { pairedServiceSummary, reviewedRegisterPreview } from "../lib/receipt-service-summary";
+import { recoverNumberedCoupon, recoverPrintedFees, pairedServiceSummary, reviewedRegisterPreview } from "../lib/receipt-service-summary";
 import {paymentAsMerchant, needsReceiptPhotoBackup} from "../lib/device-receipt";
-import {pairedPaidRegister, pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
+import {excludeReceiptMetadata, pairedMenuLayout, pairedPaidRegister, pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -1295,5 +1296,347 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     tax: 2,
   });
   assert.deepEqual(conflict.items, bill.items);
+}
+{
+  const raw = (s: string) => scan(s).receiptText;
+  const drink = {
+    ...scan(""),
+    items: [{ description: "Juice (2 63.50)", amount: "7.00" }],
+  };
+  const printed = raw("Juice (2 @3.50) 7.00");
+  assert.deepEqual(separateMenuExtensions(drink, printed).items, [
+    {
+      description: "Juice (2 @3.50)",
+      amount: "7.00",
+      quantity: 2,
+      unitPrice: "3.50",
+    },
+  ]);
+  assert.equal(
+    separateMenuExtensions(drink, raw("Juice (2 @4.50) 7.00")),
+    drink,
+  );
+  assert.equal(
+    separateMenuExtensions(
+      drink,
+      raw("Juice (2 @3.50) 7.00\nJuice (2 @3.50) 7.00"),
+    ),
+    drink,
+  );
+  const header = raw(
+    "Oak Cafe\nOak Cafe - Salem\n5 Main Street\nSalem, OR 97301",
+  );
+  const branch = pairedShopLines(scan(""), header, header);
+  assert.equal(branch.merchantName, "Oak Cafe - Salem");
+  assert.equal(
+    pairedShopLines(branch, header, header).merchantName,
+    branch.merchantName,
+  );
+  const wrapped = {
+    ...scan(""),
+    items: [
+      { description: "8 Soup or", amount: "6.00" },
+      { description: "Salad Lunch Tea", amount: "1.00" },
+    ],
+  };
+  const menu = raw("#8 Soup or $6.00\nSalad Lunch\nTea $1.00");
+  assert.deepEqual(
+    pairedMenuLayout(wrapped, menu, menu).items.map((i) => i.description),
+    ["#8 Soup or Salad Lunch", "Tea"],
+  );
+  assert.equal(pairedMenuLayout(wrapped, menu, raw("Tea $1.00")), wrapped);
+  const choices = {
+    ...scan(""),
+    items: [{ description: "#A2 Curry", amount: "6.00" }],
+  };
+  const options = raw("#A2 Curry $6.00\n[Chicken][Small Rice]");
+  assert.equal(
+    pairedMenuLayout(choices, options, options).items[0].description,
+    "#A2 Curry (Chicken Small Rice)",
+  );
+  assert.equal(
+    pairedMenuLayout(
+      choices,
+      options,
+      raw("#A2 Curry $6.00\n[Tofu][Small Rice]"),
+    ),
+    choices,
+  );
+  const ticket = (rows: string) => ({
+    ...scan(
+      "Oak Cafe\n" + rows + "\nSub Total: 12.00\nTax: 1.00\nTotal: 13.00",
+    ),
+    billDate: day,
+    subtotal: "12.00",
+    tax: "1.00",
+    backupParser: base.backupParser,
+  });
+  const a = ticket("Toast 1 & 5.00\nFruit 1 @ 4.00\nTea 1 3.00");
+  const b = {
+    ...ticket("Toast 1 8 5.00\nFruit 1 4.00\nTea 1 $ 3.00"),
+    total: "13.00",
+    items: [
+      { description: "Toast 1 8", amount: "5.00" },
+      { description: "Fruit 1", amount: "4.00" },
+      { description: "Tea 1 $", amount: "3.00" },
+    ],
+  };
+  const result = reviewedRegisterPreview(a, b);
+  assert.deepEqual(
+    result?.items.map((i) => i.description),
+    ["Toast", "Fruit", "Tea"],
+  );
+  assert.equal(result?.requiresReview, true);
+  assert.equal(reviewedRegisterPreview(a, { ...b, total: "14.00" }), null);
+  assert.equal(
+    reviewedRegisterPreview(a, { ...b, merchantName: "Other Cafe" }),
+    null,
+  );
+  assert.equal(reviewedRegisterPreview(a, { ...b, billDate: null }), null);
+}
+{
+  const read = (s: string) => scan(s).receiptText;
+  const header = (name: string, a: string, b: string) =>
+    pairedShopLines({ ...scan(a), merchantName: name }, read(a), read(b))
+      .merchantName;
+  assert.equal(
+    header(
+      "Always low prices",
+      "MARKET\nAlways low prices",
+      "MARKET\nAlways low prices",
+    ),
+    "MARKET",
+  );
+  assert.equal(
+    header(
+      "Always low prices",
+      "MARKET\nAlways low prices",
+      "PLAZA\nAlways low prices",
+    ),
+    "Always low prices",
+  );
+  assert.equal(paymentAsMerchant("Processing fee will be removed"), true);
+  assert.equal(paymentAsMerchant("We look forward to seeing you again"), true);
+  assert.equal(
+    header("Coffee Bar", "Coffee Bar\nwww.birchbar.com", "Birch\nCoffee Bar"),
+    "Birch Coffee Bar",
+  );
+  assert.equal(
+    header("Coffee Bar", "Coffee Bar\nwww.otherbar.com", "Birch\nCoffee Bar"),
+    "Coffee Bar",
+  );
+  const a = "BAR CAFFE\nMARINA CLUB\nSAN PONTE S.R.L.\nVIA PONTE\nPARTITA IVA 01234567890";
+  assert.equal(
+    header("MARINA CLUB", a, a.replace("SAN PONTE", "SAN FONTE")),
+    "BAR CAFFE MARINA CLUB SAN PONTE S.R.L.",
+  );
+  const fee = {
+    ...scan(""),
+    subtotal: "10.00",
+    total: "11.25",
+    tax: null,
+    items: [{ description: "Lunch", amount: "10.00" }],
+  };
+  const text =
+    "Subtotal 10.00\nSales Tax 1.00\nProcessing Fee 0.25\nTOTAL 11.25";
+  const suggestion = recoverPrintedFees(fee, read(text), read("Cafe\n" + text));
+  assert.equal(suggestion.tax, "1.00");
+  assert.equal(suggestion.items.at(-1)?.amount, "0.25");
+  assert.equal(suggestion.requiresReview, true);
+  assert.equal(
+    recoverPrintedFees(fee, read(text), read(text.replace("0.25", "0.35"))),
+    fee,
+  );
+  const rate =
+    "Subtotal 10.00\n1 Service Fee (-10%)\nSales Tax (10%) 1.10\nTotal $12.10\nBill includes a 10% service charge";
+  const col =
+    "--1.00T\n1 Service Fee (-10%)\n1.10\nSales Tax (10%)\n$12.10\nTotal";
+  const check = { ...fee, total: "12.10" };
+  assert.equal(
+    recoverPrintedFees(check, read(rate), read(col)).items.at(-1)?.amount,
+    "1.00",
+  );
+  assert.equal(
+    recoverPrintedFees(
+      check,
+      read(rate.replace("includes", "excludes")),
+      read(col),
+    ),
+    check,
+  );
+  const stamp = "June 3, 2024 12:00pm\nTicket: 2406030123";
+  assert.equal(pairedTicketDate(stamp, stamp.replace("June", "Ju ne")), day);
+  assert.equal(
+    pairedTicketDate(stamp, stamp.replace("240603", "240604")),
+    null,
+  );
+  const row = "2 Lunch 5.00 10.00 A";
+  assert.equal(
+    pairedMenuLayout(fee, read(row), read(row)).items[0].description,
+    "2 × Lunch",
+  );
+  assert.equal(
+    pairedMenuLayout(fee, read(row), read("3 Lunch 5.00 10.00 A")),
+    fee,
+  );
+  const codes = "Code Qty Description Price\nA5 2 Lunch 10.00";
+  const shifted = "Code Qty Description\n10.00\n2 Lunch 6.00\nA5";
+  assert.equal(
+    pairedMenuLayout(fee, read(codes), read(shifted)).items[0].quantity,
+    2,
+  );
+  assert.equal(
+    pairedMenuLayout(fee, read(codes), read(shifted.replace("A5", "B2"))),
+    fee,
+  );
+}
+{
+  const stamp = "5/1942020\nGuests 2 11:40 AM";
+  assert.equal(
+    pairedBrokenDate(stamp, stamp.replace("194", "197").replace("11:", "i1:")),
+    "2020-05-19T00:00:00.000Z",
+  );
+  assert.equal(pairedBrokenDate(stamp, stamp), null);
+  assert.equal(
+    pairedBrokenDate(stamp, stamp.replace("194", "197") + "\n6/22/2020"),
+    null,
+  );
+  const text =
+    "Oak Cafe\nPears 000000001234KF\n0.40 lb @ 1 lb /0.50 0.20 N\nTea 000000008888 F 4.80 N\nDiscount Given 0.50\nSubtotal 4.50\nTotal 4.50\nCash Tend 5.00\nChange Due 0.50\n# Items Sold 2";
+  const ticket = (s: string) => ({
+    ...scan(s),
+    backupParser: base.backupParser,
+    billDate: day,
+    total: "4.50",
+    subtotal: "4.50",
+    discount: "0.50",
+  });
+  const a = ticket(text),
+    b = ticket(text.replace("lb @ 1 lb", "1b 1 1b"));
+  assert.deepEqual(
+    reviewedRegisterPreview(a, b)?.items.map((i) => i.amount),
+    ["0.20", "4.80"],
+  );
+  assert.equal(
+    reviewedRegisterPreview(a, ticket(text.replace("0.40", "0.60"))),
+    null,
+  );
+  assert.equal(
+    reviewedRegisterPreview(a, ticket(text.replace("Due 0.50", "Due 0.55"))),
+    null,
+  );
+  assert.equal(
+    reviewedRegisterPreview(a, ticket(text.replace("1234", "1235"))),
+    null,
+  );
+}
+{
+  const short =
+    "Oak Cafe\nItem Count: 2\n01 1 Sandwich 8.00\nRye\n02 1 Tea 3.00\nCoupon (A) 1.00\nSubtotal 10.00\nService Fee 0.50\nSales Tax 1.00\nBalance Due 11.50";
+  const ticket = { ...scan(short), billDate: day, subtotal: "10.00" };
+  const other = (s: string) =>
+    scan(s.replace("Coupon (A) 1.00", "1.00\nCoupon (A)")).receiptText;
+  const parsed = recoverNumberedCoupon(
+    ticket,
+    ticket.receiptText,
+    other(short),
+  );
+  assert.equal(parsed.total, "11.50");
+  assert.equal(parsed.requiresReview, true);
+  assert.deepEqual(
+    parsed.items.map((i) => i.description),
+    ["Sandwich · Rye", "Tea"],
+  );
+  assert.equal(
+    recoverNumberedCoupon(
+      ticket,
+      ticket.receiptText,
+      other(short.replace("11.50", "11.40")),
+    ),
+    ticket,
+  );
+  assert.equal(
+    recoverNumberedCoupon(
+      ticket,
+      scan(short.replace("02 1", "03 1")).receiptText,
+      other(short),
+    ),
+    ticket,
+  );
+}
+{
+  const item = { description: "#DEAL 8.50 Any 2 Wraps", amount: "8.50" };
+  const p = { ...scan(""), items: [item] };
+  const read = scan("1 #DEAL $8.50 Any 2 Wraps 8.50").receiptText;
+  const other = scan("#DEAL $8.50 Any 2 Wraps 8,50").receiptText;
+  assert.equal(
+    pairedMenuLayout(p, read, other).items[0].description,
+    "#DEAL Any 2 Wraps",
+  );
+  assert.equal(
+    pairedMenuLayout(
+      p,
+      read,
+      scan("#DEAL $8.50 Any 2 Wraps 17.00").receiptText,
+    ),
+    p,
+  );
+}
+{
+  const p = {
+    ...scan("Tel 555 123-4567"),
+    items: [
+      "DATE/TIME: 12/31/2018 6:06:02",
+      "Tel",
+      "Card Type: VISA Acct",
+      "Date Cake",
+      "Phone Charger",
+    ].map((description) => ({ description, amount: "2.00" })),
+  };
+  const filtered = excludeReceiptMetadata(p);
+  assert.deepEqual(
+    filtered.items.map((i) => i.description),
+    ["Date Cake", "Phone Charger"],
+  );
+  assert.equal(filtered.requiresReview, true);
+  assert.equal(p.items.length, 5);
+}
+{
+  const a = scan("M00N42\nmoon42.com");
+  const b = scan("MOON42");
+  assert.equal(
+    pairedShopLines(
+      { ...a, merchantName: "M00N42" },
+      a.receiptText,
+      b.receiptText,
+    ).merchantName,
+    "MOON42",
+  );
+}
+{
+  const p = {
+    ...scan("Card Entry: SWIPED"),
+    items: ["Auth Code", "Check", "AID", "Phone", "Gift Card Holder"].map(
+      (description) => ({ description, amount: "3.00" }),
+    ),
+  };
+  assert.deepEqual(
+    excludeReceiptMetadata(p).items.map((i) => i.description),
+    ["Phone", "Gift Card Holder"],
+  );
+}
+{
+  const p = {
+    ...scan("Pear Juice 001234567890"),
+    items: [{ description: "Pear Juice", amount: "12345678.90" }],
+  };
+  assert.deepEqual(excludeReceiptMetadata(p).items, []);
+  assert.equal(
+    excludeReceiptMetadata({
+      ...p,
+      receiptText: scan("Pear Juice 12345678.90").receiptText,
+    }).items.length,
+    1,
+  );
 }
 console.log("Cross-read receipt checks passed");

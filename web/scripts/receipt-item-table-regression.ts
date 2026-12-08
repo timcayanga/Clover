@@ -401,6 +401,11 @@ assert.equal(parseReceiptPhotoText(weakDate("June 30, 2023")).billDate?.slice(0,
 
 const trailingMoney: OpticalTextLine = {text:"120.00 USD", box:[.5,.1,.8,.15], alternatives:[{text:"720.00 USD",confidence:.90}],confidence:.96};
 const totalLabel: OpticalTextLine = {text:"Bill Total",box:[.1,.1,.35,.15]};
+for (const [text, conflict] of [["120. 00 USD", false], ["121. 00 USD", true]] as const) {
+  assert.equal(hasConflictingReceiptTotalReading([totalLabel, {
+    ...trailingMoney, alternatives: [{text, confidence: .90}],
+  }]), conflict);
+}
 assert.ok(hasConflictingReceiptTotalReading([totalLabel, trailingMoney]));
 assert.ok(hasConflictingReceiptTotalReading([totalLabel, {...trailingMoney,text:"120.00"}, {text:"USD",box:[.85,.1,.95,.15]}]));
 assert.ok(!hasConflictingReceiptTotalReading([{...totalLabel,text:"Coffee"}, trailingMoney]));

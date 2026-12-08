@@ -1,9 +1,9 @@
-import { reviewedRegisterPreview } from "@/lib/receipt-service-summary";
+import { recoverNumberedCoupon, recoverPrintedFees, reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -385,6 +385,9 @@ export async function POST(request: Request) {
           // Otherwise a failed server OCR could let the phone corroborate itself.
           if (preview && !devicePreview) preview = reconcilePrintedCost(preview);
           const phone = deviceRead?.suggestion;
+          if (offlineSync && preview && phone && paymentAsMerchant(preview.merchantName)) {
+            preview = pairedShopLines(preview, preview.receiptText, phone.receiptText);
+          }
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedFoodCheck(preview, phone)
@@ -467,10 +470,14 @@ export async function POST(request: Request) {
           preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
           preview = reviewRegisterNumbers(preview);
           preview = supportedShop(preview, initial.receiptText, corroboration);
-          preview = pairedShopLines(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
-          preview = pairedMenuQualifiers(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
-          preview = repeatedRegisterLabels(preview, initial.receiptText, (phone ?? deviceRead?.spelling)?.receiptText);
-          preview = separateMenuExtensions(preview, initial.receiptText);
+          const secondText = (phone ?? deviceRead?.spelling)?.receiptText;
+          preview = pairedShopLines(preview, initial.receiptText, secondText);
+          preview = pairedMenuQualifiers(preview, initial.receiptText, secondText);
+          preview = repeatedRegisterLabels(preview, initial.receiptText, secondText);
+          preview = recoverNumberedCoupon(preview, initial.receiptText, secondText);
+          preview = recoverPrintedFees(preview, initial.receiptText, secondText);
+          preview = pairedMenuLayout(preview, initial.receiptText, secondText);
+          preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
           if (paymentAsMerchant(preview.merchantName)) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

@@ -78,6 +78,14 @@ function resemblesPurchase(prefix:string,price:string,item:ReceiptPrice) {
   return prev[right.length]<=limit;
 }
 
+// Discard footer instructions and slogans as merchant candidates before
+// routing. Keep the underlying optical text for review.
+export function receiptBoilerplate(name?: string | null) {
+  return /^(?:we look forward to (?:seeing|serving|your)\b|(?:card |payment )?processing fees? (?:will|may|are|is)\b|(?:in support )?of (?:the )?increases? to (?:min|minimum) wage\b|always low prices[.! ]*$|credit sale$|debit sale$|closed to (?:credit|debit) card$|scan with .{3,32} app to (?:save|view) receipts|thank you for (?:dining|shopping|visiting|your)\b)/i.test(
+    name?.trim() ?? "",
+  );
+}
+
 export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
   if (!title) return false;
   const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
@@ -640,4 +648,58 @@ export function pendingReceiptLines<
     );
   });
   return kept.length === items.length ? items : kept;
+}
+// Filter only scanned suggestions. A printed date, terminal reference or
+// address can end in digits that OCR mistakes for a price.
+export function receiptMetadataLine(
+  description: string,
+  source = "",
+  amount?: string | null,
+) {
+  const s = description.trim().replace(/\s+/g, " ");
+  // Long, zero-padded stock numbers can acquire a fictitious decimal
+  // point. Require the exact digits next to this product and no price
+  // on that printed line. A high price alone is never a rejection.
+  if (amount && /^\d{6,}\.\d\d$/.test(amount)) {
+    const digits = amount.replace(".", "");
+    const label = s.toUpperCase().replace(/^X(?=[A-Z])/, "");
+    if (
+      label.length >= 4 &&
+      source.split(/\r?\n/).some((row) => {
+        const code = /^(.+?) +0+(\d{8,14})$/.exec(row.trim());
+        return code && code[2] === digits && code[1].toUpperCase() === label;
+      })
+    )
+      return true;
+  }
+  return (
+    (/^(?:a[il]d|sale +[xok*]{5,}|in[vy] #.*a[po]pr code|f?for pu[rft]:?chases under|\d{3,6} high[wh]ay)$/i.test(
+      s,
+    ) &&
+      /\b(?:auth|appr code|card entry|credit sale|entry method)\b/i.test(
+        source,
+      )) ||
+    (/^\d+ +.+\bstate r[od]ad$/i.test(s) &&
+      /\b[A-Z]{2} +\d{5}\b/.test(source)) ||
+    /^(?:credit sale ref|uid:.*\bauth|tc *- *[a-z0-9]{7,}|seq *#.*\bapp|x{5,}\d{2,4}|remaining balance|sub w\/tax|amt due|(?:visa|mastercard) emv|auth code|f?for pur:chases under|\d{3,6} highway|st[e#] \d+ op#.*\btr)$/i.test(
+      s,
+    ) ||
+    (/^(?:aid|batch|check|tota)$/i.test(s) &&
+      /\b(?:auth(?:orization)?|appr code|card entry|credit sale|entry method)\b/i.test(
+        source,
+      )) ||
+    (/^(?:tel(?:ephone)?|phone|fax) *[:.#-]*$/i.test(s) &&
+      /\b(?:tel(?:ephone)?|phone|fax) *[:.#-]* *\(?\d{2,4}[ )-]+\d{3,}/i.test(
+        source,
+      )) ||
+    /^(?:date(?:\/time)?|table opened) *:? +(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|[a-z]{3} *\d{1,2}['’]\d\d)\b/i.test(
+      s,
+    ) ||
+    /^(?:card type *:|batch *#.*\bauth\b|inv *#.*\bappr(?:oval)? code\b|abn no *:|to win +\$\d+ +id\b)/i.test(
+      s,
+    ) ||
+    /^\d{1,6} +.{2,55}\b(?:pkwy|road|rd|street|st|ave|avenue|blvd|drive|dr) *[-,]? *(?:ste|suite|unit) *#?$/i.test(
+      s,
+    )
+  );
 }

@@ -38,3 +38,13 @@ For item tables followed by a service fee and tax recap, validate every purchase
 Camera recompression can preserve the individual digits while dropping a decimal in the unit-price or amount column. Use both columns and the reconciled subtotal, fee and payable to support a reviewable price. An alternate reading of cents alone cannot establish the bill total. Keep the optical alternatives and require review for disputed amounts. A clear trading name in the heading and footer can identify the merchant even when the purchase table is unreadable.
 
 For a faded camera receipt, a subtotal and one item may both contain digit errors. Offer an editable correction only when the printed payable and fee, row geometry, and one uniquely correctable price support it. Keep the original optical readings. A separately boxed clock can help resolve a faded year when two local recognizers independently support the same alternate date. Keep that suggestion in the reviewable bill.
+
+### Cross-checking difficult photos
+
+Keep the optical text intact. Exclude payment references, contact details and register timestamps from suggested purchases when their labels identify them. Preserve user edits on every sync. A slogan or payment instruction is insufficient merchant evidence. Prefer a matching printed heading, branch and postal city, or an independently printed website that resolves a spelling disagreement.
+
+Carry printed multi-unit quantities into the saved description when the storage format has no quantity column. Check the extension in cents. Keep separately priced sides and discounts distinct. Recover wrapped names only when both reads support the row boundaries. Never change a real service charge to a tip to match an annotation.
+
+A scale barcode can resemble a price. Verify weight times unit price, the item count, discount, subtotal, tender and change. A fully reconciled independent pair may skip backup while remaining editable for review. Keep disputed charges and uncertain dates in review. A footer policy date must not override a corroborated sale timestamp.
+
+Score each image once against frozen references. Record missing evidence, contradictory labels and failed saves separately. Preserve real provider timing separately from replay timing. A successful readback alone cannot establish complete accuracy.

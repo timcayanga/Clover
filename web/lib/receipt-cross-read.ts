@@ -1,6 +1,10 @@
+import { receiptMetadataLine } from "../../shared/split-bill-experience";
+import { pairedBrokenDate, pairedTicketDate } from "./receipt-date-evidence";
+import { printedBusinessHeader } from "./receipt-business-header";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readLocalReceiptOcrText,
+  receiptDateDisagreements,
   readReceiptOpticalEvidence,
   hasConflictingReceiptTotalReading,
 } from "./local-receipt-ocr-envelope";
@@ -1212,11 +1216,72 @@ export function supportedShop(
 
 // Preserve the receipt text, extended amount and quantity independently.
 // Never treat a pack size or an inconsistent extension as a purchased count.
+// Recover a missing or damaged parenthesized quantity only when the
+// printed extension, saved amount and multiplication agree uniquely.
+function printedExtensions(p: Bill, rows: string[]): Bill {
+  const entries = rows.flatMap((row) => {
+    const m =
+      /^(.{1,120}?)\s+\(([2-9]|[1-9]\d)\s*@\s*\$?(\d{1,5}\.\d\d)\)\s+\$?(\d{1,6}\.\d\d)(?:\s+\$\d+)?$/.exec(
+        row,
+      );
+    return m
+      ? [
+          {
+            label: m[1],
+            quantity: Number(m[2]),
+            unitPrice: m[3],
+            amount: cents(m[4]),
+          },
+        ]
+      : [];
+  });
+  if (!entries.length) return p;
+  let changed = false;
+  const items = p.items.map((i) => {
+    const broken = /^(.+?)\s+\((\d{1,2})\s+6(\d+\.\d\d)\)$/.exec(i.description);
+    const label = broken?.[1] ?? i.description;
+    if (!/[a-z]/i.test(label) || !i.amount) return i;
+    const matches = entries.filter(
+      (e) =>
+        e.amount === cents(i.amount) &&
+        (e.label === label ||
+          (e.label.endsWith(" " + label) &&
+            /^.{0,12}#\d+\s*$/.test(e.label.slice(0, -label.length)))),
+    );
+    if (
+      matches.length !== 1 ||
+      p.items.filter(
+        (j) =>
+          j.description === i.description &&
+          cents(j.amount) === cents(i.amount),
+      ).length !== 1
+    )
+      return i;
+    const { quantity, unitPrice, amount } = matches[0];
+    if (
+      !amount ||
+      quantity * cents(unitPrice) !== amount ||
+      (broken && (Number(broken[2]) !== quantity || broken[3] !== unitPrice)) ||
+      (i.quantity != null && i.quantity !== quantity) ||
+      (i.unitPrice != null && cents(i.unitPrice) !== cents(unitPrice))
+    )
+      return i;
+    changed = true;
+    return {
+      ...i,
+      description: label + " (" + quantity + " @" + unitPrice + ")",
+      quantity,
+      unitPrice,
+    };
+  });
+  return changed ? { ...p, items } : p;
+}
 export function separateMenuExtensions(p: Bill, raw: string): Bill {
   const text = readLocalReceiptOcrText(raw) ?? "";
   if (!text) return p;
   let changed = false;
   const rows = lines(text);
+  p = printedExtensions(p, rows);
   const items = p.items.map((i) => {
     const m = i.description.match(
       /^(.+?)\s+\(([1-9]\d?)\s*@\s*\$?(\d{1,5}\.\d\d)\)$/,
@@ -1455,6 +1520,31 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
     requiresReview: true,
     confidence: Math.min(65, p.confidence),
   });
+  const heading = printedBusinessHeader(a, b, p.merchantName);
+  if (heading) return reviewed(heading);
+  // Preserve an explicit branch heading when both readers see it,
+  // the brand stands alone above it and the postal city confirms it.
+  const branches = left.filter((row, index) => {
+    const m = /^(.+?) +[-–] +([a-z .'-]{3,36})$/i.exec(row);
+    if (
+      !m ||
+      (key(m[1]) !== current && key(row) !== current) ||
+      !left.slice(0, index).some((r) => key(r) === key(m[1]))
+    )
+      return false;
+    const confirmed = (rows: string[]) => {
+      const at = rows.findIndex((r) => r.toLowerCase() === row.toLowerCase());
+      return (
+        at >= 0 &&
+        rows.slice(at + 1).some((r) => {
+          const postal = /^(.+?), +[A-Z]{2} +\d{5}(?:-\d{4})?$/.exec(r);
+          return postal && key(postal[1]) === key(m[2]);
+        })
+      );
+    };
+    return confirmed(left) && confirmed(right);
+  });
+  if (branches.length === 1) return branches[0] === p.merchantName ? p : reviewed(branches[0]);
   // A food modifier can outrank the heading when OCR joins a promotion
   // to the store number. Require the same branch and street in both reads.
   if (/^(?:no|add|extra|without|hold) +/i.test(p.merchantName)) {
@@ -1826,4 +1916,305 @@ function disputedCurrencyItems(
     itemAmountsNeedReview: true,
     confidence: Math.min(35, p.confidence),
   };
+}
+export function excludeReceiptMetadata(p: Bill): Bill {
+  if (p.participants.length || p.splitAllocations.length) return p;
+  const source = readLocalReceiptOcrText(p.receiptText) ?? "";
+  const items = p.items.filter(
+    (i) => !receiptMetadataLine(i.description, source, i.amount),
+  );
+  if (items.length === p.items.length) return p;
+  return {
+    ...p,
+    items,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// On narrow tickets a numbered dish can wrap below its price. Some OCR
+// paths prepend that continuation to the next charged row. Move only
+// text already present, with the same row boundaries in both reads.
+export function pairedMenuLayout(p: Bill, raw: string, phone?: string): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  if (!a || !b || !p.items.length) return p;
+  const left = lines(a),
+    right = lines(b);
+  if (
+    !p.billDate &&
+    phone &&
+    (/ticket *:/i.test(a) || /\d\/\d{3}20\d\d\b/.test(a)) &&
+    ![raw, phone].some(
+      (source) =>
+        receiptDateDisagreements(readReceiptOpticalEvidence(source)).length,
+    )
+  ) {
+    const billDate = pairedTicketDate(a, b) ?? pairedBrokenDate(a, b);
+    if (billDate)
+      p = {
+        ...p,
+        billDate,
+        requiresReview: true,
+        confidence: Math.min(60, p.confidence),
+      };
+  }
+  const items = p.items.slice();
+  let changed = pairedQuantities(items, left, right);
+  // A promotion can repeat its price inside the description. Only
+  // remove a duplicate currency amount, never a pack size or unit price.
+  items.forEach((item, j) => {
+    const offer = /^(#[A-Z0-9-]+) +(\d+\.\d\d) +([A-Za-z].+)$/.exec(
+      item.description,
+    );
+    if (
+      !offer ||
+      !item.amount ||
+      cents(offer[2]) !== cents(item.amount) ||
+      (item.quantity != null && item.quantity !== 1)
+    )
+      return;
+    const witnesses = [left, right].map((rows) =>
+      rows.flatMap((row) => {
+        const m =
+          /^(?:1 +)?(#[A-Z0-9-]+) +\$(\d+\.\d\d) +(.+?) +(\d+[.,]\d\d)$/.exec(
+            row,
+          );
+        return m &&
+          m[1] === offer[1] &&
+          m[2] === offer[2] &&
+          m[4].replace(",", ".") === offer[2]
+          ? [m[3]]
+          : [];
+      }),
+    );
+    if (
+      witnesses.some((w) => w.length !== 1) ||
+      !witnesses.some((w) => w[0] === offer[3])
+    )
+      return;
+    const [one, two] = witnesses.map((w) => key(w[0]));
+    if (
+      one.length < 5 ||
+      one.length > 80 ||
+      two.length > 80 ||
+      receiptEditDistance(one, two) > 1
+    )
+      return;
+    items[j] = { ...item, description: offer[1] + " " + offer[3] };
+    changed = true;
+  });
+  for (let j = 0; j + 1 < items.length; j++) {
+    const first = items[j],
+      second = items[j + 1];
+    if (!first.amount || !second.amount) continue;
+    const starts = left.flatMap((row, k) => {
+      const m = /^(#\d+\s+.+?) +\$(\d+\.\d\d)$/.exec(row);
+      return m &&
+        key(m[1]) === key(first.description) &&
+        cents(m[2]) === cents(first.amount)
+        ? [k]
+        : [];
+    });
+    if (starts.length !== 1) continue;
+    const k = starts[0];
+    for (const size of [1, 2]) {
+      const extra = left.slice(k + 1, k + 1 + size);
+      if (
+        extra.length !== size ||
+        extra.some((line) => !/^[a-z][a-z '()-]{1,44}$/i.test(line))
+      )
+        continue;
+      const end = /^(.+?) +\$(\d+\.\d\d)$/.exec(left[k + size + 1] ?? "");
+      if (
+        !end ||
+        cents(end[2]) !== cents(second.amount) ||
+        key([...extra, end[1]].join(" ")) !== key(second.description)
+      )
+        continue;
+      const witnesses = right.filter(
+        (row, r) =>
+          key(row.replace(/^1 +#/, "#")) === key(left[k]) &&
+          extra.every((s, t) => right[r + 1 + t] === s) &&
+          (right[r + size + 1] ?? "")
+            .replace(/^1 +/, "")
+            .startsWith(end[1] + " "),
+      );
+      if (witnesses.length !== 1) continue;
+      items[j] = {
+        ...first,
+        description: left[k].split(" $")[0] + " " + extra.join(" "),
+      };
+      items[j + 1] = { ...second, description: end[1] };
+      changed = true;
+      break;
+    }
+  }
+  // Preserve bracketed order choices only when both reads attach them
+  // to the same unique code and price. Prefer the intact word spelling.
+  const choices = (s: string) =>
+    s
+      .replace(/[\[\](){}]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  items.forEach((i, j) => {
+    if (!i.amount || !/^#?[A-Z]\d+ /.test(i.description)) return;
+    const find = (rows: string[]) =>
+      rows.flatMap((row, k) => {
+        const m = /^(.+?) +\$(\d+\.\d\d)$/.exec(row);
+        const next = rows[k + 1] ?? "";
+        return m &&
+          key(m[1]) === key(i.description) &&
+          cents(m[2]) === cents(i.amount) &&
+          /^\[[^\d$]{2,30}\].{1,75}\]$/.test(next)
+          ? [choices(next)]
+          : [];
+      });
+    const a = find(left),
+      b = find(right);
+    if (a.length !== 1 || b.length !== 1 || !a[0] || !b[0]) return;
+    const [short, long] = [a[0], b[0]].sort((x, y) => x.length - y.length);
+    if (
+      short !== long &&
+      !long
+        .split("")
+        .some(
+          (c, k) =>
+            /[a-z]/i.test(c) &&
+            c === long[k - 1] &&
+            long.slice(0, k) + long.slice(k + 1) === short,
+        )
+    )
+      return;
+    if (/\d+[.,]\d|[$€£]/.test(long)) return;
+    items[j] = { ...i, description: i.description + " (" + long + ")" };
+    changed = true;
+  });
+  // A repeated final quantity-one column may pick up an OCR 8 for
+  // an @ sign. Require an explicit separator and matching charged rows.
+  const column = (rows: string[]) =>
+    rows.flatMap((row) => {
+      const m = /^(.+?) +1(?: +([@$&8]))? +(\d+\.\d\d)$/.exec(row);
+      return m ? [{ label: m[1], marker: m[2], amount: cents(m[3]), row }] : [];
+    });
+  const l = column(left),
+    r = column(right);
+  if (
+    l.length >= 3 &&
+    r.length >= 3 &&
+    l.some((x) => x.marker === "@") &&
+    r.some((x) => x.marker === "$")
+  ) {
+    items.forEach((i, j) => {
+      if (!i.amount || (i.quantity != null && i.quantity !== 1)) return;
+      const matches = r.filter(
+        (x) =>
+          x.amount === cents(i.amount) &&
+          i.description === x.row.replace(/ +\d+\.\d\d$/, "") &&
+          (l.some(
+            (y) =>
+              y.label === x.label &&
+              y.amount === x.amount &&
+              (x.marker !== "8" || y.marker === "&" || y.marker === "@"),
+          ) ||
+            (!x.marker && left.includes(x.label + " " + i.amount))),
+      );
+      if (matches.length !== 1) return;
+      items[j] = { ...i, description: matches[0].label, quantity: 1 };
+      changed = true;
+    });
+  }
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(65, p.confidence),
+      }
+    : p;
+}
+// Saved bill rows retain the extended amount, but have no quantity
+// column. Carry multi-unit counts through in the label when both reads
+// agree and the printed prices identify the same purchase.
+function pairedQuantities(
+  items: Bill["items"],
+  left: string[],
+  right: string[],
+) {
+  const coded = [left, right].every((rows) =>
+    rows.some((s) => /^Code Qty Description\b/i.test(s)),
+  );
+  const prices = left.flatMap((row) => {
+    const m =
+      /^([2-9]|[1-9]\d) +(.{2,80}?) +(\d+\.\d\d) +(\d+\.\d\d)(?: +[A-Z0-9])?$/.exec(
+        row,
+      );
+    if (
+      !m ||
+      !right.includes(row) ||
+      Number(m[1]) * cents(m[3]) !== cents(m[4])
+    )
+      return [];
+    return [{ quantity: Number(m[1]), label: m[2], amount: m[4], unit: m[3] }];
+  });
+  if (coded)
+    for (const row of left) {
+      const m =
+        /^([A-Z0-9]{1,8}) +([2-9]|[1-9]\d) +(.{2,80}?) +(\d+\.\d\d)(?: +\d+\.\d\d)?$/i.exec(
+          row,
+        );
+      if (!m) continue;
+      const index = right.findIndex(
+        (s) => s.startsWith(m[2] + " " + m[3] + " ") || s === m[2] + " " + m[3],
+      );
+      if (index < 1 || right[index + 1] !== m[1]) continue;
+      // A detached product code can sit between the previous line's
+      // trailing price and the name. Match a whole amount, never a suffix.
+      const prior = /^[A-Z0-9]{1,8}$/i.test(right[index - 1])
+        ? right[index - 2]
+        : right[index - 1];
+      if (prior?.split(/ +/).at(-1) !== m[4]) continue;
+      prices.push({
+        quantity: Number(m[2]),
+        label: m[3],
+        amount: m[4],
+        unit: "",
+      });
+    }
+  if (!prices.length) return false;
+  let changed = false;
+  items.forEach((item, j) => {
+    if (
+      !item.amount ||
+      /^\d+ +/.test(item.description) ||
+      items.some(
+        (other, k) =>
+          k !== j &&
+          other.description === item.description &&
+          other.amount === item.amount,
+      )
+    )
+      return;
+    const matches = prices.filter(
+      (x) =>
+        x.label === item.description && cents(x.amount) === cents(item.amount),
+    );
+    if (matches.length !== 1) return;
+    const { quantity, unit } = matches[0];
+    if (
+      (item.quantity != null && item.quantity !== quantity) ||
+      (item.unitPrice &&
+        quantity * cents(item.unitPrice) !== cents(item.amount))
+    )
+      return;
+    items[j] = {
+      ...item,
+      quantity,
+      unitPrice: unit || item.unitPrice,
+      description: quantity + " × " + item.description,
+    };
+    changed = true;
+  });
+  return changed;
 }
