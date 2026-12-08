@@ -1,3 +1,4 @@
+import { storefrontHeading } from "../lib/receipt-fresh-table";
 import assert from "node:assert/strict";
 import {
   printedContext,
@@ -75,4 +76,109 @@ const register = (tax: string) =>
 assert.equal(register("0.50").items[0].amount, "10.00");
 assert.equal(register("0.50").items[0].quantity, 2);
 assert.equal(register("0.51").items[0].amount, "3.50");
+
+assert.equal(
+  storefrontHeading(
+    "Blue Market Town Stores",
+    "Blue Market",
+    "Blue Markct",
+    "Blue Market",
+  ),
+  "Blue Market",
+);
+assert.equal(
+  storefrontHeading(
+    "Blue Market Town Stores",
+    "Blue Market",
+    "Blue Markct",
+    "Red Stores",
+  ),
+  "Blue Market Town Stores",
+);
+const damaged = text.replace("Total 13.00", "Total 18.00");
+const invoice = (text: string) =>
+  printedContext(
+    { ...p, currencySource: "user_default", currencyMentions: [] },
+    raw({ text }),
+    undefined,
+    undefined,
+    true,
+  );
+assert.equal(invoice(damaged).invoiceSuggestion?.total, "13.00");
+assert.equal(invoice(damaged).total, null);
+assert.equal(invoice(damaged).requiresReview, true);
+assert.equal(outstandingTable(damaged, "Balance Due 13.00"), null);
+assert.equal(
+  invoice(damaged.replace("Tea 3.00", "Tea 4.00")).invoiceSuggestion,
+  undefined,
+);
+assert.equal(invoice(damaged + "\nDeposit 5.00").invoiceSuggestion, undefined);
+const box = (text: string, x: number, y: number, w: number) => ({
+  text,
+  box: [x, y, x + w, y + 0.02],
+  confidence: 0.65,
+});
+const lines = [
+  box("AB Juice", 0.1, 0.2, 0.38),
+  box("1.00", 0.8, 0.2, 0.12),
+  box("AB", 0.1, 0.24, 0.06),
+  box("Brown Bread", 0.23, 0.24, 0.3),
+  box("2.00", 0.8, 0.24, 0.12),
+  box("AB Tea", 0.1, 0.28, 0.38),
+  box("3.00", 0.8, 0.28, 0.12),
+  box("Amount Due", 0.2, 0.35, 0.3),
+];
+const card = (amount: string, opticalLines = lines) =>
+  printedContext(
+    p,
+    raw({
+      text:
+        "CHECK NUMBER 42.30\nAMOUNT DUE " + amount + "\nCredit Card " + amount,
+      opticalLines,
+    }),
+    undefined,
+    undefined,
+    true,
+  );
+assert.equal(card("6.00").total, "6.00");
+assert.deepEqual(
+  card("6.00").items.map((i) => i.description),
+  ["AB Juice", "AB Brown Bread", "AB Tea"],
+);
+assert.equal(card("6.00").requiresReview, true);
+assert.equal(card("7.00").invoiceSuggestion, undefined);
+assert.equal(card("7.00"), p);
+assert.equal(
+  card(
+    "6.00",
+    lines.filter((l) => l.text !== "Brown Bread"),
+  ),
+  p,
+);
+
+const social = (confidence: number, tag: string) =>
+  printedContext(
+    {
+      ...p,
+      merchantName: "Bluemorket Cafe",
+      items: [{ description: "Steak", amount: "12.00" }],
+    },
+    raw({
+      text:
+        "Bluemorket Cafe\nSteak 12.00\nMEDIUM RARE\nTotal 12.00\nThanks\n" +
+        tag,
+      opticalLines: [{ ...box("Bluemorket Cafe", 0.1, 0.1, 0.5), confidence }],
+    }),
+    undefined,
+    undefined,
+    true,
+  );
+assert.equal(social(0.5, "#bluemarketfans").merchantName, "Bluemarket Cafe");
+assert.equal(
+  social(0.5, "#bluemarketfans").items[0].description,
+  "Steak MEDIUM RARE",
+);
+assert.equal(social(0.99, "#bluemarketfans").merchantName, "Bluemorket Cafe");
+assert.equal(social(0.5, "#someotherfans").merchantName, "Bluemorket Cafe");
+
 console.log("Receipt context checks passed");

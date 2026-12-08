@@ -3285,8 +3285,13 @@ function vatRegister(
     /[$€]|\b(?:USD|EUR)\b/i.test(t)
   )
     return null;
-  const name = v.merchant_raw.trim(),
-    title = t.split("\n")[0];
+  const title = t.split("\n")[0];
+  const evidence = v.parser_evidence as { source_text?: unknown } | undefined;
+  const heading = typeof evidence?.source_text === "string"
+    ? evidence.source_text.split(/\r?\n/)[0].trim() : "";
+  // A model may concatenate the storefront with its operator. Take the
+  // printed first line only when both independent OCR headers support it.
+  const name = storefrontHeading(v.merchant_raw.trim(), heading, title, phone.split("\n")[0]);
   if (
     name.length < 6 ||
     name.length > 70 ||
@@ -3364,4 +3369,24 @@ export function needsStrongerPhotoRead(text: string): boolean {
     /^Payment \$\d+\.\d\d$/im.test(text) &&
     /^\d+\.\d\d\n[a-z][a-z &'-]{1,60}\n1$/im.test(text)
   );
+}
+
+export function storefrontHeading(
+  name: string,
+  heading: string,
+  server: string,
+  phone: string,
+) {
+  if (
+    !heading ||
+    !name.toLowerCase().startsWith(heading.toLowerCase() + " ") ||
+    key(heading).length < 8 ||
+    heading.length > 70 ||
+    server.length > 80 ||
+    phone.length > 80 ||
+    receiptEditDistance(key(heading), key(server)) > 2 ||
+    receiptEditDistance(key(heading), key(phone)) > 2
+  )
+    return name;
+  return heading;
 }

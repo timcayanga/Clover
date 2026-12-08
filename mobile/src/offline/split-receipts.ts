@@ -13,6 +13,7 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  deviceCardTable?: boolean;
   invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;
   merchantName: string | null;
@@ -238,8 +239,19 @@ export function issue(row: PendingBill) {
     return "Assign the discount to people with enough purchases";
   return "";
 }
+function needsReceiptConfirmation(row: PendingBill) {
+  if (row.approved) return false;
+  const remote = row.remote?.preview;
+  if (remote?.invoiceSuggestion || row.devicePreview?.invoiceSuggestion) return true;
+  // A balanced phone table alone does not establish currency or sale date.
+  if (!row.devicePreview?.deviceCardTable) return false;
+  return !remote?.billDate || !!remote.disputedSaleDate || !!remote.currencyWarning ||
+    !remote.total || cents(remote.total) !== cents(row.devicePreview.total ?? "") ||
+    remote.items.length !== row.devicePreview.items.length;
+}
+
 export function needsApproval(row: PendingBill) {
-  if(row.remote?.preview.invoiceSuggestion && !row.approved)return true;
+  if (needsReceiptConfirmation(row)) return true;
   return (
     !!row.remote &&
     !row.deferred &&
@@ -402,8 +414,8 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   };
 }
 export function saveBody(row: PendingBill) {
-  if (row.remote?.preview.invoiceSuggestion && !row.approved) {
-    throw new Error("Confirm this invoice before saving it as a bill.");
+  if (needsReceiptConfirmation(row)) {
+    throw new Error("Confirm the receipt details before saving this bill.");
   }
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
   const { title, total, currency, date, items } = row.fields;

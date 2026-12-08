@@ -578,6 +578,12 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(needsApproval(invoice),true);
   assert.throws(() => saveBody(invoice), /confirm/i);
   assert.equal(needsApproval({...invoice,approved:true}),false);
+  const weakerSync={...assigned,participants:["Only"],devicePreview:invoice.remote.preview,approved:false};
+  assert.equal(needsApproval(weakerSync),true);
+  assert.throws(()=>saveBody(weakerSync),/confirm/i);
+  const uncertainCard={...assigned,approved:false,devicePreview:{...assigned.remote.preview,deviceCardTable:true},remote:{...assigned.remote,preview:{...assigned.remote.preview,billDate:null}}};
+  assert.equal(needsApproval(uncertainCard),true);
+  assert.throws(()=>saveBody(uncertainCard),/confirm/i);
   assert.equal(needsApproval(disputedCurrency),true);
   assert.equal(needsApproval({...disputedCurrency,approved:true}),false);
   assert.equal(needsApproval({...disputedCurrency,edited:{currency:true}}),false);

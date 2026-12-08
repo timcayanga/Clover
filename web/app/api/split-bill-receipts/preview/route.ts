@@ -181,12 +181,17 @@ const tryReceiptBackup = async (params: {
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
+    const denseRegister = !pdf && !!params.oriented &&
+      Math.max(params.oriented.width, params.oriented.height) < 400 &&
+      /^CHECK NUMBER:/im.test(params.receiptText) && /^AMOUNT DUE /im.test(params.receiptText) &&
+      (params.receiptText.match(/\d+\.\d\d/g)?.length ?? 0) >= 10;
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
-      preferStrongReceiptPhoto: !pdf && needsStrongerPhotoRead(params.receiptText),
+      preferStrongReceiptPhoto: !pdf && (denseRegister || needsStrongerPhotoRead(params.receiptText)),
+      denseRegister,
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
       parsedRows: [],

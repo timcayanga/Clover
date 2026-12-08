@@ -63,19 +63,32 @@ function menuSpelling(s: string) {
     alternatives.push("White", "Black", "Coffee");
   if (/\b(?:baby|cheese|curry)\b/i.test(s))
     alternatives.push("Goat", "Lamb", "Beef");
+  if (/\b(?:beef|chicken|lamb|pork|steak|fish|turkey)\b/i.test(s))
+    alternatives.push(
+      "Cubed",
+      "Diced",
+      "Minced",
+      "Ground",
+      "Sliced",
+      "Smoked",
+      "Roast",
+      "Fillet",
+    );
   const fold = (v: string) =>
     v
       .toLowerCase()
       .replace(/[0]/g, "o")
       .replace(/[9]/g, "g")
+      .replace(/8/g, "b")
       .replace(/[aq]/g, "q")
+      .replace(/[lu]/g, "u")
       .replace(/[be]/g, "b")
       .replace(/[smw]/g, "m")
       .replace(/1/g, "i")
       .replace(/6/g, "g");
   const label = s
     .replace(/\bNVA (?=juice\b)/gi, "N/A ")
-    .replace(/\b[a-z09]+\b/gi, (word) => {
+    .replace(/\b[a-z01689]+\b/gi, (word) => {
       const matches = alternatives.filter(
         (v) =>
           fold(v) === fold(word) &&
@@ -149,11 +162,13 @@ export function printedContext(
     return p;
   const t = readLocalReceiptOcrText(raw)?.trim();
   if (!t || /^(?:refund|void|credit note|purchase order)\b/im.test(t)) return p;
-  if (device) p = registerTable(p, t);
+  if (device) p = phoneInvoice(p, t) ?? registerTable(cardColumn(p, t, raw), t);
   const other = secondary && readLocalReceiptOcrText(secondary)?.trim();
   let merchantName = p.merchantName
     ? fromDomain(p.merchantName, t)
     : p.merchantName;
+  if (device && merchantName && merchantName === p.merchantName)
+    merchantName = footerSuggestion(merchantName, t, raw);
   let billDate = p.billDate;
   const matched = !!(
     other &&
@@ -209,8 +224,25 @@ export function printedContext(
     secondary && p.currency === "GBP" && /^CHECK NUMBER:/im.test(t)
       ? repeatedColumn(secondary, p.items)
       : null;
+  const preparationRows =
+    device && p.items.length < 100 && t.length < 20000 ? t.split("\n") : [];
   const items = p.items.map((i) => {
     let label = menuSpelling(i.description);
+    if (
+      preparationRows.length &&
+      i.amount &&
+      !/\b(?:medium|rare|well done)\b/i.test(label)
+    ) {
+      const rows = preparationRows;
+      const hits = rows
+        .map((line, index) =>
+          line === i.description + " " + i.amount ? index : -1,
+        )
+        .filter((index) => index >= 0);
+      const modifier = hits.length === 1 ? rows[hits[0] + 1] : "";
+      if (/^(?:medium rare|medium well|well done)$/i.test(modifier || ""))
+        label += " " + modifier;
+    }
     if (matched && Array.isArray(visual?.line_items)) {
       const possibilities = visual.line_items.filter(
         (j) =>
@@ -359,6 +391,9 @@ export function clippedRegisterDay(a: string, b: string, visual: unknown) {
 // Only supply a review suggestion for an outstanding invoice. Its balance
 // is not proof of payment. Older clients must never see a new payable.
 export function outstandingTable(t: string, phone: string) {
+  return invoiceTable(t, phone, false);
+}
+function invoiceTable(t: string, phone: string, allowDamagedTotal: boolean) {
   if (
     !/^TAX INVOICE$/im.test(t) ||
     !/^ABN: *[\d ]{11,}$/im.test(t) ||
@@ -368,10 +403,14 @@ export function outstandingTable(t: string, phone: string) {
   )
     return null;
   const m =
-    /^Guests: *\d+\n([\s\S]{1,2000}?)\n(\d+) Items\nTotal (\d+\.\d\d)\nBalance Due \$ *\3$/im.exec(
+    /^Guests: *\d+\n([\s\S]{1,2000}?)\n(\d+) Items\nTotal (\d+\.\d\d)\nBalance Due \$ *(\d+\.\d\d)$/im.exec(
       t,
     );
-  if (!m || !phone.split("\n").some((line) => line.endsWith(" " + m[3])))
+  if (
+    !m ||
+    (!allowDamagedTotal && m[3] !== m[4]) ||
+    !phone.split("\n").some((line) => line.endsWith(" " + m[4]))
+  )
     return null;
   const items: { description: string; amount: string }[] = [];
   let count = 0,
@@ -451,7 +490,7 @@ export function outstandingTable(t: string, phone: string) {
       if (candidates.size !== 1) return null;
       const unit = [...candidates][0];
       amount = ((Math.round(+unit * 100) * qty) / 100).toFixed(2);
-      label = group[1] + " (" + qty + " @" + unit + ")";
+      label = menuSpelling(group[1]) + " (" + qty + " @" + unit + ")";
       count += qty;
     } else {
       if (/[()]/.test(label) || line[2].startsWith("$")) return null;
@@ -461,8 +500,8 @@ export function outstandingTable(t: string, phone: string) {
     items.push({ description: label, amount });
     net += Math.round(+amount * 100);
   }
-  if (count !== +m[2] || net !== Math.round(+m[3] * 100)) return null;
-  return { currency: "AUD", total: m[3], items };
+  if (count !== +m[2] || net !== Math.round(+m[4] * 100)) return null;
+  return { currency: "AUD", total: m[4], items };
 }
 
 // A quantity column followed by a single extended amount must not be
@@ -520,4 +559,188 @@ function registerTable(p: Bill, t: string): Bill {
     itemAmountsNeedReview: true,
     confidence: Math.min(45, p.confidence),
   };
+}
+
+// Phone OCR can emit a whole code column, then names, then prices.
+// Recover rows only when their positions, sum and independent tender agree.
+// This is editable evidence. The server still checks the original image.
+function cardColumn(p: Bill, t: string, raw: string): Bill {
+  if (
+    p.total ||
+    p.tax ||
+    p.tip ||
+    p.rounding ||
+    p.serviceCharge ||
+    /\b(?:refund|deposit|credit note|discount|cashback|void|return|split tender)\b|[-−]\s*\d+\.\d\d/i.test(
+      t,
+    )
+  )
+    return p;
+  const paid =
+    /^AMOUNT [A-Z]{2,5} (\d+\.\d\d)\n(?:CREDIT|DEBIT) C[AO]RD \1$/im.exec(t);
+  if (!paid || Number(paid[1]) <= 0) return p;
+  const lines = readReceiptOpticalEvidence(raw);
+  if (lines.length > 400) return p;
+  const end = lines.filter((l) => /^amount [a-z]{2,5}$/i.test(l.text));
+  if (end.length !== 1) return p;
+  const above = lines
+    .filter((l) => l.box[3] < end[0].box[1])
+    .sort((a, b) => a.box[1] - b.box[1]);
+  const prices = above.filter(
+    (l) => l.box[0] > 0.55 && /^\d+\.\d\d$/.test(l.text),
+  );
+  if (
+    prices.length < 3 ||
+    prices.length > 80 ||
+    prices.some(
+      (l) => Math.abs(l.box[0] - prices[0].box[0]) > 0.035 || !Number(l.text),
+    ) ||
+    prices.reduce((v, l) => v + Math.round(+l.text * 100), 0) !==
+      Math.round(+paid[1] * 100)
+  )
+    return p;
+  const names = above.filter(
+    (l) =>
+      l.box[2] < prices[0].box[0] &&
+      l.box[1] >= prices[0].box[1] - 0.015 &&
+      l.box[3] - l.box[1] < 0.07 &&
+      /[a-z]{3}/i.test(l.text) &&
+      !/^([a-z])\1+$/i.test(l.text),
+  );
+  if (
+    names.length !== prices.length ||
+    names.some(
+      (l, i) =>
+        Math.abs(l.box[1] - prices[i].box[1]) > 0.014 ||
+        /\b(?:total|tax|change|operator|check|cash|balance|card)\b/i.test(
+          l.text,
+        ),
+    )
+  )
+    return p;
+  const items = names.map((l, i) => ({
+    description: l.text,
+    amount: prices[i].text,
+  }));
+  const code = repeatedColumn(raw, items);
+  if (!code) return p;
+  for (const item of items)
+    if (!item.description.startsWith(code + " "))
+      item.description = code + " " + item.description;
+  return {
+    ...p,
+    deviceCardTable: true,
+    items,
+    total: paid[1],
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 40),
+  };
+}
+
+// A damaged invoice can have a wrong OCR digit on the total line. Only
+// suggest the outstanding amount when the independent quantity, unit,
+// item count and extended-price checks all agree. Never infer settlement.
+function phoneInvoice(p: Bill, text: string): Bill | null {
+  if (
+    p.invoiceSuggestion ||
+    p.currencySource !== "user_default" ||
+    p.currencyMentions?.length ||
+    /\b(?:deposit|credit|paid|refund|partial|payment|discount|adjustment|tip|surcharge)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const t = text
+    .replace(/^TAX IVOICE$/im, "TAX INVOICE")
+    .replace(/\.\s*com\.\s*au\b/gi, ".com.au")
+    .replace(/^GL?uests:\s*/im, "Guests: ")
+    .replace(/^Ba\s*lance Due/im, "Balance Due")
+    .replace(/\((\d+) [eB]?(\d+\.\d\d)\)/g, "($1 @$2)");
+  const amounts = /^Total (\d+\.\d\d)\nBalance Due \$ *(\d+\.\d\d)$/im.exec(t);
+  if (
+    !amounts ||
+    t.match(/^Total /gim)?.length !== 1 ||
+    t.match(/^Balance Due/gim)?.length !== 1 ||
+    amounts[1].length !== amounts[2].length ||
+    receiptEditDistance(amounts[1], amounts[2]) > 1 ||
+    (p.total && ![amounts[1], amounts[2]].includes(p.total))
+  )
+    return null;
+  // Only the candidate table is normalized. Keep both printed amounts in raw evidence.
+  const candidate = invoiceTable(t, t, true);
+  if (!candidate) return null;
+  return {
+    ...p,
+    total: null,
+    items: [],
+    invoiceSuggestion: candidate,
+    currency: candidate.currency,
+    currencySource: "receipt_location",
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}
+
+// Only suggest a social spelling on a damaged heading. Match an isolated
+// promotional tag below the total, never a customer or staff handle.
+function footerSuggestion(name: string, t: string, raw: string) {
+  const head =
+    /^([A-Za-z]{8,24})( (?:[a-z]+ ){0,2}(?:Bar|Cafe|Kitchen|Restaurant|Grill|Bakery))$/i.exec(
+      name,
+    );
+  if (
+    !head ||
+    t.split("\n")[0] !== name ||
+    !readReceiptOpticalEvidence(raw).some(
+      (l) => l.text === name && (l.confidence ?? 1) < 0.7,
+    )
+  )
+    return name;
+  const footer = t.split(/^Total(?: +|\n)\d+\.\d\d$/im);
+  if (
+    footer.length !== 2 ||
+    !/(?:follow|feedback|visit|thank)/i.test(footer[1])
+  )
+    return name;
+  const first = head[1].toLowerCase(),
+    matches = new Set<string>();
+  for (const line of footer[1].split("\n")) {
+    const tag = /^([#@]?[a-z]{8,25})(love|fans|eats|food)$/i.exec(line);
+    if (!tag) continue;
+    const marked = /^[#@]/.test(tag[1]);
+    const stem = tag[1].replace(/^[#@]/, "").toLowerCase();
+    const candidates = [stem];
+    // A noisy tag marker can be read as a letter. Strip it only if
+    // nearby promotional copy independently repeats the suffix.
+    if (
+      !marked &&
+      stem.length === first.length + 1 &&
+      new RegExp("\\b" + tag[2] + "\\b", "i").test(footer[1]) &&
+      readReceiptOpticalEvidence(raw).some(
+        (l) => l.text === line && (l.confidence ?? 1) < 0.75,
+      )
+    )
+      candidates.push(stem.slice(1));
+    for (const word of candidates) {
+      if (
+        !/^[a-z]+$/.test(word) ||
+        word.length !== first.length ||
+        word[0] !== first[0] ||
+        word.at(-1) !== first.at(-1)
+      )
+        continue;
+      if (
+        receiptEditDistance(first, word) <=
+        Math.min(3, Math.floor(first.length * 0.38))
+      )
+        matches.add(word);
+    }
+  }
+  const [word] = matches;
+  return matches.size === 1 && word !== first
+    ? word[0].toUpperCase() + word.slice(1) + head[2]
+    : name;
 }
