@@ -1,3 +1,4 @@
+import { getExplicitEvidenceDates,validNumericReceiptDates } from "./receipt-date-evidence";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
@@ -456,5 +457,140 @@ export function mixedMenuTax(p: Bill, raw: string, phone?: string): Bill {
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(55, p.confidence),
+  };
+}
+
+// A narrow two-reader fast path for menus with wrapped options. One reader
+// prints the price after each title, the other on the preceding line.
+// Require exact item order, options, receipt header, payment and arithmetic.
+export function pairedOptionMenu(p: Bill, other?: Bill | null): Bill | null {
+  if (
+    !other ||
+    !p.merchantName ||
+    !p.billDate ||
+    !p.total ||
+    !p.subtotal ||
+    !p.tax ||
+    p.currency !== "USD" ||
+    other.currency !== p.currency ||
+    [p, other].some(
+      (x) =>
+        x.currencyWarning ||
+        x.disputedSaleDate ||
+        x.discount ||
+        x.serviceCharge ||
+        x.tip ||
+        x.rounding ||
+        x.participants.length ||
+        x.splitAllocations.length,
+    ) ||
+    (other.total && cents(other.total) !== cents(p.total)) ||
+    (other.billDate && other.billDate !== p.billDate)
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(other.receiptText)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    [a, b].some(
+      (t) =>
+        t.split("\n")[0] !== p.merchantName ||
+        /\b(?:refund|void|tip|discount|gratuity|surcharge|change|credit applied)\b/i.test(
+          t,
+        ) ||
+        validNumericReceiptDates(t).length ||
+        getExplicitEvidenceDates(t).join() !== p.billDate!.slice(0, 10),
+    )
+  )
+    return null;
+  const lines = a.split("\n");
+  const first = lines.findIndex((l) => /\$\d+\.\d\d/.test(l));
+  if (
+    first < 1 ||
+    !lines
+      .slice(0, first - 1)
+      .some(
+        (l, i) =>
+          /^[a-z .'-]+, [A-Z]{2}$/i.test(l) &&
+          /^\d{5}-\d{4}$/.test(lines[i + 1]) &&
+          b.includes(l + "\n" + lines[i + 1]),
+      )
+  )
+    return null;
+  const tail = lines.slice(first),
+    summary = tail.findIndex((l) => l.startsWith("Subtotal "));
+  if (summary < 2 || tail.length !== summary + 5) return null;
+  const [sub, tax, total, label, payment] = tail.slice(summary);
+  const paid =
+    /^((?:Visa|Mastercard|Amex) \d{4}(?: \(Contactless\))?) (\$\d+\.\d\d)$/i.exec(
+      payment,
+    );
+  if (
+    !paid ||
+    label !== "Total" ||
+    total !== paid[2] ||
+    total !== "$" + p.total ||
+    sub !== "Subtotal $" + p.subtotal ||
+    tax !== "Sales Tax $" + p.tax ||
+    cents(p.subtotal) + cents(p.tax) !== cents(p.total)
+  )
+    return null;
+  const expected: string[] = [],
+    items: Bill["items"] = [];
+  let sum = 0;
+  for (const l of tail.slice(0, summary)) {
+    const m = /^(.+?) \$(\d+\.\d\d)$/.exec(l);
+    if (m) {
+      expected.push("$" + m[2], m[1]);
+      if (/^here$/i.test(m[1]) && m[2] === "0.00" && l === tail[summary - 1])
+        continue;
+      if (
+        !m[1].includes(" - ") ||
+        receiptMetadataLine(m[1]) ||
+        !(cents(m[2]) > 0)
+      )
+        return null;
+      items.push({ description: m[1], amount: m[2] });
+      sum += cents(m[2]);
+    } else {
+      const item = items.at(-1);
+      if (
+        !item ||
+        !/^\p{L}[\p{L} ,&'-]{0,79}$/u.test(l) ||
+        item.description.length + l.length > 490
+      )
+        return null;
+      item.description += " " + l;
+      expected.push(l);
+    }
+  }
+  expected.push(
+    "$" + p.subtotal,
+    "Subtotal",
+    "$" + p.tax,
+    "Sales Tax",
+    total,
+    label,
+    total,
+    paid[1],
+  );
+  const witness = b.replace(/^\$O\.00$/gm, "$0.00").split("\n");
+  const j = witness.findIndex((l) => l.includes("$"));
+  if (
+    j < 1 ||
+    witness.slice(j).join("\n") !== expected.join("\n") ||
+    sum !== cents(p.subtotal) ||
+    items.length < 2
+  )
+    return null;
+  return {
+    ...p,
+    items,
+    deviceItemEvidence: other.receiptText,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    confidence: Math.min(60, p.confidence),
   };
 }

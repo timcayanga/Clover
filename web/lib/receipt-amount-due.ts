@@ -218,7 +218,7 @@ export function recoverInclusiveFee(
     phone === p ||
     !p.backupParser?.schemaValidated ||
     (p.backupParser.confidence ?? 0) < 90 ||
-    visual.currency !== "USD" ||
+    (visual.currency != null && visual.currency !== "USD") ||
     visual.tip ||
     visual.discount ||
     visual.rounding ||

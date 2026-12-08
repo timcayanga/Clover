@@ -79,7 +79,11 @@ export function reviewDisplacedTable(
   // One restaurant bundle may have unpriced components. Keep their names
   // together. Do not assign a price to each component or mark it paid.
   if (
-    v.currency === "SGD" &&
+    (v.currency === "SGD" ||
+      ((v.currency == null ||
+        (v.currency === "USD" && v.currency_source_text === "$")) &&
+        p.currencySource === "user_default")) &&
+    (!p.tax || cents(p.tax) === cents(v.tax)) &&
     (p.currency === "SGD" || p.currencySource === "user_default") &&
     (p.backupParser.confidence ?? 0) >= 90 &&
     price(v.subtotal) &&
@@ -130,7 +134,40 @@ export function reviewDisplacedTable(
         row.quantity > 99
       )
         return p;
-      const name = flat(row.description);
+      let name = flat(row.description);
+      // For a displaced bundle column the visual reader sometimes joins
+      // letters across words. Only use a unique printed component when a
+      // second transcript independently supports its distinctive wording.
+      if (!reads.some((t) => key(t).includes(key(name)))) {
+        const matches = new Map<string, string>();
+        for (const text of reads)
+          for (const line of text.split("\n")) {
+            const m =
+              /^(\d+) +#? *([a-z][a-z0-9 ().-]{6,65}?)(?: +\$\d+\.\d\d)?$/i.exec(
+                line,
+              );
+            if (!m || +m[1] !== row.quantity || receiptMetadataLine(m[2]))
+              continue;
+            const norm = (t: string) => key(t).replace(/1/g, "l");
+            // A misread abbreviated prefix can affect several letters. Require
+            // identical parenthetical size and the same component position.
+            const prefix = /^[a-z]\. *[a-z]{4,} (\([a-z]+\))$/i;
+            const size = prefix.exec(name)?.[1];
+            const aligned =
+              size &&
+              prefix.exec(m[2])?.[1] === size &&
+              text.split("\n").filter((l) => /^\d+ +# +/.test(l))[
+                labels.length
+              ] === line;
+            if (receiptEditDistance(norm(m[2]), norm(name)) > (aligned ? 4 : 2))
+              continue;
+            const part = norm(m[2].replace(/^[a-z]\. +/i, ""));
+            if (part.length >= 7 && reads.every((t) => norm(t).includes(part)))
+              if (!matches.has(norm(m[2]))) matches.set(norm(m[2]), m[2]);
+          }
+        if (matches.size !== 1) return p;
+        name = [...matches.values()][0];
+      }
       if (
         key(name).length < 3 ||
         !reads.some((s) => key(s).includes(key(name)))
@@ -139,7 +176,11 @@ export function reviewDisplacedTable(
       labels.push((row.quantity > 1 ? row.quantity + " × " : "") + name);
     }
     const description = labels.join(" · ");
-    if (description.length > 180) return p;
+    if (
+      description.length > 180 ||
+      new Set(labels.map(key)).size !== labels.length
+    )
+      return p;
     return {
       ...review,
       currency: "SGD",
@@ -669,5 +710,391 @@ export function pairedCounterSubtotal(
     reviewOnlyItems: [],
     requiresReview: true,
     confidence: Math.min(65, p.confidence),
+  };
+}
+
+// Use two optical transcripts to attach options on count-first restaurant
+// checks. Require the entire priced sequence and the visual quantities to
+// reconcile before changing any label. Never move an amount between dishes.
+export function reviewCountedOptions(
+  p: Bill,
+  raw: string,
+  second?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = second && readLocalReceiptOcrText(second);
+  // Recover a missed payable only from the complete printed tax ladder.
+  // The second zero tax row can be mistaken for the combined tax.
+  if (
+    !p.total &&
+    a &&
+    b &&
+    v &&
+    p.backupParser?.schemaValidated &&
+    (p.backupParser.confidence ?? 0) >= 90 &&
+    price(v.total) &&
+    price(v.subtotal) &&
+    price(v.tax) &&
+    Array.isArray(v.line_items) &&
+    !p.discount &&
+    !p.tip &&
+    !p.serviceCharge &&
+    !p.rounding &&
+    !v.discount &&
+    !v.tip &&
+    !v.service_charge &&
+    (!p.subtotal || cents(p.subtotal) === cents(v.subtotal)) &&
+    (!Number(p.tax) || cents(p.tax) === cents(v.tax)) &&
+    !/\b(?:refund|void|deposit|partial|cancelled|discount)\b/i.test(a)
+  ) {
+    const footer = pairedFooter(a, b);
+    const rows = v.line_items.filter((i) => i?.amount != null);
+    if (
+      footer &&
+      footer[1] === money(v.subtotal) &&
+      footer[2] === money(v.tax) &&
+      footer[3] === money(v.total) &&
+      cents(v.subtotal) + cents(v.tax) === cents(v.total) &&
+      (a.match(/^amount due:/gim) ?? []).length === 1 &&
+      !/^(?:total|gratuity|tip|balance due) *:? *\$?\d/im.test(a) &&
+      rows.every((i) => price(i.amount) && typeof i.description === "string")
+    ) {
+      const candidate = {
+        ...p,
+        reviewOnlyItems: [],
+        total: footer[3],
+        subtotal: footer[1],
+        tax: footer[2],
+        items: rows.map((i) => ({
+          description: i.description,
+          amount: money(i.amount),
+        })),
+      };
+      const checked = reviewCountedOptions(candidate, raw, second, v);
+      return checked === candidate ? p : checked;
+    }
+  }
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !v ||
+    !p.backupParser?.schemaValidated ||
+    !Array.isArray(v.line_items) ||
+    !p.total ||
+    !p.subtotal ||
+    !price(v.total) ||
+    !price(v.subtotal) ||
+    cents(p.total) !== cents(v.total) ||
+    cents(p.subtotal) !== cents(v.subtotal) ||
+    p.currencyWarning ||
+    (v.currency && v.currency !== p.currency) ||
+    p.items.length < 3 ||
+    p.items.length > 80 ||
+    p.participants.length ||
+    p.splitAllocations.length
+  )
+    return p;
+  const table = a
+    .split(/^sub[ -]?total\b/im)[0]
+    .trim()
+    .split("\n");
+  const prices = table.flatMap((l, i) => {
+    const m = /^(.+?) +\$?(\d+\.\d\d)$/.exec(l.trim());
+    return m ? [{ i, label: m[1], value: m[2] }] : [];
+  });
+  const visual = v.line_items.filter((x) => x?.amount != null);
+  if (
+    prices.length !== p.items.length ||
+    visual.length !== prices.length ||
+    prices.reduce((sum, x) => sum + cents(x.value), 0) !== cents(p.subtotal)
+  )
+    return p;
+  const witness = key(b);
+  const items: Bill["items"] = [];
+  let extended = false;
+  for (const [j, line] of prices.entries()) {
+    const original = p.items[j],
+      reader = visual[j],
+      q = reader.quantity;
+    // An omitted unit price is recoverable only for a corroborated
+    // quantity that divides the printed extended price into whole cents.
+    const unit =
+      reader.unit_price ??
+      (Number.isSafeInteger(q) && q > 0 && cents(line.value) % q === 0
+        ? cents(line.value) / q / 100
+        : null);
+    if (
+      !Number.isSafeInteger(q) ||
+      q < 1 ||
+      q > 9999 ||
+      !price(unit) ||
+      !price(reader.amount) ||
+      cents(unit) * q !== cents(line.value) ||
+      cents(reader.amount) !== cents(line.value) ||
+      cents(original.amount) !== cents(line.value) ||
+      reader.participant_allocations?.length ||
+      (reader.currency && reader.currency !== p.currency)
+    )
+      return p;
+    const follow = table.slice(line.i + 1, prices[j + 1]?.i);
+    const count = new RegExp("^" + q + " +");
+    const detached = line.label === String(q);
+    const title = detached ? follow.shift() : line.label.replace(count, "");
+    if (
+      !title ||
+      !/[a-z]/i.test(title) ||
+      receiptMetadataLine(title) ||
+      follow.length > 3 ||
+      follow.some(
+        (t) =>
+          !/^>? *[a-z][a-z ,&.'-]{0,65}$/i.test(t) || receiptMetadataLine(t),
+      )
+    )
+      return p;
+    const base = original.description.replace(count, "").split(" · ")[0];
+    if (
+      !count.test(original.description) ||
+      (receiptEditDistance(key(title), key(base)) > 1 &&
+        receiptEditDistance(key([title, ...follow].join(" ")), key(base)) >
+          1) ||
+      !witness.includes(String(q) + key(title)) ||
+      !witness.includes(key(follow.join(" ")))
+    )
+      return p;
+    // Keep the two-reader spelling where the visual reader differs by one letter.
+    const description = title + (follow.length ? " · " + follow.join(" ") : "");
+    if (description.length > 450) return p;
+    extended ||= follow.length > 0;
+    items.push({
+      ...original,
+      description: q + " × " + description,
+      quantity: q,
+      unitPrice: unit.toFixed(2),
+    });
+  }
+  return extended
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}
+
+// A single counter sale can be recovered when both reads agree on the
+// whole payment equation, even if one misreads the merchant. Keep review.
+export function reviewCashNet(
+  p: Bill,
+  raw: string,
+  second?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  if (
+    p.total ||
+    !second ||
+    !v ||
+    !p.backupParser?.schemaValidated ||
+    p.currencyWarning ||
+    p.currency !== "USD" ||
+    (v.currency && v.currency !== p.currency) ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding ||
+    v.discount ||
+    v.tip ||
+    v.service_charge ||
+    v.rounding ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length !== 1 ||
+    !price(v.total) ||
+    !price(v.tax) ||
+    !price(v.subtotal)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(second);
+  if (!a || !b || a === b) return p;
+  const pattern =
+    /^1 +([a-z0-9][a-z0-9 &'-]{1,60}) +(\d+\.\d\d)\nNET +(\d+\.\d\d)\nTXTL +(\d*\.\d\d)\nTOTL +(\d+\.\d\d)\nCASH +(\d+\.\d\d)\nCHNG +(\d*\.\d\d)$/im;
+  const m = pattern.exec(a);
+  if (
+    !m ||
+    pattern.exec(b)?.[0] !== m[0] ||
+    [a, b].some((t) =>
+      /\b(?:refund|void|tip|discount|coupon|CAD|AUD|balance|total)\b|[£€₱]|\d*\.\d\d\s*$/im.test(
+        t.replace(pattern, "").replace(/^.*\bREG\w*$/gim, ""),
+      ),
+    )
+  )
+    return p;
+  const [, description, value, base, tax, total, cash, change] = m;
+  const row = v.line_items[0];
+  if (
+    !row ||
+    row.participant_allocations?.length ||
+    (row.currency && row.currency !== p.currency) ||
+    (row.quantity != null && row.quantity !== 1) ||
+    typeof row.description !== "string" ||
+    key(row.description) !== key(description) ||
+    receiptMetadataLine(description) ||
+    value !== base ||
+    !price(row.amount) ||
+    money(row.amount) !== base ||
+    money(v.subtotal) !== base ||
+    cents(v.tax) !== cents(tax) ||
+    money(v.total) !== total ||
+    cents(base) + cents(tax) !== cents(total) ||
+    cents(cash) - cents(change) !== cents(total)
+  )
+    return p;
+  return {
+    ...p,
+    total,
+    subtotal: base,
+    tax: money(v.tax),
+    items: [{ description, amount: value }],
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}
+
+function pairedFooter(a: string, b: string) {
+  const footer =
+    /^sub[ -]?total: +\$?(\d+\.\d\d)\ntax 1: +\$?(\d+\.\d\d)\ntax 2: +\$?0\.00\namount due: +\$?(\d+\.\d\d)$/im.exec(
+      a,
+    );
+  if (
+    !footer ||
+    [a, b].some((t) => (t.match(/^[a-z]{4,8} due:/gim) ?? []).length !== 1)
+  )
+    return null;
+
+  const other =
+    /^sub[ -]?total: +\$?(\d+\.\d\d)\ntax 1: +\$?(\d+\.\d\d)\ntax 2: +\$?0\.00\n[a-z]{4,8} due: +\$?([\da-z]+\.\d\d)$/gim;
+  const matches = [...b.matchAll(other)];
+  if (matches.length !== 1) return null;
+  const [, base, levy, due] = matches[0];
+  return base === footer[1] &&
+    levy === footer[2] &&
+    due.length === footer[3].length &&
+    (due.match(/[a-z]/gi) ?? []).length <= 1 &&
+    [...due].every((ch, i) => ch === footer[3][i] || /[a-z]/i.test(ch))
+    ? footer
+    : null;
+}
+
+// When two OCR transcripts contain the same ordered basket, each extended
+// price and both tax rows, the backup cannot add evidence about the arithmetic.
+export function pairedTaxLadder(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.merchantName ||
+    !p.billDate ||
+    h.currency !== p.currency ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        x.disputedSaleDate ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        x.discount ||
+        x.tip ||
+        x.serviceCharge ||
+        x.rounding,
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    /(?:^|\s)[−-]\$?\d|\b(?:refund|void|deposit|partial|cancelled|discount|balance due|coupon|change)\b|^(?:total|gratuity|tip) *:? *\$?\d/im.test(
+      a + "\n" + b,
+    )
+  )
+    return null;
+  const f = pairedFooter(a, b);
+  if (
+    !f ||
+    cents(f[1]) + cents(f[2]) !== cents(f[3]) ||
+    [a, b].some((t) => (t.match(/^sub[ -]?total:/gim) ?? []).length !== 1) ||
+    [p, h].some((x) => x.total && cents(x.total) !== cents(f[3]))
+  )
+    return null;
+  const first = a.slice(0, f.index).trim().split("\n"),
+    second = b.split(/^sub[ -]?total:/im)[0];
+  const values = (t: string) =>
+    [...t.matchAll(/\b\d+[.,]\d\d\b/g)].map((m) => m[0].replace(",", "."));
+  const prices = values(second);
+  if (
+    prices.length < 3 ||
+    prices.length > 80 ||
+    prices.join() !== values(first.join("\n")).join()
+  )
+    return null;
+  const lines = first.flatMap((l, i) => {
+    const m = /^(.+?) +(\d+\.\d\d)$/.exec(l);
+    return m ? [{ i, label: m[1], amount: m[2] }] : [];
+  });
+  if (
+    lines.length !== prices.length ||
+    lines.reduce((sum, x) => sum + cents(x.amount), 0) !== cents(f[1])
+  )
+    return null;
+  let witness = key(second.replace(/\b\d+[.,]\d\d\b/g, " "));
+  const items: Bill["items"] = [];
+  for (const [i, line] of lines.entries()) {
+    const rest = first.slice(line.i + 1, lines[i + 1]?.i);
+    const count = /^([1-9]\d{0,2})(?: +(.+))?$/.exec(line.label);
+    const q = count ? Number(count[1]) : 1;
+    const name = count ? (count[2] ?? rest.shift()) : line.label;
+    if (
+      !name ||
+      !/[a-z]/i.test(name) ||
+      receiptMetadataLine(name) ||
+      rest.length > 3 ||
+      rest.some(
+        (t) =>
+          !/^>? *[a-z][a-z ,&.'-]{0,65}$/i.test(t) || receiptMetadataLine(t),
+      ) ||
+      !cents(line.amount) ||
+      cents(line.amount) % q !== 0
+    )
+      return null;
+    const label = name + (rest.length ? " · " + rest.join(" ") : "");
+    const token = q + key(label),
+      at = witness.indexOf(token);
+    if (at < 0 || label.length > 450 || (i > 0 && at !== 0)) return null;
+    witness = witness.slice(at + token.length);
+    items.push({
+      description: q + " × " + label,
+      quantity: q,
+      amount: line.amount,
+      unitPrice: money(cents(line.amount) / q / 100),
+    });
+  }
+  if (witness) return null;
+  return {
+    ...p,
+    items,
+    subtotal: f[1],
+    tax: f[2],
+    total: f[3],
+    deviceItemEvidence: h.receiptText,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
   };
 }

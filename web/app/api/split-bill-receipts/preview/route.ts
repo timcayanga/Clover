@@ -3,7 +3,10 @@ import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
 import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
-import { reviewRegisterYear } from "@/lib/receipt-contact-date";
+import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
+import { reviewMerchantPosition, reviewBottleUnit } from "@/lib/receipt-register-spelling";
+import { pairedOptionMenu } from "@/lib/receipt-register-recap";
+import { reviewSupportedSaleDay, reviewRegisterYear } from "@/lib/receipt-contact-date";
 import { pairedVenueBasket } from "@/lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "@/lib/receipt-pickup-table";
 import { restoreRegisterSpelling } from "@/lib/receipt-register-spelling";
@@ -409,6 +412,8 @@ export async function POST(request: Request) {
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
           const agreed = register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
+              ?? pairedOptionMenu(preview, phone ?? deviceRead?.spelling)
+              ?? pairedTaxLadder(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterSubtotal(preview, phone)
               ?? corroboratedGuestCheck(preview, phone)
               ?? pairedCanadianSale(preview, phone)
@@ -538,6 +543,11 @@ export async function POST(request: Request) {
           preview = retainPaidCounterTotal(preview);
           preview = recoverMarginTip(preview, phone);
           preview = mixedMenuTax(preview, initial.receiptText, secondText);
+          preview = reviewCashNet(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewCountedOptions(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewMerchantPosition(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewBottleUnit(preview, initial.receiptText);
+          preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

@@ -757,7 +757,9 @@ const mergeBackupFields = (
   }
   if (
     backupAudit.schemaValidated &&
-    backupConfidence >= 90 &&
+    (backupConfidence >= 90 ||
+      (backupConfidence >= 85 && !backupAllocations.length && asAmount(backup.tip) &&
+        /^gratuity[.:]? +\$?\d+\.\d\d$/im.test(discountText))) &&
     currency === "USD" &&
     (!reportedCurrency || reportedCurrency === currency) &&
     !localPreview.currencyWarning &&
@@ -768,6 +770,7 @@ const mergeBackupFields = (
     !backupItems.some((item) => isReceiptTenderLabel(item.description))
   ) {
     if (
+      backupConfidence >= 90 &&
       !conflictingAmounts &&
       !discount &&
       !tip &&
@@ -1073,7 +1076,7 @@ const mergeBackupFields = (
   // Require the nonzero department, tax, payable, tender and each item price.
   if (
     backupAudit.schemaValidated &&
-    backupConfidence >= 90 &&
+    (backupConfidence >= 90 || (backupConfidence >= 85 && /^paid +cash *$/im.test(discountText))) &&
     currency === "USD" &&
     (!reportedCurrency || reportedCurrency === currency) &&
     !localPreview.currencyWarning &&

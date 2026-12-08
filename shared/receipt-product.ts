@@ -14,13 +14,14 @@ export function pricedProduct(row: Source): string | null {
   if (
     typeof q !== "number" ||
     !Number.isSafeInteger(q) ||
-    q < 2 ||
+    q < 1 ||
     q > 9999 ||
     typeof u !== "string" ||
     !(cents(u) > 0) ||
     q * cents(u) !== cents(row.amount)
   )
     return null;
+  if (q === 1 && !d.startsWith("1 × ")) return null;
   const suffix =
     /^(.+?)\s*(?:\(\s*(\d+)\s*@\s*\$?(\d+\.\d\d)\s*\)|·\s*(\d+)\s*×\s*(\d+\.\d\d))$/u.exec(
       d,
@@ -68,7 +69,7 @@ export function receiptLabels(payload: unknown) {
         typeof row?.description !== "string" ||
         typeof row.amount !== "string" ||
         !row.productName ||
-        !(cents(row.amount) > 0) ||
+        !(cents(row.amount) >= 0) ||
         productParts(row, text)?.productName !== row.productName
       )
         continue;
@@ -106,6 +107,30 @@ export function productParts(
   text = "",
 ): { productName: string; selection?: string } | null {
   const name = pricedProduct(row) ?? row.description;
+  // Leading single counts are ambiguous on their own. Require a repeated
+  // count column and a matching unit price. Preserve sizes and pack names.
+  if (
+    row.quantity === 1 &&
+    typeof row.unitPrice === "string" &&
+    cents(row.unitPrice) === cents(row.amount) &&
+    /^1 \p{L}/u.test(name) &&
+    !/^1 (?:oz|ml|kg|lb|pack|piece|inch|course|wing|egg|slice)\b/i.test(name) &&
+    (text.match(/^1 [a-z].+ \d+\.\d\d$/gim) ?? []).length >= 3 &&
+    text
+      .toLowerCase()
+      .split(/\r?\n/)
+      .some(
+        (line, i, lines) =>
+          line === name.toLowerCase() + " " + row.amount ||
+          (line === name.slice(2).toLowerCase() + " " + row.amount &&
+            lines[i + 1] === "1") ||
+          (line === "1 " + row.amount &&
+            lines[i + 1] === name.slice(2).toLowerCase()),
+      )
+  )
+    return { productName: name.slice(2), selection: "1 ×" };
+  const printed = printedProduct(row, text);
+  if (printed) return printed;
   // Numbered menus distinguish an order count from the printed dish code.
   const numbered = /^([1-9]\d?) (#\d+ \p{L}.+)$/u.exec(name);
   if (
@@ -210,7 +235,7 @@ export function separateProducts(
       separateProduct &&
       line?.description === row.description &&
       cents(line.amount) === cents(row.amount) &&
-      cents(row.amount) > 0
+      cents(row.amount) >= 0
         ? productParts(row, text)
         : null;
     return { ...row, ...parts };
@@ -232,4 +257,96 @@ export function separateProducts(
       return original;
     },
   );
+}
+
+// Preserve the complete line on screen. Separate quantity, included options
+// and unit notation only when the same priced row is in the transcript.
+function printedProduct(row: Source, text: string) {
+  if (!text) return null;
+  const q = /^([1-9]\d{0,2}) × (.+?)(?: @ (\d+\.\d\d))?$/.exec(row.description);
+  if (
+    q &&
+    +q[1] > 1 &&
+    (q[3] || cents(row.amount) === 0) &&
+    (row.quantity == null || row.quantity === +q[1]) &&
+    (row.unitPrice == null || row.unitPrice === (q[3] ?? "0.00")) &&
+    +q[1] * cents(q[3] ?? "0.00") === cents(row.amount)
+  ) {
+    const expected =
+      q[1] +
+      " " +
+      q[2] +
+      (q[3] ? " @ " + q[3] : "") +
+      " " +
+      Number(row.amount).toFixed(2);
+    if (
+      text
+        .split(/\r?\n/)
+        .filter((l) => l.trim().replace(/\s+/g, " ") === expected).length === 1
+    )
+      return { productName: q[2], selection: q[1] + " × " + (q[3] ?? "0.00") };
+  }
+  if (!(cents(row.amount) > 0)) return null;
+  const options = text.split(/\r?\n/);
+  const followsPrice = (title: string, match: (option: string) => boolean) =>
+    options.some((line, i) => {
+      const priced = /^(.+?) +\$?(\d+\.\d\d)$/.exec(line);
+      return (
+        !!priced &&
+        title.startsWith(priced[1] + " ") &&
+        cents(priced[2]) === cents(row.amount) &&
+        match(options[i + 1] ?? "")
+      );
+    });
+  const extra = /^(.+, .+) \(\$(\d+\.\d\d)\)$/.exec(row.description);
+  if (
+    extra &&
+    cents(extra[2]) < cents(row.amount) &&
+    followsPrice(
+      row.description,
+      (option) =>
+        row.description.endsWith(" " + option) &&
+        option.includes("($" + extra[2] + ")"),
+    )
+  )
+    return { productName: extra[1], selection: "$" + extra[2] };
+  const heat = /^(.+\()([^()]+?) ([1-5])(\*{1,5}) ([^()]+\))$/.exec(
+    row.description,
+  );
+  if (
+    heat &&
+    +heat[3] === heat[4].length &&
+    followsPrice(row.description, (option) =>
+      option.includes("[" + heat[3] + heat[4] + "]"),
+    )
+  )
+    return {
+      productName: heat[1] + heat[2] + " " + heat[5],
+      selection: heat[3] + heat[4],
+    };
+  // Only separate a list of choices following a priced menu heading. Ordinary
+  // wrapped descriptions, independent charges and duplicate headings stay intact.
+  if (!row.description.includes(" - ")) return null;
+  const lines = text.split(/\r?\n/).map((s) => s.trim());
+  const found = [];
+  for (const [i, l] of lines.entries()) {
+    const match = /^(.+ - .+?)\s+\$?(\d+\.\d\d)$/.exec(l);
+    if (
+      !match ||
+      cents(match[2]) !== cents(row.amount) ||
+      !row.description.startsWith(match[1] + " ")
+    )
+      continue;
+    const selection = row.description.slice(match[1].length + 1);
+    if (
+      !/^(?:vegan\b|vegetarian\b|choice of\b)|, .+, /i.test(selection) ||
+      /[\d$]/.test(selection)
+    )
+      continue;
+    for (let count = 1; count <= 4 && i + count < lines.length; count++) {
+      if (lines.slice(i + 1, i + 1 + count).join(" ") === selection)
+        found.push({ productName: match[1], selection });
+    }
+  }
+  return found.length === 1 ? found[0] : null;
 }

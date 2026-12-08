@@ -160,3 +160,11 @@ A numbered menu code belongs to the product. Preserve the count alongside it.
 A complimentary item can produce two valid subtotals. Require both optical
 reads to support the gross, single credit, net and item prices before recovering
 a suggestion. Leave it in review. Never infer a missing multi-unit price.
+
+## Cross-checking item tables
+
+- Preserve the raw optical transcripts and full item descriptions. Keep counts, unit prices, included choices and preparation notes with their purchase. Never charge twice for an extended price, included gratuity or tender.
+- Skip the online backup for the paired menu and tax-table layouts only when the independent readings support the ordered names, prices and printed arithmetic. Keep suggestions editable and subject to review. Do not use stored answers or reference labels to choose a route.
+- A bare dollar sign is ambiguous. A missing provider currency can be resolved from corroborated location and settlement evidence. An explicit conflicting currency still needs review.
+- Prefer a supported storefront over an airport location or cashier. Preserve uncertainty when the date order or printed spelling conflicts. Do not expand menu abbreviations or change a compulsory charge into a tip to match an annotation.
+- For device benchmarks keep the original reference set fixed. Record unsuccessful attempts, exclude recorded provider responses from live timing, and distinguish save and reload over USB from production camera timing.

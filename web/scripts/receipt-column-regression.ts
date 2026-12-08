@@ -524,6 +524,9 @@ import { recoverCodedServiceTable } from "../lib/receipt-sterling-table";
       { description: "Soup", quantity: 1, unit_price: 6, amount: 6 },
     ],
   };
+  const extended = {...visual, currency:null, line_items:visual.line_items.map(i=>({...i,amount:i.unit_price,unit_price:null}))};
+  assert.equal(recoverCodedServiceTable(one,two,extended).items[0].unitPrice,"2.00");
+  assert.equal(recoverCodedServiceTable(one,two,{...extended,currency:"EUR"}),one);
   const result = recoverCodedServiceTable(one, two, visual);
   assert.equal(result.items[0].amount, "4.00");
   assert.equal(result.items[0].unitPrice, "2.00");

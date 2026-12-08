@@ -1,6 +1,7 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
+  getExplicitEvidenceDates,
   singlePrintedPurchaseDate,
   reviewUSNumericDate,
   validNumericReceiptDates,
@@ -362,4 +363,98 @@ export function reviewRegisterYear(p: Bill, raw: string, phone?: string): Bill {
     requiresReview: true,
     confidence: Math.min(35, p.confidence),
   };
+}
+
+// Recover a review suggestion only when the already-paid read can be
+// independently tied to the printed sale. Never resolve competing years.
+export function reviewSupportedSaleDay(
+  p: Bill,
+  raw: string,
+  other?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  if (
+    p.billDate ||
+    p.disputedSaleDate ||
+    !p.total ||
+    !p.backupParser?.schemaValidated ||
+    !v ||
+    typeof v.transaction_date !== "string" ||
+    typeof v.total !== "number" ||
+    v.total !== Number(p.total) ||
+    (v.currency && v.currency !== p.currency) ||
+    p.currencyWarning
+  )
+    return p;
+  const day = v.transaction_date;
+  if (!/^20\d\d-\d\d-\d\d$/.test(day)) return p;
+  const date = new Date(day + "T00:00:00Z");
+  if (
+    !Number.isFinite(+date) ||
+    date.toISOString().slice(0, 10) !== day ||
+    +date > Date.now() + 86400000
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = (other && readLocalReceiptOcrText(other)) || "";
+  if (
+    !a ||
+    a === b ||
+    /\b(?:expiry|expires|reprint|valid until|due date|delivery date|statement period)\b/i.test(
+      a + "\n" + b,
+    )
+  )
+    return p;
+  const [year, m, d] = day.split("-").map(Number);
+  const head = a.split("\n").slice(0, 15).join("\n");
+  const rows = validNumericReceiptDates(a + "\n" + b);
+  if ([...getExplicitEvidenceDates(a + "\n" + b)].some((x) => x !== day))
+    return p;
+  const numeric =
+    rows.length > 0 &&
+    rows.every(
+      ([, l, , r, y]) =>
+        +y + (y.length === 2 ? 2000 : 0) === year &&
+        ((+l === m && +r === d) || (+l === d && +r === m)),
+    );
+  if (rows.length && !numeric) return p;
+  const sale =
+    /\b(?:host|server|sale|ticket|table|cashier|check|order)\b/i.test(head);
+  if (!sale) return p;
+  // Do not choose a date order from a phone number or currency.
+  let supported = numeric && head.includes(rows[0][0]) && (m === d || d > 12);
+  if (!rows.length) {
+    // A damaged three-letter month can be suggested if exactly one month
+    // fits the visual date. If another read exists, require its day and month ending.
+    const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+    const hits = [
+      ...head.matchAll(/\b([a-z]{3}) +(\d{1,2})[.,] +(20\d\d)\b/gi),
+    ];
+    if (hits.length === 1) {
+      const [, word, dt, yr] = hits[0],
+        token = word.toLowerCase();
+      const possible = months.filter(
+        (mon) => [...mon].filter((c, i) => c !== token[i]).length <= 1,
+      );
+      supported =
+        possible.length === 1 &&
+        possible[0] === months[m - 1] &&
+        +dt === d &&
+        +yr === year &&
+        /\b\d{1,2}:\d\d\s*[AP]M\b/i.test(head) &&
+        (!b ||
+          new RegExp(
+            "\\b[a-z]?" + token.slice(1) + " +" + dt + "[.,] +" + yr + "\\b",
+            "i",
+          ).test(b));
+    }
+  }
+  return supported
+    ? {
+        ...p,
+        billDate: date.toISOString(),
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
 }

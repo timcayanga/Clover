@@ -1,3 +1,4 @@
+import {receiptEditDistance} from "./receipt-paired-header";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   readReceiptOpticalEvidence,
@@ -103,6 +104,126 @@ export function restoreRegisterSpelling(
         items,
         requiresReview: true,
         confidence: Math.min(p.confidence, 65),
+      }
+    : p;
+}
+
+// A final digit in a beverage packaging abbreviation is a common OCR
+// substitution. Keep the scan unchanged and suggest the spelling for review.
+export function reviewBottleUnit(p: Bill, raw: string): Bill {
+  const text = readLocalReceiptOcrText(raw);
+  if (
+    !text ||
+    !p.total ||
+    !p.subtotal ||
+    p.items.some((i) => !i.amount) ||
+    p.items.reduce((s, i) => s + money(i.amount!), 0) !== money(p.subtotal)
+  )
+    return p;
+  let changed = false;
+  const items = p.items.map((i) => {
+    if (
+      !/\b(?:soda|cola|coke|water|beer|wine|juice|lager|cider) bt1$/i.test(
+        i.description,
+      ) ||
+      !text.toLowerCase().includes(i.description.toLowerCase() + " " + i.amount)
+    )
+      return i;
+    changed = true;
+    return { ...i, description: i.description.slice(0, -1) + "l" };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(55, p.confidence),
+      }
+    : p;
+}
+
+// A location below a concession name and a cashier below the change line
+// are common false merchants. Keep the original header as evidence.
+export function reviewMerchantPosition(
+  p: Bill,
+  raw: string,
+  other?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  const a = readLocalReceiptOcrText(raw)?.trim(),
+    b = other && readLocalReceiptOcrText(other)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !p.merchantName ||
+    p.participants.length ||
+    p.splitAllocations.length
+  )
+    return p;
+  const head = a.split("\n"),
+    second = b.split("\n");
+  const visual =
+    p.backupParser?.schemaValidated && typeof v?.merchant_raw === "string"
+      ? key(v.merchant_raw)
+      : "";
+  let name = "";
+  const airport = head
+    .slice(1, 5)
+    .findIndex(
+      (l) =>
+        /\b(?:intl|international) airport$/i.test(l) &&
+        key(l) === key(p.merchantName!),
+    );
+  if (airport >= 0 && /\bairport\b/i.test(second.slice(0, 5).join(" "))) {
+    const shop = head[airport].trim();
+    if (
+      /^[\p{L} &'’.-]{3,65} (?:grill[e]?|cafe|restaurant|kitchen|coffee|bar|market|bistro|bakery)$/iu.test(
+        shop,
+      ) &&
+      (visual.includes(key(shop)) ||
+        second.slice(0, 5).some((l) => key(l) === key(shop)))
+    )
+      name = shop;
+  }
+  const branch =
+    /^([a-z][a-z'’&.-]{3,40}) +([a-z][a-z &'-]{2,45}) +#(\d{2,10})$/i;
+  const x = branch.exec(head[0]),
+    y = branch.exec(second[0]);
+  const staff = (t: string) => key(t).replace(/8/g, "B");
+  const footer = (t: string) =>
+    t
+      .split(/^CHNG +\d*\.\d\d$/im)[1]
+      ?.split("\n")
+      .some((l) => staff(l) === staff(p.merchantName!));
+  if (
+    x &&
+    y &&
+    x[3] === y[3] &&
+    key(x[1]) === key(y[1]) &&
+    key(x[2]) !== key(y[2]) &&
+    /^\d+ +[a-z]/i.test(head[1]) &&
+    key(head[1]) === key(second[1]) &&
+    ((footer(a) && footer(b)) ||
+      // A single damaged descriptor following the same possessive brand
+      // can itself be selected as the merchant. Preserve both raw readings.
+      ([x[0], y[0], x[1] + " " + x[2], y[1] + " " + y[2]].some(
+        (t) => key(t) === key(p.merchantName!),
+      ) &&
+        /^[a-z]{5,}$/i.test(x[2]) &&
+        /^[a-z]{5,}$/i.test(y[2]) &&
+        receiptEditDistance(key(x[2]), key(y[2])) === 1))
+  ) {
+    // Use only the agreed trade name if it stands on its own. Never take
+    // a generic leading word from a longer business name.
+    if (/['’]s$/i.test(x[1])) name = x[1];
+  }
+  return name
+    ? {
+        ...p,
+        merchantName: name,
+        requiresReview: true,
+        confidence: Math.min(40, p.confidence),
       }
     : p;
 }
