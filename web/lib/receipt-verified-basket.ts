@@ -2252,6 +2252,29 @@ export function reviewHeaderAndGlyphs(
         confidence: Math.min(50, p.confidence),
       };
     }
+    // Two readers locating the same city below the street rule it out
+    // as a seller even if they cannot agree on the sign above it.
+    const city = p.merchantName?.trim();
+    const belowStreet = (tail: string) =>
+      tail.trim().split("\n")[0]?.trim().toLowerCase() === city?.toLowerCase();
+    const other = b.split(/^\d+ +[A-Z].+\b(?:DR|RD|ST|AVE|BLVD|ROAD|STREET)\.?$/im);
+    if (
+      city &&
+      /^[a-z .'-]+, +[A-Z]{2}(?: +\d{5})?$/i.test(city) &&
+      beforeAddress.length === 2 &&
+      other.length === 2 &&
+      belowStreet(beforeAddress[1]) &&
+      belowStreet(other[1]) &&
+      !header.some((t) => key(t) === key(city))
+    ) {
+      p = {
+        ...p,
+        merchantName: null,
+        requiresReview: true,
+        confidence: Math.min(p.confidence, 35),
+      };
+    }
+
   }
   // Optical reading A has the complete initial. B preserves punctuation
   // but clips one leading letter. Require a unique price and matching suffix.

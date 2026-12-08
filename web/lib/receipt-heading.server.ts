@@ -183,8 +183,12 @@ export async function emphasizeMissingHeading(
       .toBuffer();
     const { channels } = await sharp(sample).stats();
     if (channels[0].mean >= 128) return jpeg;
-    const detail = await sharp(crop)
-      .negate()
+    // Preserve the neighboring words and natural polarity. An isolated
+    // inverted word can be expanded into an unrelated longer name.
+    const detail = await sharp(jpeg)
+      .extract({ left, top, width: width - left, height: cropHeight })
+      .greyscale()
+      .normalize()
       .resize(840, 660, { fit: "contain", background: "white" })
       .sharpen({ sigma: 1 })
       .png()

@@ -4420,6 +4420,15 @@ import { pairedStationMenu } from "../lib/receipt-verified-basket";
   });
   const p = { ...scan(""), merchantName: "Springfield, CA", total: "8.00" };
   const visual = { merchant_raw: "Orchard Garden Market", total: 8 };
+  const located = encodeLocalReceiptOcr({
+    text: "Garden\nMarket\nOrchard\n123 Elm Rd.\nSpringfield, CA",
+  });
+  const uncertain = reviewHeaderAndGlyphs(p, raw, located, {
+    ...visual,
+    merchant_raw: "Forest Garden Market",
+  });
+  assert.equal(uncertain.merchantName, null);
+  assert.equal(uncertain.requiresReview, true);
   assert.equal(
     reviewHeaderAndGlyphs(p, raw, phone, visual).merchantName,
     visual.merchant_raw,
