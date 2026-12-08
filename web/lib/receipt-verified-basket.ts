@@ -2156,6 +2156,45 @@ function reviewedSign(
   }
 }
 
+// Correct an isolated OCR digit inside a word only if another reader
+// saw the corresponding letter on the same uniquely priced quantity row.
+function pairedWordGlyph(p: Bill, a: string, b: string): Bill {
+  if (!p.items.some((i) => /[a-z]{2}[10][a-z]{2}/i.test(i.description)))
+    return p;
+  const rows = (text: string) =>
+    Array.from(text.matchAll(/^(.{3,90}?) +([1-9]\d?) +\$?(\d+\.\d\d) *$/gm));
+  const first = rows(a),
+    second = rows(b);
+  let changed = false;
+  const items = p.items.map((i) => {
+    const word = i.description;
+    if (
+      !/^[a-z ()'-]+[10][a-z ()'-]+$/i.test(word) ||
+      !/[a-z]{2}[10][a-z]{2}/i.test(word)
+    )
+      return i;
+    const price = (m: RegExpMatchArray) => cents(+m[3]) === cents(Number(i.amount));
+    const left = first.filter(price),
+      right = second.filter(price);
+    if (left.length !== 1 || right.length !== 1 || left[0][2] !== right[0][2])
+      return i;
+    const clean = word.toLowerCase().replace("1", "l").replace("0", "o");
+    const pair = [left[0][1], right[0][1]];
+    if (!pair.includes(word) || !pair.some((t) => t.toLowerCase() === clean))
+      return i;
+    changed = true;
+    return { ...i, description: pair.find((t) => t !== word)! };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}
+
 export function reviewHeaderAndGlyphs(
   p: Bill,
   raw: string,
@@ -2165,6 +2204,7 @@ export function reviewHeaderAndGlyphs(
   const a = readLocalReceiptOcrText(raw)?.trim(),
     b = secondary && readLocalReceiptOcrText(secondary);
   if (!a || protectedBasket(p)) return p;
+  if (b) p = pairedWordGlyph(p, a, b);
   const sign = b && reviewedSign(p, raw, a, b, v);
   if (sign) return { ...p, merchantName: sign, requiresReview: true, confidence: Math.min(40, p.confidence) };
   const grocery = b && reviewRegisterType(p, a, b);
@@ -2231,7 +2271,15 @@ export function reviewHeaderAndGlyphs(
       const label = rows[0][2];
       if (
         !/^[a-z]/i.test(label) ||
-        receiptEditDistance(fold(label), fold(item.description)) > 1
+        (receiptEditDistance(fold(label), fold(item.description)) > 1 &&
+          !(
+            /^n[a-z]+['’][a-z] /i.test(item.description) &&
+            /^m/i.test(label) &&
+            fold(label) ===
+              fold(
+                "m" + item.description.slice(1).replace(/(['’][a-z]) /i, "$1s "),
+              )
+          ))
       )
         return item;
       const candidates = b
@@ -2252,6 +2300,7 @@ export function reviewHeaderAndGlyphs(
         confidence: Math.min(45, p.confidence),
       };
   }
+
   // A short logo can repeat inside a longer printed trading name.
   // Require both a supporting subtitle and the same business type on
   // the full line. Never complete an unfamiliar brand from a dictionary.
@@ -2992,6 +3041,88 @@ export function pairedServiceTax(p: Bill, secondary?: string): Bill | null {
   };
 }
 
+// Packaging above a restaurant slip can dominate the first OCR lines.
+// Anchor the seller to its address and require the complete same priced
+// basket, printed date and gross amount in both independent transcripts.
+function pairedAddressMenu(p: Bill, a: string, b: string): Bill | null {
+  if (
+    protectedBasket(p) ||
+    !p.billDate ||
+    p.disputedSaleDate ||
+    p.currency !== "SGD" ||
+    p.tip ||
+    p.tax ||
+    p.serviceCharge ||
+    p.discount ||
+    p.rounding
+  )
+    return null;
+  function parse(text: string) {
+    if (
+      /\b(void|refund|discount|subtotal|change|deposit|balance)\b/i.test(
+        text,
+      ) ||
+      text.match(/^Grand Total\b/gim)?.length !== 1
+    )
+      return null;
+    const names = [
+      ...text.matchAll(
+        /^([A-Za-z][A-Za-z &'’-]{2,48})\n(Block +\d+,[^\n]+\n[^\n]+\nSingapore +\d{6})\nTel:/gim,
+      ),
+    ];
+    if (names.length !== 1 || text.match(/^Date:/gim)?.length !== 1)
+      return null;
+    const m =
+      /^Date: +(20\d\d)\/(\d\d)\/(\d\d) +\d\d:\d\d:\d\d\nServer: [^\n]+\n([\s\S]{1,3000}?)\nGrand Total *[$:] *(\d+\.\d\d)\s*(?:GST\s*\d*)?\s*$/im.exec(
+        text,
+      );
+    if (
+      !m ||
+      (names[0].index ?? Infinity) >= m.index ||
+      text.trim() !== text.slice(0, m.index + m[0].length).trim() ||
+      m.slice(1, 4).join("-") !== p.billDate?.slice(0, 10) ||
+      cents(+m[5]) !== cents(Number(p.total))
+    )
+      return null;
+    const items: Bill["items"] = [];
+    let sum = 0;
+    for (const row of m[4].split("\n")) {
+      if (/^(?:1 *x|x|\/)$/i.test(row)) continue;
+      const line = /^([A-Za-z][A-Za-z &'’-]{1,60}) +\$(\d+\.\d\d)$/.exec(row);
+      if (!line || +line[2] <= 0) return null;
+      items.push({ description: line[1], amount: line[2] });
+      sum += cents(+line[2])!;
+    }
+    if (items.length < 2 || sum !== cents(+m[5])) return null;
+    return { merchantName: names[0][1], address: names[0][2], items };
+  }
+  const x = parse(a),
+    y = parse(b);
+  if (
+    !x ||
+    !y ||
+    key(x.merchantName) !== key(y.merchantName) ||
+    key(x.address) !== key(y.address) ||
+    x.items.length !== y.items.length ||
+    x.items.some(
+      (t, j) =>
+        key(t.description) !== key(y.items[j].description) ||
+        t.amount !== y.items[j].amount,
+    )
+  )
+    return null;
+  return {
+    ...p,
+    merchantName: x.merchantName,
+    items: x.items,
+    subtotal: p.total,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
 // Layout markers only select a validator. Every validator still requires
 // its own independent optical and financial checks before skipping vision.
 export function pairedPrintedTable(p: Bill, secondary?: string): Bill | null {
@@ -3007,6 +3138,7 @@ export function pairedPrintedTable(p: Bill, secondary?: string): Bill | null {
   if (/^Tisch /im.test(text)) return pairedEuroTable(p, secondary);
   if (/^Total Sales \(Inclusive of GST\)/im.test(text))
     return pairedInclusiveProduct(p, secondary);
+  if (/^Grand Total *\$/im.test(text)) return pairedAddressMenu(p,text,readLocalReceiptOcrText(secondary) || "");
   if (/^SUBTTL /im.test(text)) return pairedServiceTax(p, secondary);
   return null;
 }

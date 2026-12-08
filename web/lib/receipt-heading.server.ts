@@ -58,6 +58,36 @@ export function missingHeadingBox(raw: string, width: number, height: number) {
       height: Math.floor(height * first.box[1]),
     };
   }
+  // Inverted logos beside a large two-line heading are often read
+  // out of order. Magnify the logo only when it sits above an address.
+  const street = evidence.find(
+    (r) =>
+      r.box[1] < 0.55 &&
+      /^\d+ .+\b(?:DR|RD|ST|AVE|BLVD)\.?$/i.test(r.text.trim()),
+  );
+  if (street) {
+    const above = evidence.filter(
+      (r) => r.box[3] < street.box[1] && street.box[1] - r.box[1] < 0.19,
+    );
+    const logo = above.find(
+      (r) =>
+        /^[A-Z]{4,16}$/.test(r.text) &&
+        r.box[2] < 0.5 &&
+        above.filter((t) => t.box[0] > r.box[2] && /^[A-Z]{3,20}$/.test(t.text))
+          .length >= 2,
+    );
+    if (logo && street.box[1] > logo.box[1] + 0.01) {
+      const left = Math.max(0, Math.floor((logo.box[0] - 0.05) * width)),
+        top = Math.max(0, Math.floor((logo.box[1] - 0.115) * height));
+      return {
+        left,
+        top,
+        width: Math.ceil((logo.box[2] + 0.03) * width) - left,
+        height: Math.floor(street.box[1] * height) - top,
+        invertedCandidate: true,
+      };
+    }
+  }
   if (height > 768) return null;
   const rows = evidence
     .filter((r) => r.box[0] < 0.54 && r.box[2] > 0.46 && r.box[1] < 0.55)
@@ -105,7 +135,7 @@ export async function emphasizeMissingHeading(
   const box = missingHeadingBox(raw, width, height);
   if (!box) return jpeg;
   const { default: sharp } = await import("sharp");
-  if (box.top === 0 && width <= 1400) {
+  if (!("invertedCandidate" in box) && box.top === 0 && width <= 1400) {
     const detail = await sharp(jpeg)
       .extract(box)
       .greyscale()
@@ -129,6 +159,47 @@ export async function emphasizeMissingHeading(
           left: Math.floor((1400 - width) / 2),
           top: detail.info.height + 16,
         },
+      ])
+      .jpeg({ quality: 96 })
+      .toBuffer();
+  }
+  if ("invertedCandidate" in box) {
+    const { left, top, width: cropWidth, height: cropHeight } = box;
+    const crop = await sharp(jpeg)
+      .extract({ left, top, width: cropWidth, height: cropHeight })
+      .greyscale()
+      .normalize()
+      .png()
+      .toBuffer();
+    // Sample the lettering area. White margins can dominate the full logo.
+    const sample = await sharp(crop)
+      .extract({
+        left: Math.floor(cropWidth * 0.22),
+        top: Math.floor(cropHeight * 0.57),
+        width: Math.max(1, Math.floor(cropWidth * 0.55)),
+        height: Math.max(1, Math.floor(cropHeight * 0.26)),
+      })
+      .png()
+      .toBuffer();
+    const { channels } = await sharp(sample).stats();
+    if (channels[0].mean >= 128) return jpeg;
+    const detail = await sharp(crop)
+      .negate()
+      .resize(840, 660, { fit: "contain", background: "white" })
+      .sharpen({ sigma: 1 })
+      .png()
+      .toBuffer();
+    return sharp({
+      create: {
+        width: Math.max(width, 840),
+        height: height + 676,
+        channels: 3,
+        background: "white",
+      },
+    })
+      .composite([
+        { input: detail, left: 0, top: 0 },
+        { input: jpeg, left: 0, top: 676 },
       ])
       .jpeg({ quality: 96 })
       .toBuffer();

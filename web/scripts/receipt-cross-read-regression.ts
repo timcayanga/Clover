@@ -1,3 +1,4 @@
+import { pairedPrintedTable as menuRoute } from "../lib/receipt-verified-basket";
 import { suggestReversedDate } from "../lib/receipt-contact-date";
 import { pairedCounterSubtotal, reviewTrailingCredit, reviewDisplacedTable, normalizePricedSides, retainDisputedTax } from "../lib/receipt-reviewed-table";
 import { receiptNonMerchant } from "../lib/receipt-cross-read";
@@ -4609,5 +4610,88 @@ import { pairedServiceTax } from "../lib/receipt-verified-basket";
   assert.equal(pick().merchantName, merchantName);
   readings[0] = { text: original, confidence: 0.92 };
   assert.equal(pick().merchantName, merchantName);
+}
+// Both labels and prices matter. Do not alter product codes.
+{
+  const p = {
+    ...scan(""),
+    items: [{ description: "Go1den Apple", amount: "3.00" }],
+  };
+  const pick = (other: string) =>
+    reviewHeaderAndGlyphs(
+      p,
+      encodeLocalReceiptOcr({ text: "Go1den Apple 1 $3.00" }),
+      encodeLocalReceiptOcr({ text: other }),
+    ).items[0].description;
+  assert.equal(pick("Golden Apple 1 $3.00"), "Golden Apple");
+  for (const bad of [
+    "Golden Apple 1 $4.00",
+    "Golden Apple 2 $3.00",
+    "Golden Apple 1 $3.00\nTea 1 $3.00",
+    "Gold Apple 1 $3.00",
+  ])
+    assert.equal(pick(bad), "Go1den Apple");
+}
+// Ignore surrounding packaging only with two complete, agreeing menus.
+{
+  const text =
+    "Paper products\nSun Cafe\nBlock 21, Hill Road\nUnit 9\nSingapore 123456\nTel: 555\nDate: 2025/01/20 12:10:40\nServer: R\n1 X\nGreen Tea $2.00\nCake $4.00\nGrand Total $6.00\nGST";
+  const p = {
+    ...scan(""),
+    receiptText: encodeLocalReceiptOcr({ text }),
+    billDate: "2025-01-20T00:00:00.000Z",
+    currency: "SGD",
+    total: "6.00",
+    tax: null,
+    serviceCharge: null,
+  };
+  const pick = (other: string) =>
+    menuRoute(p, encodeLocalReceiptOcr({ text: other }));
+  assert.equal(pick(text.replace("Cake", "Ca ke"))?.merchantName, "Sun Cafe");
+  for (const bad of [
+    text.replace("Cake", "Milk"),
+    text.replace("4.00", "5.00"),
+    text.replace("Sun", "Moon"),
+    text + "\nVOID",
+    text.replace("/20", "/21"),
+  ])
+    assert.equal(pick(bad), null);
+}
+// A dark logo can sit beside the heading. Never select an item below the address.
+{
+  const header = [
+    opticalCell("ORCHARD", 0.2, 0.39),
+    opticalCell("GARDEN", 0.45, 0.31),
+    opticalCell("MARKET", 0.45, 0.37),
+  ];
+  const locate = (y: number) =>
+    missingHeadingBox(
+      encodeLocalReceiptOcr({
+        text: "Market",
+        opticalLines: [...header, opticalCell("12 Elm Dr.", 0.32, y)],
+      }),
+      350,
+      450,
+    );
+  assert.ok(locate(0.45));
+  assert.equal(locate(0.21), null);
+}
+// Recover a clipped initial and plural only with both priced and suffix evidence.
+{
+  const p = {
+    ...scan(""),
+    items: [{ description: "nat'l packing", amount: "4.00" }],
+  };
+  const pick = (price: string, tail: string) =>
+    reviewHeaderAndGlyphs(
+      p,
+      encodeLocalReceiptOcr({
+        text: "001 1 (1) T1 $" + price + "\nmat Is packing\nSales Tax 0.10",
+      }),
+      encodeLocalReceiptOcr({ text: tail }),
+    ).items[0].description;
+  assert.equal(pick("4.00", "at'ls packing"), "mat'ls packing");
+  assert.equal(pick("4.01", "at'ls packing"), "nat'l packing");
+  assert.equal(pick("4.00", "at'ls shipping"), "nat'l packing");
 }
 console.log("Cross-read receipt checks passed");
