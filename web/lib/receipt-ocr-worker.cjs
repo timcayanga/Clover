@@ -658,6 +658,35 @@ function strongerDateReading(primary, variant, witness) {
       (!isDay(Number(a),Number(b)) && !isDay(Number(b),Number(a)))) return null;
   return witness;
 }
+// Dense register receipts repeat one-letter tax flags beside prices.
+// Keep the Latin contrast pass for all amounts. Defer the script witness
+// only for clear, recurring price formats, and restore it on Korean text.
+function recurringRegisterBoxes(lines) {
+  const groups = new Map();
+  for (const line of lines) {
+    if (!(line.minConfidence >= .97) || line.weakDigits?.length) continue;
+    const match = /^\d{1,5}\.\d{2} *-? *([AEFNT])$/.exec(line.text.trim());
+    if (!match) continue;
+    if (!groups.has(match[1])) groups.set(match[1], []);
+    groups.get(match[1]).push(line.box);
+  }
+  const prices = [...groups.values()].filter(group => group.length >= 5).flat();
+  if (prices.length < 10) return prices;
+  // A clear SKU followed by an uppercase product label adds little script
+  // evidence. Keep the independent contrast pass and all uncertain labels.
+  // A standalone tax code repeats down the same register column. It
+  // still gets contrast recognition, and any script signal restores it.
+  for (const [flag, group] of groups) {
+    if (group.length < 5) continue;
+    const flags = lines.filter(line => line.text.trim() === flag &&
+      line.minConfidence >= 0.98 && !line.weakDigits?.length);
+    if (flags.length >= 5) prices.push(...flags.map(line => line.box));
+  }
+  const products = lines.filter(line => line.minConfidence >= 0.95 &&
+    !line.weakDigits?.length && /^\d{5,9} +[A-Z][A-Z ]{3,30}$/.test(line.text));
+  return products.length >= 5 ? prices.concat(products.map(line => line.box)) : prices;
+}
+
 function isClearNumericBox(line) {
   // Prices and isolated quantities contribute no script evidence. Keep the
   // contrast pass for their digits and keep date witnesses, including bare years.
@@ -815,7 +844,7 @@ async function run(preview, timings) {
   }
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
-  const numericBoxes = new Set(latin.filter(isClearNumericBox).map(line => line.box));
+  const deferredBoxes = new Set([...latin.filter(isClearNumericBox).map(line => line.box), ...recurringRegisterBoxes(latin)]);
   // Faint year strokes can disappear in the normalized crops. Enhance only
   // uncertain dates for the independent recognizer in the existing pass.
   const weakDates = new Map(latin.filter(line => line.weakDigits?.length &&
@@ -827,10 +856,10 @@ async function run(preview, timings) {
     const enhanced = date.includes(" ") ? pixels.sharpen({sigma:1.5}).normalise() : pixels.sharpen({sigma:1});
     return {...line, data:await enhanced.raw().toBuffer()};
   }));
-  const korean = await recognize(witnessImages.filter(line => !numericBoxes.has(line.box)), "korean");
+  const korean = await recognize(witnessImages.filter(line => !deferredBoxes.has(line.box)), "korean");
   const hasKoreanText = line => !slenderBoxes.has(line.box) && line.confidence > 0.65 && /[가-힣]{2}/.test(line.text);
-  if (numericBoxes.size && korean.some(hasKoreanText)) {
-    korean.push(...await recognize(lineImages.filter(line => numericBoxes.has(line.box)), "korean"));
+  if (deferredBoxes.size && korean.some(hasKoreanText)) {
+    korean.push(...await recognize(lineImages.filter(line => deferredBoxes.has(line.box)), "korean"));
   }
   const score = (lines) =>
     lines.reduce(
@@ -1024,7 +1053,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

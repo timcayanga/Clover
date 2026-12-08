@@ -799,6 +799,57 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
     // r/n repair when the entire label matches at this price and the
     // original spelling occurs once in the other transcript.
     const words = item.description.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    // A cut with a weight or a preparation followed by a food noun
+    // supplies context for narrow letter confusions. Require the same
+    // damaged word in both price columns and keep the suggested edit open.
+    const culinary = item.description.replace(
+      /\b[a-z]{5,14}(?= +(?:steak|fish|rice|vegetables|dumplings|shrimp|broccoli|\d{1,2}\b))/gi,
+      (word) => {
+        const lower = word.toLowerCase();
+        if (
+          !l ||
+          l.length !== 1 ||
+          r.length !== 1 ||
+          !l[0].includes(lower) ||
+          !r[0].some((token) => token.replace(/0$/, "o") === lower)
+        )
+          return word;
+        const terms = [
+          "steamed",
+          "grilled",
+          "roasted",
+          "braised",
+          "smoked",
+          "sauteed",
+          "delmonico",
+          "tenderloin",
+          "sirloin",
+          "ribeye",
+        ];
+        if (terms.includes(lower)) return word;
+        const candidates = terms.filter(
+          (term) =>
+            term.length === lower.length &&
+            [...term].filter((c, j) => c !== lower[j]).length === 1 &&
+            [...term].every(
+              (c, j) =>
+                c === lower[j] ||
+                ["nm", "ae", "li", "il"].includes(lower[j] + c),
+            ),
+        );
+        if (candidates.length !== 1) return word;
+        const clean = candidates[0];
+        return word === word.toUpperCase()
+          ? clean.toUpperCase()
+          : word[0] === word[0].toUpperCase()
+            ? clean[0].toUpperCase() + clean.slice(1)
+            : clean;
+      },
+    );
+    if (culinary !== item.description) {
+      changed = true;
+      return { ...item, description: culinary };
+    }
     const abbreviated = item.description
       .match(/\b[a-z]{3,9}r\b/gi)
       ?.find((word) =>

@@ -311,3 +311,27 @@ for (const [input, alternate, confidence, expected] of [
   const once = refineReceiptItemWords(source, [{ description: "Soup" }]);
   assert.deepEqual(refineReceiptItemWords(source, once), once);
 }
+{
+  const { recurringRegisterBoxes } = require("../lib/receipt-ocr-worker.cjs");
+  const rows = Array.from({ length: 5 }, (_, i) => ({
+    text: "2.50 E",
+    box: [i],
+    minConfidence: 0.99,
+  }));
+  const products = rows.map((row,i)=>({...row,text:"12345 ORGANIC MILK",box:[10+i]}));
+  const flags = rows.map((row,i)=>({...row,text:"E",box:[30+i]}));
+  assert.equal(recurringRegisterBoxes([...rows,...rows,...flags]).length,15);
+  assert.equal(recurringRegisterBoxes([...rows,...flags]).length,5);
+  const weak = {...products[0],minConfidence:0.5,box:[22]};
+  assert.equal(recurringRegisterBoxes([...rows,...products]).length,5);
+  assert.equal(recurringRegisterBoxes([...rows,...rows,...products,weak]).length,15);
+  assert.deepEqual(recurringRegisterBoxes(rows.slice(1)), []);
+  assert.deepEqual(
+    recurringRegisterBoxes([
+      ...rows,
+      { text: "1.00 E", box: [8], minConfidence: 0.65 },
+      { text: "2026-02-01", box: [9], minConfidence: 1 },
+    ]),
+    rows.map((x) => x.box),
+  );
+}

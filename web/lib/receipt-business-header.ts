@@ -131,3 +131,78 @@ export function printedBusinessHeader(
     }
   }
 }
+
+// Logos are often split into a distinctive word and a generic business
+// description. Never use an address, price or membership number as identity.
+export function stackedBusinessHeader(
+  a: string,
+  b: string,
+  current: string,
+): string | undefined {
+  const l = lines(a).slice(0, 6),
+    r = lines(b).slice(0, 6);
+  if (!l[0] || !r[0] || !l[1] || !r[1]) return;
+  const selected = key(current);
+  const street = (s: string) =>
+    /\b(?:rd|st|ave|blvd|lane|dr|road|street|avenue)\.?$/i.test(s);
+  if (
+    selected === key(l[1]) &&
+    key(l[1]) === key(r[1]) &&
+    /^(?:family restaurant|[a-z]{3,16} (?:food|cuisine|restaurant|grill|bakery))$/i.test(
+      l[1],
+    )
+  ) {
+    if (
+      !/^[a-z][a-z '&-]{3,26}$/i.test(r[0]) ||
+      /^(?:welcome|receipt|guest|order|invoice|table|tax|customer|copy)\b/i.test(
+        r[0],
+      )
+    )
+      return;
+    if (
+      key(l[0]) === key(r[0]) &&
+      street(l[2] ?? "") &&
+      key(l[2]) === key(r[2] ?? "")
+    )
+      return r[0] + " " + r[1];
+  }
+  if (
+    selected === key(l[0]) &&
+    key(l[0]) === key(r[0]) &&
+    key(l[1]) === key(r[1]) &&
+    /^[A-Z]{4,18}$/.test(l[0]) &&
+    /^(?:FOODS|FRESH|FAMILY)$/.test(l[1]) &&
+    /^(?:MARKET|GROCERY|BAKERY)$/.test(l[2] ?? "") &&
+    street(l[3] ?? "") &&
+    key(l[3]) === key(r[2] ?? "")
+  )
+    return l.slice(0, 3).join(" ");
+
+  // The slanted wholesale wordmark often loses its first glyph. Require
+  // a close logo, an independent wholesale reading and store context.
+  const near = (s: string, t: string, n: number) =>
+    Math.abs(s.length - t.length) <= n && receiptEditDistance(s, t) <= n;
+  const logo = (x: string[]) =>
+    near(key(x[0]), "costco", 1) && near(key(x[1]), "wholesale", 1);
+  const store = (text: string) =>
+    /\b(?:member|membership|bottom of basket|tax invoice)\b/i.test(text);
+  if (!(store(a) || store(b))) return;
+  const suffix = (s: string) => near(s, "wholesale", 2);
+  if (
+    !suffix(selected) &&
+    ![...l, ...r].some(
+      (s) =>
+        key(s) === selected &&
+        /whol/i.test(s) &&
+        near(selected.slice(0, 6), "costco", 2),
+    )
+  )
+    return;
+  if (
+    (logo(r) && (suffix(key(l[0])) || suffix(key(l[1])))) ||
+    (logo(l) && (suffix(key(r[0])) || suffix(key(r[1])))) ||
+    ([...l, ...r].some((s) => /^costco wholesale\b/i.test(s)) &&
+      [l, r].some((x) => near(key(x[0]), "costco", 1) && suffix(key(x[1]))))
+  )
+    return "Costco Wholesale";
+}

@@ -1,6 +1,6 @@
 import { receiptMetadataLine } from "../../shared/split-bill-experience";
 import { suggestedUSPurchaseDate, pairedBrokenDate, pairedTicketDate } from "./receipt-date-evidence";
-import { printedBusinessHeader } from "./receipt-business-header";
+import { printedBusinessHeader, stackedBusinessHeader } from "./receipt-business-header";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
   headingWitness,
@@ -942,6 +942,7 @@ export function reviewFinalRead(
   original: string,
   phone: string | undefined,
   v?: Record<string, unknown>,
+  defaultCurrency?: string,
 ): Bill {
   if (
     !v ||
@@ -980,8 +981,26 @@ export function reviewFinalRead(
     !/\bEUR(?:OS?)?\b/i.test(a + b) &&
     !b.includes("€")
   ) {
+    // A weak symbol in a quantity-only box is insufficient to switch
+    // currencies. Preserve the dispute and the original optical evidence.
+    const symbols = readReceiptOpticalEvidence(original).filter((x) =>
+      x.text.includes("€"),
+    );
+    const box = symbols[0];
+    const quantity = box?.text.match(/^(\d{1,2}) *€$/)?.[1];
+    const useDefault =
+      defaultCurrency === v.currency &&
+      symbols.length === 1 &&
+      quantity &&
+      (box.confidence ?? 1) < 0.8 &&
+      box.alternatives?.some(
+        (x) => x.text.trim() === quantity && (x.confidence ?? 0) >= 0.7,
+      );
     result = {
       ...p,
+      ...(useDefault
+        ? { currency: v.currency, currencySource: "user_default" as const }
+        : {}),
       currencyWarning: "Check the currency before splitting this bill.",
       requiresReview: true,
       confidence: Math.min(35, p.confidence),
@@ -1002,6 +1021,49 @@ export function reviewFinalRead(
     device = lines(b);
   const items = p.items.map((item) => {
     const price = cents(item.amount);
+    // A single drink can have an unpriced spirit underneath. Keep the
+    // serving count. Require the visual quote and both optical positions.
+    if (
+      p.items.length === 1 &&
+      visual.length === 2 &&
+      price > 0 &&
+      /\b(?:mojito|cocktail|margarita|martini|highball|daiquiri)/i.test(
+        item.description,
+      )
+    ) {
+      const [drink, modifier] = visual;
+      const detail = modifier?.description;
+      const amount = (price / 100).toFixed(2);
+      const quote = item.description + " " + amount;
+      if (
+        drink?.description === item.description &&
+        cents(drink.amount) === price &&
+        drink.parser_evidence?.source_text === quote &&
+        modifier?.amount == null &&
+        modifier?.unit_price == null &&
+        modifier?.quantity == null &&
+        typeof detail === "string" &&
+        /^[a-z][a-z '-]{5,35}$/i.test(detail) &&
+        !receiptMetadataLine(detail, a, null) &&
+        modifier.parser_evidence?.source_text === detail &&
+        printed.some(
+          (s, j) =>
+            s === quote &&
+            printed[j + 1] === detail &&
+            /^(?:tax|sub.?total)/i.test(printed[j + 2] ?? ""),
+        ) &&
+        device.some(
+          (s, j) =>
+            s.endsWith(" " + amount) &&
+            receiptEditDistance(key(s), key(quote)) <= 1 &&
+            receiptEditDistance(key(device[j + 1] ?? ""), key(detail)) <= 1 &&
+            /^(?:tax|sub.?total)/i.test(device[j + 2] ?? ""),
+        )
+      ) {
+        return { ...item, description: item.description + " · " + detail };
+      }
+    }
+
     // Several dishes can share a price. A split inside one word is
     // recoverable when the full priced label identifies just one dish.
     if (
@@ -1730,6 +1792,45 @@ export function pairedMenuQualifiers(
     seen.set(k, at + 1);
     if (k.length < 5 || !i.amount || cents(i.amount) <= 0) return i;
     const [left, right] = reads.map((r) => r.get(k) ?? []);
+    // Repeated bar orders can lose different letters on each copy.
+    // Recover a shared drink modifier only when it actually appears below
+    // the same priced order in both transcripts. Keep each charge separate.
+    if ((counts.get(k) ?? 0) >= 2 && k.length >= 8 && label.length <= 60) {
+      const observations = reads.map((index) =>
+        [...index].flatMap(([name, rows]) =>
+          name.length === k.length && receiptEditDistance(name, k) <= 1
+            ? rows
+                .filter((row) => row.amount === cents(i.amount))
+                .map((row) => row.detail)
+            : [],
+        ),
+      );
+      const options = [
+        ...new Set(
+          observations[0].filter(
+            (detail) =>
+              /^(?:margarita|martini|mojito|cocktail|highball|daiquiri|spritz)(?: [a-z]{1,12})?$/i.test(
+                detail,
+              ) &&
+              !counts.has(clean(detail)) &&
+              observations.every(
+                (group) =>
+                  group.length === counts.get(k) &&
+                  group.includes(detail) &&
+                  group.every(
+                    (x) =>
+                      x.length <= 40 &&
+                      receiptEditDistance(key(x), key(detail)) <= 1,
+                  ),
+              ),
+          ),
+        ),
+      ];
+      if (options.length === 1) {
+        changed = true;
+        return { ...i, description: label + " · " + options[0] };
+      }
+    }
     if (left.length !== counts.get(k) || right.length !== left.length) return i;
     const detail = left[at].detail;
     if (
@@ -1834,17 +1935,96 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
       };
     }
   }
-  if (!a || !b || !p.merchantName) return p;
-  const left = lines(a).slice(0, 6),
-    right = lines(b).slice(0, 6);
-  const current = key(p.merchantName);
-  if (current.length < 4) return p;
   const reviewed = (merchantName: string): Bill => ({
     ...p,
     merchantName,
     requiresReview: true,
     confidence: Math.min(65, p.confidence),
   });
+  if (!a) return p;
+  const header = lines(a).slice(0, 8),
+    left = header.slice(0, 6),
+    right = b ? lines(b).slice(0, 6) : [];
+  const current = key(p.merchantName ?? "");
+  // Without a second reading, require separate branch, website and postal
+  // evidence before offering a missing business heading for review.
+  if (!current && /^[a-z][a-z &'-]{5,60}$/i.test(left[0] ?? "")) {
+    const branches = header.slice(1).flatMap((row) => {
+      const m = /^([a-z]{5,}) +[-–] +([a-z ]{3,32})$/i.exec(row);
+      return m ? [m] : [];
+    });
+    if (branches.length === 1) {
+      const [, brand, city] = branches[0];
+      const heading = left[0].toLowerCase();
+      if (
+        heading.startsWith(brand.toLowerCase() + " ") &&
+        heading.endsWith(" " + city.toLowerCase()) &&
+        left.some(
+          (row) =>
+            row.toLowerCase().startsWith(city.toLowerCase() + ", ") &&
+            /, [a-z]{2} \d{5}$/i.test(row),
+        ) &&
+        left.some(
+          (row) =>
+            row.toLowerCase().startsWith("www." + brand.toLowerCase()) &&
+            /\.com\/?$/i.test(row),
+        )
+      ) {
+        return reviewed(left[0]);
+      }
+    }
+  }
+  // A dining section can displace a repeated logo. Require a matching
+  // business contact domain so repeated document titles cannot win alone.
+  if (/^(restaurant|bar|dining|cafe|unknown|receipt|)$/.test(current)) {
+    const name = left[1] ?? "";
+    const brand = key(name);
+    const contacts = a.matchAll(/@([a-z0-9-]+)\.[a-z]{2,}/gi);
+    if (
+      /^[\p{L} &'-]{4,48}$/u.test(name) &&
+      brand.length >= 5 &&
+      [left[0], right[0], right[1]].every((row) => row && key(row) === brand) &&
+      Array.from(contacts).some((match) => key(match[1]).startsWith(brand))
+    ) {
+      return reviewed(name);
+    }
+  }
+  if (!b || !p.merchantName || current.length < 4) return p;
+  // A clipped logo can leave only its middle letters. Offer the longer
+  // reading only when the boxes overlap above the same generic subtitle.
+  if (
+    phone &&
+    /^(familyrestaurant|familydiner|familybakery)$/.test(current) &&
+    key(left[1] ?? "") === current &&
+    key(right[1] ?? "") === current &&
+    /^[a-z]{3,12}$/i.test(left[0]) &&
+    /^[a-z]{5,14}$/i.test(right[0])
+  ) {
+    const glyphs = (name: string) => key(name).replace(/l/g, "i");
+    if (glyphs(right[0]).slice(1, -1) === glyphs(left[0])) {
+      const fragment = readReceiptOpticalEvidence(raw).find(
+        (x) => x.text === left[0],
+      );
+      const full = readReceiptOpticalEvidence(phone).find(
+        (x) => x.text === right[0],
+      );
+      if (
+        fragment &&
+        full &&
+        (full.confidence ?? 0) >= 0.74 &&
+        (fragment.confidence ?? 1) < (full.confidence ?? 0) &&
+        full.box[1] < 0.1 &&
+        full.box[3] - full.box[1] > 0.06 &&
+        Math.abs(full.box[3] - fragment.box[3]) < 0.035 &&
+        full.box[0] < fragment.box[0] &&
+        full.box[2] > fragment.box[2]
+      ) {
+        return reviewed(right[0] + " " + right[1]);
+      }
+    }
+  }
+  const stacked = stackedBusinessHeader(a, b, p.merchantName);
+  if (stacked && stacked !== p.merchantName) return reviewed(stacked);
   const city =
     left[0] === p.merchantName &&
     right[0] &&
@@ -2548,4 +2728,69 @@ function pairedQuantities(
     changed = true;
   });
   return changed;
+}
+
+// A second receipt at the edge of a photo can leak isolated letters into
+// wrapped modifiers. Only remove one when it lies beyond the price column
+// and the phone sees the two adjacent phrases without it.
+export function excludeMarginFragments(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  const a = readLocalReceiptOcrText(raw),
+    b = phone && readLocalReceiptOcrText(phone);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !p.items.some((i) => / [A-Z] /.test(i.description))
+  )
+    return p;
+  const boxes = readReceiptOpticalEvidence(raw);
+  const stray = boxes.filter((x) => /^[A-Z]$/.test(x.text) && x.box[0] > 0.94);
+  if (!stray.length) return p;
+  const prices = boxes.filter((x) => /^[$£€₱]?\d+\.\d\d$/.test(x.text));
+  if (prices.length < 2) return p;
+  const edge = Math.max(...prices.map((x) => x.box[2]));
+  const clean = (s: string) => s.replace(/^[-•]\s*/, "").trim();
+  const other = lines(b).map(clean),
+    rows = lines(a);
+  const items = p.items.map((item) => {
+    for (const x of stray) {
+      if (x.box[0] - edge < 0.12) continue;
+      const before = boxes.filter(
+        (y) =>
+          y.box[2] < edge &&
+          y.text.length >= 5 &&
+          y.box[1] <= x.box[3] + 0.008 &&
+          y.box[3] >= x.box[1] - 0.008 &&
+          rows.includes(y.text + " " + x.text),
+      );
+      if (before.length !== 1) continue;
+      const phrase = before[0].text,
+        at = rows.indexOf(phrase + " " + x.text),
+        next = clean(rows[at + 1] ?? "");
+      if (
+        !/^[a-z][a-z '-]{3,45}$/i.test(next) ||
+        !other.some((s, j) => s === clean(phrase) && other[j + 1] === next)
+      )
+        continue;
+      const hit = clean(phrase) + " " + x.text + " " + next;
+      if (item.description.split(hit).length !== 2) continue;
+      return {
+        ...item,
+        description: item.description.replace(hit, clean(phrase) + " " + next),
+      };
+    }
+    return item;
+  });
+  return items.some((x, i) => x !== p.items[i])
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(65, p.confidence),
+      }
+    : p;
 }

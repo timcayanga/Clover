@@ -1,9 +1,9 @@
 import { recoverNumberedCoupon, recoverPrintedFees, reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
-import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
+import {recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -13,7 +13,7 @@ import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
 import { pairedInclusiveGrid, pairedServiceColumns, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
-import { pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
+import { pairedMealBundles, pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
 import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
@@ -395,6 +395,7 @@ export async function POST(request: Request) {
               ?? settledWarehouse(preview, phone)
               ?? pairedCounterMeal(preview, phone)
               ?? pairedUnitColumns(preview, phone)
+              ?? pairedMealBundles(preview, phone)
               ?? pairedMenuChoices(preview, phone)
               ?? matchingPrintedBasket(preview, phone)
               ?? matchingLevyReceipt(preview, phone)
@@ -468,7 +469,7 @@ export async function POST(request: Request) {
           preview = simplifyMenuIndexes(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
           preview = restoreMenuCounts(preview, deviceRead?.suggestion ?? deviceRead?.spelling);
           preview = restoreMenuDetails(preview, phone ?? deviceRead?.spelling);
-          preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration);
+          preview = reviewFinalRead(preview, initial.receiptText, phone?.receiptText, corroboration, currency);
           preview = reviewRegisterNumbers(preview);
           preview = supportedShop(preview, initial.receiptText, corroboration);
           const secondText = (phone ?? deviceRead?.spelling)?.receiptText;
@@ -478,6 +479,9 @@ export async function POST(request: Request) {
           preview = recoverNumberedCoupon(preview, initial.receiptText, secondText);
           preview = recoverPrintedFees(preview, initial.receiptText, secondText);
           preview = pairedMenuLayout(preview, initial.receiptText, secondText);
+          preview = excludeMarginFragments(preview, initial.receiptText, secondText);
+          preview = recoverWeightedBalance(preview, initial.receiptText, secondText);
+          preview = recoverClippedRegister(preview, initial.receiptText, secondText);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
           if (paymentAsMerchant(preview.merchantName)) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };

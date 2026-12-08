@@ -52,3 +52,12 @@ Score each image once against frozen references. Record missing evidence, contra
 Use alternate spellings from the same image only with corroboration. Keep character substitutions specific to that page. Preserve a printed serving count when both readers attach it to the same priced item. Carry supported spelling corrections through fallback reconciliation without chaining corrections or changing prices.
 
 When table and guest metadata runs into the first dish, consider skipping backup only if both independent transcripts yield the same complete purchase sequence, subtotal, tax and payable. Keep uncertain fields editable and require review before splitting. If a labeled US register date conflicts with one phone digit, a clear optical reading corroborated by the visual transcript can supply a review suggestion. Preserve the conflicting evidence and any existing date.
+
+### Reconciling two readings of one photo
+
+- Keep the original heading and both readings. A repeated business heading supported by its contact domain can replace a generic dining section for review.
+- Preserve repeated purchases and modifiers. When prices wrap away from meal names, compare the ordered labels and amounts separately. Only take the shorter route when the subtotal, tax, printed total and tender agree. Keep ambiguous splits editable.
+- Recover a clipped register total only with matching ordered prices, item labels, discounts, subtotal and tax, plus a complete optical alternative corroborated by the other reading. Keep the result under review. Never infer a missing merchant or date from a matching total.
+- Skip redundant script recognition only on recurring, high-confidence register prices. Keep uncertain digits eligible for verification.
+- For grocery receipts with a final TAX and BAL, distinguish tare weights and produce identifiers from charged items. Require matching prices, weight extensions, coupons and final arithmetic across both readings. Keep the reconstructed bill under review.
+- A clipped second reading may end exactly at tax. In that case the first reading still needs an explicit optical alternative for the full payable and matching item, discount and tax evidence. A contradictory second total blocks recovery.

@@ -1,9 +1,36 @@
+import { recoverWeightedBalance, recoverClippedRegister } from "../lib/receipt-register-savings";
+import { excludeMarginFragments } from "../lib/receipt-cross-read";
+import { pairedMenuSpelling } from "../lib/receipt-menu-check";
+import {
+  pairedMealBundles,
+  receiptChainName,
+} from "../lib/receipt-paired-columns";
 import { pairedGuestTable } from "../lib/receipt-menu-check";
-import { pairedBrokenDate, pairedTicketDate } from "../lib/receipt-date-evidence";
+import {
+  pairedBrokenDate,
+  pairedTicketDate,
+} from "../lib/receipt-date-evidence";
 import { pairedGuestPrices, pricedTicket } from "../lib/receipt-unit-columns";
-import { recoverNumberedCoupon, recoverPrintedFees, pairedServiceSummary, reviewedRegisterPreview } from "../lib/receipt-service-summary";
-import {paymentAsMerchant, needsReceiptPhotoBackup} from "../lib/device-receipt";
-import {excludeReceiptMetadata, pairedMenuLayout, pairedPaidRegister, pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
+import {
+  recoverNumberedCoupon,
+  recoverPrintedFees,
+  pairedServiceSummary,
+  reviewedRegisterPreview,
+} from "../lib/receipt-service-summary";
+import {
+  paymentAsMerchant,
+  needsReceiptPhotoBackup,
+} from "../lib/device-receipt";
+import {
+  excludeReceiptMetadata,
+  pairedMenuLayout,
+  pairedPaidRegister,
+  pairedShopLines,
+  pairedMenuQualifiers,
+  supportedShop,
+  repeatedRegisterLabels,
+  separateMenuExtensions,
+} from "../lib/receipt-cross-read";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -495,6 +522,7 @@ import {
   assert.equal(
     reviewRegisterNumbers({ ...p, total: "1235877.49" }).items,
     p.items,
+
   );
 }
 {
@@ -521,7 +549,6 @@ import {
   assert.equal(read(bundle, bundle + "\nTax"), "Lunch · 1 rice, 1 salad");
   assert.equal(read(bundle, bundle.replace("salad", "bread")), "Lunch");
 }
-
 
 import { recoverRegisterColumn } from "../lib/receipt-register-savings";
 import { pairedSterlingStatement } from "../lib/receipt-sterling-table";
@@ -1817,4 +1844,289 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
   assert.deepEqual(reviewFinalRead(bill, source, phone.replace("Subtotal", "Refund"), visual).items, []);
 }
 
+{
+  const text =
+    "Oak Cafe #123\nServer: Jill\n1 Bowl 5.00\nRice\nRice\n1 Bowl 5.00\nBeans\nCorn\nSubtotal 10.00\nTax 1.00\nTotal 11.00\nVisa 11.00";
+  const wrap = (text: string) => encodeLocalReceiptOcr({ text });
+  const a = {
+    ...scan(""),
+    receiptText: wrap(text),
+    billDate: day,
+    subtotal: "10.00",
+    tax: "1.00",
+    total: "11.00",
+    items: [
+      { description: "Rice", amount: "5.00" },
+      { description: "Bowl", amount: "5.00" },
+    ],
+  };
+  const b = {
+    ...a,
+    receiptText: wrap(text.replace("Bowl 5.00\nRice", "Bowl\nRice 5.00")),
+  };
+  const match = pairedMealBundles(a, b);
+  assert.deepEqual(
+    match?.items.map((i) => i.description),
+    ["Bowl (Rice, Rice)", "Bowl (Beans, Corn)"],
+  );
+  assert.equal(match?.merchantName, "Oak Cafe #123");
+  assert.equal(match?.requiresReview, true);
+  assert.equal(receiptChainName("Panda Express #123"), "Panda Express");
+  assert.equal(receiptChainName("Oak Cafe #123"), "Oak Cafe #123");
+  for (const bad of [
+    text.replace("Tax 1.00", "Tax 2.00"),
+    text.replace("Corn", "Lime"),
+    text.replace("5.00", "6.00"),
+    text + "\nRefund",
+    text + "\nTotal 9.00",
+    text.replace("Visa 11", "Visa 19"),
+  ]) {
+    assert.equal(pairedMealBundles(a, { ...b, receiptText: wrap(bad) }), null);
+  }
+}
+{
+  const box = (text: string, box: number[]) => ({
+    text,
+    box,
+    confidence: 0.98,
+  });
+  const raw = encodeLocalReceiptOcr({
+    text: "Burger 9.00\nNo onion X\nNo bun\nTea 2.00",
+    opticalLines: [
+      box("9.00", [0.6, 0.1, 0.75, 0.13]),
+      box("2.00", [0.6, 0.4, 0.75, 0.43]),
+      box("No onion", [0.1, 0.2, 0.35, 0.24]),
+      box("X", [0.98, 0.22, 0.99, 0.23]),
+    ],
+  });
+  const phone = encodeLocalReceiptOcr({
+    text: "Burger 9.00\n-No onion\n-No bun\nTea 2.00",
+  });
+  const p = {
+    ...scan(""),
+    items: [{ description: "Burger No onion X No bun", amount: "9.00" }],
+  };
+  assert.equal(
+    excludeMarginFragments(p, raw, phone).items[0].description,
+    "Burger No onion No bun",
+  );
+  assert.equal(
+    excludeMarginFragments(p, raw.replace("[0.98,", "[0.48,"), phone),
+    p,
+  );
+  assert.equal(
+    excludeMarginFragments(p, raw, phone.replace("No bun", "No sauce")),
+    p,
+  );
+}
+{
+  const wrap = (text: string) => encodeLocalReceiptOcr({ text });
+  const drink = { description: "Silver Rum", amount: "7.00" };
+  const p = { ...scan(""), items: [drink, drink] };
+  const a = wrap("1 Silver Rum 7.00\nmojito\n1 Silver Rum 7.00\nmojito");
+  const b = wrap("1 Silver Rum 7.00\nmojlto\n1 Silver Rum 7.00\nmojito");
+  assert.deepEqual(
+    pairedMenuQualifiers(p, a, b).items.map((i) => i.description),
+    ["Silver Rum · mojito", "Silver Rum · mojito"],
+  );
+  assert.equal(pairedMenuQualifiers(p, a, b.replace("mojlto", "lemonade")), p);
+  const dish = {
+    ...scan(""),
+    receiptText: wrap("1 Steamad Rice 4.00"),
+    items: [{ description: "Steamad Rice", amount: "4.00" }],
+  };
+  assert.equal(
+    pairedMenuSpelling(dish, { ...p, receiptText: wrap("Steamad Rice 4.00") })
+      .items[0].description,
+    "Steamed Rice",
+  );
+  assert.equal(
+    pairedMenuSpelling(dish, { ...p, receiptText: wrap("Steamad Rice 5.00") }),
+    dish,
+  );
+}
+{
+  const wrap = (weak: number) =>
+    encodeLocalReceiptOcr({
+      text: "1 € 13.00\nTotal 13.00",
+      opticalLines: [
+        {
+          text: "1 €",
+          box: [0.1, 0.2, 0.2, 0.3],
+          confidence: weak,
+          alternatives: [{ text: "1", confidence: 0.75 }],
+        },
+      ],
+    });
+  const phone = encodeLocalReceiptOcr({ text: "1 Soup 13.00\nTotal 13.00" });
+  const p = { ...scan(""), currency: "EUR", total: "13.00" };
+  const visual = { currency: "USD", total: 13 };
+  const suggested = reviewFinalRead(p, wrap(0.75), phone, visual, "USD");
+  assert.equal(suggested.currency, "USD");
+  assert.ok(suggested.currencyWarning && suggested.requiresReview);
+  assert.equal(
+    reviewFinalRead(p, wrap(0.98), phone, visual, "USD").currency,
+    "EUR",
+  );
+  assert.equal(
+    reviewFinalRead(p, wrap(0.75), phone, visual, "CAD").currency,
+    "EUR",
+  );
+}
+{
+  const rows = [
+    ["12345 Rice", "20.00 E"],
+    ["12346 Milk", "30.00 E"],
+    ["12347 Apples", "35.00 E"],
+    ["12348 Bread", "20.00 A"],
+    ["00002333 / 12348", "5.00-A"],
+    ["SUBTOTAL", "100.00"],
+    ["TAX", "5.00"],
+    ["TOTAL", "05.00"],
+  ];
+  const page = (phone: boolean, clipped = false) =>
+    encodeLocalReceiptOcr({
+      text: clipped ? "TAX 5.00" : phone ? "Phone TOTAL 10500" : "TOTAL 05.00",
+      opticalLines: rows
+        .slice(0, clipped ? -1 : undefined)
+        .flatMap(([label, price], j) => [
+          { text: label, box: [0.1, j / 10, 0.5, j / 10 + 0.04] },
+          {
+            text: phone && j === 7 ? "10500" : price,
+            box: [0.7, j / 10, 0.9, j / 10 + 0.04],
+            alternatives:
+              j === 7 && !phone ? [{ text: "105.00", confidence: 0.96 }] : [],
+          },
+        ]),
+    });
+  const p = scan(""),
+    a = page(false),
+    b = page(true);
+  assert.equal(recoverClippedRegister(p, a, page(true, true)).total, "105.00");
+  assert.equal(recoverClippedRegister(p, a, b.replaceAll("10500", "20500")), p);
+  const result = recoverClippedRegister(p, a, b);
+  assert.equal(result.total, "105.00");
+  assert.equal(result.discount, "5.00");
+  assert.equal(result.items.length, 4);
+  assert.ok(result.requiresReview);
+  assert.equal(
+    recoverClippedRegister(p, a, b.replace("30.00 E", "32.00 E")),
+    p,
+  );
+  assert.equal(recoverClippedRegister(p, a.replace("105.00", "205.00"), b), p);
+  assert.equal(
+    recoverClippedRegister(p, a, b.replace("12346 Milk", "12346 Chocolate")),
+    p,
+  );
+}
+{
+  const raw = (name: string, domain: string) =>
+    encodeLocalReceiptOcr({
+      text:
+        name.toUpperCase() +
+        "\n" +
+        name +
+        "\nRestaurant\nReservations@" +
+        domain +
+        ".com",
+    });
+  const a = raw("Olive Garden", "olivegardenwest");
+  const p = { ...scan(""), merchantName: "Restaurant" };
+  assert.equal(pairedShopLines(p, a, a).merchantName, "Olive Garden");
+  assert.equal(
+    pairedShopLines(p, a, raw("Other Cafe", "other")).merchantName,
+    "Restaurant",
+  );
+  assert.equal(
+    pairedShopLines(p, raw("Guest Check", "other"), raw("Guest Check", "other"))
+      .merchantName,
+    "Restaurant",
+  );
+}
+{
+  const source = (city: string) =>
+    encodeLocalReceiptOcr({
+      text:
+        "Willow Grill Salem\n" +
+        city +
+        ", OR 97301\nwww.willowgrill.com\nWillow - Salem",
+    });
+  const p = { ...scan(""), merchantName: null };
+  assert.equal(
+    pairedShopLines(p, source("Salem")).merchantName,
+    "Willow Grill Salem",
+  );
+  assert.equal(pairedShopLines(p, source("Portland")).merchantName, null);
+}
+{
+  const read = (text: string) => encodeLocalReceiptOcr({ text });
+  const name = (merchantName: string, a: string, b: string) =>
+    pairedShopLines({ ...scan(""), merchantName }, read(a), read(b))
+      .merchantName;
+  const a = "Willow\nItalian Food\n123 River Rd.";
+  assert.equal(name("Italian Food", a, a), "Willow Italian Food");
+  assert.equal(
+    name("Italian Food", a, a.replace("123", "234")),
+    "Italian Food",
+  );
+  const b = "COSTGO\nWHCLESALE\nMember";
+  assert.equal(name("WHOLESALE", "WHOLESALE\nAddress", b), "Costco Wholesale");
+  assert.equal(
+    name("WHOLESALE", "WHOLESALE\nAddress", b.replace("Member", "")),
+    "WHOLESALE",
+  );
+  assert.equal(name("Other Store", "WHOLESALE", b), "Other Store");
+}
+{
+  const header = (text: string, full: boolean, bottom = 0.15) =>
+    encodeLocalReceiptOcr({
+      text: text + "\nFamily Diner",
+      opticalLines: [
+        {
+          text,
+          confidence: full ? 0.85 : 0.6,
+          box: full ? [0.1, 0, 0.8, bottom] : [0.25, 0.02, 0.6, 0.15],
+        },
+      ],
+    });
+  const p = { ...scan(""), merchantName: "Family Diner" };
+  assert.equal(
+    pairedShopLines(p, header("llow", false), header("Willow", true))
+      .merchantName,
+    "Family Diner",
+  );
+  assert.equal(
+    pairedShopLines(p, header("illo", false), header("Willow", true))
+      .merchantName,
+    "Willow Family Diner",
+  );
+  assert.equal(
+    pairedShopLines(p, header("illo", false), header("Willow", true, 0.3))
+      .merchantName,
+    "Family Diner",
+  );
+}
+{
+  const text =
+    "Market\nBread 4.00 B\n*VC $1 off Bread 1.00-\n1.25 lb @ 2.00 /lb TARE = .01\nWT Apples 2.50 B\nITEM = 12345\n**** TAX .25 BAL 5.75";
+  const read = (text: string) => encodeLocalReceiptOcr({ text });
+  const p = scan(""),
+    a = read(text),
+    b = read(text.replace(".25 BAL", "25 BAL"));
+  const result = recoverWeightedBalance(p, a, b);
+  assert.equal(result.total, "5.75");
+  assert.equal(result.discount, "1.00");
+  assert.deepEqual(
+    result.items.map((x) => x.description),
+    ["Bread", "WT Apples"],
+  );
+  assert.ok(result.requiresReview);
+  for (const bad of [
+    b.replace("1.25 lb", "1.35 lb"),
+    b.replace("Apples", "Oranges"),
+    b.replace("5.75", "5.76"),
+    b.replace("Bread", "Refund"),
+  ])
+    assert.equal(recoverWeightedBalance(p, a, bad), p);
+}
 console.log("Cross-read receipt checks passed");
