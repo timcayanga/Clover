@@ -182,6 +182,13 @@ export function reviewMerchantPosition(
         shop,
       ) &&
       (visual.includes(key(shop)) ||
+        (second[airport]?.split(" ").at(-1)?.toLowerCase() ===
+          shop.split(" ").at(-1)?.toLowerCase() &&
+          key(second[0]) === key(head[0]) &&
+          airport > 0 &&
+          /^(?:intl|international) airport$/i.test(
+            second[airport + 1] ?? "",
+          )) ||
         second.slice(0, 5).some((l) => key(l) === key(shop)))
     )
       name = shop;

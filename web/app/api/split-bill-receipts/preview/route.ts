@@ -4,6 +4,7 @@ import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receip
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
 import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
 import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
+import { pairedSeatCheck, pairedCounterMode, reviewPrintedCharges, reviewPrintedDetails } from "@/lib/receipt-printed-details";
 import { reviewMerchantPosition, reviewBottleUnit } from "@/lib/receipt-register-spelling";
 import { pairedOptionMenu } from "@/lib/receipt-register-recap";
 import { reviewSupportedSaleDay, reviewRegisterYear } from "@/lib/receipt-contact-date";
@@ -412,6 +413,8 @@ export async function POST(request: Request) {
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
           const agreed = register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
+              ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
+              ?? pairedCounterMode(preview, phone ?? deviceRead?.spelling)
               ?? pairedOptionMenu(preview, phone ?? deviceRead?.spelling)
               ?? pairedTaxLadder(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterSubtotal(preview, phone)
@@ -547,6 +550,8 @@ export async function POST(request: Request) {
           preview = reviewCountedOptions(preview, initial.receiptText, secondText, corroboration);
           preview = reviewMerchantPosition(preview, initial.receiptText, secondText, corroboration);
           preview = reviewBottleUnit(preview, initial.receiptText);
+          preview = reviewPrintedDetails(preview, initial.receiptText, secondText);
+          preview = reviewPrintedCharges(preview, initial.receiptText);
           preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };

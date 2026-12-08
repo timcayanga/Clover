@@ -4894,6 +4894,16 @@ import { recoverInclusiveFee } from "../lib/receipt-amount-due";
     line_items: [{ description: "Burger", amount: 6.10 }, { description: "Tea", amount: 4 }],
   };
   const first = read(text.replace("5.90", "6.10"));
+  const withBurger = (amount:number)=>({...visual,line_items:[{description:"Burger",amount},visual.line_items[1]]});
+  assert.equal(recoverInclusiveFee(first,read(phone),withBurger(6)).total,"11.00");
+  assert.equal(recoverInclusiveFee(first,read(phone),withBurger(9)),first);
+  const menu = (price:string, last="Coffee") => read(text.replace("5.90",price).replace("Tea 4.00","Tea 1.00\n"+last+" 3.00"));
+  const prefix = {...visual,line_items:[visual.line_items[0],{description:"Tea",amount:1}]};
+  const primary=menu("6.10");
+  assert.equal(recoverInclusiveFee(primary,menu("6.00"),prefix).items[2]?.description,"Coffee");
+  assert.equal(recoverInclusiveFee(primary,menu("6.00","Waffle"),prefix),primary);
+  const conflict={...prefix,line_items:[...prefix.line_items,{description:"Water",amount:null}]};
+  assert.equal(recoverInclusiveFee(primary,menu("6.00"),conflict),primary);
   const recovered = recoverInclusiveFee(first, read(phone), visual);
   assert.equal(recovered.total, "11.00");
   assert.equal(recovered.items[0].amount, "6.00");

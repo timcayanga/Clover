@@ -3721,3 +3721,112 @@ import { reviewMerchantPosition } from "../lib/receipt-register-spelling";
     "Oak Grille",
   );
 }
+
+// Paired counter and seated checks must reconcile before avoiding fallback.
+import {
+  pairedCounterMode,
+  pairedSeatCheck,
+  reviewPrintedCharges,
+  reviewPrintedDetails,
+} from "../lib/receipt-printed-details";
+{
+  const counter = (tax: string) => ({
+    ...scan(
+      `Oak Cafe\n2024-06-03\nCounter-Eat In\nTea 3.00\nSoup 7.00\nCounter-Eat In 10.00\nTAX 10% ${tax}\nAmount Due $11.00`,
+    ),
+    billDate: day,
+    total: "11.00",
+  });
+  const a = counter("1.00"),
+    b = counter(". 00\n1");
+  assert.equal(pairedCounterMode(a, b)?.tax, "1.00");
+  assert.equal(pairedCounterMode(a, counter("1.01")), null);
+  assert.equal(pairedCounterMode(b, b), null);
+  assert.equal(pairedCounterMode(a, { ...b, participants: ["Sam"] }), null);
+  const seat = (s: string) =>
+    scan(
+      `Oak Cafe\nSeat 1>>\n1 Tea 3.00\n1 Red\nSoup 7.00\nGratuity. 1.00\nSub Total 11.00\nSales Tax 1.00\nCheck Total $ 12.00\nAdditional Tip\nTotal Charge:\n${s}`,
+    );
+  const x = seat("15% tip is 1.65"),
+    y = seat("");
+  assert.deepEqual(
+    pairedSeatCheck(x, y)?.items.map((i) => i.description),
+    ["Tea", "Red Soup", "Gratuity"],
+  );
+  assert.equal(pairedSeatCheck(x, seat("Paid 13.00")), null);
+  assert.equal(pairedSeatCheck(x, { ...y, total: "18.00" }), null);
+  const dated = (s: string, date = "11/10/18") => ({
+    ...seat(s),
+    receiptText: scan(
+      "Oak Cafe\n32 Main St.\n212-555-1234\nGuest Check\n06:20 PM Date " +
+        date +
+        "\nSeat 1>>\nTea 3.00\nSoup 7.00\nGratuity. 1.00\nSub Total 11.00\nSales Tax 1.00\nCheck Total $ 12.00\n" +
+        s,
+    ).receiptText,
+  });
+  assert.equal(
+    pairedSeatCheck(dated(""), dated("Additional Tip"))?.billDate,
+    "2018-11-10T00:00:00.000Z",
+  );
+  assert.equal(
+    pairedSeatCheck(dated(""), dated("Additional Tip", "10/11/18"))?.billDate,
+    null,
+  );
+  assert.equal(
+    pairedSeatCheck(
+      { ...dated(""), disputedSaleDate: true },
+      dated("Additional Tip"),
+    )?.billDate,
+    null,
+  );
+  const item = { description: "Soup", amount: "10.00" };
+  const ledger = "SALES TAX 7% 10.00 0.70 10.70\nCITY TAX 2% 0.20";
+  const bill = { ...x, items: [item], tax: "0.90", total: "10.90" };
+  const split = reviewPrintedCharges(bill, ledger);
+  assert.deepEqual(
+    split.items.map((i) => i.description),
+    ["Soup", "Sales Tax", "City Tax"],
+  );
+  assert.equal(split.tax, null);
+  assert.equal(reviewPrintedCharges(split, ledger), split);
+  assert.equal(
+    reviewPrintedCharges(bill, ledger.replace("10.70", "10.71")),
+    bill,
+  );
+  const fee = { ...bill, serviceCharge: "2.00", total: "12.90" };
+  assert.equal(
+    reviewPrintedCharges(fee, "20% Gratuity $2.00\nSubtotal $12.00").items[1]
+      ?.description,
+    "Gratuity",
+  );
+  assert.equal(
+    reviewPrintedCharges(fee, "20% Gratuity $2.00\nSubtotal $13.00"),
+    fee,
+  );
+  const wings = {
+    ...x,
+    items: [
+      { ...item, description: "Chicken Wings" },
+      { ...item, description: "Chicken Wings" },
+    ],
+    total: "20.00",
+  };
+  const notes = "Chicken Wings 10.00\nChicken Wings 10.00\nHot Sauce";
+  const other = "Oak Cafe\n" + notes;
+  assert.deepEqual(
+    reviewPrintedDetails(
+      wings,
+      scan(notes).receiptText,
+      scan(other).receiptText,
+    ).items.map((i) => i.description),
+    ["Chicken Wings", "Chicken Wings · Hot Sauce"],
+  );
+  assert.deepEqual(
+    reviewPrintedDetails(
+      wings,
+      scan(notes).receiptText,
+      scan(other.replace("Hot Sauce", "")).receiptText,
+    ).items,
+    wings.items,
+  );
+}

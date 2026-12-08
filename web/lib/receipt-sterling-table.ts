@@ -495,13 +495,19 @@ export function recoverCodedServiceTable(
       quantity = row.quantity;
     // Both price columns and the printed subtotal use extended amounts.
     // The visual reader may already agree, or multiply the extension again.
+    // Some readers return only names and quantities. The two price columns
+    // already agree in order and reconcile to the printed subtotal. Still
+    // require every name in both bodies and the printed counts below.
+    const omitted = row.amount == null && (row.unit_price == null ||
+      Number(row.unit_price) === Number(amount) ||
+      Number(row.unit_price) === cents(amount)/quantity/100);
     const extended = Number(row.amount) === Number(amount) &&
       (row.unit_price == null || Number(row.unit_price) === cents(amount) / quantity / 100);
     const multipliedAgain = Number(row.unit_price) === Number(amount) &&
       Math.round(Number(row.amount) * 100) === quantity * cents(amount);
     if (
       (row.currency && row.currency !== "GBP") ||
-      (!extended && !multipliedAgain) ||
+      (!omitted && !extended && !multipliedAgain) ||
       cents(amount) % quantity !== 0 ||
       !cents(amount)
     )

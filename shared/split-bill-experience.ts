@@ -188,6 +188,13 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
+  if (kind === "Service Charge" || kind === "Tip") {
+    // A charged gratuity appears before the subtotal. Suggested percentages
+    // and blank tip lines below the payable are not additional charges.
+    const gratuities=[...body.matchAll(/^(?:1 +)?(?:\d+(?:\.\d+)?% +)?Gratuity\.? *(?:Thanks? *)?\$?(\d+\.\d\d)\r?\nSub[ -]?Total *\$?(\d+\.\d\d)/gim)];
+    if(gratuities.length===1 && Number(gratuities[0][1])===Number(amount) &&
+       Math.round(Number(gratuities[0][2])*100)===base+Math.round(Number(amount)*100))return "Gratuity";
+  }
   if (kind === "Service Charge") {
     const fees = [...body.matchAll(/^[ \t]*(Carry Out|Take Out|Delivery Fee|Packing Fee|Packaging Fee)[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d\d)[ \t]*\r?$/gim)];
     if (fees.length === 1 && Number(fees[0][2]) === Number(amount) &&
@@ -263,10 +270,43 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
     const named = rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
     if (named.some((row,index)=>rows[index].description==="Service Charge" &&
         row.description!=="Service Charge" && items.some(item=>item.description.trim().toLowerCase()===row.description.toLowerCase()))) continue;
-    return named;
+    return named.flatMap(row=>row.description==="Tax" ? splitPrintedTaxes(p.receiptText,base,row) : [row]);
   }
   return [];
 }
+// A tax ledger can show the taxable base, sales tax, their running sum
+// and a second local levy. Keep the combined tax when any check disagrees.
+function splitPrintedTaxes(
+  text: string | null | undefined,
+  base: number,
+  row: { description: string; amount: string },
+) {
+  const body = (text ?? "").split("\n[[OCR_TEXT]]\n").at(-1) ?? "";
+  const parts = [
+    ...body.matchAll(
+      /^SALES TAX [\d%Z/. ]+? (\d+\.\d\d) (\d+\.\d\d) (\d+\.\d\d)\r?\n(RESORT|LOCAL|CITY|STATE) TAX[\d%Z/. ]* (\d+\.\d\d)\r?$/gim,
+    ),
+  ];
+  if (parts.length !== 1) return [row];
+  const [, before, sales, after, kind, local] = parts[0];
+  const cents = (v: string) => Math.round(Number(v) * 100);
+  if (
+    cents(before) !== base ||
+    cents(sales) <= 0 ||
+    cents(local) <= 0 ||
+    base + cents(sales) !== cents(after) ||
+    cents(sales) + cents(local) !== cents(row.amount)
+  )
+    return [row];
+  return [
+    { description: "Sales Tax", amount: sales },
+    {
+      description: kind[0].toUpperCase() + kind.slice(1).toLowerCase() + " Tax",
+      amount: local,
+    },
+  ];
+}
+
 // Use only the primary transcript. A matching price alone is insufficient:
 // require an explicit negative row and a unique, non-payment description.
 function printedCreditNames(source?: string | null) {

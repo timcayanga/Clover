@@ -168,3 +168,11 @@ a suggestion. Leave it in review. Never infer a missing multi-unit price.
 - A bare dollar sign is ambiguous. A missing provider currency can be resolved from corroborated location and settlement evidence. An explicit conflicting currency still needs review.
 - Prefer a supported storefront over an airport location or cashier. Preserve uncertainty when the date order or printed spelling conflicts. Do not expand menu abbreviations or change a compulsory charge into a tip to match an annotation.
 - For device benchmarks keep the original reference set fixed. Record unsuccessful attempts, exclude recorded provider responses from live timing, and distinguish save and reload over USB from production camera timing.
+
+### Paired receipt readings and review
+
+- Counter and single-seat checks can skip a paid fallback when two distinct optical transcripts agree on the ordered purchases and the printed arithmetic reconciles. Keep the result editable and review-required. Reject conflicting charges and existing allocations. Never treat suggested tips as purchases.
+- Match repeated prices by position and corroborate nearby item wording before attaching preparation notes. Retain both transcripts. A truncated visual answer can support a missing suffix only when the optical tables support the remaining names and prices and exactly one basket reconciles.
+- Preserve a printed gratuity or separate local taxes only when the printed intermediate amounts and final payable reconcile. Consume any summary charge moved into the item list exactly once.
+- A labeled numeric date on a US-style guest check is a suggestion when month and day can be reversed. Require matching printed dates and local context. Preserve disputes and user edits.
+- Keep the original benchmark separate from photo transcription reviews. Report saved metadata separately when the displayed item omits quantities or options. Include failed saves and distinguish local transport timings from production camera performance.
