@@ -1407,6 +1407,18 @@ export function recoverCodedBasket(
 
 // A UK till may print two totals, with optional service between them and
 // included VAT below. Require the complete summary and every extension twice.
+// A register can literally print backslash-n inside a product code.
+// Preserve it only when both raw optical boxes contain that exact token.
+export function printedRegisterLabel(label: string, first: string, second: string) {
+  if (!label.includes("\\n")) return label;
+  const reads = [first, second].map(readReceiptOpticalEvidence);
+  return label.replace(/\S*\\n\S*/g, token =>
+    /\w\\n\w/.test(token) && first !== second &&
+    reads.every(rows => rows.some(row => row.text.split(/\s+/).includes(token)))
+      ? token : token.replace(/\\n/g, " "),
+  );
+}
+
 function inclusiveService(
   p: Bill,
   phone: Bill,
@@ -1478,9 +1490,10 @@ function inclusiveService(
       return p;
     items.push({
       // The saved split row retains only the label and extended amount.
-      description: (m[2] ? line.slice(0, line.lastIndexOf(" ")) : m[1]).replace(
-        /\\n/g,
-        " ",
+      description: printedRegisterLabel(
+        m[2] ? line.slice(0, line.lastIndexOf(" ")) : m[1],
+        p.receiptText,
+        phone.receiptText,
       ),
       quantity: Number(m[2] ?? 1),
       unitPrice: m[3] ?? m[4],

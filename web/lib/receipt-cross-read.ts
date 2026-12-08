@@ -3534,3 +3534,234 @@ export function restorePrintedBrand(
       }
     : p;
 }
+
+// Some checks end at the TOTAL label. Two independent subtotal tables and
+// a matching visual item list can recover an editable net, never a verified
+// printed payable. Leave the existing discount allocator to add one credit.
+export function recoverCompTable(
+  p: Bill,
+  raw: string,
+  second?: string,
+  visual?: Record<string, unknown>,
+): Bill {
+  if (
+    !second ||
+    raw === second ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !visual ||
+    visual.currency !== p.currency ||
+    !positive(visual.subtotal) ||
+    !positive(visual.discount) ||
+    visual.tax !== 0 ||
+    visual.tip ||
+    visual.service_charge ||
+    visual.total ||
+    p.currencyWarning ||
+    Number(p.tax) ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.discountParts?.length ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding ||
+    !Array.isArray(visual.line_items) ||
+    !visual.line_items.length ||
+    visual.line_items.length > 80
+  )
+    return p;
+  const gross = cents(visual.subtotal),
+    credit = cents(visual.discount),
+    net = gross - credit;
+  if (
+    net <= 0 ||
+    (p.total && cents(p.total) !== net) ||
+    (p.discount && Math.abs(cents(p.discount)) !== credit)
+  )
+    return p;
+  const reads = [raw, second].map((s) =>
+    (readLocalReceiptOcrText(s) ?? "").trim().replace(/\s+/g, " "),
+  );
+  const tables = reads.map((s) =>
+    /\bSub-?total (\d+\.\d\d) COMPLIMENTARY ITEM COMPS:? 1 (.{2,100}?) -(\d+\.\d\d) Sub-?total (Sales Tax )?(\d+\.\d\d) (Sales Tax|TOTAL) 0\.00( TOTAL)?$/i.exec(
+      s,
+    ),
+  );
+  if (
+    !tables.some((t) => t && !t[4] && /^Sales Tax$/i.test(t[6]) && t[7]) ||
+    tables.some(
+      (t) =>
+        !t ||
+        cents(t[1]) !== gross ||
+        cents(t[3]) !== credit ||
+        cents(t[5]) !== net ||
+        key(t[2]) !== key(tables[0]![2]),
+    )
+  )
+    return p;
+  const purchases = reads.map((s) => s.split(/\bSub-?total /i)[0]);
+  const prices = purchases.map((s) =>
+    [...s.matchAll(/(?:^| )(\d+\.\d\d)(?= |$)/g)].map((m) => cents(m[1])),
+  );
+  const items: Bill["items"] = [];
+  let sum = 0,
+    matches = 0;
+  for (const row of visual.line_items) {
+    if (
+      !row ||
+      typeof row.description !== "string" ||
+      row.participant_allocations?.length ||
+      !positive(row.amount) ||
+      !positive(row.unit_price) ||
+      !Number.isSafeInteger(row.quantity) ||
+      row.quantity < 1 ||
+      cents(row.unit_price) * row.quantity !== cents(row.amount) ||
+      (row.currency && row.currency !== p.currency)
+    )
+      return p;
+    const description = row.description
+      .replace(/\s*\(@(\d+\.\d\d)\/ea\)$/i, (label: string, price: string) =>
+        cents(price) === cents(row.unit_price) ? "" : label,
+      )
+      .trim();
+    if (
+      key(description).length < 3 ||
+      !purchases.some((s) => key(s).includes(key(description))) ||
+      !purchases.some((s) => {
+        // The amount must be next to the product in at least one read.
+        // A matching multiset alone cannot detect two swapped prices.
+        const price = row.amount.toFixed(2).replace(".", "[.]");
+        const parts = s.split(new RegExp("(?:^| )" + price + "(?= |$)"));
+        return parts.slice(0, -1).some((before, i) => {
+          const left = before.replace(/\([@0]?\d+\.\d{2}\/ea\)\s*$/i, "");
+          const right = parts[i + 1];
+          return (
+            key(left).endsWith(key(description)) ||
+            key(right).startsWith(key(description)) ||
+            key(right).startsWith(String(row.quantity) + key(description))
+          );
+        });
+      })
+    )
+      return p;
+    for (const list of prices) {
+      const i = list.indexOf(cents(row.amount));
+      if (i < 0) return p;
+      list.splice(i, 1);
+    }
+    if (
+      key(description) === key(tables[0]![2]) &&
+      cents(row.amount) === credit &&
+      row.quantity === 1
+    )
+      matches++;
+    sum += cents(row.amount);
+    items.push({
+      description:
+        row.quantity > 1 ? row.quantity + " × " + description : description,
+      quantity: row.quantity,
+      unitPrice: row.unit_price.toFixed(2),
+      amount: row.amount.toFixed(2),
+    });
+  }
+  if (sum !== gross || matches !== 1 || prices.some((list) => list.length))
+    return p;
+  return {
+    ...p,
+    items,
+    subtotal: (gross / 100).toFixed(2),
+    discount: (credit / 100).toFixed(2),
+    discountParts: undefined,
+    tax: null,
+    total: (net / 100).toFixed(2),
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// Repair individual labels even when a disputed subtotal prevents automatic
+// splitting. Never infer payment, quantities, amounts or a date from a label.
+export function recoverTableLabels(
+  p: Bill,
+  raw: string,
+  second?: string,
+  visual?: Record<string, unknown>,
+): Bill {
+  if (
+    !second ||
+    second === raw ||
+    !p.backupParser?.schemaValidated ||
+    (p.backupParser.confidence ?? 0) < 90 ||
+    !visual ||
+    visual.currency !== p.currency ||
+    !Array.isArray(visual.line_items) ||
+    visual.line_items.length > 80
+  )
+    return p;
+  const reads = [raw, second].map((s) =>
+    lines(readLocalReceiptOcrText(s) ?? ""),
+  );
+  const header = /\bqty\s+item\s+(?:amt|amount|price)\b/i;
+  if (!reads.every((rows) => header.test(rows.join(" ")))) return p;
+  const shop = visual.merchant_raw;
+  const merchantName =
+    typeof shop === "string" &&
+    /^[\p{L}][\p{L} '&.-]{2,65}$/u.test(shop) &&
+    !/^(receipt|invoice|order|restaurant|cashier|customer|server|table|pickup|total)$/i.test(
+      shop,
+    ) &&
+    (!p.merchantName || /^(?:receipt$|www\.|https?:)/i.test(p.merchantName)) &&
+    reads.every((rows) => rows[0]?.toLowerCase() === shop.toLowerCase())
+      ? shop
+      : p.merchantName;
+  const candidates = visual.line_items;
+  let changed = merchantName !== p.merchantName;
+  function clean<T extends { description: string; amount: string | null }>(
+    item: T,
+  ): T {
+    const parts = item.description.split(header);
+    if (parts.length !== 2 || !(cents(item.amount) > 0)) return item;
+    const label = parts[1].replace(/^\s*1[°º]?\s*[-:]?\s+/, "").trim();
+    const matches = candidates.filter(
+      (row) =>
+        row &&
+        row.quantity === 1 &&
+        positive(row.amount) &&
+        cents(row.amount) === cents(item.amount) &&
+        row.description === label,
+    );
+    if (
+      matches.length !== 1 ||
+      key(label).length < 3 ||
+      !reads.some((rows) =>
+        rows.some(
+          (line, i) =>
+            header.test(rows.slice(Math.max(0, i - 3), i).join(" ")) &&
+            line.includes(label) &&
+            line
+              .trim()
+              .split(/\s+/)
+              .at(-1)
+              ?.replace(/^[$£€₱]/, "") === Number(item.amount).toFixed(2),
+        ),
+      )
+    )
+      return item;
+    changed = true;
+    return { ...item, description: label };
+  }
+  const items = p.items.map(clean),
+    reviewOnlyItems = p.reviewOnlyItems?.map(clean);
+  return changed
+    ? {
+        ...p,
+        merchantName,
+        items,
+        reviewOnlyItems,
+        requiresReview: true,
+        confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}

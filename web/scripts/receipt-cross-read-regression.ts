@@ -1,4 +1,4 @@
-import { restorePrintedBrand } from "../lib/receipt-cross-read";
+import { recoverTableLabels, recoverCompTable, restorePrintedBrand } from "../lib/receipt-cross-read";
 import { pairedTimedCheck } from "../lib/receipt-quantity-table";
 import { pairedVenueBasket } from "../lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "../lib/receipt-pickup-table";
@@ -2691,4 +2691,128 @@ console.log("Cross-read receipt checks passed");
   for (const conflict of [{ total: 9 }, { currency: "EUR" }, { transaction_date: "1990-01-01" },
     { parser_evidence: { source_text: "Pine Central Another Street" } }])
     assert.equal(supportedShop(bill, raw, { ...visual, ...conflict }), bill);
+}
+{
+  const text =
+    "2 Soup 10.00\n1 Herb Bread 3.00\nSub-total\n13.00\nCOMPLIMENTARY\nITEM COMPS:\n1 Herb Bread\n-3.00\nSub-total\n10.00\nSales Tax\n0.00\nTOTAL";
+  const bill = scan(text),
+    raw = bill.receiptText,
+    other = scan("Cafe\n" + text).receiptText;
+  const visual = {
+    subtotal: 13,
+    discount: 3,
+    tax: 0,
+    total: 0,
+    currency: "USD",
+    line_items: [
+      {
+        description: "Soup (@5.00/ea)",
+        quantity: 2,
+        unit_price: 5,
+        amount: 10,
+      },
+      { description: "Herb Bread", quantity: 1, unit_price: 3, amount: 3 },
+    ],
+  };
+  const result = recoverCompTable(bill, raw, other, visual);
+  assert.equal(result.total, "10.00");
+  assert.equal(result.requiresReview, true);
+  assert.equal(result.itemAmountsNeedReview, true);
+  assert.equal(result.items[0].description, "2 × Soup");
+  const purchases = result.items.map((i) => ({
+    description: i.description,
+    amount: i.amount!,
+  }));
+  const credits = receiptDiscountItems(purchases, result);
+  assert.deepEqual(credits, [
+    { description: "Herb Bread (Complimentary)", amount: "-3.00" },
+  ]);
+  assert.ok(
+    receiptCreditsMatch(
+      [...purchases, ...credits],
+      result.discount,
+      undefined,
+      raw,
+    ),
+  );
+  assert.deepEqual(
+    receiptDiscountItems([...purchases, ...credits], result),
+    [],
+  );
+  for (const change of [
+    { tax: 1 },
+    { total: 14 },
+    { discount: 4 },
+    { currency: "EUR" },
+    { line_items: visual.line_items.slice(1) },
+  ])
+    assert.equal(
+      recoverCompTable(bill, raw, other, { ...visual, ...change }),
+      bill,
+    );
+  for (const changed of [
+    text.replace("-3.00", "3.00"),
+    text.replace("10.00", "11.00"),
+    text.replace("COMPLIMENTARY", "PAYMENT"),
+    text + " 15.00",
+  ])
+    assert.equal(
+      recoverCompTable(bill, raw, scan(changed).receiptText, visual),
+      bill,
+    );
+  assert.equal(recoverCompTable(bill, raw, raw, visual), bill);
+}
+
+import { printedRegisterLabel } from "../lib/receipt-register-reconciliation";
+{
+  const label = "Tea\\nCold";
+  const read = (text: string, confidence: number) =>
+    encodeLocalReceiptOcr({
+      text,
+      opticalLines: [{ text, confidence, box: [0.1, 0.1, 0.5, 0.2] }],
+    });
+  const first = read(label, 0.95);
+  assert.equal(printedRegisterLabel(label, first, read(label, 0.91)), label);
+  assert.equal(
+    printedRegisterLabel(label, first, read("Tea Cold", 0.91)),
+    "Tea Cold",
+  );
+  assert.equal(printedRegisterLabel(label, first, first), "Tea Cold");
+  assert.equal(printedRegisterLabel("Tea\\n Cold", first, first), "Tea  Cold");
+}
+{
+  const left = scan(
+    "Oak Garden\nServer Lee\nQty Item Amt\n1°- Herb Soup $8.00\nUnpaid",
+  ).receiptText;
+  const right = scan("Oak Garden\nQty\nItem\nAmt\nHerb Soup").receiptText;
+  const items = [
+    { description: "Lee Qty Item Amt 1°- Herb Soup", amount: "8.00" },
+  ];
+  const bill = { ...scan(""), merchantName: "www.oak.example", items };
+  const row = { description: "Herb Soup", quantity: 1, amount: 8 };
+  const visual = {
+    merchant_raw: "Oak Garden",
+    currency: "USD",
+    line_items: [row],
+  };
+  const result = recoverTableLabels(bill, left, right, visual);
+  assert.equal(result.merchantName, "Oak Garden");
+  assert.equal(result.items[0].description, "Herb Soup");
+  assert.equal(result.total, null);
+  assert.equal(result.requiresReview, true);
+  assert.equal(
+    recoverTableLabels(bill, left, right, {
+      ...visual,
+      line_items: [{ ...row, amount: 9 }],
+    }).items[0],
+    items[0],
+  );
+  assert.equal(
+    recoverTableLabels(bill, left, right, {
+      ...visual,
+      merchant_raw: "Elsewhere",
+    }).merchantName,
+    bill.merchantName,
+  );
+  assert.equal(recoverTableLabels(bill, left, left, visual), bill);
 }

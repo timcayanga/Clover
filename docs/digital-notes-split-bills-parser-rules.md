@@ -115,3 +115,9 @@ When the server explicitly marks a disputed sale date, mobile sync must preserve
 - A visual reader may corroborate the first letter of a product brand only when the shop heading, both product rows and unique price also support the correction. Keep the remaining printed label intact. Never expand a truncated name from the answer key.
 
 When a legal operator precedes a storefront, suggest the storefront for review only when the visual heading agrees with the printed shop and street address, currency and total agree, and dates do not conflict. Keep the original text.
+
+For a cropped restaurant check with a single complimentary dish, keep the full purchases and apply one named credit. Both reads must agree on the gross subtotal, named reversal and net subtotal. Require explicit zero tax, agreement with visual quantities and prices, and no conflicting charges or allocations. A calculated net remains editable and requires review before splitting. Preserve the original receipt and never describe this amount as a verified printed total.
+
+On long GST registers, a G price suffix can identify a tax flag. Defer the second alphabet for clear price boxes only when the register structure supports it. Retain uncertain labels, dates and the mixed-script fallback. Never infer an obscured SKU digit from the expected label.
+
+When both reads show a quantity/item/amount header, remove a leaked staff or column prefix only with an exact visual item and price match and nearby printed support. A matching standalone storefront heading can replace a URL suggestion. Keep payment status and disputed totals unchanged. Preserve literal backslash characters inside a register label when both optical records show the same printed token.

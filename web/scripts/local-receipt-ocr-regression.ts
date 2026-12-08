@@ -438,6 +438,13 @@ for (const [input, alternate, confidence, expected] of [
     ...Array(10).fill(products[0]),
     { ...products[0], weakDigits: [1] },
   ];
+  const gstPrices = Array.from({length:20},(_,i)=>cell(i % 2 ? "2.99G" : "1.00-G",2,i));
+  const gstCodes = Array.from({length:10},(_,i)=>cell((100000+i)+" SOAP 4PK",1,i));
+  const gstTable = [...register.slice(0,4), ...gstPrices, ...gstCodes];
+  assert.deepEqual(denseRegisterBoxes(gstTable),gstPrices.map(l=>l.box));
+  assert.deepEqual(denseRegisterBoxes(gstTable.slice(0,-1)),[]);
+  assert.deepEqual(denseRegisterBoxes(gstTable.slice(1)),[]);
+  assert.ok(!denseRegisterBoxes([...gstTable,{...date,text:"1.00G",weakDigits:[0]}]).includes(date.box));
   assert.equal(denseRegisterBoxes(register).length, 30);
   assert.deepEqual(denseRegisterBoxes(register.slice(1)), []);
   const dense = [

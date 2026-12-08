@@ -298,6 +298,18 @@ function printedCreditNames(source?: string | null) {
       names.set(value, null);
     } else names.set(value, label);
   }
+  // A comp is a separate reversal. Only name it when the same dish and
+  // price appear above the gross subtotal and the credit is unambiguous.
+  const comp = /^COMPLIMENTARY\r?\nITEM COMPS:?\r?\n1 ([\p{L}\d][\p{L}\d &'’./-]{1,78})\r?\n-(\d+\.\d\d)\r?\nSub-?total\b/gimu;
+  for (const match of body.matchAll(comp)) {
+    const value = Math.round(Number(match[2]) * 100);
+    const purchase = "1 " + match[1] + " " + match[2];
+    const prior = body.slice(0, match.index).split(/\r?\n/);
+    if (names.has(value)) names.set(value, null);
+    else if (prior.filter(line => line.trim() === purchase).length === 1 &&
+             !/\b(?:payment|tax|cash|total|balance|refund|deposit)\b/i.test(match[1]))
+      names.set(value, match[1] + " (Complimentary)");
+  }
   return names;
 }
 

@@ -8,7 +8,7 @@ import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverInclusiveRegister,recoverShiftedRegister,recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { restorePrintedBrand, partialRegisterItems, pairedOpenFood, receiptNonMerchant, pairedSaleDetails, pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { recoverTableLabels, recoverCompTable, restorePrintedBrand, partialRegisterItems, pairedOpenFood, receiptNonMerchant, pairedSaleDetails, pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -509,6 +509,8 @@ export async function POST(request: Request) {
           preview = restoreRegisterSpelling(preview, initial.receiptText, secondText);
           preview = restorePrintedBrand(preview, initial.receiptText, secondText, corroboration);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
+          preview = recoverTableLabels(preview, initial.receiptText, secondText, corroboration);
+          preview = recoverCompTable(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

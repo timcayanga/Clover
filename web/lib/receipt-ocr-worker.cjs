@@ -726,7 +726,7 @@ function registerLabel(text) {
 function balancedRegisterBoxes(lines) {
   const amounts = [];
   for (const line of lines) {
-    const m = /^(\d{1,6})\.(\d\d) *(-?) *([AEFNT]?)$/.exec(line.text.trim());
+    const m = /^(\d{1,6})\.(\d\d) *(-?) *([AEFGNT]?)$/.exec(line.text.trim());
     if (!m) continue;
     amounts.push({
       line,
@@ -785,14 +785,25 @@ function denseRegisterBoxes(lines) {
   if (!words.has("SUBTOTAL") || !words.has("TOTAL") || !words.has("TAX"))
     return [];
   const prices = clear.filter((l) =>
-    /^\d{1,5}\.\d{2} *-? *[AEFNT]?$/.test(l.text),
+    /^\d{1,5}\.\d{2} *-? *[AEFGNT]?$/.test(l.text),
   );
   const stock = clear.filter((l) =>
     /^(?:[EF] +)?\d{5,11}(?: +(?:\/ *\d{4,11}|[A-Z][A-Z &'*-]{2,30}))?$/.test(
       l.text,
     ),
   );
-  if (prices.length < 20 || stock.length < 10) return [];
+  // GST registers often append G to prices and mix digits into product
+  // codes. Use that layout to route clear price cells only. Keep a second
+  // reading for ambiguous descriptions, SKU digits, dates and headings.
+  if (prices.length < 20) return [];
+  if (stock.length < 10) {
+    const codes = new Set(lines.flatMap(l => {
+      const m = /^(\d{5,10}) +[A-Z][A-Z0-9 &'*-]{2,32}$/.exec(l.text.trim());
+      return m ? [m[1]] : [];
+    }));
+    if (codes.size < 10 || prices.filter(l => /G$/.test(l.text)).length < 5) return [];
+    return prices.filter(l => l.minConfidence >= .98 && !l.characterAlternatives?.length).map(l => l.box);
+  }
   const wordsToKeep = /^(?:SUBTOTAL|TOTAL|TAX)$/;
   const labels = clear.filter(
     (l) => /^[A-Z][A-Z &'*-]{2,30}$/.test(l.text) && !wordsToKeep.test(l.text),
