@@ -1016,7 +1016,43 @@ export function reviewFinalRead(
   const extended = recoverExtendedMenu(result, a, b, phone, v.line_items);
   if (extended) return extended;
   const recovered = disputedCurrencyItems(result, b, v);
-  if (recovered) return recovered;
+  if (recovered) {
+    // A lone low-confidence euro glyph beside a quantity can be scanner
+    // noise. Only release the currency warning after the entire independent
+    // item table balances, both headers locate the purchase in the US and
+    // the default, visual currency and unambiguous month-first date agree.
+    const usVenue =
+      /\b(?:United States(?: of America)?|Las Vegas|New York City|San Francisco|Los Angeles|Chicago|Miami Beach)\b/i;
+    const venue = (s: string) =>
+      lines(s).slice(0, 5).join(" ").match(usVenue)?.[0].toLowerCase();
+    const place = venue(a);
+    const stamp = /\b(0[1-9]|1[012])\/(1[3-9]|2\d|3[01])\/(20\d\d)\b/.exec(a);
+    if (
+      result !== p &&
+      !p.currencyMentions?.some((c) => c !== "EUR") &&
+      p.currency === "EUR" &&
+      !p.currencyWarning &&
+      result.currencySource === "user_default" &&
+      result.currency === "USD" &&
+      defaultCurrency === "USD" &&
+      v.currency === "USD" &&
+      place &&
+      place === venue(b) &&
+      stamp &&
+      b.includes(stamp[0]) &&
+      v.transaction_date === stamp[3] + "-" + stamp[1] + "-" + stamp[2] &&
+      !/\b(?:exchange|conversion|foreign|CAD|AUD|GBP|CHF|MXN)\b/i.test(a + "\n" + b)
+    ) {
+      return {
+        ...recovered,
+        currencyWarning: null,
+        currencySource: "receipt_location",
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+      };
+    }
+    return recovered;
+  }
   const visual = v.line_items,
     printed = lines(a),
     device = lines(b);
@@ -3764,4 +3800,70 @@ export function recoverTableLabels(
         confidence: Math.min(45, p.confidence),
       }
     : p;
+}
+
+// A damaged restaurant heading sometimes leaves the street or payment
+// footer as the strongest apparent name. Require the same branch number,
+// a matching brand in both headings and repeated branding below the sale.
+export function reviewNumberedStorefront(
+  p: Bill,
+  raw: string,
+  phone?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  if (
+    !phone ||
+    !v ||
+    !p.backupParser?.schemaValidated ||
+    !p.total ||
+    !positive(v.total) ||
+    cents(p.total) !== cents(v.total) ||
+    typeof v.merchant_raw !== "string"
+  )
+    return p;
+  const reads = [raw, phone].map((s) =>
+    lines(readLocalReceiptOcrText(s) ?? ""),
+  );
+  const first = reads.map((r) => r[0] ?? "");
+  const ids = first.map((s) =>
+    s.match(/(?:#|H|\s)(\d{3,7}[0-9DO])\s*$/i)?.[1]?.replace(/[DO]/gi, "0"),
+  );
+  if (!ids[0] || ids[0] !== ids[1]) return p;
+  // Discard an unsupported street suffix when a possessive trade name
+  // is independently printed in the footer and both numbered headings.
+  const visualName = v.merchant_raw.trim();
+  const street = /^([a-z]{5,}[’']s) .+ (?:St|Road|Rd|Ave|Street)\.?$/i.exec(
+    visualName,
+  );
+  const footerBrand =
+    street &&
+    reads
+      .flatMap((r) => r.slice(5))
+      .map((s) => s.split(/\s+/)[0])
+      .find((s) => key(s) === key(street[1]));
+  const m =
+    /^([a-z][a-z '’.-]{3,50}?)(?: +(Restaurant|Cafe|Store|Market))?(?: +#(\d{4,8}))?$/i.exec(
+      footerBrand || visualName,
+    );
+  if (
+    !m ||
+    (m[3] && m[3] !== ids[0]) ||
+    key(m[1]).length < 6 ||
+    !first.every((s) => key(s).startsWith(key(m[1].replace(/[’']s$/i, "")))) ||
+    !reads.some((r) => r.slice(5).some((s) => key(s).startsWith(key(m[1]))))
+  )
+    return p;
+  if (
+    p.merchantName &&
+    key(p.merchantName) !== key(m[1]) &&
+    !reads.some((r) => r.slice(1, 5).includes(p.merchantName!)) &&
+    !/\b(?:card|credit|debit)\b/i.test(p.merchantName)
+  )
+    return p;
+  return {
+    ...p,
+    merchantName: m[0],
+    requiresReview: true,
+    confidence: Math.min(60, p.confidence),
+  };
 }

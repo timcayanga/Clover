@@ -1,3 +1,7 @@
+import { inclusiveRandBasket, retainPaidCounterTotal } from "@/lib/receipt-register-recap";
+import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
+import { reviewNumberedStorefront } from "@/lib/receipt-cross-read";
+import { reviewRegisterYear } from "@/lib/receipt-contact-date";
 import { pairedVenueBasket } from "@/lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "@/lib/receipt-pickup-table";
 import { restoreRegisterSpelling } from "@/lib/receipt-register-spelling";
@@ -78,7 +82,7 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-async function receiptPhotoPage(bytes: Uint8Array, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
   const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
   // Keep the original upload intact. On small scans, give the single
@@ -88,7 +92,10 @@ async function receiptPhotoPage(bytes: Uint8Array, oriented?: Awaited<ReturnType
   const size = edge < 512 ? Math.min(768,edge*2) : 1800;
   image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
   if (edge < 512) image.normalise().sharpen({sigma:0.7});
-  const jpeg = await image.jpeg({quality:90}).toBuffer();
+  const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
+  const jpeg = edge < 512
+    ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
+    : original;
   return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
 }
 
@@ -136,7 +143,7 @@ const tryReceiptBackup = async (params: {
     const { bytes } = params;
     const pageImages = pdf
       ? await import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
-      : await receiptPhotoPage(bytes, params.oriented);
+      : await receiptPhotoPage(bytes, params.preview.receiptText, params.oriented);
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
@@ -398,7 +405,8 @@ export async function POST(request: Request) {
             preview = pairedShopLines(preview, preview.receiptText, phone.receiptText);
           }
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
-            ? pairedCounterSubtotal(preview, phone)
+            ? inclusiveRandBasket(preview)
+              ?? pairedCounterSubtotal(preview, phone)
               ?? corroboratedGuestCheck(preview, phone)
               ?? pairedCanadianSale(preview, phone)
               ?? pairedDiscountTable(preview, phone)
@@ -521,6 +529,9 @@ export async function POST(request: Request) {
           preview = normalizePricedSides(preview, initial.receiptText, secondText);
           preview = retainDisputedTax(preview, initial.receiptText, secondText);
           preview = reviewTrailingCredit(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewNumberedStorefront(preview, initial.receiptText, secondText, corroboration);
+          preview = reviewRegisterYear(preview, initial.receiptText, secondText);
+          preview = retainPaidCounterTotal(preview);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

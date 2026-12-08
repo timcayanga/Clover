@@ -337,3 +337,29 @@ export function suggestReversedDate(
     confidence: Math.min(45, p.confidence),
   };
 }
+
+// Register timestamps can share a legible time but disagree about the year.
+// A visual date copied from either damaged line cannot resolve that conflict.
+export function reviewRegisterYear(p: Bill, raw: string, phone?: string): Bill {
+  if (!phone || !p.billDate || !p.backupParser?.schemaValidated) return p;
+  const stamps = [raw, phone].map((s) => [
+    ...(readLocalReceiptOcrText(s) ?? "").matchAll(
+      /^KS#?\s*(\d+)\s+[JIL\d/!.-]{3,8}(20\d\d)\s+(\d{1,2}:\d\d\s*[AP]M)\b/gim,
+    ),
+  ]);
+  if (stamps.some((m) => m.length !== 1)) return p;
+  const [a, b] = stamps.map((m) => m[0]);
+  if (
+    a[1] !== b[1] ||
+    a[2] === b[2] ||
+    a[3].toUpperCase() !== b[3].toUpperCase()
+  )
+    return p;
+  return {
+    ...p,
+    billDate: null,
+    disputedSaleDate: true,
+    requiresReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}

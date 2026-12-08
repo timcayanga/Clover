@@ -3094,3 +3094,148 @@ import { printedRegisterLabel } from "../lib/receipt-register-reconciliation";
   ])
     assert.equal(pairedCounterSubtotal(p, phone(bad)), null);
 }
+import {
+  inclusiveRandBasket,
+  retainPaidCounterTotal,
+} from "../lib/receipt-register-recap";
+import { reviewRegisterYear } from "../lib/receipt-contact-date";
+import { reviewNumberedStorefront } from "../lib/receipt-cross-read";
+import { missingHeadingBox } from "../lib/receipt-heading.server";
+{
+  const t = `Oak Market
+KZN
+VAT No : 1234567890
+R
+Pears
+0.500kg @ 6.00 R /kg 3.00 *
+Tea 11.50 A
+TOTAL FOR 2 ITEMS 14.50
+TENDERED CARD 14.50
+TAX INVOICE
+VAT rate excl TAX incl.
+0.00% 3.00 0.00 3.00 *
+15.00% 10.00 1.50 11.50 A
+SLIP CASHIER DATE TIME
+1 2 3 23.02.21 16:17
+Follow us on Facebook: Oak Market South`;
+  const read = (s: string) =>
+    inclusiveRandBasket({
+      ...scan(s),
+      merchantName: null,
+      currencySource: "user_default",
+      currencyMentions: [],
+    });
+  const r = read(t);
+  assert.equal(r?.total, "14.50");
+  assert.equal(r?.currency, "ZAR");
+  assert.equal(r?.merchantName, "Oak Market");
+  assert.equal(r?.items.length, 2);
+  assert.equal(r?.tax, null);
+  for (const bad of [
+    t.replace("6.00", "7.00"),
+    t.replace("1.50 11", "1.51 11"),
+    t.replace("23.02", "31.02"),
+    t + "\nREFUND",
+    t.replace("CARD 14", "CARD 15"),
+    t.replace("Market South", "Other South"),
+  ])
+    assert.equal(read(bad), null);
+}
+{
+  const t = `Oak Cafe
+Portland OR 97201
+5/25/2019
+Order Id: 1
+Soup 3.0?
+Sub Total $3.05
+Sales Tax $0.25
+Order Total $3.30
+Visa $3.30
+Approved
+Authorization: ABC
+Order Closed
+Survey
+Void where prohibited.`;
+  const r = retainPaidCounterTotal(scan(t));
+  assert.equal(r.total, "3.30");
+  assert.equal(r.billDate?.slice(0, 10), "2019-05-25");
+  assert.ok(r.itemAmountsNeedReview);
+  for (const bad of [
+    t + "\nVOID",
+    t.replace("Visa $3", "Visa $4"),
+    t.replace("0.25", "0.26"),
+  ])
+    assert.equal(retainPaidCounterTotal(scan(bad)).total, null);
+}
+{
+  const a = scan(
+    "Orchard' H3100\nLake Road\nKS# 2 32/7/2013 03:08 PM\nSoup\nTotal\nOrchard's rewards",
+  ).receiptText;
+  const b = scan("Orchard 310D\nKS# 2 J2!7/2019 03:08 PM").receiptText;
+  const p = {
+    ...scan(""),
+    merchantName: "Lake Road",
+    total: "11.00",
+    billDate: day,
+  };
+  assert.equal(reviewRegisterYear(p, a, b).billDate, null);
+  assert.equal(reviewRegisterYear(p, a, a).billDate, day);
+  const vision = { ...v, merchant_raw: "Orchard's Restaurant #3100" };
+  assert.equal(
+    reviewNumberedStorefront(p, a, b, vision).merchantName,
+    vision.merchant_raw,
+  );
+  assert.equal(
+    reviewNumberedStorefront(p, a, b, { ...vision, total: 12 }).merchantName,
+    p.merchantName,
+  );
+}
+{
+  const box = (text: string) =>
+    missingHeadingBox(
+      encodeLocalReceiptOcr({
+        text: "Shop",
+        opticalLines: [
+          {
+            text: "(555)123-4567",
+            confidence: 0.9,
+            box: [0.38, 0.25, 0.62, 0.29],
+          },
+          { text, confidence: 0.9, box: [0.31, 0.12, 0.42, 0.16] },
+        ],
+      }),
+      400,
+      600,
+    );
+  assert.ok(box("Cafe"));
+  assert.equal(box("2.50"), null);
+}
+{
+  const text = `Oak Cafe
+Portland OR 97201
+Employee: A
+1 Sandwich $5.00
+Lettuce $0.00
+1 Juice $2.9
+1 Tea $1.8:
+Sub Total $9.80
+Sales Tax $0.25
+Order Total $10.05
+Visa $10.05
+Approved
+Authorization: ABC
+Order Closed`;
+  const result = retainPaidCounterTotal(scan(text));
+  assert.deepEqual(
+    result.items.map((i) => [i.description, i.amount]),
+    [
+      ["1 Sandwich · Lettuce", "5.00"],
+      ["1 Juice", null],
+      ["1 Tea", null],
+    ],
+  );
+  assert.equal(result.total, "10.05");
+  assert.ok(result.requiresReview && result.itemAmountsNeedReview);
+  const paidExtra = scan(text.replace("Lettuce $0.00", "Lettuce $0.20"));
+  assert.deepEqual(retainPaidCounterTotal(paidExtra).items, paidExtra.items);
+}

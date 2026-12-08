@@ -134,3 +134,10 @@ When both reads show a quantity/item/amount header, remove a leaked staff or col
 - Retain trailing-minus credits when both optical tables agree on the negative extension, tax and subtotal. A close visual spelling may be suggested for a damaged first-line shop name only with matching checkout evidence. Keep the suggestion under review.
 - Missing visual quantity alone need not discard a printed extension if the ordered rows, printed item count, tax and two balance readings reconcile. Leave quantity unspecified. A conflicting explicit quantity still blocks this recovery.
 - A numbered counter order can skip the paid fallback when both reads agree on the store and branch, ordered labels, calendar day and balance, the optical date has strong support, and the printed quantities or item count, subtotal, tax and total reconcile. Keep it reviewable. A competing plausible year blocks that shortcut. Red ink suppression compensates for excess red above the paper tint before recognition.
+
+### Damaged headings and register evidence
+
+- For tiny portrait photos with a missing heading above the phone number, include a magnified heading beside the full receipt in the same fallback request. Skip the inset when it contains a detected price. Keep the original file.
+- Prefer a numbered storefront over street text only when independent readings agree on the branch and the footer supports the brand. Conflicting register years require review.
+- On inclusive South African VAT slips, reconcile both bands, weighed prices, item count, tender and total. Do not add inclusive VAT again.
+- Keep a corroborated closed-order card total editable even if an item price is damaged. Preserve missing prices for review and group free modifiers with their parent. Never allocate a residual across uncertain lines. Preserve genuine void and refund warnings.

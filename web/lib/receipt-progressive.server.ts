@@ -1,3 +1,4 @@
+import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { corroboratesTaxTable, readGuestCheck } from "./receipt-tax-columns";
@@ -140,7 +141,7 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if (
     classifyUnsettledPurchaseDocument(text) ||
-    /\b(?:void|refund)\b/i.test(text) ||
+    /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(text)) ||
     getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
   )
     return null;

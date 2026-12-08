@@ -1,3 +1,4 @@
+import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { weightedBasket } from "./receipt-weighted-basket";
 import { receiptBoilerplate } from "../../shared/split-bill-experience";
 import {readUnitColumns} from "./receipt-unit-columns";
@@ -616,7 +617,7 @@ export function paymentAsMerchant(name?:string|null) {
 
 export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
-  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
+  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(text))) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
   if (paymentAsMerchant(preview.merchantName) || receiptNonMerchantText(preview.merchantName ?? null, text)) return true;
   // Skip the paid read only for an exact printed merchant and an

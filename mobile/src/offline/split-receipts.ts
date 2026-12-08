@@ -275,9 +275,10 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   // can approve a split. Solo bills can sync the payable with review evidence.
   const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
   const source = printedText(p.receiptText) || row.evidence?.primary?.text || "";
+  const incomplete = !!p.itemAmountsNeedReview && p.items.some(i => i.amount === null);
   const items = (evidence ?? p.items)
-    .filter((i) => i.description && !receiptMetadataLine(i.description, source, i.amount) && (positive(i.amount ?? "") || printedFreeItem(i)))
-    .map(({ description, amount }) => ({ description, amount: amount! }));
+    .filter((i) => i.description && !receiptMetadataLine(i.description, source, i.amount) && (positive(i.amount ?? "") || printedFreeItem(i) || (incomplete && i.amount === null)))
+    .map(({ description, amount }) => ({ description, amount: amount ?? "" }));
   const credits = p.items.length===items.length ? receiptDiscountItems(items,p) : [];
   const adjustments = evidence ? [] : credits.length ? credits : receiptAdjustmentItems(items, p);
   if (adjustments.length) items.push(...adjustments);
@@ -302,7 +303,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       .map((i) => i.description),
     printedText(p.receiptText),
   ].join("\n");
-  const fixed = evidence ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
+  const fixed = evidence || incomplete ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
   // A unique printed, unambiguous US-style date outranks upload-day defaults.
   const purchaseText = text
