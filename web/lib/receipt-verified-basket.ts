@@ -2195,6 +2195,37 @@ function pairedWordGlyph(p: Bill, a: string, b: string): Bill {
     : p;
 }
 
+// A disputed amount does not invalidate an independently corroborated
+// storefront. Never use this evidence to change or confirm money fields.
+function pairedStoreHeading(a: string, b: string, visual: unknown) {
+  if (typeof visual !== "string") return;
+  const [name, street] = a.split("\n"),
+    [other, address] = b.split("\n");
+  if (
+    !name ||
+    !other ||
+    !street ||
+    !address ||
+    !/^\d{1,6} +.{2,60} +(?:AVE(?:NUE)?|ST(?:REET)?|RD|ROAD|BLVD|DRIVE)\.?$/i.test(
+      street,
+    ) ||
+    key(street) !== key(address)
+  )
+    return;
+  if (
+    !/^[\p{L}][\p{L} &.'’-]{8,65}$/u.test(name) ||
+    /\b(?:receipt|invoice|customer|ship|bill|payment|thank|order|delivery|sold to|return)\b/i.test(
+      name,
+    )
+  )
+    return;
+  if (
+    key(name) === key(visual) &&
+    receiptEditDistance(key(name), key(other)) <= 1
+  )
+    return name;
+}
+
 export function reviewHeaderAndGlyphs(
   p: Bill,
   raw: string,
@@ -2205,6 +2236,10 @@ export function reviewHeaderAndGlyphs(
     b = secondary && readLocalReceiptOcrText(secondary);
   if (!a || protectedBasket(p)) return p;
   if (b) p = pairedWordGlyph(p, a, b);
+  if (b && !p.merchantName && p.backupParser?.schemaValidated) {
+    const store = pairedStoreHeading(a, b, v?.merchant_raw);
+    if (store) p = { ...p, merchantName: store, requiresReview: true, confidence: Math.min(45, p.confidence) };
+  }
   const sign = b && reviewedSign(p, raw, a, b, v);
   if (sign) return { ...p, merchantName: sign, requiresReview: true, confidence: Math.min(40, p.confidence) };
   const grocery = b && reviewRegisterType(p, a, b);

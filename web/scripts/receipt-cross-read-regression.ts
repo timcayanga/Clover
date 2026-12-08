@@ -4703,4 +4703,22 @@ import { pairedServiceTax } from "../lib/receipt-verified-basket";
   assert.equal(pick("4.01", "at'ls packing"), "nat'l packing");
   assert.equal(pick("4.00", "at'ls shipping"), "nat'l packing");
 }
+// A conflicting visual total must not erase independently supported names.
+{
+  const p = { ...scan(""), merchantName: null, total: "9.00" };
+  const raw = encodeLocalReceiptOcr({ text: "Coastal Garden\n7 Pine Avenue" });
+  const pick = (street: string, name = "Coastal Garden") =>
+    reviewHeaderAndGlyphs(
+      p,
+      raw,
+      encodeLocalReceiptOcr({ text: "Coastal Gorden\n" + street }),
+      { merchant_raw: name, total: 99 },
+    );
+  const result = pick("7 Pine Avenue");
+  assert.equal(result.merchantName, "Coastal Garden");
+  assert.equal(result.total, "9.00");
+  assert.equal(result.requiresReview, true);
+  assert.equal(pick("8 Pine Avenue").merchantName, null);
+  assert.equal(pick("7 Pine Avenue", "Elsewhere").merchantName, null);
+}
 console.log("Cross-read receipt checks passed");
