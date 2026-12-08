@@ -1,4 +1,9 @@
-import { pairedRegisterExtensions } from "../lib/receipt-fresh-table";
+import {
+  phoneTable,
+  incompleteOrder,
+  reviewInvoice,
+  pairedRegisterExtensions,
+} from "../lib/receipt-fresh-table";
 import assert from "node:assert/strict";
 import {
   phonePrintHints,
@@ -223,3 +228,59 @@ for (const bad of [
 ])
   assert.equal(invoice(bad).items.length, 0);
 console.log("Fresh receipt checks passed");
+
+// A single priced row can match the subtotal without being a duplicate.
+{
+  const t = "Cafe\n1 Lunch 5.00\nSubtotal 5.00\nTax 0.40\nTotal 5.40";
+  assert.equal(phoneTable(p, t)?.total, "5.40");
+  assert.equal(phoneTable(p, t.replace("5.40", "5.41")), null);
+  assert.equal(phoneTable(p, "Deposit 1.00\n" + t), null);
+  const order =
+    "CHECK #11 DATE 2/5/19\nTABLE #1\nITEMS ORDERED AMOUNT\n1 Tea 1.00\n2 Pie 6.00";
+  assert.equal(incompleteOrder(p, order)?.items.length, 2);
+  assert.equal(incompleteOrder(p, order)?.total, null);
+  assert.equal(incompleteOrder(p, order)?.requiresReview, true);
+  assert.equal(incompleteOrder(p, order + "\nPaid 7.00"), null);
+  const invoice =
+    "Invoice\nSeller: Client:\nNo. Description Qty UM Net price Net worth VAT [%] Gross worth\n1 Paper 2.00 each 1.00 2.00 10% 2.20\nSUMMARY\nTotal $ 2.00 $ 0.20 $ 2.20";
+  const read = (text: string) =>
+    reviewInvoice({ ...p, receiptText: raw({ text }) }, text, "USD");
+  assert.equal(read(invoice)?.total, null);
+  assert.equal(read(invoice)?.items.length, 2);
+  assert.equal(read(invoice)?.requiresReview, true);
+  assert.equal(read(invoice.replace("2.00 each", "3.00 each")), null);
+  assert.equal(read(invoice.replace("0.20", "0.21")), null);
+  const grocery =
+    "METRO\nmetro-markets.com\n19073\nDescription Qty/Kg Price Total\nMilk 2 2.00 4.00\n-----\nTotal 4.00\nCash Tendered 10.00\nChange Cash 6.00\nRoundoff Cash 0.00\n# No. of Items 1\nPrices include VAT";
+  const till = { ...p, currencySource: "user_default" as const };
+  assert.equal(settledPrint(till, grocery)?.currency, "EGP");
+  assert.notEqual(
+    settledPrint(till, grocery.replace("19073", ""))?.currency,
+    "EGP",
+  );
+  assert.notEqual(settledPrint(till, grocery + "\nUSD")?.currency, "EGP");
+  assert.equal(settledPrint(till, grocery.replace("6.00", "7.00")), null);
+}
+
+// Do not lose an independently balanced register table when vision reads
+// the label but omits the extension. A conflicting price cannot correct it.
+{
+  const text =
+    "Bright SDN BHD\nTAX INVOICE\nCable 28\nAB01\n1234567 2 x 5.30 10.60\nItem(s) : 1 Qty(s) : 2\nTotal Incl, GST06% RM 10.60\nCASH RM 20.00\nCHANGE RM 9.40\n14-03-18 15:30";
+  const read = (amount: number | null) =>
+    crossCheckFresh(
+      { ...p, currency: "MYR", billDate: null },
+      raw({ text }),
+      undefined,
+      {
+        merchant_raw: "Bright SDN BHD",
+        transaction_date: "2018-03-14",
+        subtotal: 10,
+        tax: 0.6,
+        total: 10.6,
+        line_items: [{ description: "Cable 2S", amount, confidence_score: 90 }],
+      },
+    );
+  assert.equal(read(null).items[0]?.description, "Cable 2S");
+  assert.equal(read(11).items[0]?.description, "Cable 28");
+}

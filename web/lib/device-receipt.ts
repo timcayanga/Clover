@@ -1,4 +1,4 @@
-import { phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
+import { reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
 import { stationMenu } from "./receipt-station-menu";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { weightedBasket } from "./receipt-weighted-basket";
@@ -554,7 +554,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
-  const printed = settledPrint(original, text) ?? phoneSubtotal(original, text);
+  const printed = reviewInvoice(original,text,currency) ?? settledPrint(original, text) ?? phoneSubtotal(original, text) ?? phoneTable(original,text);
   if (printed) return {preview: printed, reliable: false};
   const menu = stationMenu(original, text.trim());
   if (menu) return { preview: menu, reliable: false };

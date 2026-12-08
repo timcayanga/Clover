@@ -268,3 +268,65 @@ export function registerInkBox(raw: string, width: number, height: number) {
     height: Math.min(height, Math.ceil((bottom + 0.05) * height)) - top,
   };
 }
+
+// Keep the whole image. For a short, dense table give the existing single
+// vision request an enlarged copy above it. Never replace the source bytes.
+export async function withTableDetail(
+  jpeg: Buffer,
+  raw: string,
+  width: number,
+  height: number,
+) {
+  const lines = readReceiptOpticalEvidence(raw);
+  const starts = lines.filter((l) =>
+    /^(?:tax invoice|item(?:s)?(?: qty.*)?)$/i.test(l.text.trim()),
+  );
+  const ends = lines.filter((l) =>
+    /^(?:sub ?total|item\(s\)|total incl)\b/i.test(l.text.trim()),
+  );
+  if (!starts.length || !ends.length || height < 600) return jpeg;
+  const top = Math.min(...starts.map((l) => l.box[1]));
+  const end = Math.min(
+    ...ends.filter((l) => l.box[1] > top + 0.035).map((l) => l.box[1]),
+  );
+  if (!Number.isFinite(end) || end - top > 0.3) return jpeg;
+  const rows = lines.filter((l) => l.box[1] >= top && l.box[1] <= end);
+  if (rows.length < 5 || !rows.some((l) => /\d+[.,]\d\d/.test(l.text)))
+    return jpeg;
+  const left = Math.max(
+    0,
+    Math.floor((Math.min(...rows.map((l) => l.box[0])) - 0.035) * width),
+  );
+  const right = Math.min(
+    width,
+    Math.ceil((Math.max(...rows.map((l) => l.box[2])) + 0.035) * width),
+  );
+  const y = Math.max(0, Math.floor((top - 0.015) * height));
+  const h = Math.min(height, Math.ceil((end + 0.02) * height)) - y;
+  if (right - left < 80 || h < 45 || right - left > 1100) return jpeg;
+  const { default: sharp } = await import("sharp");
+  const detail = await sharp(jpeg)
+    .extract({ left, top: y, width: right - left, height: h })
+    .greyscale()
+    .normalize()
+    .resize({ width: 1100, height: 900, fit: "inside" })
+    .sharpen({ sigma: 0.65 })
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  // Stack the detail above the original so tall scans retain readable type.
+  const w = Math.max(width, detail.info.width);
+  return sharp({
+    create: {
+      width: w,
+      height: height + detail.info.height + 20,
+      channels: 3,
+      background: "white",
+    },
+  })
+    .composite([
+      { input: detail.data, left: 0, top: 0 },
+      { input: jpeg, left: 0, top: detail.info.height + 20 },
+    ])
+    .jpeg({ quality: 94 })
+    .toBuffer();
+}

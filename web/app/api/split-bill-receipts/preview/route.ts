@@ -1,4 +1,5 @@
-import { pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
+import { withTableDetail } from "@/lib/receipt-heading.server";
+import { reviewInvoice, incompleteOrder, pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
 import { slantedRegister } from "@/lib/receipt-slanted-register";
 import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
@@ -102,14 +103,15 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   // Strong sharpening can distort clear small type. Reserve it for scans
   // where a damaged timestamp already needed two independent crop reads.
   const faded = evidence.includes('"calendarReview":');
-  const size = edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
+  const size = edge < 400 && width < 200 ? Math.min(1600,edge*4) : edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
   image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
-  if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : 0.7});
+  if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : edge < 400 && width < 200 ? 0.45 : 0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
   const jpeg = edge <= 960
     ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
     : original;
-  return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
+  const framed = !ink && jpeg === original ? await withTableDetail(jpeg, evidence, info.width, info.height).catch(() => jpeg) : jpeg;
+  return [{page:1,dataUrl:"data:image/jpeg;base64,"+framed.toString("base64")}];
 }
 
 const tryReceiptBackup = async (params: {
@@ -423,7 +425,15 @@ export async function POST(request: Request) {
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
           const witness = (phone ?? deviceRead?.spelling)?.receiptText;
           const printed = !devicePreview && preview ? settledPrint(preview, readLocalReceiptOcrText(preview.receiptText) ?? "") : null;
-          const paired = printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
+          const rawTable = preview ? readLocalReceiptOcrText(preview.receiptText) ?? "" : "";
+          // Never suppress the visual route if the other read found settlement evidence.
+          const otherText = witness ? readLocalReceiptOcrText(witness) ?? "" : "";
+          const possiblePayment = /\b(?:paid|tendered?|payment|cash|approved|visa|mastercard)\b/i.test(otherText);
+          const partial = !devicePreview && preview && !possiblePayment
+            ? reviewInvoice(preview, rawTable, currency) ??
+              (/\b(?:total|subtotal|balance|due)\b/i.test(otherText) ? null : incompleteOrder(preview, rawTable))
+            : null;
+          const paired = partial ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
           const agreed = dense ?? paired ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
