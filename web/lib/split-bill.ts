@@ -121,6 +121,7 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  disputedSaleDate?: boolean;
   deviceItemEvidence?: string;
   discountParts?: string[];
   reviewOnlyItems?: {description:string;amount:string}[];

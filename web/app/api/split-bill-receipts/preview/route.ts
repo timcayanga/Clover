@@ -1,3 +1,4 @@
+import { pairedVenueBasket } from "@/lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "@/lib/receipt-pickup-table";
 import { restoreRegisterSpelling } from "@/lib/receipt-register-spelling";
 import { pairedDiscountTable, pairedNetPrices } from "@/lib/receipt-net-price";
@@ -397,6 +398,7 @@ export async function POST(request: Request) {
               ?? pairedCanadianSale(preview, phone)
               ?? pairedDiscountTable(preview, phone)
               ?? pairedPickupTable(preview, phone)
+              ?? pairedVenueBasket(preview, phone)
               ?? pairedOpenFood(preview, phone)
               ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)

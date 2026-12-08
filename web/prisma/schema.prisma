@@ -1906,6 +1906,7 @@ model SplitBillGroupMember {
   @@index([groupId])
 }
 
+/// SplitBill_user_attempt_idx is a PostgreSQL JSON expression index maintained by migration.
 model SplitBill {
   id                  String                        @id @default(cuid())
   userId              String

@@ -214,6 +214,30 @@ export function pairedCanadianSale(a: Bill, b?: Bill | null): Bill | null {
   };
 }
 
+// A damaged register timestamp can contain a plausible date as a suffix
+// (three month digits) or a truncated year. Do not promote that suffix
+// when the other reader sees a damaged token at the same checkout time.
+function damagedRegisterPair(a: string, b: string, candidate: string) {
+  const timestamps = (raw: string) => {
+    const text = readLocalReceiptOcrText(raw) ?? "";
+    if (!/\bitems sold\b/i.test(text)) return [];
+    return [...text.matchAll(/(?:^|\s)([\da-z/]{6,12}) +(\d{1,2}:[0-5]\d)\b/gim)]
+      .filter(m => /\d.*\d.*\d/.test(m[1]));
+  };
+  const left = timestamps(a), right = timestamps(b);
+  if (left.length !== 1 || right.length !== 1 || left[0][2] !== right[0][2])
+    return false;
+  const [, month, day] = candidate.slice(0, 10).split("-");
+  return [left[0][1], right[0][1]].some((token, i, both) =>
+    /^(?:\d{3}\/\d{2}\/20\d\d|\d{1,2}\/\d{2}\/\d{2})$/.test(token) &&
+    token.split("/")[0].endsWith(String(Number(month))) &&
+    token.split("/")[1] === day &&
+    /[a-z]/i.test(both[1-i]) &&
+    /^\d{2}$/.test(day) &&
+    new RegExp(day + "[0-9]?2[0o][a-z0-9]{2,3}$", "i").test(both[1-i].replace(/\//g, "")),
+  );
+}
+
 // A guessed provider date cannot settle two damaged years on the same
 // register timestamp. Keep the original readings available for review.
 export function rejectDisputedSaleYear(
@@ -221,7 +245,10 @@ export function rejectDisputedSaleYear(
   raw: string,
   second?: string,
 ): Bill {
-  if (!second || !p.billDate || !p.backupParser?.schemaValidated) return p;
+  if (!second || !p.billDate) return p;
+  if (damagedRegisterPair(raw, second, p.billDate))
+    return { ...p, billDate: null, disputedSaleDate: true, requiresReview: true, confidence: Math.min(35, p.confidence) };
+  if (!p.backupParser?.schemaValidated) return p;
   const evidence = [raw, second].map((read) => {
     const text = readLocalReceiptOcrText(read);
     if (
@@ -239,7 +266,7 @@ export function rejectDisputedSaleYear(
   if (!a || !b || a[1] === b[1] || a[2] !== b[2]) return p;
   return {
     ...p,
-    billDate: null,
+    billDate: null, disputedSaleDate: true,
     requiresReview: true,
     confidence: Math.min(35, p.confidence),
   };

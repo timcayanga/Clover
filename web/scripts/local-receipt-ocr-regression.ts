@@ -317,6 +317,8 @@ for (const [input, alternate, confidence, expected] of [
     recurringRegisterBoxes,
     repeatedTaxFlags,
     narrowDensePage, widerColumn, inclusiveRegisterBoxes,
+    mirroredRegisterLabels,
+    redundantUnitBoxes,
     parallelRegisterBoxes,
     denseRegisterBoxes,
   } = require("../lib/receipt-ocr-worker.cjs");
@@ -360,6 +362,20 @@ for (const [input, alternate, confidence, expected] of [
     ...Array.from({length:6},(_,i)=>[cell(i+".99",1,i),cell(i+".99-Z",2,i)]).flat(),
     cell("1×",0,0),{...cell("123456",0,0),weakDigits:[0]}];
   assert.equal(inclusiveRegisterBoxes(gst).length,13);
+  const mirrored = ["TAX","SUBTOTAL","CHANGE","APPLES","RED PEARS","123456 BREAD",
+    "01/05/2023","7.99"].flatMap((t,i)=>[cell(t,5,i*5),cell(t,55,i*5)]);
+  const padding = Array(50).fill(cell("OTHER",0,0));
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored],100,100),mirrored.slice(0,12).map(x=>x.box));
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored.slice(1)],100,100),[]);
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored],200,100),[]);
+  const qty = cell("1x",0,0), unit = cell("7.49",20,0), ext = cell("7.49 Z",50,0);
+  const redundant = (row: typeof gst) => redundantUnitBoxes(row,row.map(x=>x.box));
+  assert.deepEqual(redundant([qty,unit,ext]),[unit.box,qty.box]);
+  assert.deepEqual(redundantUnitBoxes([qty,unit,ext],[]),[]);
+  for (const other of [cell("7.49-Z",50,0),cell("7.48 Z",50,0),cell("7.49 Z",50,20),{...ext,minConfidence:.8}])
+    assert.deepEqual(redundant([qty,unit,other]),[]);
+  assert.deepEqual(redundant([cell("2x",0,0),unit,ext]),[]);
+
   assert.deepEqual(inclusiveRegisterBoxes(gst.slice(0,-3)),[]);
   const column = Array.from({ length: 20 }, (_, i) =>
     cell(i === 0 ? "1.00-A" : "1.00 A", 50, i * 2),
@@ -443,6 +459,11 @@ for (const [input, alternate, confidence, expected] of [
     recurringRegisterBoxes([...rows, ...rows, ...products, weak]).length,
     15,
   );
+  for (const flag of ["G","Z"]) {
+    const tagged = Array.from({length:5},(_,i)=>cell("4.25"+flag,20,i));
+    assert.equal(recurringRegisterBoxes(tagged).length,5);
+    assert.deepEqual(recurringRegisterBoxes(tagged.slice(1)),[]);
+  }
   assert.deepEqual(recurringRegisterBoxes(rows.slice(1)), []);
   assert.deepEqual(
     recurringRegisterBoxes([

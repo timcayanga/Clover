@@ -12,6 +12,7 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  disputedSaleDate?: boolean;
   merchantName: string | null;
   billDate: string | null;
   currency: string;
@@ -371,7 +372,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
         invalidTitle(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
-      : printedDate ||
+      : p.disputedSaleDate ? row.date : printedDate ||
         (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even

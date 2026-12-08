@@ -94,3 +94,16 @@ When table and guest metadata runs into the first dish, consider skipping backup
 - For settled department checks, reconcile merchandise against the department subtotals and add the printed tax once. A numbered tax label is not a price. Preserve corroborated meal modifiers. Never infer a purchase date from a cropped edge.
 - For French till receipts, keep included VAT inside the printed total. A matching day-first register stamp and an independently read date may supply an editable date after the tax summary reconciles. Keep uncertain beverage spellings under review.
 - A paired pickup order can skip backup only with matching merchant, date, cash, change, subtotal, taxes, quantities and extended prices. Preserve price tiers and modifiers. Any material disagreement falls through to normal routing.
+
+### Paired venue headers and register evidence
+
+- When both independent reads mistakenly select a generic venue type on the second line, combine it with the matching distinctive first line only when the order number, unambiguous sale date, currency, amounts, ordered items, modifiers and fee arithmetic agree. Preserve both reads and keep the suggestion editable for review. Conflicts stay on the normal recovery path.
+- On dense GST registers, a clear single-unit quantity and matching positive unit and extended prices on the same row can avoid redundant contrast inference for the quantity and unit price. Still examine the extended price for a faint credit sign. Never count a skipped read as corroboration.
+- When a damaged checkout timestamp yields a plausible date fragment and the other read has a corrupted longer year at the same time, leave the sale date unresolved. Keep the original evidence. A fallback display date cannot count as a correctly extracted sale date.
+- For side-by-side register copies, skip redundant recognition only on matching, aligned, high-confidence labels. Preserve both copies, amounts and conflicting timestamps.
+
+### Saving and retry lookup
+
+Apply the PostgreSQL expression index migration for direct-entry attempts before rolling out the lookup. It builds concurrently and must run outside a transaction block. Both save and mobile recovery use the same literal JSON key so PostgreSQL can use the index. Keep the user lock and verify the workspace on retries. Test by dropping a committed response, fetching by attempt in the correct and wrong workspace, and retrying the same save. Expect the original ID, no disclosure in the wrong workspace, and one persisted bill.
+
+When the server explicitly marks a disputed sale date, mobile sync must preserve manual edits and otherwise use the capture-day fallback. Never reintroduce the disputed OCR fragment as a confirmed date.

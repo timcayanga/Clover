@@ -690,7 +690,7 @@ function recurringRegisterBoxes(lines) {
   const groups = new Map();
   for (const line of lines) {
     if (!(line.minConfidence >= .97) || line.weakDigits?.length) continue;
-    const match = /^\d{1,5}\.\d{2} *-? *([AEFNT])$/.exec(line.text.trim());
+    const match = /^\d{1,5}\.\d{2} *-? *([AEFGNTZ])$/.exec(line.text.trim());
     if (!match) continue;
     if (!groups.has(match[1])) groups.set(match[1], []);
     groups.get(match[1]).push(line.box);
@@ -708,7 +708,7 @@ function recurringRegisterBoxes(lines) {
     if (flags.length >= 5) prices.push(...flags.map(line => line.box));
   }
   const products = lines.filter(line => line.minConfidence >= 0.95 &&
-    !line.weakDigits?.length && /^\d{5,9} +[A-Z][A-Z ]{3,30}$/.test(line.text));
+    !line.weakDigits?.length && /^\d{5,9} +[A-Z][A-Z0-9 &.-]{3,30}$/.test(line.text));
   return products.length >= 5 ? prices.concat(products.map(line => line.box)) : prices;
 }
 
@@ -854,6 +854,54 @@ function inclusiveRegisterBoxes(lines) {
     !l.characterAlternatives?.length &&
     /^(?:\d{1,3}[x×]|\d{5,9}|\d{1,5}\.\d\d(?: *-? *[AZ])?)$/i.test(l.text))
     .map(l => l.box);
+}
+
+// Some scans contain two copies side by side. The copies can have
+// different dates, so never collapse rows or borrow fields between them.
+// Only skip redundant work on identical, well aligned text cells.
+function mirroredRegisterLabels(lines, width, height) {
+  if (lines.length < 60 || !(width > 0 && height > 0)) return [];
+  const groups = new Map();
+  for (const line of lines) {
+    if (!line.box?.[3] || !(line.minConfidence >= .97) ||
+        line.weakDigits?.length || line.characterAlternatives?.length ||
+        !/^(?:\d{5,10} +)?[a-z][a-z &'.-]{2,48}$/i.test(line.text)) continue;
+    if (!groups.has(line.text)) groups.set(line.text, []);
+    groups.get(line.text).push(line.box);
+  }
+  const pairs = [];
+  for (const [text, boxes] of groups) {
+    if (boxes.length !== 2) continue;
+    const [a,b] = boxes;
+    const span = Math.abs(a[0][0]-b[0][0])/width;
+    if (span < .40 || span > .60 || Math.abs(a[0][1]-b[0][1]) > height*.02) continue;
+    pairs.push({text,boxes});
+  }
+  if (pairs.length < 4 || !pairs.some(p=>/^sub *total$/i.test(p.text)) ||
+      !pairs.some(p=>/^(?:total )?tax$/i.test(p.text))) return [];
+  return pairs.flatMap(p=>p.boxes);
+}
+
+// On a single-unit register row the extended amount repeats the unit
+// price. Keep the contrast read on the extension (a faint minus matters),
+// and on any ambiguous cell. Do not manufacture a second OCR witness.
+function redundantUnitBoxes(lines, eligible) {
+  if (!eligible.length) return [];
+  const allowed = new Set(eligible);
+  const clear = lines.filter(l => allowed.has(l.box) && l.minConfidence >= .97 && l.box?.[3]);
+  const result = [];
+  for (const unit of clear) {
+    if (!/^\d+\.\d\d$/.test(unit.text)) continue;
+    const [x,y] = unit.box[0], h = unit.box[3][1]-y;
+    if (!(h > 0)) continue;
+    const row = clear.filter(l => Math.abs(l.box[0][1]-y) < h*.6);
+    const quantities = row.filter(l => /^1[x×]$/i.test(l.text) && l.box[0][0]<x);
+    const extensions = row.filter(l => l.box[0][0]>unit.box[1][0] &&
+      l.text.replace(/ *[AZ]$/,"")===unit.text && /[AZ]$/.test(l.text));
+    if (quantities.length===1 && extensions.length===1)
+      result.push(unit.box, quantities[0].box);
+  }
+  return result;
 }
 
 function repeatedTaxFlags(lines, deferredBoxes) {
@@ -1056,7 +1104,8 @@ async function run(preview, timings) {
   // strong script evidence. Reserve the second alphabet for the heading,
   // uncertain text and dates. Its normal Hangul recovery still applies.
   const registerText = latin.map(l=>l.text).join(" ");
-  const englishRegister = (parallel.length || barcodes.length>=8) &&
+  const inclusive = inclusiveRegisterBoxes(latin);
+  const englishRegister = inclusive.length > 0 || (parallel.length || barcodes.length>=8) &&
     /\bTOTAL\b/i.test(registerText) && /\bTAX\b/i.test(registerText) &&
     /\bCHANGE\b/i.test(registerText) && /\b(?:ITEMS|SOLD|SUBTOTAL)\b/i.test(registerText);
   const clearEnglish = englishRegister ? latin.filter(l =>
@@ -1064,7 +1113,8 @@ async function run(preview, timings) {
     !l.weakDigits?.length && !/[/:]|(?:19|20)\d\d/.test(l.text) &&
     /^[a-z0-9 .#%$&'*-]+$/i.test(l.text)
   ).map(l=>l.box) : [];
-  const deferredBoxes = new Set([...clearEnglish, ...repeated, ...latin.filter(isClearNumericBox).map(line => line.box), ...recurring, ...dense, ...inclusiveRegisterBoxes(latin), ...parallel]);
+  const mirrored = mirroredRegisterLabels(latin, image.width, image.height);
+  const deferredBoxes = new Set([...mirrored, ...clearEnglish, ...repeated, ...latin.filter(isClearNumericBox).map(line => line.box), ...recurring, ...dense, ...inclusive, ...parallel]);
   // Faint year strokes can disappear in the normalized crops. Enhance only
   // uncertain dates for the independent recognizer in the existing pass.
   const weakDates = new Map(latin.filter(line => line.weakDigits?.length &&
@@ -1099,6 +1149,8 @@ async function run(preview, timings) {
   // Keep the primary text. Skipping a crop adds no corroborating evidence.
   if (language === "latin") {
     for (const box of repeated) skipContrast.add(box);
+    for (const box of mirrored) skipContrast.add(box);
+    for (const box of redundantUnitBoxes(first, inclusive)) skipContrast.add(box);
     if (dense.length) for (const box of balancedRegisterBoxes(first)) skipContrast.add(box);
     for (const flag of repeatedTaxFlags(first, recurring)) skipContrast.add(flag.box);
   }
@@ -1279,7 +1331,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { narrowDensePage, widerColumn, inclusiveRegisterBoxes, parallelRegisterBoxes, balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { mirroredRegisterLabels, redundantUnitBoxes, narrowDensePage, widerColumn, inclusiveRegisterBoxes, parallelRegisterBoxes, balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

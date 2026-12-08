@@ -1,3 +1,4 @@
+import { pairedVenueBasket } from "../lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "../lib/receipt-pickup-table";
 import { recoverFrenchRegister } from "../lib/receipt-inclusive-vat";
 import { restoreRegisterSpelling } from "../lib/receipt-register-spelling";
@@ -2345,6 +2346,12 @@ import { pairedOpenFood, pairedSaleDetails } from "../lib/receipt-cross-read";
     suggestContactDatedSale(p, raw(us), raw(us + "\nTea"), { ...v, total: 50 }),
     p,
   );
+  const stampRead = (stamp: string) => raw("Items sold = 3\n" + stamp + " 14:32");
+  const noisy = stampRead("O4/0520l8");
+  for (const stamp of ["044/05/2020","4/05/20"])
+    assert.equal(rejectDisputedSaleYear(d,stampRead(stamp),noisy).billDate,null);
+  assert.equal(rejectDisputedSaleYear(d,stampRead("04/05/2020"),noisy),d);
+  assert.equal(rejectDisputedSaleYear(d,stampRead("05/21/18"),stampRead("05/21/18")),d);
   const older = raw("Order 1 J2!7/2017 03:08 PM");
   assert.equal(
     rejectDisputedSaleYear(d, older, raw("Order 1 32/7/2019 03:08 PM"))
@@ -2589,5 +2596,19 @@ import { partialRegisterItems } from "../lib/receipt-cross-read";
   assert.equal(fix(source.replace("9.90","8.90")),p);
   assert.equal(fix(source.replace("Salad","Refund")),p);
   assert.equal(fix(source.replace("Bar Subtotal: 0.00","Bar Subtotal: 1.00")),p);
+}
+{
+  const text = "Harbor Kitchen\nRestaurant\nOrder # 42\n06/23/2024\nFish 10.00\n*** COOK MEDIUM ***\nSoup 5.00\nSubtotal 15.00\nTax 0.90\nTotal 15.90";
+  const read = (s:string) => ({...scan(s), merchantName:"Restaurant", billDate:"2024-06-23T00:00:00.000Z", subtotal:"15.00", tax:"0.90", total:"15.90"});
+  const shorter = text.replace("MEDIUM ***","MEDIUM");
+  const a = read(text);
+  const paired = pairedVenueBasket(a,read(shorter));
+  assert.equal(paired?.merchantName,"Harbor Kitchen Restaurant");
+  assert.equal(paired?.items.length,2);
+  assert.match(paired!.items[0].description,/medium/i);
+  assert.equal(pairedVenueBasket(a,a),null);
+  for (const [before,after] of [["42","43"],["Soup","Rice"],["Harbor","Island"],["06/23","06/22"],["5.00","6.00"],["MEDIUM","RARE"],["Fish","Refund"]])
+    assert.equal(pairedVenueBasket(a,read(shorter.replace(before,after))),null);
+  assert.equal(pairedVenueBasket(a,{...read(shorter),currency:"CAD"}),null);
 }
 console.log("Cross-read receipt checks passed");
