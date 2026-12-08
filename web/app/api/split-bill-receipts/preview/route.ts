@@ -1,3 +1,5 @@
+import { restoreRegisterSpelling } from "@/lib/receipt-register-spelling";
+import { pairedDiscountTable, pairedNetPrices } from "@/lib/receipt-net-price";
 import { pairedCanadianSale, rejectDisputedSaleYear, suggestContactDatedSale } from "@/lib/receipt-contact-date";
 import { recoverNumberedCoupon, recoverPrintedFees, reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
@@ -392,6 +394,7 @@ export async function POST(request: Request) {
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedCanadianSale(preview, phone)
+              ?? pairedDiscountTable(preview, phone)
               ?? pairedOpenFood(preview, phone)
               ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)
@@ -494,7 +497,9 @@ export async function POST(request: Request) {
           preview = recoverShiftedRegister(preview, initial.receiptText, secondText);
           preview = recoverWeightedBalance(preview, initial.receiptText, secondText);
           preview = recoverClippedRegister(preview, initial.receiptText, secondText);
+          preview = pairedNetPrices(preview, initial.receiptText, secondText) ?? preview;
           preview = partialRegisterItems(preview, initial.receiptText);
+          preview = restoreRegisterSpelling(preview, initial.receiptText, secondText);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };

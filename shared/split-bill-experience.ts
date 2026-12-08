@@ -186,6 +186,13 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
+  if (kind === "Service Charge") {
+    const fees = [...body.matchAll(/^[ \t]*(Carry Out|Take Out|Delivery Fee|Packing Fee|Packaging Fee)[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (fees.length === 1 && Number(fees[0][2]) === Number(amount) &&
+        !/^[ \t]*(?:service charge|gratuity|tip)\b/im.test(body) &&
+        /^sub[ -]?total\b/im.test(body.slice(0,fees[0].index)) &&
+        /^total\b/im.test(body.slice(fees[0].index))) return fees[0][1];
+  }
   if (kind === "Tax") {
     const sales = [...body.matchAll(/^\s*Sales[ \t]+Tax[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d{2})[ \t]*\r?$/gim)];
     if (sales.length === 1 && Number(sales[0][1]) === Number(amount) &&
@@ -246,7 +253,10 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
     if (rows.reduce((sum,item)=>sum+cents(item.amount),0)!==gap) continue;
     const base=cents(p.total)-gap-Math.abs(Math.round(Number(p.discount ?? 0)*100));
-    return rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
+    const named = rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
+    if (named.some((row,index)=>rows[index].description==="Service Charge" &&
+        row.description!=="Service Charge" && items.some(item=>item.description.trim().toLowerCase()===row.description.toLowerCase()))) continue;
+    return named;
   }
   return [];
 }

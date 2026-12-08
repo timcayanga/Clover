@@ -80,3 +80,10 @@ When table and guest metadata runs into the first dish, consider skipping backup
 - On dense register photos compare region coverage before recognizing text. Defer redundant second-alphabet work on clear register cells and restore it on Korean script evidence. Never combine adjacent copies or count a repeated price as another purchase.
 - Exclude postal codes, till IDs, barcode amounts and savings messages from charges. Keep recoverable priced rows on incomplete registers, flag missing purchases and leave disputed tax unresolved. A printed total alone cannot validate the basket.
 - Apply merchant exclusions again when merging the phone suggestion. An earlier OCR guess can be just as invalid as a rejected server name. Preserve manual edits.
+
+### Printed discounts, register spelling and named fees
+
+- For quantity, unit price and extended price tables, keep the charged extension. Count a printed discount once. Preserve the quantity and discount annotation. Avoid a gross unit price that would inflate the saved amount on recalculation.
+- Skip the remote read for this layout only when the two OCR tables reconcile each extension, discount, tender and total, with a shared merchant heading, explicit currency and unambiguous matching date. Keep the result editable and flagged for review. Conflicting evidence stays on the usual escalation path.
+- For tilted registers, check column order, printed item count, subtotal and tax before restoring a missing letter supported by both optical reads. Preserve prices, repeated purchases and raw OCR. A balancing total alone cannot prove item alignment.
+- Preserve a unique named fee between subtotal and total when it explains the exact adjustment and no competing service or tip label is present.

@@ -1,3 +1,5 @@
+import { restoreRegisterSpelling } from "../lib/receipt-register-spelling";
+import { pairedDiscountTable, pairedNetPrices } from "../lib/receipt-net-price";
 import { recoverInclusiveRegister, recoverShiftedRegister } from "../lib/receipt-register-savings";
 import { recoverCounterChoices } from "../lib/receipt-paired-columns";
 import { pairedGiftActivation } from "../lib/receipt-register-reconciliation";
@@ -2481,5 +2483,57 @@ import { partialRegisterItems } from "../lib/receipt-cross-read";
   );
   const extra = { ...p, items: [{ description: "Milk", amount: "2.00" }] };
   assert.equal(partialRegisterItems(extra, raw), extra);
+}
+{
+  const text = [
+    "Orchard Foods", "Date: 23-05-2024", "QTY ITEM PRICE TOTAL", "(RM) (RM)",
+    "2x Pears 3.00 5.50", "green", "(Disc: 0.50)", "1x Bread 2.00 2.00",
+    "Discount 0.50", "Total Amount 7.50", "Tendered 7.50",
+  ].join("\n");
+  const read = (t: string) => ({
+    ...scan(t), merchantName: "Orchard Foods", currency: "MYR",
+    billDate: "2024-05-23T00:00:00.000Z", total: "7.50",
+    items: [{description:"Pears green",amount:"5.50"}, {description:"Bread",amount:"2.00"}],
+  });
+  const a = {...read(text), merchantName:"Receipt No 123"};
+  const detached = text.replace("2x Pears","Pears").replace("\ngreen","\n2x\ngreen");
+  const b = read(detached);
+  const p = pairedDiscountTable(a,b);
+  assert.equal(p?.merchantName,"Orchard Foods");
+  assert.equal(p?.requiresReview,true);
+  assert.equal(p?.items[0].quantity,2);
+  assert.equal(p?.itemAmountsNeedReview,false);
+  assert.equal(p?.items[0].amount,"5.50");
+  assert.equal(p?.items[0].unitPrice,null);
+  assert.equal(p?.discount,null);
+  assert.equal(pairedNetPrices(p!,a.receiptText,b.receiptText),null);
+  for (const [from,to] of [["Orchard Foods","Another Shop"],["Tendered 7.50","Tendered 8.50"],
+    ["green","black"],["2x","3x"],["Discount 0.50","Discount 0.05"],["23-05","05-03"],
+    ["(RM) (RM)","(USD) (USD)"],["Pears","Void Pears"]]) {
+    assert.equal(pairedDiscountTable(a,read(detached.replace(from,to))),null,from);
+  }
+  assert.equal(pairedDiscountTable(b,read(detached+"\n")),null);
+  assert.equal(pairedDiscountTable({...a,merchantName:"Another Shop"},b),null);
+}
+{
+  const block = (text:string,x:number,y:number) => ({
+    text, box:[x,y,x+.16,y+.03] as [number,number,number,number],confidence:.95,
+  });
+  const opticalLines = [
+    block("GREEN TEA",.1,.2),block("BLACK TEA",.1,.25),
+    block("000000000001",.4,.22),block("000000000002",.4,.27),
+    block("2.00 N",.7,.24),block("3.00 N",.7,.29),
+  ];
+  const raw = encodeLocalReceiptOcr({text:"Shop\n# ITEMS SOLD 2",opticalLines});
+  const phone = encodeLocalReceiptOcr({text:"Shop 1\n# ITEMS SOLD 2",opticalLines});
+  const bill = {...scan("Shop"),total:"5.00",subtotal:"5.00",
+    items:[{description:"GREN TEA",amount:"2.00"},{description:"BLACK TEA",amount:"3.00"}]};
+  const fixed = restoreRegisterSpelling(bill,raw,phone);
+  assert.equal(fixed.items[0].description,"GREEN TEA");
+  assert.equal(fixed.items[0].amount,"2.00");
+  assert.equal(fixed.requiresReview,true);
+  assert.equal(restoreRegisterSpelling(bill,raw,phone.replace("GREEN","GRAN")),bill);
+  assert.equal(restoreRegisterSpelling(bill,raw.replace("2.00 N","3.00 N"),phone),bill);
+  assert.equal(restoreRegisterSpelling(bill,raw,phone.replace("SOLD 2","SOLD 3")),bill);
 }
 console.log("Cross-read receipt checks passed");

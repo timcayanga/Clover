@@ -290,3 +290,10 @@ import {receiptNonMerchantText as rejectedHeading,receiptMetadataLine as metadat
   assert.equal(metadataOnly("Town, NY 10001","Town, NY 10001","100.01"),true);
   assert.equal(metadataOnly("Town, NY 10001","Town, NY 10001\n100.01","100.01"),false);
 }
+{
+  const fee = (receiptText:string) => receiptAdjustmentItems([{description:"Lunch",amount:"20.00"}],
+    {total:"22.00",serviceCharge:"2.00",receiptText})[0]?.description;
+  assert.equal(fee("Subtotal 20.00\nCarry Out 2.00\nTotal 22.00"),"Carry Out");
+  assert.equal(fee("Delivery Fee 2.00\nSubtotal 20.00\nTotal 22.00"),"Service Charge");
+  assert.equal(fee("Subtotal 20.00\nCarry Out 2.00\nTip 2.00\nTotal 22.00"),"Service Charge");
+}
