@@ -4563,4 +4563,24 @@ import { pairedInclusiveProduct } from "../lib/receipt-verified-basket";
   );
 }
 
+
+
+// A tax on the subtotal plus service must agree on both reads.
+import { pairedServiceTax } from "../lib/receipt-verified-basket";
+{
+  const text =
+    "Oak Cafe\nSingapore 123456\n03/06/2024\nTable 4 Pax: 1\nTea 4.00\nRice 6.00\nSUBTTL 10.00\n10% SVC CHG 1.00\n9% GST 0.99\nTOTAL 11.99\nVISA 11.99";
+  const p = { ...scan(text), currency: "SGD", billDate: day, total: "11.99" };
+  const other = text.replace("Tea 4.00", "1 4.00\nTea");
+  const phone = (text: string) => encodeLocalReceiptOcr({ text });
+  assert.equal(pairedServiceTax(p, phone(other))?.items.length, 4);
+  for (const bad of [
+    other.replace("9%", "8%"),
+    other.replace("Rice", "Soup"),
+    other.replace("6.00", "5.00"),
+    other + "\nVOID",
+  ])
+    assert.equal(pairedServiceTax(p, phone(bad)), null);
+}
+
 console.log("Cross-read receipt checks passed");

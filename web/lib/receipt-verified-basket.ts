@@ -2143,7 +2143,7 @@ export function reviewHeaderAndGlyphs(
       const label = rows[0][2];
       if (
         !/^[a-z]/i.test(label) ||
-        fold(label).slice(1) !== fold(item.description).slice(1)
+        receiptEditDistance(fold(label), fold(item.description)) > 1
       )
         return item;
       const candidates = b
@@ -2811,4 +2811,114 @@ export function pairedInclusiveProduct(
     itemAmountsNeedReview: true,
     confidence: Math.min(45, p.confidence),
   };
+}
+
+// A service charge may itself be taxable. Verify the base and both
+// percentages, and pair each extension even when quantity wraps alone.
+export function pairedServiceTax(p: Bill, secondary?: string): Bill | null {
+  if (
+    !secondary ||
+    protectedBasket(p) ||
+    !p.billDate ||
+    p.disputedSaleDate ||
+    !p.merchantName ||
+    p.currency !== "SGD" ||
+    p.tip ||
+    p.discount ||
+    p.rounding
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText)?.trim(),
+    b = readLocalReceiptOcrText(secondary)?.trim();
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![a, b].every(
+      (t) =>
+        printedDay(p.billDate!.slice(0, 10), t) &&
+        key(t.slice(0, 120)).includes(key(p.merchantName!)) &&
+        /Singapore \d{6}/i.test(t) &&
+        !classifyUnsettledPurchaseDocument(t) &&
+        !/(refund|void|discount|deposit|unpaid|coupon|[-−] *\d+\.\d\d)/i.test(
+          t,
+        ),
+    )
+  )
+    return null;
+  const parse = (t: string) => {
+    const m =
+      /^Tab[1l]e [^\n]+ Pax *: *\d+\n([\s\S]{1,3000}?)\nSUBTTL (\d+\.\d\d)\n(\d+)% SVC CHG (\d+\.\d\d)\n(\d+)% GST (\d+\.\d\d)\nTOTAL (\d+\.\d\d)\n(?:MASTER|VISA|CASH|AMEX) \7$/im.exec(
+        t.replace(/(\d)\. +(\d\d)\b/g, "$1.$2"),
+      );
+    if (!m) return null;
+    const rows = m[1].split("\n"),
+      items: Bill["items"] = [];
+    let sum = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i] === "1" && items.length) continue;
+      const line = rows[i].replace(/^1 +/, ""),
+        match = /^(.+?) (\d+\.\d\d)$/.exec(line);
+      const price = match?.[2] ?? line,
+        label = match?.[1] ?? rows[++i];
+      if (
+        !/^\d+\.\d\d$/.test(price) ||
+        !(+price > 0) ||
+        !label ||
+        !/^\p{L}[^\d]{1,70}$/u.test(label) ||
+        /total|tax|payment|change|service charge/i.test(label)
+      )
+        return null;
+      sum += cents(+price);
+      items.push({ description: label, amount: price });
+    }
+    const fee = cents(+m[4]),
+      tax = cents(+m[6]);
+    if (
+      sum !== cents(+m[2]) ||
+      Math.round((sum * +m[3]) / 100) !== fee ||
+      Math.round(((sum + fee) * +m[5]) / 100) !== tax ||
+      sum + fee + tax !== cents(+m[7]) ||
+      cents(+m[7]) !== cents(Number(p.total))
+    )
+      return null;
+    items.push(
+      { description: m[3] + "% SVC CHG", amount: m[4] },
+      { description: m[5] + "% GST", amount: m[6] },
+    );
+    return items;
+  };
+  const items = parse(a),
+    other = parse(b);
+  if (!items || JSON.stringify(items) !== JSON.stringify(other)) return null;
+  return {
+    ...p,
+    items,
+    subtotal: p.total,
+    tax: null,
+    serviceCharge: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}
+
+// Layout markers only select a validator. Every validator still requires
+// its own independent optical and financial checks before skipping vision.
+export function pairedPrintedTable(p: Bill, secondary?: string): Bill | null {
+  if (!secondary) return null;
+  const text = readLocalReceiptOcrText(p.receiptText);
+  if (!text) return null;
+  if (/^ST# /m.test(text) && /ITEMS SOLD /i.test(text))
+    return (
+      pairedTenderRegister(p, secondary) ?? pairedBarcodeTaxes(p, secondary)
+    );
+  if (/^Station \d+$/im.test(text)) return pairedStationMenu(p, secondary);
+  if (/^Tafel #/m.test(text)) return pairedCashMenu(p, secondary);
+  if (/^Tisch /im.test(text)) return pairedEuroTable(p, secondary);
+  if (/^Total Sales \(Inclusive of GST\)/im.test(text))
+    return pairedInclusiveProduct(p, secondary);
+  if (/^SUBTTL /im.test(text)) return pairedServiceTax(p, secondary);
+  return null;
 }

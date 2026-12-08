@@ -4,7 +4,7 @@ import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receip
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
 import { emphasizeMissingHeading, registerInkBox } from "@/lib/receipt-heading.server";
 import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
-import { pairedInclusiveProduct, pairedBarcodeTaxes, pairedEuroTable, pairedStationMenu, pairedCashMenu, pairedTenderRegister, reviewHeaderAndGlyphs, reviewDenseRegister, reviewCardRegister, reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
+import { pairedPrintedTable, reviewHeaderAndGlyphs, reviewDenseRegister, reviewCardRegister, reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
 import { pairedSeatCheck, pairedCounterMode, reviewPrintedCharges, reviewProductGlyphs, reviewPrintedDetails } from "@/lib/receipt-printed-details";
 import { reviewMerchantPosition, reviewBottleUnit } from "@/lib/receipt-register-spelling";
 import { pairedOptionMenu } from "@/lib/receipt-register-recap";
@@ -421,12 +421,8 @@ export async function POST(request: Request) {
           }
           const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
           const witness = (phone ?? deviceRead?.spelling)?.receiptText;
-          const tender = offlineSync && !devicePreview && preview
-            ? pairedTenderRegister(preview, witness) ?? pairedCashMenu(preview, witness) ?? pairedStationMenu(preview, witness)
-              ?? pairedBarcodeTaxes(preview, witness) ?? pairedEuroTable(preview, witness)
-              ?? pairedInclusiveProduct(preview, witness)
-            : null;
-          const agreed = dense ?? tender ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+          const paired = offlineSync && !devicePreview && preview ? pairedPrintedTable(preview, witness) : null;
+          const agreed = dense ?? paired ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterMode(preview, phone ?? deviceRead?.spelling)
@@ -574,7 +570,7 @@ export async function POST(request: Request) {
           preview = reviewProductGlyphs(preview, initial.receiptText);
           preview = reviewPrintedCharges(preview, initial.receiptText);
           preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
-          preview = dense ?? tender ?? reviewHeaderAndGlyphs(preview, initial.receiptText, secondText, corroboration);
+          preview = dense ?? paired ?? reviewHeaderAndGlyphs(preview, initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
