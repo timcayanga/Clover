@@ -232,5 +232,29 @@
     "frame": "https://www.figma.com/design/eMYZz1h88TR3Vv40WAV6Mz/?node-id=23-244",
     "matchesDesign": true,
     "check": "Compared setup source with the approved mobile web frame. Native uses shared theme controls, keeps active trial information below setup, and makes experience optional. Component checks cover all six destinations, Free bank gating and retry. Native pixel parity remains unverified."
+  },
+  "mobile/assets/clover-adaptive-background.png": {
+    "check": "Compared the approved Raised Glass preview with the source artwork and the Branding logo reference. The native master uses the same four Clover paths. Android uses transparent foreground and opaque background layers with the existing launcher inset. Checked asset dimensions and transparency. Native binary rendering remains unverified.",
+    "digest": "bad8254750adf7552e1ff52b2f3463c980f5f235c4ad5d0b40534e309c132cc8",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "mobile/assets/clover-adaptive-foreground.png": {
+    "check": "Compared the approved Raised Glass preview with the source artwork and the Branding logo reference. The native master uses the same four Clover paths. Android uses transparent foreground and opaque background layers with the existing launcher inset. Checked asset dimensions and transparency. Native binary rendering remains unverified. Verified the rendered mark fits Android’s 66 dp circular safe area.",
+    "digest": "865154cce2cbd2b4c88ad855542f4e4ad416dbaff7e0b57f7adff8b78895cbdd",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "mobile/assets/clover-liquid-glass-icon.png": {
+    "check": "Compared the approved Raised Glass preview with the source artwork and the Branding logo reference. The native master uses the same four Clover paths. Android uses transparent foreground and opaque background layers with the existing launcher inset. Checked asset dimensions and transparency. Native binary rendering remains unverified.",
+    "digest": "6fc591e5d14dfc1531bb90b9fc48879a889951d28e2730376ff00faf34c6e2ab",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "mobile/assets/favicon.png": {
+    "check": "Compared the approved Raised Glass preview with the source artwork and the Branding logo reference. The native master uses the same four Clover paths. Android uses transparent foreground and opaque background layers with the existing launcher inset. Checked asset dimensions and transparency. Native binary rendering remains unverified.",
+    "digest": "a38400e0d969f653d92468fd56dad2e7f19cdb7108ba63de6414e1229c15b227",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
   }
 }

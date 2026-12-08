@@ -82,5 +82,41 @@
     "frame": "https://www.figma.com/design/eMYZz1h88TR3Vv40WAV6Mz/?node-id=23-237",
     "matchesDesign": true,
     "check": "Reviewed the setup and linked bank upgrade references. The existing offer presentation stays in the bank path and its copy describes user-triggered sync. Verified the actual offer hooks and Paddle and PayPal callbacks with fixtures. Provider-hosted UI was outside this visual check."
+  },
+  "web/public/favicon.svg": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "b82d9e070cf436fd6b69ceb70265130f6f69bac2b40f8cddb1b9ad4213fd83d7",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/public/icon.svg": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "b82d9e070cf436fd6b69ceb70265130f6f69bac2b40f8cddb1b9ad4213fd83d7",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/public/pwa/apple-touch-icon-gradient.png": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "3251d6779e5d457414260eb94825c485641ed0a6f4833104dfa98949ef5322b8",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/public/pwa/icon-192-gradient.png": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "c6136880b13c321cd1688f82b635d85d0f82cb5e07cb3979ec3ae853b5d5efcc",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/public/pwa/icon-512-gradient.png": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "7771993412395d9cb4e9c815676639ee668496d7e90efa90384b031c6e9ae34d",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/public/pwa/icon-maskable-512-gradient.png": {
+    "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
+    "digest": "ab83312dd906d0acbcad070faa87aa7855088ed12d735aed652495f57c0ed7ea",
+    "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
+    "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
   }
 }

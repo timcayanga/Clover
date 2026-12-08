@@ -64,7 +64,11 @@ const config: ExpoConfig = {
       action: "VIEW", autoVerify: true, category: ["BROWSABLE", "DEFAULT"],
       data: ["clover.ph", "staging.clover.ph"].map(host => ({ scheme: "https", host, pathPrefix: "/split-bill/request/" })),
     }],
-    adaptiveIcon: { foregroundImage: "./assets/clover-liquid-glass-icon.png", backgroundColor: "#1F2933" },
+    adaptiveIcon: {
+      foregroundImage: "./assets/clover-adaptive-foreground.png",
+      backgroundImage: "./assets/clover-adaptive-background.png",
+      backgroundColor: "#03A8C0",
+    },
     predictiveBackGestureEnabled: true,
   },
   plugins: [
