@@ -932,6 +932,79 @@ function isClearNumericBox(line) {
 
 // Keep a competing year as a suggestion for review. Both an enhanced date
 // cell and an independent model reading the whole timestamp must support it.
+// Some registers reverse only the date on a mixed-polarity timestamp.
+// Read that small prefix in isolation. Keep the original whole-line evidence.
+function reversedDateCrop(line) {
+  const { width, data } = line;
+  if (width < 220) return null;
+  const dark = (x, y) => data[3 * (y * width + x) + 1] < 118;
+  let start = -1,
+    end = -1,
+    filled = 0;
+  for (let x = 0; x < width * 0.6; x++) {
+    let count = 0;
+    for (let y = 5; y < 44; y++) if (dark(x, y)) count++;
+    if (count >= 14) {
+      if (start < 0) start = x;
+      end = x;
+      filled++;
+    } else if ((end >= 0 && x - end >= 16) || (start < 0 && x > width * 0.08))
+      break;
+  }
+  if (end - start < 100 || end > width * 0.53 || filled < (end - start) * 0.45)
+    return null;
+  const w = end + 14;
+  // Slashes in white-on-black print often decode as sevens. Require both
+  // thin strokes to slope down to the left before interpreting separators.
+  for (const slot of [2, 5]) {
+    const center = Math.round((w * (slot + 0.5)) / 10);
+    const stroke = (y) => {
+      const runs = [];
+      for (let x = center - 12; x <= center + 12; x++) {
+        if (dark(x, y)) continue;
+        const first = x;
+        while (x <= center + 12 && !dark(x, y)) x++;
+        if (x - first >= 2 && x - first <= 7) runs.push((x + first - 1) / 2);
+      }
+      return runs;
+    };
+    const top = stroke(19),
+      middle = stroke(25),
+      bottom = stroke(31);
+    if (
+      !middle.some(
+        (m) =>
+          Math.abs(m - center) <= 6 &&
+          top.some((t) => t - m >= 2 && t - m <= 6) &&
+          bottom.some((b) => m - b >= 2 && m - b <= 6),
+      )
+    )
+      return null;
+  }
+  const pixels = Buffer.alloc(w * 48 * 3);
+  for (let y = 0; y < 48; y++)
+    data.copy(pixels, y * w * 3, y * width * 3, (y * width + w) * 3);
+  return { ...line, width: w, data: pixels };
+}
+
+async function reversedRegisterDate(lines, images) {
+  if (!lines.some((l) => /ITEMS SOLD/i.test(l.text))) return null;
+  const timed = lines.filter((l) =>
+    /^[0-9A-Z/]{6,12} +\d\d?:\d\d(?: +\d+){2,}$/i.test(l.text),
+  );
+  if (timed.length !== 1) return null;
+  const cell = images.find((i) => i.box === timed[0].box);
+  const crop = cell && reversedDateCrop(cell);
+  if (!crop) return null;
+  const [a] = await recognize([crop], "latin");
+  if (!a || a.confidence < 0.9) return null;
+  const m = /^(0[1-9]|1[012])[/7](1[3-9]|2\d|3[01])[/7](20\d\d)$/.exec(a.text);
+  if (!m) return null;
+  const [b] = await recognize([crop], "korean");
+  if (!b || b.confidence < 0.8 || b.text !== a.text) return null;
+  return { box: cell.box, raw: a.text };
+}
+
 async function timestampSuggestion(cv, image, latin, lineImages) {
   const dates = latin.filter(l => /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(l.text));
   if (dates.length !== 1) return null;
@@ -1196,6 +1269,7 @@ async function run(preview, timings) {
   }
   const itemWordCorrections = [];
   const dateCorrections = [];
+  const reversed = language === "latin" ? await reversedRegisterDate(first,lineImages).catch(()=>null) : null;
   const timestamp = language === "latin" ? await timestampSuggestion(cv,image,latin,lineImages) : null;
   const readings = first.map((line) => {
     const other = alternateByBox.get(line.box);
@@ -1311,6 +1385,7 @@ async function run(preview, timings) {
     const y = line.box.map(point => point[1] / image.height);
     return {
       text: line.text,
+      ...(reversed?.box === line.box ? {reversedDateRead:reversed.raw} : {}),
       ...(timestamp?.box === line.box ? {timestampSuggestion:timestamp.text} : {}),
       box: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(clamp),
       confidence: line.confidence,
@@ -1342,7 +1417,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { mirroredRegisterLabels, redundantUnitBoxes, narrowDensePage, widerColumn, inclusiveRegisterBoxes, parallelRegisterBoxes, balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { reversedDateCrop, mirroredRegisterLabels, redundantUnitBoxes, narrowDensePage, widerColumn, inclusiveRegisterBoxes, parallelRegisterBoxes, balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

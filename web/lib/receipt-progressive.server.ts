@@ -17,6 +17,7 @@ import { dirname } from "node:path";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getR2Client, getLocalImportObjectPath, uploadObject } from "./s3";
 import { getEnv } from "./env";
+import { receiptInkPreview } from "./receipt-stripe.server";
 import { getBoundedImportImagePreview } from "./import-image-validation.server";
 import { readLocalReceiptImage, type LocalReceiptOcrTimings } from "./local-receipt-ocr.server";
 import type { ReceiptPreviewResult } from "./split-bill";
@@ -382,7 +383,8 @@ export function recoverDeviceItems(
 }
 
 export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
-  const source = await readLocalReceiptImage(oriented ?? await getBoundedImportImagePreview(bytes), timings);
+  const original = oriented ?? await getBoundedImportImagePreview(bytes);
+  const source = await readLocalReceiptImage(await receiptInkPreview(original).catch(() => original), timings);
   if (!source) return { source, preview: null };
   const text = readLocalReceiptOcrText(source) ?? source;
   const rejection = getClearLocalPhotoRejection({text, fileName:name, fileType:type});

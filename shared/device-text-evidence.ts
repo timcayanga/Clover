@@ -7,6 +7,7 @@ export type OpticalTextLine = {
   confidence?: number;
   dateYearSuggested?: boolean;
   timestampSuggestion?: string;
+  reversedDateRead?: string;
   dateDigitsClear?: boolean;
   dateDigitsCorroborated?: boolean;
   minimumCharacterConfidence?: number;
@@ -66,6 +67,7 @@ export function normalizeOpticalTextLines(value: unknown, clipImageEdges = false
     lines.push({
       text, box: [left, top, right, bottom],
       ...(isConfidence(line.confidence) ? { confidence: line.confidence } : {}),
+      ...(typeof line.reversedDateRead === "string" && /^\d{2}[/7]\d{2}[/7]20\d{2}$/.test(line.reversedDateRead) ? {reversedDateRead:line.reversedDateRead} : {}),
       ...(typeof line.timestampSuggestion === "string" && /^\d{1,2}\/\d{1,2}\/\d{2}$/.test(line.timestampSuggestion) &&
         line.timestampSuggestion.length === text.length && line.timestampSuggestion.slice(0,-1) === text.slice(0,-1)
         ? {timestampSuggestion:line.timestampSuggestion} : {}),

@@ -90,6 +90,8 @@ export function receiptBoilerplate(name?: string | null) {
 // a visual fallback. Reject only when the receipt explains the label.
 export function receiptNonMerchantText(name: string | null, text: string) {
   if (!name) return false;
+  // Document headings are placeholders even when OCR repeats them verbatim.
+  if (/^(?:(?:customer|sales|payment|tax|guest|duplicate|original|credit card)\s+)?receipt[.:# -]*$/i.test(name.trim())) return true;
   if (/^[a-z .'-]+, +[a-z]{2} +[\dO]{5}(?:-\d{4})?$/i.test(name.trim()) ||
       /^\(?\d{3}\)?[ .-]+\d{3}[ .-]+\d{4} +\d[\d-]* +.+\b(?:st|street|ave|road|rd|drive)\.?$/i.test(name.trim()))return true;
   const station =

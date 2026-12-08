@@ -271,3 +271,69 @@ export function rejectDisputedSaleYear(
     confidence: Math.min(35, p.confidence),
   };
 }
+
+// A reversed date crop is a suggestion, never evidence that the user
+// confirmed the year. Require a matching checkout clock and register IDs
+// on the independent device read, and a full year on the original line.
+export function suggestReversedDate(
+  p: Bill,
+  server: string,
+  phone?: string,
+): Bill {
+  if (!phone || server === phone || p.billDate || !p.total) return p;
+  const lines = readReceiptOpticalEvidence(server).filter(
+    (i) => i.reversedDateRead,
+  );
+  if (lines.length !== 1) return p;
+  const row = lines[0],
+    m = /^(0[1-9]|1[012])[/7](1[3-9]|2\d|3[01])[/7](20\d\d)$/.exec(
+      row.reversedDateRead!,
+    );
+  const stamp = /^([0-9A-Z/]{6,12}) +(\d\d?:\d\d(?: +\d+){2,})$/i.exec(
+    row.text,
+  );
+  if (!m || !stamp) return p;
+  const matches = readReceiptOpticalEvidence(phone).filter((i) =>
+    i.text.endsWith(" " + stamp[2]),
+  );
+  if (matches.length !== 1) return p;
+  const day = m[3] + "-" + m[1] + "-" + m[2],
+    date = new Date(day + "T00:00:00.000Z");
+  if (
+    !Number.isFinite(+date) ||
+    date.toISOString().slice(0, 10) !== day ||
+    +date > Date.now() + 86400000
+  )
+    return p;
+  const full = [row, ...(row.alternatives ?? [])].map(
+    (i) => i.text.split(" ")[0],
+  );
+  if (!full.some((s) => s.endsWith("/" + m[2] + "/" + m[3]))) return p;
+  // Never override a clean independent date or a conflicting printed year.
+  for (const source of [server, phone]) {
+    const text = readLocalReceiptOcrText(source) ?? "";
+    for (const t of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d\d)\b/g)) {
+      if (
+        +t[1] >= 1 &&
+        +t[1] <= 12 &&
+        (+t[1] !== +m[1] || +t[2] !== +m[2] || t[3] !== m[3])
+      )
+        return p;
+    }
+  }
+  const other = matches[0].text.split(" ")[0];
+  if (
+    /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(other) &&
+    other !== m[1] + "/" + m[2] + "/" + m[3]
+  )
+    return p;
+  if ([...full, other].some((s) => /\/20\d\d$/.test(s) && !s.endsWith(m[3])))
+    return p;
+  return {
+    ...p,
+    billDate: date.toISOString(),
+    disputedSaleDate: false,
+    requiresReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
+}

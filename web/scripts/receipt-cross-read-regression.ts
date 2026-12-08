@@ -1,3 +1,6 @@
+import { suggestReversedDate } from "../lib/receipt-contact-date";
+import { pairedCounterSubtotal, reviewTrailingCredit, reviewDisplacedTable, normalizePricedSides, retainDisputedTax } from "../lib/receipt-reviewed-table";
+import { receiptNonMerchant } from "../lib/receipt-cross-read";
 import { recoverTableLabels, recoverCompTable, restorePrintedBrand } from "../lib/receipt-cross-read";
 import { pairedTimedCheck } from "../lib/receipt-quantity-table";
 import { pairedVenueBasket } from "../lib/receipt-bounded-basket";
@@ -852,6 +855,9 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
   );
   assert.equal(paymentAsMerchant("EFT DEBIT PAY FROM PRIMARY"), true);
   assert.equal(paymentAsMerchant("Credit Valley Cafe"), false);
+  assert.equal(needsReceiptPhotoBackup({ ...shop, merchantName: "Customer Receipt" }), true);
+  assert.equal(receiptNonMerchant({ ...shop, merchantName: "Receipt" }), true);
+  assert.equal(receiptNonMerchant({ ...shop, merchantName: "Receipt House" }), false);
   assert.equal(
     needsReceiptPhotoBackup({ ...shop, merchantName: "Debit Card" }),
     true,
@@ -2815,4 +2821,276 @@ import { printedRegisterLabel } from "../lib/receipt-register-reconciliation";
     bill.merchantName,
   );
   assert.equal(recoverTableLabels(bill, left, left, visual), bill);
+}
+
+{
+  const stamp = " 12:30 321 5 12";
+  function evidence(token: string, reverse?: string, time = stamp) {
+    const text = token + time;
+    return encodeLocalReceiptOcr({
+      text,
+      opticalLines: [
+        { text, box: [0.1, 0.6, 0.8, 0.7], reversedDateRead: reverse },
+      ],
+    });
+  }
+  const bill = { ...scan(""), total: "16.00", disputedSaleDate: true };
+  const raw = evidence("037/24/2021", "0372472021"),
+    phone = evidence("O372472O2I");
+  const fixed = suggestReversedDate(bill, raw, phone);
+  assert.equal(fixed.billDate, "2021-03-24T00:00:00.000Z");
+  assert.equal(fixed.requiresReview, true);
+  assert.equal(fixed.disputedSaleDate, false);
+  for (const other of [
+    evidence("04/24/2021"),
+    evidence("03/24/2020"),
+    evidence("bad", undefined, " 12:31 321 5 12"),
+    raw,
+  ])
+    assert.equal(suggestReversedDate(bill, raw, other), bill);
+  assert.equal(suggestReversedDate(bill, evidence("037/24/2021"), phone), bill);
+  assert.equal(
+    suggestReversedDate(bill, evidence("027/31/2021", "0273172021"), phone),
+    bill,
+  );
+}
+{
+  const text =
+    "Order Type: Carryout\nSoup 2:50\nNo Onion\nTea 1.00\nTotal Items 2\nTax 0:35\nTotal 3.85\nBalance Due $3.85";
+  const raw = scan(text).receiptText,
+    other = scan("Cafe\nBalance Due $3,85").receiptText;
+  const bill = scan("");
+  const v = {
+    currency: "USD",
+    total: 3.85,
+    line_items: [
+      { description: "Soup", quantity: 1, amount: 2.8 },
+      { description: "No Onion", amount: null },
+      { description: "Tea", quantity: 1, amount: 1 },
+    ],
+  };
+  const fixed = reviewDisplacedTable(bill, raw, other, v);
+  const first = scan("Oak Cafe #032\n" + text).receiptText;
+  const shop = (id: string) =>
+    scan("Oak Cafe #" + id + " Specials\nBalance Due $3.85").receiptText;
+  const badName = { ...bill, merchantName: "No Onion", tax: "35.00" };
+  const visual = { ...v, merchant_raw: "Oak Cafe", tax: 0.55 };
+  const restored = reviewDisplacedTable(badName, first, shop("032"), visual);
+  assert.equal(restored.merchantName, "Oak Cafe");
+  assert.equal(restored.tax, "0.35");
+  assert.equal(
+    reviewDisplacedTable(badName, first, shop("033"), visual).merchantName,
+    badName.merchantName,
+  );
+  assert.equal(
+    reviewDisplacedTable(
+      { ...bill, merchantName: "Existing Cafe" },
+      first,
+      shop("032"),
+      visual,
+    ).merchantName,
+    "Existing Cafe",
+  );
+  assert.deepEqual(fixed.items, [
+    { description: "Soup · No Onion", amount: "2.50" },
+    { description: "Tea", amount: "1.00" },
+  ]);
+  const compact = {
+    ...v,
+    line_items: v.line_items.filter((i) => i.amount != null),
+  };
+  assert.equal(reviewDisplacedTable(bill, raw, other, compact), bill);
+  const witness = scan("Cafe\nNo Onion\nBalance Due $3,85").receiptText;
+  assert.deepEqual(
+    reviewDisplacedTable(bill, raw, witness, compact).items,
+    fixed.items,
+  );
+
+  const omittedQuantity = {
+    ...compact,
+    line_items: compact.line_items.map((i) => ({ ...i, quantity: null })),
+  };
+  assert.deepEqual(
+    reviewDisplacedTable(bill, raw, witness, omittedQuantity).items,
+    fixed.items,
+  );
+  assert.equal(
+    reviewDisplacedTable(bill, raw, witness, {
+      ...compact,
+      line_items: compact.line_items.map((i) => ({ ...i, quantity: 2 })),
+    }),
+    bill,
+  );
+  assert.equal(fixed.tax, "0.35");
+  assert.equal(fixed.total, "3.85");
+  assert.equal(fixed.requiresReview, true);
+  for (const bad of [
+    text.replace("0:35", "0:36"),
+    text.replace("Items 2", "Items 3"),
+    text.replace("Soup", "Clock"),
+    text.replace("Balance Due $3.85", "Balance Due $5.00"),
+  ])
+    assert.equal(
+      reviewDisplacedTable(bill, scan(bad).receiptText, other, v),
+      bill,
+    );
+}
+{
+  const text =
+    "Singapore 123456\nGST REG 123\nRice\nTea\n$10.00\nSUBTOTAL\n5% Service Charge $0.50\n$1.05\n10% GST\nTOTAL $11.55\nPreSettlement Bill";
+  const bill = { ...scan(""), currencySource: "user_default" as const };
+  const raw = scan(text).receiptText,
+    other = scan("TOTAL $11.55").receiptText;
+  const v = {
+    currency: "SGD",
+    subtotal: 10,
+    service_charge: 0.5,
+    tax: 1.05,
+    total: 11.55,
+    line_items: [
+      { description: "Rice", quantity: 1, amount: null },
+      { description: "Tea", quantity: 2, amount: 10 },
+    ],
+  };
+  const fixed = reviewDisplacedTable(bill, raw, other, v);
+  assert.equal(fixed.currency, "SGD");
+  assert.equal(fixed.total, "11.55");
+  assert.equal(fixed.requiresReview, true);
+  assert.deepEqual(fixed.items, [
+    { description: "Rice · 2 × Tea", amount: "10.00" },
+  ]);
+  for (const bad of [
+    text.replace("Singapore", "Other"),
+    text.replace("5%", "7%"),
+    text.replace("Rice", "Milk"),
+    "USD\n" + text,
+  ])
+    assert.equal(
+      reviewDisplacedTable(bill, scan(bad).receiptText, other, v),
+      bill,
+    );
+}
+{
+  const raw = "1 Soup w. Bread 4.00\nw. Green Salad 2.00";
+  const a = scan(raw).receiptText,
+    b = scan("Cafe\n" + raw).receiptText;
+  const p = {
+    ...scan(""),
+    items: [
+      { description: "Soup w. Bread", amount: "4" },
+      { description: "w. Green Salad", amount: "2" },
+    ],
+  };
+  assert.deepEqual(
+    normalizePricedSides(p, a, b).items.map((i) => i.description),
+    ["Soup w. Bread", "Green Salad"],
+  );
+  for (const bad of [
+    a,
+    undefined,
+    scan(raw.replace("2.00", "3.00")).receiptText,
+    scan(raw.replace("1 Soup", "Soup")).receiptText,
+  ])
+    assert.deepEqual(normalizePricedSides(p, a, bad).items, p.items);
+}
+{
+  const text =
+    "Subtotal: $10.00\nTax:: $0.83\nSub w/Tax: $10.83\nGratuity: $2.00\nAmt Due: $12.84";
+  const a = scan(text).receiptText,
+    b = scan("Cafe\n" + text).receiptText;
+  const p = {
+    ...scan(""),
+    subtotal: "10.00",
+    tax: "0.83",
+    total: "12.84",
+    items: [
+      { description: "Meal", amount: "10.00" },
+      { description: "Gratuity", amount: "2.00" },
+    ],
+  };
+  const q = retainDisputedTax(p, a, b);
+  assert.equal(q.items[1].amount, "0.83");
+  assert.equal(q.total, p.total);
+  assert.ok(q.requiresReview && q.itemAmountsNeedReview);
+  assert.equal(retainDisputedTax(q, a, b), q);
+  assert.equal(
+    retainDisputedTax(p, a, scan(text.replace("10.83", "10.82")).receiptText),
+    p,
+  );
+}
+{
+  const text =
+    "PINEGRVE\n1 Soup 5.00\n1 Bread 2.00\nLunch Deal 1.00-\nSUBTOTAL 6.00\nTAX 0.60\nTOTAL DUE 6.60";
+  const a = scan(text).receiptText,
+    b = scan(text.replace("PINEGRVE", "Pine")).receiptText;
+  const p = {
+    ...scan(text),
+    merchantName: "PINEGRVE",
+    billDate: "2021-02-22T00:00:00.000Z",
+    total: "6.60",
+    tax: "0.60",
+  };
+  const v = {
+    merchant_raw: "Pinegrove",
+    transaction_date: "2021-02-22",
+    currency: "USD",
+    subtotal: 6,
+    tax: 0.6,
+    total: 6.6,
+    line_items: [
+      { description: "1 Soup", amount: 5, quantity: 1 },
+      { description: "Bread", amount: 2, quantity: 1 },
+      { description: "Lunch Deal", amount: 1 },
+    ],
+  };
+  const q = reviewTrailingCredit(p, a, b, v);
+  assert.equal(q.merchantName, "Pinegrove");
+  assert.equal(q.discount, "1.00");
+  assert.deepEqual(
+    q.items.map((i) => i.description),
+    ["Soup", "Bread"],
+  );
+  assert.ok(q.requiresReview);
+  assert.equal(
+    reviewTrailingCredit(
+      p,
+      a,
+      scan(text.replace("1.00-", "1.00")).receiptText,
+      v,
+    ),
+    p,
+  );
+  assert.equal(reviewTrailingCredit(p, a, b, { ...v, tax: 0.61 }), p);
+  assert.equal(
+    reviewTrailingCredit(p, a, b, { ...v, merchant_raw: "Unrelated Shop" })
+      .merchantName,
+    p.merchantName,
+  );
+}
+{
+  const text =
+    "Maple Kitchen #0123\n04/23/2020\nOrder Type: Pickup\nSoup 2.50\nNo Onion\nTea 1.00\nTotal Items 2 3.50\nTax 0.35\nTotal 3.85\nBalance Due $3.85";
+  const raw = encodeLocalReceiptOcr({
+    text,
+    opticalLines: [
+      { text: "04/23/2020", confidence: 0.99, box: [0.1, 0.2, 0.4, 0.3] },
+    ],
+  });
+  const p = { ...scan(""), receiptText: raw };
+  const phone = (s: string) => ({ ...p, receiptText: scan(s).receiptText });
+  const other = text.replace("2020", "2820");
+  const q = pairedCounterSubtotal(p, phone(other));
+  assert.equal(q?.merchantName, "Maple Kitchen");
+  assert.equal(q?.billDate, "2020-04-23T00:00:00.000Z");
+  assert.equal(q?.total, "3.85");
+  assert.equal(q?.items[0].description, "Soup · No Onion");
+  assert.ok(q?.requiresReview);
+  for (const bad of [
+    other.replace("2820", "2019"),
+    other.replace("0123", "0124"),
+    other.replace("2.50", "2.60"),
+    other.replace("No Onion", ""),
+    other.replace("Due $3.85", "Due $4.85"),
+  ])
+    assert.equal(pairedCounterSubtotal(p, phone(bad)), null);
 }

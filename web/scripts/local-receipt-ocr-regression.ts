@@ -481,3 +481,49 @@ for (const [input, alternate, confidence, expected] of [
     rows.map((x) => x.box),
   );
 }
+
+async function checkStripeRouting() {
+  const { receiptInkPreview } = await import("../lib/receipt-stripe.server");
+  const width = 180,
+    height = 300,
+    data = Buffer.alloc(width * height * 3, 230);
+  const image = { width, height, data };
+  assert.equal(await receiptInkPreview(image), image);
+  for (let y = 30; y < 260; y++)
+    for (let x = 132; x < 138; x++) {
+      const i = (y * width + x) * 3;
+      data[i] = 210;
+      data[i + 1] = data[i + 2] = 40;
+    }
+  const before = Buffer.from(data),
+    result = await receiptInkPreview(image);
+  assert.equal(result.height, 1200);
+  assert.deepEqual(data, before);
+  assert.equal(result.data.length, result.width * result.height * 3);
+  for (let y = 30; y < 260; y++)
+    data.copyWithin(
+      y * width * 3,
+      (y * width + 132) * 3,
+      (y * width + 138) * 3,
+    );
+  assert.equal(await receiptInkPreview(image), image);
+}
+checkStripeRouting().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+{
+  const { reversedDateCrop } = require("../lib/receipt-ocr-worker.cjs");
+  for (const slope of [0, 0.55]) {
+    const width = 500,
+      data = Buffer.alloc(width * 48 * 3, 255);
+    for (let y = 12; y < 40; y++) {
+      data.fill(0, 3 * (y * width + 10), 3 * (y * width + 170));
+      for (const slot of [2, 5]) {
+        const x = Math.round((183 * (slot + 0.5)) / 10 + (25 - y) * slope);
+        data.fill(255, 3 * (y * width + x - 2), 3 * (y * width + x + 2));
+      }
+    }
+    assert.equal(Boolean(reversedDateCrop({ width, data })), slope > 0);
+  }
+}

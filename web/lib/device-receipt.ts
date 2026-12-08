@@ -4,7 +4,7 @@ import {readUnitColumns} from "./receipt-unit-columns";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
-import { isPricedItemTitle } from "../../shared/split-bill-experience";
+import { isPricedItemTitle, receiptNonMerchantText } from "../../shared/split-bill-experience";
 import { trailingCountCardTable, ungroupedCashExtension, pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates, suggestedUSPurchaseDate, singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
@@ -618,7 +618,7 @@ export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
-  if (paymentAsMerchant(preview.merchantName)) return true;
+  if (paymentAsMerchant(preview.merchantName) || receiptNonMerchantText(preview.merchantName ?? null, text)) return true;
   // Skip the paid read only for an exact printed merchant and an
   // independently balanced cash extension. Keep uncertain dates routed.
   const lines = readReceiptOpticalEvidence(preview.receiptText);
