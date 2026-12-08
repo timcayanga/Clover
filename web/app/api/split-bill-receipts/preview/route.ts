@@ -1,3 +1,4 @@
+import { pairedPickupTable, recoverDepartmentCheck } from "@/lib/receipt-pickup-table";
 import { restoreRegisterSpelling } from "@/lib/receipt-register-spelling";
 import { pairedDiscountTable, pairedNetPrices } from "@/lib/receipt-net-price";
 import { pairedCanadianSale, rejectDisputedSaleYear, suggestContactDatedSale } from "@/lib/receipt-contact-date";
@@ -18,7 +19,7 @@ import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
 import { recoverCounterChoices, pairedMealBundles, pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
-import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
+import { pairedInclusiveVat, recoverFrenchRegister, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
 import { recoverAmountDue, recoverInclusiveFee, recoverPostTenderTip, recoverTimedCheck } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
@@ -395,6 +396,7 @@ export async function POST(request: Request) {
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedCanadianSale(preview, phone)
               ?? pairedDiscountTable(preview, phone)
+              ?? pairedPickupTable(preview, phone)
               ?? pairedOpenFood(preview, phone)
               ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)
@@ -487,6 +489,8 @@ export async function POST(request: Request) {
           preview = recoverPrintedFees(preview, initial.receiptText, secondText);
           preview = pairedMenuLayout(preview, initial.receiptText, secondText);
           preview = excludeMarginFragments(preview, initial.receiptText, secondText);
+          preview = recoverDepartmentCheck(preview, initial.receiptText, secondText);
+          preview = recoverFrenchRegister(preview, initial.receiptText, secondText);
           preview = suggestContactDatedSale(preview, initial.receiptText, secondText, corroboration);
           preview = rejectDisputedSaleYear(preview, initial.receiptText, secondText);
           preview = pairedMenuTerms(preview, initial.receiptText, secondText);

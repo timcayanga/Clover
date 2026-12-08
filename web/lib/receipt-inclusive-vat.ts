@@ -9,7 +9,7 @@ import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 
 const cents = (s: string) => Math.round(Number(s) * 100);
-const prices = (s: string) => s.match(/\b\d+\.\d\d\b/g) ?? [];
+const prices = (s: string): string[] => s.match(/\b\d+\.\d\d\b/g) ?? [];
 const key = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 
 // UK customer checks can put each amount immediately before its label on
@@ -446,5 +446,151 @@ export function pairedFrenchTable(p: Bill, h?: Bill | null): Bill | null {
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(p.confidence, 45),
+  };
+}
+
+// French cash registers often put the day-first date beside the till number.
+// The phone may detach it and drop a leading zero. Keep VAT inside the total.
+export function recoverFrenchRegister(
+  p: Bill,
+  raw: string,
+  second?: string,
+): Bill {
+  if (
+    !second ||
+    p.currency !== "EUR" ||
+    p.currencyWarning ||
+    !p.total ||
+    !p.items.length ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    [p.discount, p.tip, p.rounding, p.serviceCharge].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(second);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    ![a, b].every(
+      (t) =>
+        /\bCAISSE\b/i.test(t) &&
+        /\bDONT TVA\b/i.test(t) &&
+        /\bTOTAL TTC\b/i.test(t) &&
+        !/\b(?:annul[eé]|avoir|refund|void|MM[-/]DD)\b/i.test(t),
+    )
+  )
+    return p;
+  const recap =
+    /^H\.?T\.? +TVA +(\d{1,2})% +(\d+\.\d\d)\s+DONT TVA +\1% +\*?(\d+\.\d\d)\s+TOTAL TTC +\1% +\*?(\d+\.\d\d)\s*$/im.exec(
+      a,
+    );
+  if (
+    !recap ||
+    ![recap[2], recap[3], recap[4]].every(value =>
+      prices(b.replace(/(\d),(\d{2})\b/g, "$1.$2")).includes(value),
+    ) ||
+    cents(recap[2]) + cents(recap[3]) !== cents(p.total) ||
+    Math.round((cents(recap[2]) * Number(recap[1])) / 100) !==
+      cents(recap[3]) ||
+    cents(recap[4]) !== cents(p.total) ||
+    (p.tax && cents(p.tax) !== cents(recap[3])) ||
+    p.items.some((i) => !i.amount || cents(i.amount) <= 0) ||
+    p.items.reduce((sum, i) => sum + cents(i.amount!), 0) !== cents(p.total)
+  )
+    return p;
+  const dates = (t: string) => [
+    ...t.matchAll(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d\d)\b/g),
+  ];
+  const [d] = dates(a),
+    [e] = dates(b);
+  if (
+    !d ||
+    !e ||
+    dates(a).length !== 1 ||
+    dates(b).length !== 1 ||
+    !a
+      .split(/\r?\n/)
+      .some((s) => /\bCAISSE +\d+\b/i.test(s) && s.includes(d[0])) ||
+    ![1, 2, 3].every((i) => Number(d[i]) === Number(e[i]))
+  )
+    return p;
+  const iso = d[3] + "-" + d[2].padStart(2, "0") + "-" + d[1].padStart(2, "0");
+  const date = new Date(iso + "T00:00:00Z");
+  if (
+    !Number.isFinite(+date) ||
+    !date.toISOString().startsWith(iso) ||
+    +date > Date.now() + 86400000 ||
+    (p.billDate && !p.billDate.startsWith(iso))
+  )
+    return p;
+  const names = [
+    ...new Set(
+      [
+        ...b.split(/\r?\n/),
+        ...readReceiptOpticalEvidence(second).map((line) => line.text),
+      ].map((s) => s.trim().toUpperCase().replace(/^1 +/, "")),
+    ),
+  ];
+  const items = p.items.map((item) => {
+    const word = item.description.toUpperCase();
+    // Restrict substitutions to a single drink name independently read on
+    // the phone. Never replace product sizes, numbers, or other modifiers.
+    const matches = names.filter(
+      (s) =>
+        /^(?:PERRIER|BADOIT|EVIAN|VITTEL|ORANGINA|LIMONADE|GRENADINE|ESPRESSO|CAPPUCCINO)$/.test(
+          s,
+        ) &&
+        word.length === s.length &&
+        [...word].filter((c, i) => c !== s[i]).length === 1,
+    );
+    if (
+      matches.length === 1 &&
+      !names.includes(word) &&
+      a.toUpperCase().includes(word) &&
+      !p.items.some((i) => i.description.toUpperCase() === matches[0])
+    )
+      return { ...item, description: matches[0] };
+    // Only suggest a fruit when the juice prefix and spelling agree
+    // across both reads after common glyph substitutions.
+    const juice = (s: string) =>
+      s.replace(/^3US /, "JUS ").replace(/0/g, "O").replace(/D/g, "G");
+    if (
+      /^JUS [A-Z]{5,}$/.test(word) &&
+      a.toUpperCase().includes(word) &&
+      names.some((s) => juice(s) === juice(word))
+    ) {
+      const fruit = [
+        "ORANGE",
+        "MANGUE",
+        "POMME",
+        "ANANAS",
+        "RAISIN",
+        "GOYAVE",
+        "GRENADE",
+        "CITRON",
+        "TOMATE",
+      ]
+        .map((f) => "JUS " + f)
+        .filter(
+          (s) =>
+            juice(s) === juice(word) &&
+            [...s].filter((c, i) => c !== word[i]).length === 1,
+        );
+      if (
+        fruit.length === 1 &&
+        !p.items.some((i) => i.description.toUpperCase() === fruit[0])
+      )
+        return { ...item, description: fruit[0] };
+    }
+    return item;
+  });
+  return {
+    ...p,
+    items,
+    billDate: p.billDate ?? date.toISOString(),
+    requiresReview: true,
+    confidence: Math.min(55, p.confidence),
   };
 }

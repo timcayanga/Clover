@@ -1,3 +1,5 @@
+import { pairedPickupTable, recoverDepartmentCheck } from "../lib/receipt-pickup-table";
+import { recoverFrenchRegister } from "../lib/receipt-inclusive-vat";
 import { restoreRegisterSpelling } from "../lib/receipt-register-spelling";
 import { pairedDiscountTable, pairedNetPrices } from "../lib/receipt-net-price";
 import { recoverInclusiveRegister, recoverShiftedRegister } from "../lib/receipt-register-savings";
@@ -2535,5 +2537,57 @@ import { partialRegisterItems } from "../lib/receipt-cross-read";
   assert.equal(restoreRegisterSpelling(bill,raw,phone.replace("GREEN","GRAN")),bill);
   assert.equal(restoreRegisterSpelling(bill,raw.replace("2.00 N","3.00 N"),phone),bill);
   assert.equal(restoreRegisterSpelling(bill,raw,phone.replace("SOLD 2","SOLD 3")),bill);
+}
+{
+  const p = {...scan("Cafe"),items:[{description:"Tea",amount:"4.00"}]};
+  const tier = (phone:string) => pairedMenuQualifiers(p,
+    scan("Tea $4.00\nRegular Price").receiptText,scan(phone).receiptText).items[0].description;
+  assert.equal(tier("$4.00\nTea\nRegular Price"),"Tea Regular Price");
+  assert.equal(tier("$5.00\nTea\nRegular Price"),"Tea");
+  assert.equal(tier("$4.00\nTea\nCombo"),"Tea");
+  assert.equal(tier("$4.00\nTea\nRegular Price\nTea $4.00\nRegular Price"),"Tea");
+}
+{
+  const a = "Oak Cafe\nOakland, CA 94601 Jun 03, 2024\nPICKUP\nTea $3.00\nRegular Price\nRoll × 2 $4.00\n($2.00 each)\nSubtotal $7.00\nSales Tax $0.70\nTotal $7.70\nCash $10.00\nChange $2.30";
+  const b = a.replace("Tea $3.00","$3.00\nTea").replace("×","x");
+  const row = (t:string)=>({...scan(t),billDate:day,total:"7.70"});
+  const result = pairedPickupTable(row(a),row(b));
+  assert.deepEqual(result?.items.map(i=>[i.description,i.amount,i.quantity]),
+    [["Tea Regular Price","3.00",1],["Roll × 2","4.00",2]]);
+  assert.equal(result?.requiresReview,true);
+  for(const [old,value] of [["2.30","2.20"],["2.00 each","1.90 each"],["Roll","Meal"],
+    ["Regular Price","Combo"],["Jun 03","Jun 04"],["Tea","Tip"],["Subtotal","Refund\nSubtotal"]]){
+    assert.equal(pairedPickupTable(row(a),row(b.replace(old,value))),null,old);
+  }
+}
+{
+  const a = "CAISSE 4 05-06-2021\n1 EVLAN 5.50\nH.T TVA 10% 5.00\nDONT TVA 10% 0.50\nTOTAL TTC 10% 5.50";
+  const b = a.replace("05-06","5-06").replace("EVLAN 5.50","EVIAN");
+  const p = {...scan(a),currency:"EUR",total:"5.50",items:[{description:"EVLAN",amount:"5.50"}]};
+  const apply = (t:string)=>recoverFrenchRegister(p,p.receiptText,scan(t).receiptText);
+  assert.equal(apply(b).billDate,"2021-06-05T00:00:00.000Z");
+  assert.deepEqual(apply(b).items,[{description:"EVIAN",amount:"5.50"}]);
+  assert.equal(apply(b.replace("5-06","6-05")),p);
+  assert.equal(apply(b.replace("DONT TVA","Tax")),p);
+  assert.equal(apply(b.replace("0.50","0.51")),p);
+  assert.equal(apply(b+"\n06-06-2021"),p);
+}
+{
+  const source = "Oak Cafe\nOakland, CA 94601\nSETTLED\n1 Lunch 9.00\nSalad\nBar Subtotal: 0.00\nFood Subtotal: 9.00\nTax 1:\n0.90\nTOTAL:\n$9.90\nCash Tendered\n20.00";
+  const p = scan(source);
+  const opticalLines = ["Oak Cafe","1 Lunch","Salad","9.00","Bar Subtotal:","Food Subtotal:","0.90","$9.90","20.00"].map((text,i)=>({
+    text,box:[.1,i/10,.6,i/10+.04] as [number,number,number,number],confidence:.98,
+  }));
+  const other = encodeLocalReceiptOcr({text:"Oak Cafe",opticalLines});
+  const fix = (s:string) => recoverDepartmentCheck(p,scan(s).receiptText,other);
+  assert.equal(fix(source).total,"9.90");
+  assert.equal(fix(source).tax,"0.90");
+  assert.equal(fix(source).items[0].description,"Lunch Salad");
+  assert.equal(fix(source).items.length,1);
+  assert.equal(fix(source).billDate,null);
+  assert.equal(fix(source).requiresReview,true);
+  assert.equal(fix(source.replace("9.90","8.90")),p);
+  assert.equal(fix(source.replace("Salad","Refund")),p);
+  assert.equal(fix(source.replace("Bar Subtotal: 0.00","Bar Subtotal: 1.00")),p);
 }
 console.log("Cross-read receipt checks passed");

@@ -1793,6 +1793,23 @@ export function pairedMenuQualifiers(
     const k = clean(item.description);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
+  // Price columns sometimes precede the label in one transcript. Require
+  // the same tier and price in both, with at least one inline price.
+  const priceTiers = (text: string) => {
+    const tiers = new Map<string, boolean | null>();
+    if (!/^Regular Price$/im.test(text)) return tiers;
+    const rows = lines(text);
+    rows.forEach((line, j) => {
+      if (!/^Regular Price$/i.test(rows[j + 1] ?? "")) return;
+      const inline = /^(.+?) +\$?(\d+\.\d\d)$/.exec(line);
+      const price = inline?.[2] ?? /^\$?(\d+\.\d\d)$/.exec(rows[j - 1] ?? "")?.[1];
+      if (!price) return;
+      const id = key(inline?.[1] ?? line) + ":" + cents(price);
+      tiers.set(id, tiers.has(id) ? null : Boolean(inline));
+    });
+    return tiers;
+  };
+  const tiers = [priceTiers(a), priceTiers(b)];
   let changed = false;
   const items = p.items.map((i) => {
     const label = i.description.trim();
@@ -1814,6 +1831,15 @@ export function pairedMenuQualifiers(
     const k = clean(label),
       at = seen.get(k) ?? 0;
     seen.set(k, at + 1);
+    if (i.amount && cents(i.amount) > 0 && counts.get(k) === 1 &&
+        /^[A-Za-z][\w '&-]{1,44}$/.test(label)) {
+      const id = key(label) + ":" + cents(i.amount);
+      const hits = tiers.map(index => index.get(id));
+      if (hits.every(hit => hit != null) && hits.some(Boolean)) {
+        changed = true;
+        return { ...i, description: label + " Regular Price" };
+      }
+    }
     if (k.length < 5 || !i.amount || cents(i.amount) <= 0) return i;
     const [left, right] = reads.map((r) => r.get(k) ?? []);
     // Repeated bar orders can lose different letters on each copy.

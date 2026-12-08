@@ -202,6 +202,11 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   }
   // Preserve explicit aggregate tax and gratuity labels only for a
   // unique printed amount. Suggested percentages are not actual charges.
+  if (kind === "Tax") {
+    const totals = [...body.matchAll(/^\s*Total Tax\s*:?\s*[$£€₱]?(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (totals.length === 1 && Number(totals[0][1]) === Number(amount)
+        && !/^\s*(?:Total Taxes|Sales Tax|Tax)\b/im.test(body)) return "Total Tax";
+  }
   const named = kind==="Tax" ? "Total Taxes" : kind==="Tip" ? "Gratuity" : null;
   if(kind==="Tip"){
     const included=/^(\d{1,2}(?:\.\d+)?)% +GRATUITY\s+IS INCLUDED!?$/im.exec(body);
@@ -213,7 +218,7 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
     if(exact.length===1 && Number(exact[0].match(/\d+\.\d\d$/)?.[0])===Number(amount))return named;
     if(kind==="Tip")return kind;
   }
-  const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
+  const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Serv\. *Charge|Dine[ -]In Charge)\b/i;
   const rows=body.split(/\r?\n/).map(s=>s.trim());
   const lines=rows.flatMap((s,i)=>{
     if(!prefix.test(s)) return [];
@@ -225,7 +230,7 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   // Some registers omit the percent sign on decimal sales tax rates.
   const bare = kind==="Tax" && /^Sales Tax +\d{1,2}\.\d{1,3} +[$£€₱]? *\d+\.\d\d$/i.test(lines[0]);
   if (kind==="Tax" && /^Sales Tax/i.test(lines[0]) && !bare) return kind;
-  const rateText = bare ? suffix.replace(/^( +[\d.]+)/,"$1%") : suffix;
+  const rateText = /^Serv\. *Charge\(/i.test(lines[0]) ? " "+suffix : bare ? suffix.replace(/^( +[\d.]+)/,"$1%") : suffix;
   const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(rateText);
   if (!match || !!match[1]!==!!match[3] || match[5]!==amount) return kind;
   const milliPercent=Math.round(Number(match[2])*1000);
@@ -242,10 +247,10 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   const gap = cents(p.total) - items.reduce((sum,item)=>sum+cents(item.amount),0);
   if (!items.length || !Number.isSafeInteger(gap) || gap <= 0) return [];
   const charges = [
-    ["Service Charge",p.serviceCharge,/service charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
+    ["Service Charge",p.serviceCharge,/service charge|serv\. *charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
-    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|total taxes|vat|gst|ppn|pb1)$)/i],
+    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|total taxes|total tax|vat|gst|ppn|pb1)$)/i],
   ] as const;
   const extra = charges.flatMap(([description,value,pattern]) =>
     cents(value)>0 && !items.some(item=>pattern.test(item.description))

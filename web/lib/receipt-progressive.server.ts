@@ -486,8 +486,27 @@ export function receiptQuarterTurn(
   const labels = vertical.filter((l) =>
     /\b(?:subtotal|total|amount due)\b/i.test(l.text),
   );
-  if (prices.length < 4 || !labels.length) return 0;
+  if (!labels.length) return 0;
   const y = (l: (typeof lines)[number]) => (l.box[1] + l.box[3]) / 2;
+  if (prices.length < 4) {
+    // Short amounts can be nearly square on a sideways photo. Require a
+    // narrow price band and three separately aligned financial labels.
+    const amounts = lines.filter(l => /^[$£€₱]?\d+[.,]\d\d$/.test(l.text.trim()) &&
+      l.box[3] - l.box[1] > l.box[2] - l.box[0]);
+    if (amounts.length < 4) return 0;
+    const ys = amounts.map(y);
+    if (Math.max(...ys) - Math.min(...ys) > 0.15) return 0;
+    const angle = ys.every(v => v < 0.4) ? 90 : ys.every(v => v > 0.6) ? 270 : 0;
+    if (!angle) return 0;
+    const x = (l: (typeof lines)[number]) => (l.box[0] + l.box[2]) / 2;
+    const aligned = vertical.filter(l => (angle === 90 ? y(l) > 0.55 : y(l) < 0.45) &&
+      amounts.some(price => Math.abs(x(price) - x(l)) < 0.025));
+    const anchors = [/\b(?:subtotal|total|amount due)\b/i, /^tax\b/i, /^(?:cash|paid|change)\b/i]
+      .map(pattern => aligned.find(l => pattern.test(l.text.trim())));
+    if (anchors.some(l => !l)) return 0;
+    const positions = anchors.map(l => x(l!)).sort((a,b) => a-b);
+    return positions[1]-positions[0] > 0.025 && positions[2]-positions[1] > 0.025 ? angle : 0;
+  }
   if (prices.every((l) => y(l) < 0.4) && labels.some((l) => y(l) > 0.55))
     return 90;
   if (prices.every((l) => y(l) > 0.6) && labels.some((l) => y(l) < 0.45))

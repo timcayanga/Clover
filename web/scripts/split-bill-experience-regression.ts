@@ -297,3 +297,14 @@ import {receiptNonMerchantText as rejectedHeading,receiptMetadataLine as metadat
   assert.equal(fee("Delivery Fee 2.00\nSubtotal 20.00\nTotal 22.00"),"Service Charge");
   assert.equal(fee("Subtotal 20.00\nCarry Out 2.00\nTip 2.00\nTotal 22.00"),"Service Charge");
 }
+{
+  const charge = (receiptText:string) => receiptAdjustmentItems([{description:"Meal",amount:"30.63"}],
+    {total:"31.24",serviceCharge:"0.61",receiptText})[0]?.description;
+  assert.equal(charge("SERV.CHARGE(2%) 0.61"),"SERV.CHARGE(2%)");
+  assert.equal(charge("SERV.CHARGE(3%) 0.61"),"Service Charge");
+  assert.equal(charge("SERV.CHARGE(2%) 0.61\nService Charge 0.61"),"Service Charge");
+  const tax = (receiptText:string) => receiptAdjustmentItems([{description:"Meal",amount:"10.00"}],
+    {total:"11.00",tax:"1.00",receiptText})[0]?.description;
+  assert.equal(tax("Total Tax: $1.00"),"Total Tax");
+  assert.equal(tax("Total Tax: $2.00"),"Tax");
+}

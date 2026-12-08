@@ -87,3 +87,10 @@ When table and guest metadata runs into the first dish, consider skipping backup
 - Skip the remote read for this layout only when the two OCR tables reconcile each extension, discount, tender and total, with a shared merchant heading, explicit currency and unambiguous matching date. Keep the result editable and flagged for review. Conflicting evidence stays on the usual escalation path.
 - For tilted registers, check column order, printed item count, subtotal and tax before restoring a missing letter supported by both optical reads. Preserve prices, repeated purchases and raw OCR. A balancing total alone cannot prove item alignment.
 - Preserve a unique named fee between subtotal and total when it explains the exact adjustment and no competing service or tip label is present.
+
+### Sideways photos and printed order detail
+
+- Short price boxes can be nearly square on rotated photos. Require a consistent price band opposite aligned subtotal, tax and payment labels before using this orientation signal. Rotate the working image once and preserve the original upload.
+- For settled department checks, reconcile merchandise against the department subtotals and add the printed tax once. A numbered tax label is not a price. Preserve corroborated meal modifiers. Never infer a purchase date from a cropped edge.
+- For French till receipts, keep included VAT inside the printed total. A matching day-first register stamp and an independently read date may supply an editable date after the tax summary reconciles. Keep uncertain beverage spellings under review.
+- A paired pickup order can skip backup only with matching merchant, date, cash, change, subtotal, taxes, quantities and extended prices. Preserve price tiers and modifiers. Any material disagreement falls through to normal routing.

@@ -5055,3 +5055,17 @@ import { receiptUpsideDown } from "../lib/receipt-progressive.server";
     false,
   );
 }
+{
+  const box = (text:string,x:number,y:number,w:number,h:number) => ({
+    text,box:[x,y,x+w,y+h] as [number,number,number,number],confidence:.95,
+  });
+  const tiltedCash = [
+    ...["Cash","Tax","Food Subtotal","Bar Subtotal","Order","Table","Server","Bistro"].map(
+      (s,i)=>box(s,.05+i*.1,.25,.03,.15)),
+    ...["20.00","1.00","9.00","0.00"].map((s,i)=>box(s,.05+i*.1,.74,.04,.055)),
+  ];
+  assert.equal(receiptQuarterTurn(tiltedCash),270);
+  assert.equal(receiptQuarterTurn(tiltedCash.map(l=>({...l,box:[l.box[0],1-l.box[3],l.box[2],1-l.box[1]]}))),90);
+  assert.equal(receiptQuarterTurn(tiltedCash.map(l=>l.text==="Tax"?{...l,text:"Guests"}:l)),0);
+  assert.equal(receiptQuarterTurn([...tiltedCash.slice(0,-1),box("0.00",.35,.21,.04,.055)]),0);
+}
