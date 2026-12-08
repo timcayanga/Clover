@@ -1,4 +1,18 @@
 import {
+  needsStrongerPhotoRead,
+  percentConfidence,
+  inclusiveCash,
+  contactHeading,
+  retainSaleEvidence,
+  printedSummary,
+  provincialMenu,
+  sidewaysTender,
+  registerPrint,
+  boundedMenu,
+  settlementPrint,
+  diningPrint,
+} from "../lib/receipt-fresh-table";
+import {
   phoneTable,
   incompleteOrder,
   reviewInvoice,
@@ -283,4 +297,169 @@ console.log("Fresh receipt checks passed");
     );
   assert.equal(read(null).items[0]?.description, "Cable 2S");
   assert.equal(read(11).items[0]?.description, "Cable 28");
+}
+
+// Each table must reconcile independently. Reject altered prices, dates,
+// quantities, mismatched cash and tender rows duplicated as purchases.
+{
+  const till =
+    "Feedback survey.shop.com\nShop\nST# 123 OP# 3 TR# 45\nSoap 012345678901 3.00 X\nSoap 012345678901 3.00 X\nSUBTOTAL 6.00\nTAX 1 5.000 % 0.30\nTOTAL 6.30\n# ITEMS SOLD 2";
+  const result = registerPrint(p, till);
+  assert.equal(result?.merchantName, "Shop");
+  assert.equal(result?.items.length, 2);
+  assert.equal(result?.requiresReview, true);
+  assert.equal(registerPrint(p, till.replace("SOLD 2", "SOLD 1")), null);
+  assert.equal(registerPrint(p, till.replace("3.00 X", "2.00 X")), null);
+  assert.equal(registerPrint(p, "REFUND\n" + till), null);
+  const menu =
+    "Example Bistro\nPrix en EUR\n1 Soup\n5,50\n1 Tea 1,10\nTotal TTC Dû : 6,60\nTotal HT : 6,00\n10,00% 0,60";
+  const euro = { ...p, currency: "EUR" };
+  assert.equal(boundedMenu(euro, menu)?.items.length, 2);
+  assert.equal(boundedMenu(euro, menu)?.total, "6.60");
+  assert.equal(boundedMenu(euro, menu.replace("0,60", "0,59")), null);
+  assert.equal(boundedMenu(euro, menu.replace("5,50", "5,40")), null);
+  const retail =
+    "Example\n12/20/2020 10:10 AM\n123456789 Hat T $10.00\nRETURN BY 01/19/21\nSUBTOTAL $10.00\nT = NJ TAX 5.0000% on $10.00 $0.50\nTOTAL $10.50\n*1234 VISA CHARGE $10.50";
+  assert.equal(
+    settlementPrint({ ...p, billDate: null }, retail)?.billDate?.slice(0, 10),
+    "2020-12-20",
+  );
+  assert.equal(settlementPrint(p, retail), null);
+  assert.equal(
+    settlementPrint(
+      { ...p, billDate: null },
+      retail.replace("CHARGE $10.50", "CHARGE $1.50"),
+    ),
+    null,
+  );
+  const dining =
+    "DINING B\n#22\nRose Cafe\n10 Main St\n2 Soup 12.00\nSubtotal 12.00\nState Tax 0.60\nCity Tax 0.12\nTotal 12.72\nThank you for dining at Rose Cafe";
+  assert.equal(diningPrint(p, dining)?.merchantName, "Rose Cafe");
+  assert.equal(diningPrint(p, dining)?.items.length, 3);
+  assert.equal(diningPrint(p, dining.replace("12.72", "12.73")), null);
+  assert.equal(diningPrint(p, dining.replace("at Rose", "at Blue")), null);
+}
+{
+  const text =
+    "Cafe\nSUBTOTAL 10.00\nSTAFF SURCHRG 0.50\nTAX 1.00\nAMOUNT PAID 11.50";
+  const receipt = {
+    ...p,
+    items: [{ description: "Lunch", amount: "10.00" }],
+    tax: "1.00",
+    serviceCharge: "0.50",
+    total: "11.50",
+  };
+  const result = printedSummary(receipt, raw({ text }));
+  assert.equal(result.items[1]?.description, "STAFF SURCHRG");
+  assert.equal(result.serviceCharge, null);
+  assert.deepEqual(printedSummary(result, raw({ text })), result);
+  assert.equal(
+    printedSummary(receipt, raw({ text: text.replace("11.50", "12.50") })),
+    receipt,
+  );
+  assert.equal(
+    printedSummary({ ...receipt, billDate: "0171-03-02" }, raw({ text }))
+      .billDate,
+    null,
+  );
+  assert.equal(sidewaysTender({ ...p, receiptText: raw({ text }) }), null);
+  const menu =
+    "Cafe\nNova Scotia\nA SvrCk: 42 12/15/21\n2 Lunch 20.00\nSub Total: 20.00\nHST: 3.00\n12/15 15:25 TOTAL: 23.00";
+  const ca = { ...p, billDate: "2021-12-15", currency: "CAD" };
+  assert.equal(provincialMenu(ca, menu)?.items[0]?.quantity, 2);
+  assert.equal(provincialMenu(ca, menu.replace("20.00", "10.00")), null);
+  assert.equal(provincialMenu(ca, "USD\n" + menu), null);
+}
+{
+  assert.equal(percentConfidence(0.93), 93);
+  assert.equal(percentConfidence(93), 93);
+  assert.equal(percentConfidence(120), 0);
+  assert.equal(percentConfidence(undefined), 0);
+  const till =
+    "Cafe Sdn Bhd\nSelangor\nQTY ITEM TOTAL\n2 Coffee 8.00\n1 Breakfast 9.00\n1 Juice\nTakeout Total (incl GST) 17.00\nTotal Rounded 17.00\nCash Tendered 20.00\nChange 3.00";
+  const my = { ...p, currency: "MYR" };
+  assert.equal(inclusiveCash(my, till)?.items[0].amount, "8.00");
+  assert.equal(
+    inclusiveCash(my, till)?.items[1].description,
+    "Breakfast 1 Juice",
+  );
+  assert.equal(inclusiveCash(my, till.replace("Change 3", "Change 2")), null);
+  const email = {
+    ...p,
+    merchantName: "helloCafe@example.org",
+    items: [{ description: "Cafe Salad", amount: "7.50" }],
+  };
+  assert.equal(contactHeading(email, "Cafe\nMain Street").merchantName, "Cafe");
+  assert.equal(contactHeading(email, "Market\nMain Street"), email);
+  const closed =
+    "Rose Bakery\nCHK 323\n3/12/2024 8:44 AM\n1 Egg\nMuffin 7.50\n2.50\nJuice\n1\nCharge Tip $ $1.00\nVisa $12.00\nXXXX1234\nFood $7.50\nNA Bev $2.50\nService Charge $1.00\nTax $1.00\nPayment $12.00\nChange Due $0.00\nCheck Closed\n3/12/2024 8:45 AM";
+  const read = (text: string) =>
+    retainSaleEvidence(
+      { ...p, billDate: null },
+      raw({ text }),
+      raw({ text: closed }),
+      {
+        merchant_raw: "Rose Bakery",
+        currency: "USD",
+        total: 12,
+        transaction_date: "2024-03-12",
+      },
+    );
+  assert.equal(read(closed).items[0]?.description, "Egg Muffin");
+  assert.equal(read(closed).tip, null);
+  assert.equal(read(closed).serviceCharge, "1.00");
+  assert.equal(
+    read(closed.replace("Payment $12", "Payment $13")).items.length,
+    0,
+  );
+  assert.equal(read("REFUND\n" + closed).items.length, 0);
+}
+{
+  const shifted = "3.50\nOrange Juice\n1\nPayment $15.00\nCheck Closed";
+  assert.equal(needsStrongerPhotoRead(shifted), true);
+  assert.equal(
+    needsStrongerPhotoRead(shifted.replace("Check Closed", "Pending")),
+    false,
+  );
+  assert.equal(
+    needsStrongerPhotoRead(
+      shifted.replace("3.50\nOrange Juice\n1", "1 Orange Juice 3.50"),
+    ),
+    false,
+  );
+  const text =
+    "Corner Store\nEngland\nVAT:1234\nCHECK NUMBER: 38 -22\nOrange Juice 3.50\nPear 1.00\nAMOUNT DUE 4.50\nCredit Card 4.50\nACCOUNT NUMBER ****\nAUTH: 234\nCHANGE 0.00\n12/04/2020 11:25";
+  const register = {
+    ...p,
+    billDate: null,
+    currency: "GBP",
+    total: "4.50",
+    items: [{ description: "CHECK NUMBER:", amount: "-22.00" }],
+  };
+  const visual = {
+    currency: "GBP",
+    total: 4.5,
+    merchant_raw: "Corner Store",
+    transaction_date: "2020-04-12",
+    line_items: [
+      { description: "Orange Juice", amount: 3.5 },
+      { description: "Pear", amount: 1 },
+    ],
+  };
+  const read = (t: string, receipt = register) =>
+    retainSaleEvidence(receipt, raw({ text: t }), raw({ text }), visual);
+  assert.equal(read(text).items.length, 2);
+  assert.equal(read(text).requiresReview, true);
+  assert.equal(
+    read(text.replace("Credit Card 4.50", "Credit Card 1.50")),
+    register,
+  );
+  const refund = {
+    ...register,
+    items: [
+      ...register.items,
+      { description: "Returned goods", amount: "-22.00" },
+    ],
+  };
+  assert.equal(read(text, refund), refund);
 }

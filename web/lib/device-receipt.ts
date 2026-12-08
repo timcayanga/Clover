@@ -1,4 +1,4 @@
-import { reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
+import { departments, sidewaysTender, contactHeading, inclusiveCash, printedMenu, reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
 import { stationMenu } from "./receipt-station-menu";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { weightedBasket } from "./receipt-weighted-basket";
@@ -554,7 +554,14 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
-  const printed = reviewInvoice(original,text,currency) ?? settledPrint(original, text) ?? phoneSubtotal(original, text) ?? phoneTable(original,text);
+  const printed = reviewInvoice(original,text,currency) ??
+    departments(original,text) ??
+    sidewaysTender(original) ??
+    inclusiveCash(original,text) ??
+    printedMenu(original,text) ??
+    settledPrint(original, text) ??
+    phoneSubtotal(original, text) ??
+    phoneTable(original,text);
   if (printed) return {preview: printed, reliable: false};
   const menu = stationMenu(original, text.trim());
   if (menu) return { preview: menu, reliable: false };
@@ -611,7 +618,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
         return {preview:{...preview,billDate:date,requiresReview:true,confidence:Math.min(preview.confidence,45)},reliable:false};
     }
   }
-  return {preview: reliable ? preview : phonePrintHints(preview, text), reliable};
+  return {preview: reliable ? preview : contactHeading(phonePrintHints(preview, text), text), reliable};
 }
 
 // Missing participants and an absent printed date can be resolved locally.

@@ -1,5 +1,5 @@
 import { withTableDetail } from "@/lib/receipt-heading.server";
-import { reviewInvoice, incompleteOrder, pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
+import { needsStrongerPhotoRead, retainSaleEvidence, sidewaysTender, printedSummary, printedMenu, pairedMenuPrint, reviewInvoice, incompleteOrder, pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
 import { slantedRegister } from "@/lib/receipt-slanted-register";
 import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
@@ -103,9 +103,11 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   // Strong sharpening can distort clear small type. Reserve it for scans
   // where a damaged timestamp already needed two independent crop reads.
   const faded = evidence.includes('"calendarReview":');
-  const size = edge < 400 && width < 200 ? Math.min(1600,edge*4) : edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
-  image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
-  if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : edge < 400 && width < 200 ? 0.45 : 0.7});
+  const smallPrint = edge >= 400 && edge < 760 && width < 500 && !ink;
+  const size = smallPrint ? Math.min(1440,edge*3) : edge < 400 && width < 200 ? Math.min(1600,edge*4) : edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
+  image.resize({width:size,height:size,fit:"inside",withoutEnlargement:!smallPrint && edge>=512});
+  if (smallPrint) image.sharpen({sigma:0.55});
+  else if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : edge < 400 && width < 200 ? 0.45 : 0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
   const jpeg = edge <= 960
     ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
@@ -167,6 +169,7 @@ const tryReceiptBackup = async (params: {
       text: params.receiptText,
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
+      preferStrongReceiptPhoto: !pdf && needsStrongerPhotoRead(params.receiptText),
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
       parsedRows: [],
@@ -397,7 +400,8 @@ export async function POST(request: Request) {
               deviceRead = deviceBillRead(evidence, currency, validationInput.bytes);
             }
           }
-          const devicePreview = paymentAsMerchant(deviceRead?.verified?.merchantName) || receiptNonMerchant(deviceRead?.verified) ? null : deviceRead?.verified ?? null;
+          const rotated = deviceRead?.suggestion ? sidewaysTender(deviceRead.suggestion) : deviceRead?.spelling ? sidewaysTender(deviceRead.spelling) : null;
+          const devicePreview = rotated ?? (paymentAsMerchant(deviceRead?.verified?.merchantName) || receiptNonMerchant(deviceRead?.verified) ? null : deviceRead?.verified ?? null);
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
           const oriented = !devicePreview
@@ -433,7 +437,8 @@ export async function POST(request: Request) {
             ? reviewInvoice(preview, rawTable, currency) ??
               (/\b(?:total|subtotal|balance|due)\b/i.test(otherText) ? null : incompleteOrder(preview, rawTable))
             : null;
-          const paired = partial ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
+          const table = !devicePreview && preview ? printedMenu(preview, rawTable, false) ?? pairedMenuPrint(preview, rawTable, phone ?? deviceRead?.spelling) : null;
+          const paired = partial ?? table ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
           const agreed = dense ?? paired ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
@@ -583,10 +588,11 @@ export async function POST(request: Request) {
           preview = reviewPrintedCharges(preview, initial.receiptText);
           preview = reviewSupportedSaleDay(preview, initial.receiptText, secondText, corroboration);
           preview = dense ?? paired ?? reviewHeaderAndGlyphs(preview, initial.receiptText, secondText, corroboration);
-          if (!agreed && !devicePreview) preview = crossCheckFresh(preview, initial.receiptText, secondText, corroboration);
+          if (!agreed && !devicePreview) preview = retainSaleEvidence(crossCheckFresh(preview, initial.receiptText, secondText, corroboration), initial.receiptText, secondText, corroboration);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
+          preview = printedSummary(preview, initial.receiptText);
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
@@ -597,7 +603,7 @@ export async function POST(request: Request) {
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
             `receipt_backup;dur=${backupMs.toFixed(1)};desc=${backupRoute}`,
-            "receipt_device;desc=" + (devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
+            "receipt_device;desc=" + (rotated ? "rotated_review" : devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
             "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(Math.max(0, recognitionStarted - ocrStarted)).toFixed(1)}`,
