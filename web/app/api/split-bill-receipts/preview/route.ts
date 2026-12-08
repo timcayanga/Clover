@@ -1,9 +1,10 @@
+import { pairedCanadianSale, rejectDisputedSaleYear, suggestContactDatedSale } from "@/lib/receipt-contact-date";
 import { recoverNumberedCoupon, recoverPrintedFees, reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverInclusiveRegister,recoverShiftedRegister,recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { partialRegisterItems, pairedOpenFood, receiptNonMerchant, pairedSaleDetails, pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -19,7 +20,7 @@ import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclus
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
 import { recoverAmountDue, recoverInclusiveFee, recoverPostTenderTip, recoverTimedCheck } from "@/lib/receipt-amount-due";
 import { recoverExtendedCheck } from "@/lib/receipt-extended-check";
-import { alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedGuestTable, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
+import { pairedMenuTerms, alignLastMenuPrice, matchingFeeSummary, matchingSingleCardSale, pairedGuestTable, pairedMenuCheck, pairedMenuSpelling, retainMenuModifiers } from "@/lib/receipt-menu-check";
 import { pairedCardRecap, reviewCurrencyRecap } from "@/lib/receipt-paired-recap";
 import { pairedInclusiveGst } from "@/lib/receipt-inclusive-gst";
 import { corroboratedRegisterDay } from "@/lib/receipt-date-evidence";
@@ -366,7 +367,7 @@ export async function POST(request: Request) {
               deviceRead = deviceBillRead(evidence, currency, validationInput.bytes);
             }
           }
-          const devicePreview = paymentAsMerchant(deviceRead?.verified?.merchantName) ? null : deviceRead?.verified ?? null;
+          const devicePreview = paymentAsMerchant(deviceRead?.verified?.merchantName) || receiptNonMerchant(deviceRead?.verified) ? null : deviceRead?.verified ?? null;
           if (!devicePreview && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
           const oriented = !devicePreview
@@ -385,11 +386,13 @@ export async function POST(request: Request) {
           // Otherwise a failed server OCR could let the phone corroborate itself.
           if (preview && !devicePreview) preview = reconcilePrintedCost(preview);
           const phone = deviceRead?.suggestion;
-          if (offlineSync && preview && phone && paymentAsMerchant(preview.merchantName)) {
+          if (offlineSync && preview && phone && (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview))) {
             preview = pairedShopLines(preview, preview.receiptText, phone.receiptText);
           }
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
+              ?? pairedCanadianSale(preview, phone)
+              ?? pairedOpenFood(preview, phone)
               ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)
               ?? reviewedRegisterPreview(preview, phone)
@@ -481,14 +484,19 @@ export async function POST(request: Request) {
           preview = recoverPrintedFees(preview, initial.receiptText, secondText);
           preview = pairedMenuLayout(preview, initial.receiptText, secondText);
           preview = excludeMarginFragments(preview, initial.receiptText, secondText);
+          preview = suggestContactDatedSale(preview, initial.receiptText, secondText, corroboration);
+          preview = rejectDisputedSaleYear(preview, initial.receiptText, secondText);
+          preview = pairedMenuTerms(preview, initial.receiptText, secondText);
+          preview = pairedSaleDetails(preview, initial.receiptText, secondText);
           preview = pairedInvoiceTable(preview, initial.receiptText, secondText);
           preview = recoverCounterChoices(preview, initial.receiptText, secondText);
           preview = recoverInclusiveRegister(preview, initial.receiptText, secondText);
           preview = recoverShiftedRegister(preview, initial.receiptText, secondText);
           preview = recoverWeightedBalance(preview, initial.receiptText, secondText);
           preview = recoverClippedRegister(preview, initial.receiptText, secondText);
+          preview = partialRegisterItems(preview, initial.receiptText);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));
-          if (paymentAsMerchant(preview.merchantName)) {
+          if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),

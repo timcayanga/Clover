@@ -1,0 +1,246 @@
+import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import type { ReceiptPreviewResult as Bill } from "./split-bill";
+import {
+  singlePrintedPurchaseDate,
+  reviewUSNumericDate,
+  validNumericReceiptDates,
+} from "./receipt-date-evidence";
+import {
+  readLocalReceiptOcrText,
+  readReceiptOpticalEvidence,
+  receiptDateDisagreements,
+} from "./local-receipt-ocr-envelope";
+
+// Local numbering metadata only. Never send or retain the extracted number.
+function contacts(text: string) {
+  const hits = text.matchAll(
+    /^(?:tel(?:ephone)?|phone)?[ :]*(?:\+?1[ .-])?\(?([2-9]\d{2})\)?[ .-]+(\d{3})[ .-]+(\d{4})\s*$/gim,
+  );
+  const numbers = new Set<string>();
+  for (const match of hits) {
+    const phone = parsePhoneNumberFromString("+1" + match.slice(1).join(""));
+    if (!phone?.isValid()) continue;
+    if (phone.country && phone.country !== "US") return new Set<string>();
+    if (
+      phone.country === "US" &&
+      ["FIXED_LINE", "FIXED_LINE_OR_MOBILE"].includes(phone.getType() ?? "")
+    )
+      numbers.add(phone.number);
+  }
+  return numbers;
+}
+function sameUSContact(a: string, b: string) {
+  if (/\b(?:Canada|CAD|GBP|PHP|EUR|DD[/-]MM)\b/i.test(a + "\n" + b))
+    return false;
+  const left = contacts(a),
+    right = contacts(b);
+  return [...left].some((n) => right.has(n));
+}
+export function suggestContactDatedSale(
+  p: Bill,
+  raw: string,
+  second?: string,
+  v?: Record<string, unknown>,
+): Bill {
+  if (
+    p.billDate ||
+    !second ||
+    !p.backupParser?.schemaValidated ||
+    !v ||
+    p.currency !== "USD" ||
+    p.currencyWarning ||
+    v.currency !== "USD" ||
+    !p.total ||
+    Number(p.total) !== v.total ||
+    !v.transaction_date
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(second);
+  if (!a || !b || a === b || !sameUSContact(a, b)) return p;
+  const iso = reviewUSNumericDate(a);
+  if (
+    !iso ||
+    iso !== reviewUSNumericDate(b) ||
+    iso.slice(0, 10) !== v.transaction_date ||
+    Date.parse(iso) > Date.now() + 86400000
+  )
+    return p;
+  let clock: string | undefined;
+  for (const t of [a, b]) {
+    const token = validNumericReceiptDates(t)[0]?.[0];
+    const row = t.split(/\r?\n/).find((s) => token && s.includes(token));
+    const time = row
+      ?.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d(?: *[ap]m?)?/i)?.[0]
+      .replace(/ /g, "")
+      .toLowerCase();
+    if (
+      !time ||
+      (clock && clock !== time) ||
+      !/\b(?:table|check|guest|order)\b/i.test(t)
+    )
+      return p;
+    clock = time;
+  }
+  if (
+    [raw, second].some(
+      (t) => receiptDateDisagreements(readReceiptOpticalEvidence(t)).length,
+    )
+  )
+    return p;
+  return {
+    ...p,
+    billDate: iso,
+    requiresReview: true,
+    confidence: Math.min(55, p.confidence),
+  };
+}
+
+// A Canadian restaurant receipt can have a bare dollar sign and an
+// unrelated bill/table number parsed as a charge. Route locally only
+// when both complete tables, settlement, merchant and date agree.
+export function pairedCanadianSale(a: Bill, b?: Bill | null): Bill | null {
+  if (
+    !b ||
+    !a.billDate ||
+    a.billDate !== b.billDate ||
+    !a.merchantName ||
+    a.merchantName !== b.merchantName ||
+    [a, b].some(
+      (p) =>
+        p.currencyWarning ||
+        p.currencyMentions?.some((c) => c !== "CAD") ||
+        (p.currency !== "CAD" && p.currencySource !== "user_default") ||
+        p.participants.length ||
+        p.splitAllocations.length ||
+        [p.tip, p.discount, p.serviceCharge, p.rounding].some(Number),
+    )
+  )
+    return null;
+  const left = readLocalReceiptOcrText(a.receiptText),
+    right = readLocalReceiptOcrText(b.receiptText);
+  if (!left || !right || left === right) return null;
+  function table(text: string, p: Bill) {
+    if (
+      /\b(?:USD|US dollars?|void|refund|cancelled|gratuity|discount|tip|balance|change)\b/i.test(
+        text,
+      )
+    )
+      return;
+    const rows = text
+      .trim()
+      .split(/\r?\n/)
+      .map((t) => t.trim());
+    const header = rows.slice(0, 10).join("\n");
+    if (
+      singlePrintedPurchaseDate(text) !== p.billDate ||
+      p.tenders?.length ||
+      p.paymentMethod
+    )
+      return;
+    if (
+      !rows.slice(0, 3).includes(p.merchantName!) ||
+      !/, *(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT) *$/m.test(header)
+    )
+      return;
+    const number = /^Phone *:? *(\(\d{3}\) *\d{3}-\d{4}) *$/im.exec(
+      header,
+    )?.[1];
+    const phone = number && parsePhoneNumberFromString(number, "CA");
+    if (!phone || phone.country !== "CA" || !phone.isValid()) return;
+    const at = rows.findIndex((t) =>
+      /^bil[l1] *: *\d+ +table *: *\d+$/i.test(t),
+    );
+    if (at < 1 || rows.slice(0, at).some((t) => /\d+\.\d\d/.test(t))) return;
+    const summary = rows
+      .slice(-3)
+      .join("\n")
+      .match(/^Subtotal +(\d+\.\d\d)\nGST +(\d+\.\d\d)\nTotal +(\d+\.\d\d)$/i);
+    if (
+      !summary ||
+      Number(summary[3]) !== Number(p.total) ||
+      Number(summary[1]) !== Number(p.subtotal) ||
+      (p.tax && Number(p.tax) !== Number(summary[2]))
+    )
+      return;
+    const items = [];
+    for (const row of rows.slice(at + 1, -3)) {
+      const m =
+        /^([1-9]\d?) +(?:\$ +)?([a-z][a-z &'-]{1,55}) +(\d{1,6}\.\d\d)$/i.exec(
+          row,
+        );
+      if (
+        !m ||
+        !Number(m[3]) ||
+        /^(tax|payment|card|cash|subtotal|total)\b/i.test(m[2])
+      )
+        return;
+      items.push({
+        description: m[1] + " × " + m[2],
+        quantity: Number(m[1]),
+        amount: m[3],
+      });
+    }
+    const cents = (v: string) => Math.round(Number(v) * 100);
+    if (
+      items.length < 2 ||
+      items.reduce((s, i) => s + cents(i.amount), 0) !== cents(summary[1]) ||
+      cents(summary[1]) + cents(summary[2]) !== cents(summary[3])
+    )
+      return;
+    return {
+      province: header.match(/, *([A-Z]{2}) *$/m)?.[1],
+      items: [...items, { description: "GST", amount: summary[2] }],
+      phone: phone.number,
+    };
+  }
+  const l = table(left, a),
+    r = table(right, b);
+  if (!l || !r || JSON.stringify(l) !== JSON.stringify(r)) return null;
+  return {
+    ...a,
+    items: l.items,
+    tax: null,
+    currency: "CAD",
+    currencySource: "receipt_location",
+    receiptAccountMatch: null,
+    tenders: [],
+    paymentMethod: null,
+    reviewOnlyItems: [],
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(55, a.confidence, b.confidence),
+    deviceItemEvidence: b.receiptText,
+  };
+}
+
+// A guessed provider date cannot settle two damaged years on the same
+// register timestamp. Keep the original readings available for review.
+export function rejectDisputedSaleYear(
+  p: Bill,
+  raw: string,
+  second?: string,
+): Bill {
+  if (!second || !p.billDate || !p.backupParser?.schemaValidated) return p;
+  const evidence = [raw, second].map((read) => {
+    const text = readLocalReceiptOcrText(read);
+    if (
+      !text ||
+      singlePrintedPurchaseDate(text) ||
+      text.includes(p.billDate!.slice(0, 4))
+    )
+      return null;
+    const hits = [
+      ...text.matchAll(/[/.-](20\d\d) +(\d{1,2}:[0-5]\d(?: *[AP]M)?)\b/gi),
+    ];
+    return hits.length === 1 ? hits[0] : null;
+  });
+  const [a, b] = evidence;
+  if (!a || !b || a[1] === b[1] || a[2] !== b[2]) return p;
+  return {
+    ...p,
+    billDate: null,
+    requiresReview: true,
+    confidence: Math.min(35, p.confidence),
+  };
+}

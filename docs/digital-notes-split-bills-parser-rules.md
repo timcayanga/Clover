@@ -69,3 +69,14 @@ When table and guest metadata runs into the first dish, consider skipping backup
 - For shifted warehouse columns and GST-inclusive registers, match signed prices, discounts and the printed settlement. Keep gift-card tender separate. Never add included GST again.
 - Keep unpriced meal choices with the priced meal. Count service once when separating it from printed levies. Require review for uncertain reconstructed names or amounts.
 - On dense Latin receipts, repeated clear standalone tax flags may skip contrast recognition. Skip contrast on a tagged price only with at least 99% character confidence, no disputed digits, a matching signed subtotal and matching tax-inclusive total. Keep contrast for summaries, uncertain prices and dates. Preserve the script fallback. A skipped crop adds no confidence.
+
+### Corroborating receipt readings
+
+- Compare evidence already available from the same upload. A repeated check operator ID, a dish below its price, or a product in a thank-you message can masquerade as the merchant. Leave an unsupported name editable. Prefer a heading corroborated by the address or merchant contact details.
+- Match menu spelling within a uniquely priced block. Keep repeated purchases, modifiers, quantities and the printed extended amount. A named percentage credit must agree with its signed quantity and unit price. Keep tips separate from service charges.
+- Two complete, matching restaurant tables can avoid backup when local evidence also reconciles the settlement and currency. Canadian GST checks require a matching province, telephone, purchase date and amounts. For Mumbai registers a repeated open-food detail needs matching charges, regional evidence, service tax and rounding. Keep uncertain wording visible for review.
+- Use local numbering metadata for geographic evidence. An ambiguous US date suggestion needs matching sale timestamps, contact evidence and an agreeing validated backup amount and date. Conflicting damaged years cannot justify a third guessed year. Keep these suggestions unconfirmed and preserve the underlying reads.
+- Score a receipt only after saving and reading it back. Keep missing references, review blocks and earlier attempts visible. Separate provider replay timing from live network measurements.
+- On dense register photos compare region coverage before recognizing text. Defer redundant second-alphabet work on clear register cells and restore it on Korean script evidence. Never combine adjacent copies or count a repeated price as another purchase.
+- Exclude postal codes, till IDs, barcode amounts and savings messages from charges. Keep recoverable priced rows on incomplete registers, flag missing purchases and leave disputed tax unresolved. A printed total alone cannot validate the basket.
+- Apply merchant exclusions again when merging the phone suggestion. An earlier OCR guess can be just as invalid as a rejected server name. Preserve manual edits.

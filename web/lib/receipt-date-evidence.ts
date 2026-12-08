@@ -272,12 +272,18 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
         /, *[A-Z]{2}\.? *$/m.test(header) &&
         /\b(?:table|guests?)\b/i.test(header)));
   if (!strong && !supported) return null;
+  return reviewUSNumericDate(text, corroborated && hasState);
+}
+
+// Call only after establishing US location independently. This remains a
+// review suggestion because both calendar orders are valid.
+export function reviewUSNumericDate(text: string, allowRepeated = false) {
   const dates = validNumericReceiptDates(text);
   if (
     !dates.length ||
     !hasOnlyAmbiguousNumericDates(text, dates) ||
     dates.some((match) => match[0] !== dates[0][0]) ||
-    (dates.length > 1 && (!corroborated || !hasState))
+    (dates.length > 1 && !allowRepeated)
   )
     return null;
   const [token, month, separator, day, year] = dates[0];

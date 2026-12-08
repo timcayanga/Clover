@@ -1,6 +1,6 @@
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  receiptMetadataLine, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
+  receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
   receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
@@ -364,10 +364,11 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     cents(old.total) === cents(total) &&
     balances(previousItems, old.total) &&
     (!balances(cleaned, total) || (summaryOnly && previousItems.length > 1 && old.currency === p.currency));
+  const invalidTitle = (name:string) => receiptBoilerplate(name) || receiptNonMerchantText(name,text);
   const fields = {
     title: edited.title ? old.title :
-      (p.merchantName && !receiptBoilerplate(p.merchantName) && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
-        receiptBoilerplate(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
+      (p.merchantName && !invalidTitle(p.merchantName) && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
+        invalidTitle(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
       : printedDate ||

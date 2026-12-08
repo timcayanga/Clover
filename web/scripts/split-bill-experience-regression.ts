@@ -270,3 +270,23 @@ assert.equal(suggestBillCategory("City Water", ["Monthly bill"])?.name, "Utiliti
   assert.equal(charge("Sales Tax 8.6 $1.70"),"Tax");
   assert.equal(charge("VAT 8.5% 1.70\nVAT 8.5% 1.70"),"Tax");
 }
+
+{
+  const offer = "40.00 50%OFF Member -0.50 20.00";
+  const label = (receiptText:string) => receiptDiscountItems(basket,{...sale,receiptText})[1].description;
+  assert.equal(label(offer),"50% OFF Member");
+  for(const invalid of [offer.replace("50%","40%"),offer.replace("-0.50","0.50"),
+    offer.replace("40.00","41.00"),offer+"\nOther -20.00",offer.replace("Member","Payment")]) {
+    assert.equal(label(invalid),"Discount");
+  }
+}
+
+import {receiptNonMerchantText as rejectedHeading,receiptMetadataLine as metadataOnly} from "../../shared/split-bill-experience";
+{
+  assert.equal(rejectedHeading("Town, NY 1O001","Town, NY 10001"),true);
+  assert.equal(rejectedHeading("212) 555-0123 12 Grove St","Phone"),true);
+  assert.equal(rejectedHeading("The Grove","The Grove"),false);
+  assert.equal(rejectedHeading("with beans served on toast","with beans served on toast 5,95\n123 Check Closed"),true);
+  assert.equal(metadataOnly("Town, NY 10001","Town, NY 10001","100.01"),true);
+  assert.equal(metadataOnly("Town, NY 10001","Town, NY 10001\n100.01","100.01"),false);
+}

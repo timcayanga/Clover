@@ -168,11 +168,11 @@ function rectangle(cv, contour, expansion = 0) {
     right = points.slice(2).sort((a, b) => a[1] - b[1]);
   return { box: [left[0], right[0], right[1], left[1]], short: Math.min(w, h) };
 }
-async function detect(cv, image, size, slenderBoxes) {
+async function detect(cv, image, size, slenderBoxes, maxScale = 1) {
   const edge = Math.max(image.width, image.height);
   // Small thumbnails can contain text narrower than a detection cell.
   // Enlarge the detection grid only, then recognize crops of the source pixels.
-  const ratio = edge < 720 ? Math.min(4, 1250 / edge) : Math.min(1, size / edge);
+  const ratio = edge < 720 ? Math.min(4, 1250 / edge) : Math.min(maxScale, size / edge);
   const w = Math.max(32, Math.round((image.width * ratio) / 32) * 32),
     h = Math.max(32, Math.round((image.height * ratio) / 32) * 32);
   const bytes = await sharp(image.data, {
@@ -238,6 +238,31 @@ async function detect(cv, image, size, slenderBoxes) {
 // Try grouping on a smaller grid before running either recognizer. Keep
 // original pixels for reading, and the original boxes if grouping loses
 // either end of the receipt or still produces mostly fragments.
+// A narrow, low-resolution page surrounded by a wide margin can
+// lose the price column at native scale. Compare detector coverage
+// before recognizing any text. Never merge duplicate detections.
+function narrowDensePage(boxes,image) {
+  const edge = Math.max(image.width,image.height);
+  if (edge < 720 || edge > 1056 || boxes.length < 80) return false;
+  const central = boxes.filter(b=>b[0][0] > image.width*.12 &&
+    b[1][0] < image.width*.8 && distance(b[0],b[3]) < edge*.032);
+  return central.length >= boxes.length*.85;
+}
+function widerColumn(original, candidate,image) {
+  if (candidate.length < original.length || candidate.length > original.length*1.6) return false;
+  const edge = boxes=>boxes.map(b=>b[1][0]).sort((a,b)=>a-b)[Math.floor(boxes.length*.9)];
+  const right = edge(original);
+  if (edge(candidate) < right-image.width*.01) return false;
+  // Count usable price-width boxes along the same right margin.
+  // A single long footer or individual digits cannot justify switching.
+  const cells = boxes=>boxes.filter(b=>{
+    const width=b[1][0]-b[0][0];
+    return Math.abs(b[1][0]-right)<image.width*.06 &&
+      width>=image.width*.035 && width<=image.width*.15;
+  }).length;
+  return edge(candidate)>right+image.width*.012 || cells(candidate)>=cells(original)+6;
+}
+
 function fragmentedPage(boxes, image) {
   if (Math.max(image.width,image.height)<1100 || boxes.length<80) return false;
   const fragments=boxes.filter(box=>{
@@ -783,6 +808,54 @@ function denseRegisterBoxes(lines) {
   );
 }
 
+// Two side-by-side register copies can double the expensive second
+// alphabet pass. Match stock IDs by geometry, never merge the receipts.
+// Keep both Latin reads, all timestamps and weak characters. A Hangul
+// signal elsewhere still schedules the full second alphabet.
+function parallelRegisterBoxes(lines) {
+  if (lines.length < 60 || !lines.some(l => /\bTOTAL\b/i.test(l.text)) ||
+      !lines.some(l => /\bTAX\b/i.test(l.text))) return [];
+  const codes = new Map();
+  for (const line of lines) {
+    const id = /^(\d{5,10})(?: +[A-Z0-9 &'".*-]+)?$/.exec(line.text)?.[1];
+    if (!id || !line.box?.[3]) continue;
+    if (!codes.has(id)) codes.set(id, []);
+    codes.get(id).push(line);
+  }
+  const pairs = [];
+  for (const group of codes.values()) {
+    if (group.length !== 2) continue;
+    const [a,b] = group.map(l => l.box);
+    const height = Math.max(a[3][1]-a[0][1], b[3][1]-b[0][1]);
+    if (height > 0 && Math.abs(a[0][0]-b[0][0]) > 6*height &&
+        Math.abs(a[0][1]-b[0][1]) < 3*height) pairs.push(...group);
+  }
+  if (pairs.length < 10) return [];
+  return [...pairs, ...lines.filter(l => /^(?:[AEFNT]|\d{1,5}\.\d\d *[AEFNT]?)$/.test(l.text))]
+    .filter(l => l.minConfidence >= 0.95 && !l.weakDigits?.length && !l.characterAlternatives?.length)
+    .map(l => l.box);
+}
+
+// GST-inclusive registers can print quantity, unit and extended price
+// in separate boxes. Defer second-script recognition of clear numeric
+// cells only when the page shows repeated unit/extension pairs. Keep
+// the Latin contrast pass on every amount, including negative credits.
+function inclusiveRegisterBoxes(lines) {
+  if (lines.length < 45 || !lines.some(l => /TOTAL *\(INCL\.? GST\)/i.test(l.text)) ||
+      !lines.some(l => /TAX INVOICE/i.test(l.text))) return [];
+  const units = new Set(lines.filter(l => /^\d+\.\d\d$/.test(l.text)).map(l => l.text));
+  const matches = new Set();
+  for (const line of lines) {
+    const price = /^(\d+\.\d\d) *-? *[AZ]$/.exec(line.text);
+    if (price && units.has(price[1])) matches.add(price[1]);
+  }
+  if (matches.size < 6) return [];
+  return lines.filter(l => l.minConfidence >= 0.94 && !l.weakDigits?.length &&
+    !l.characterAlternatives?.length &&
+    /^(?:\d{1,3}[x×]|\d{5,9}|\d{1,5}\.\d\d(?: *-? *[AZ])?)$/i.test(l.text))
+    .map(l => l.box);
+}
+
 function repeatedTaxFlags(lines, deferredBoxes) {
   return lines.filter(
     (line) => deferredBoxes.has(line.box) && /^[AEFNT]$/.test(line.text.trim()),
@@ -927,7 +1000,14 @@ async function run(preview, timings) {
   if (timings) timings.threads = threads;
   let slenderBoxes = new Set();
   let boxes = await detect(cv, image, 1536, slenderBoxes);
-  if (fragmentedPage(boxes,image)) {
+  if (narrowDensePage(boxes,image)) {
+    const refinedSlender = new Set();
+    const refined = await detect(cv,image,1408,refinedSlender,2);
+    if (widerColumn(boxes,refined,image)) {
+      boxes=refined;
+      slenderBoxes=refinedSlender;
+    }
+  } else if (fragmentedPage(boxes,image)) {
     const smallerSlender = new Set();
     const grouped = await detect(cv,image,736,smallerSlender);
     if (usableGrouping(boxes,grouped)) {
@@ -948,7 +1028,43 @@ async function run(preview, timings) {
   // for the selected recognizer, and check every box on any Korean signal.
   const dense = denseRegisterBoxes(latin);
   const recurring = new Set(recurringRegisterBoxes(latin));
-  const deferredBoxes = new Set([...latin.filter(isClearNumericBox).map(line => line.box), ...recurring, ...dense]);
+  const parallel = parallelRegisterBoxes(latin);
+  // Repeated high-confidence stock and price cells are already
+  // independently visible twice. Keep both primary readings. Never
+  // skip the contrast check for uncertain digits, dates or lone cells.
+  const repeated = new Set();
+  if (parallel.length) {
+    const eligible = new Set(parallel);
+    const seen = new Map();
+    for (const line of latin) {
+      if (!eligible.has(line.box) || line.minConfidence < .99) continue;
+      const other = seen.get(line.text);
+      if (other && Math.abs(other[0][0]-line.box[0][0]) > image.width*.25 &&
+          Math.abs(other[0][1]-line.box[0][1]) < image.height*.04) {
+        repeated.add(other);
+        repeated.add(line.box);
+      }
+      seen.set(line.text,line.box);
+    }
+  }
+  const barcodes = latin.filter(l=>/^\d{11,14}$/.test(l.text) && l.minConfidence>=.98 &&
+    !l.weakDigits?.length && !l.characterAlternatives?.length);
+  if (barcodes.length>=8 && latin.some(l=>/^SUBTOTAL$/i.test(l.text))) {
+    for (const code of barcodes) repeated.add(code.box);
+  }
+  // A long English register with explicit settlement and item count is
+  // strong script evidence. Reserve the second alphabet for the heading,
+  // uncertain text and dates. Its normal Hangul recovery still applies.
+  const registerText = latin.map(l=>l.text).join(" ");
+  const englishRegister = (parallel.length || barcodes.length>=8) &&
+    /\bTOTAL\b/i.test(registerText) && /\bTAX\b/i.test(registerText) &&
+    /\bCHANGE\b/i.test(registerText) && /\b(?:ITEMS|SOLD|SUBTOTAL)\b/i.test(registerText);
+  const clearEnglish = englishRegister ? latin.filter(l =>
+    l.box[0][1] > image.height*.18 && l.confidence>=.92 &&
+    !l.weakDigits?.length && !/[/:]|(?:19|20)\d\d/.test(l.text) &&
+    /^[a-z0-9 .#%$&'*-]+$/i.test(l.text)
+  ).map(l=>l.box) : [];
+  const deferredBoxes = new Set([...clearEnglish, ...repeated, ...latin.filter(isClearNumericBox).map(line => line.box), ...recurring, ...dense, ...inclusiveRegisterBoxes(latin), ...parallel]);
   // Faint year strokes can disappear in the normalized crops. Enhance only
   // uncertain dates for the independent recognizer in the existing pass.
   const weakDates = new Map(latin.filter(line => line.weakDigits?.length &&
@@ -982,6 +1098,7 @@ async function run(preview, timings) {
   const skipContrast = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
   // Keep the primary text. Skipping a crop adds no corroborating evidence.
   if (language === "latin") {
+    for (const box of repeated) skipContrast.add(box);
     if (dense.length) for (const box of balancedRegisterBoxes(first)) skipContrast.add(box);
     for (const flag of repeatedTaxFlags(first, recurring)) skipContrast.add(flag.box);
   }
@@ -1162,7 +1279,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { narrowDensePage, widerColumn, inclusiveRegisterBoxes, parallelRegisterBoxes, balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.

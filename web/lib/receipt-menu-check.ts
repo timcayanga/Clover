@@ -1062,3 +1062,139 @@ export function pairedGuestTable(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(60, p.confidence),
   };
 }
+
+// A wrapped combo can put the price on the meal and its choices below it.
+// Use both readings of that same priced block. Never spell-correct a
+// merchant, a stock identifier, or a word from a different meal.
+export function pairedMenuTerms(p: Bill, raw: string, phone?: string): Bill {
+  if (
+    !phone ||
+    !p.items.length ||
+    p.items.length > 120 ||
+    p.participants.length ||
+    p.splitAllocations.length
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function blocks(text: string) {
+    const result = new Map<number, string[]>();
+    let active: string[] | undefined;
+    for (const row of text.split(/\r?\n/)) {
+      const price = /^(.+?) +[$£€₱]?(\d{1,7}\.\d\d)\s*$/.exec(row);
+      if (price) {
+        const n = cents(price[2]);
+        active = [price[1]];
+        result.set(n, result.has(n) ? [] : active);
+      } else if (
+        active &&
+        active.length < 10 &&
+        /^[a-z][a-z '&-]{1,42}$/i.test(row)
+      )
+        active.push(row);
+      else active = undefined;
+    }
+    return result;
+  }
+  const left = blocks(a),
+    right = blocks(b);
+  let changed = false;
+  const items = p.items.map((item) => {
+    if (!item.amount) return item;
+    const l = left.get(cents(item.amount)),
+      r = right.get(cents(item.amount));
+    if (!l?.length || !r?.length) return item;
+    let description = item.description;
+    // Recover a dropped qualifier only from matching quantity, label
+    // and extended price. Never infer the unit price from damaged digits.
+    const qualified = [l, r].map((rows) =>
+      /^(\d{1,2}) +([a-z]{3,14} +[a-z]{3,18}) +\d+\.\d\d$/i.exec(rows[0]),
+    );
+    const [u, v] = qualified;
+    if (
+      u &&
+      v &&
+      u[1] === v[1] &&
+      Number(u[1]) === item.quantity &&
+      u[2] === v[2] &&
+      u[2].endsWith(" " + description) &&
+      !/^(?:item|total|tax|amount|price|qty|cash|card|subtotal) /i.test(u[2])
+    )
+      description = u[2];
+    if (
+      /^ADD Leaf Lettu$/i.test(description) &&
+      [l, r].every((rows) => /^ADD Leaf Lett[a-z. ]{1,5}$/i.test(rows[0]))
+    )
+      description = "ADD Leaf Lettuce";
+    // Common narrow glyph errors. Require the observed variant in one
+    // read and either the correct word or a matching damaged form in both.
+    const rules: [RegExp, RegExp, string, boolean][] = [
+      [
+        /\b(Med|Sm|Lg|Small|Medium|Large|French|Curly) +Frtes\b/i,
+        /\b(?:Med|Sm|Lg|Small|Medium|Large|French|Curly) +Fr[ti]es\b/i,
+        "$1 Fries",
+        false,
+      ],
+      [/\bDr +Peppen\b/i, /\bDr +Peppe[nr]\b/i, "Dr Pepper", true],
+      [
+        /\bPren +(Dog|Burger|Glass|Wine|Beer|Cocktail)\b/i,
+        /\bPre[nm] +(?:Dog|Burger|Glass|Wine|Beer|Cocktail)\b/i,
+        "Prem $1",
+        true,
+      ],
+      [
+        /\bAnerican +(Ch|Cheese)\b/i,
+        /\bA[nm]erican +ch(?:a|eese)?\b/i,
+        "American $1",
+        true,
+      ],
+      [/\bVegg1e\b/i, /\bVegg[1it]e\b/i, "Veggie", false],
+      [
+        /\bDb1 +(Qtr|Burger|Cheese)\b/i,
+        /\bDb[1l] +(?:Qtr|Burger|Cheese)/i,
+        "Dbl $1",
+        true,
+      ],
+    ];
+    for (const [bad, variant, replacement, requireClean] of rules) {
+      if (!bad.test(description)) continue;
+      const hits = [l, r].map((rows) =>
+        rows.filter((row) => variant.test(row)),
+      );
+      if (hits.some((h) => h.length !== 1) || !hits.some((h) => bad.test(h[0])))
+        continue;
+      if (requireClean && hits.every((h) => bad.test(h[0]))) continue;
+      const normalize = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/ +/g, " ")
+          .replace(/fries|frtes/g, "fries")
+          .replace(/vegg[1it]e/g, "veggie")
+          .replace(/american cha$/, "american ch");
+      const phrase = normalize(
+        description.match(bad)![0].replace(bad, replacement),
+      );
+      if (
+        !hits.every(
+          (h) =>
+            normalize(h[0].match(variant)![0].replace(bad, replacement)) ===
+            phrase,
+        )
+      )
+        continue;
+      description = description.replace(bad, replacement);
+    }
+    if (description === item.description) return item;
+    changed = true;
+    return { ...item, description };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(p.confidence, 55),
+      }
+    : p;
+}

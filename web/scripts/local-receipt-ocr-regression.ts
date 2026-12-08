@@ -316,6 +316,8 @@ for (const [input, alternate, confidence, expected] of [
     balancedRegisterBoxes,
     recurringRegisterBoxes,
     repeatedTaxFlags,
+    narrowDensePage, widerColumn, inclusiveRegisterBoxes,
+    parallelRegisterBoxes,
     denseRegisterBoxes,
   } = require("../lib/receipt-ocr-worker.cjs");
   const rows = Array.from({ length: 5 }, (_, i) => ({
@@ -339,6 +341,26 @@ for (const [input, alternate, confidence, expected] of [
       [x, y + 1],
     ],
   });
+  const imageSize = {width:720,height:960};
+  const centered = Array.from({length:90},(_,i)=>cell("x",300,i*8).box);
+  assert.equal(narrowDensePage(centered,imageSize),true);
+  assert.equal(narrowDensePage(centered.slice(0,15),imageSize),false);
+  assert.equal(narrowDensePage(centered,{width:360,height:960}),false);
+  assert.equal(widerColumn(centered,centered,imageSize),false);
+  assert.equal(widerColumn(centered,[...centered,...Array.from({length:18},(_,i)=>cell("x",450,i*8).box)],imageSize),true);
+  const copies = Array.from({length:5}, (_,i)=>[
+    cell(String(10000+i)+" APPLES",0,i*2),cell(String(10000+i),30,i*2)
+  ]).flat();
+  const context = ["TOTAL","TAX","04/05/2019 15:24",...Array(48).fill("OTHER")].map((t,i)=>cell(t,0,20+i));
+  const paired = [...copies,...context,{...cell("4.50",20,10),weakDigits:[0]}];
+  assert.deepEqual(parallelRegisterBoxes(paired),copies.map(c=>c.box));
+  assert.deepEqual(parallelRegisterBoxes(paired.slice(1)),[]);
+  assert.deepEqual(parallelRegisterBoxes(paired.map(c=>cell(c.text,0,0))),[]);
+  const gst = [...context,cell("TAX INVOICE",0,0),cell("TOTAL(INCL GST)",0,1),
+    ...Array.from({length:6},(_,i)=>[cell(i+".99",1,i),cell(i+".99-Z",2,i)]).flat(),
+    cell("1×",0,0),{...cell("123456",0,0),weakDigits:[0]}];
+  assert.equal(inclusiveRegisterBoxes(gst).length,13);
+  assert.deepEqual(inclusiveRegisterBoxes(gst.slice(0,-3)),[]);
   const column = Array.from({ length: 20 }, (_, i) =>
     cell(i === 0 ? "1.00-A" : "1.00 A", 50, i * 2),
   );

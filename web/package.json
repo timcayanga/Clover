@@ -237,6 +237,7 @@
     "ioredis": "5.10.1",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
+    "libphonenumber-js": "1.13.18",
     "next": "^15.5.28",
     "nodemailer": "10.1.4",
     "onnxruntime-node": "1.30.0",

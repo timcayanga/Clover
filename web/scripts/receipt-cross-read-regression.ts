@@ -2312,4 +2312,174 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
   assert.deepEqual(excludeReceiptMetadata(p).items, [p.items[2]]);
 }
 
+
+import {
+  pairedCanadianSale,
+  suggestContactDatedSale,
+  rejectDisputedSaleYear,
+} from "../lib/receipt-contact-date";
+import { pairedMenuTerms } from "../lib/receipt-menu-check";
+import { pairedOpenFood, pairedSaleDetails } from "../lib/receipt-cross-read";
+{
+  const raw = (s: string) => scan(s).receiptText;
+  const us = "Oak Cafe\n212-555-0123\nOrder 12\n04/05/2020 15:22";
+  const p = { ...scan(us), total: "5.00" };
+  const v = { currency: "USD", total: 5, transaction_date: "2020-04-05" };
+  const read = (t: string) => suggestContactDatedSale(p, raw(us), raw(t), v);
+  const d = read(us + "\nTea");
+  assert.equal(d.billDate, "2020-04-05T00:00:00.000Z");
+  assert.equal(d.requiresReview, true);
+  for (const t of [
+    us,
+    us + "\nCanada",
+    us + "\n04/06/2020",
+    us.replace("212", "000"),
+    us.replace("04/05", "05/04"),
+  ])
+    assert.equal(read(t), p);
+  assert.equal(
+    suggestContactDatedSale(p, raw(us), raw(us + "\nTea"), { ...v, total: 50 }),
+    p,
+  );
+  const older = raw("Order 1 J2!7/2017 03:08 PM");
+  assert.equal(
+    rejectDisputedSaleYear(d, older, raw("Order 1 32/7/2019 03:08 PM"))
+      .billDate,
+    null,
+  );
+  assert.equal(
+    rejectDisputedSaleYear(d, older, raw("Order 1 32/7/2019 04:08 PM")),
+    d,
+  );
+  const ca =
+    "Oak Cafe\nRichmond, BC\nPhone (604)555-0123\nDate: Mar 05, 2017 Time: 08:40PM\nBill: 12 Table: 7\n1 Tea 3.00\n1 Toast 2.00\nSubtotal 5.00\nGST 0.25\nTotal 5.25";
+  const sale = (s: string) => ({
+    ...scan(s),
+    currencySource: "user_default" as const,
+    billDate: "2017-03-05T00:00:00.000Z",
+    total: "5.25",
+    subtotal: "5.00",
+  });
+  const pair = (s: string) => pairedCanadianSale(sale(ca), sale(s));
+  const other = ca.replace("Bill", "Bil1");
+  assert.equal(pair(other)?.currency, "CAD");
+  assert.equal(pair(other)?.items.length, 3);
+  for (const t of [
+    ca,
+    other.replace("2017", "2018"),
+    other.replace("Toast", "Juice"),
+    other.replace("3.00", "4.00"),
+    "USD\n" + other,
+  ])
+    assert.equal(pair(t), null);
+  const meal = {
+    ...p,
+    items: [{ description: "Pren Glass", amount: "5.00", quantity: 1 }],
+  };
+  const menu = (t: string) =>
+    pairedMenuTerms(meal, raw("Pren Glass 5.00"), raw(t));
+  assert.equal(menu("Prem Glass 5.00").items[0].description, "Prem Glass");
+  for (const t of [
+    "Prem Beer 5.00",
+    "Prem Glass 6.00",
+    "Prem Glass 5.00\nOther 5.00",
+  ])
+    assert.equal(menu(t), meal);
+  const register = { ...p, merchantName: "123 BAR Z" };
+  const station = "123 BAR Z\nChk 23\nTea\n123 Check Closed";
+  assert.equal(
+    pairedShopLines(register, raw(station), raw(station + "\nEnd"))
+      .merchantName,
+    null,
+  );
+  assert.equal(
+    pairedShopLines(register, raw("123 BAR Z"), raw("Oak Cafe")).merchantName,
+    register.merchantName,
+  );
+  const slogan = { ...p, merchantName: "House Pancake" };
+  const tail = 'Tea\nOrder\n1\n2\n3\nThank you for tasting\nour "House Pancake';
+  assert.equal(
+    pairedShopLines(slogan, raw(tail), raw("Cafe")).merchantName,
+    null,
+  );
+  assert.equal(
+    pairedShopLines(slogan, raw("House Pancake\n" + tail), raw("Cafe"))
+      .merchantName,
+    slogan.merchantName,
+  );
+  const seat = { ...meal, subtotal: "5.00" };
+  assert.equal(
+    pairedSaleDetails(
+      seat,
+      raw("Seat 1\n1 Pren Glass 5.00\nSubtotal 5.00"),
+      raw("Seat 1\n2 Pren Glass 5.00\nSubtotal 5.00"),
+    ),
+    seat,
+  );
+}
+{
+  const till =
+    "GARDEN CAFE\nMumbai 400001\nTEL 022 12345678\nDATE AND TIME\n15/03/2019 12:40\nQty Menu Item Amount\n2 TEA 40.00\n1 OPEN FOOD 60.00\n1.00 TOAST 60.00\n1 RICE 100.00\nTotal 200.00\nSERVICE TAX @ 5.00% 10.00\nGrand Total 210.00\nVAT NO : 27123456789V";
+  const sale = (s: string) => ({
+    ...scan(s),
+    currencySource: "user_default" as const,
+    merchantName: "GARDEN CAFE",
+  });
+  const other = till.replace("TEL ", "TEL : ");
+  const pair = (s: string) => pairedOpenFood(sale(till), sale(s));
+  const p = pair(other);
+  assert.equal(p?.currency, "INR");
+  assert.equal(p?.total, "210.00");
+  assert.equal(p?.items.length, 3);
+  assert.equal(p?.items[0].amount, "40.00");
+  assert.equal(p?.billDate?.slice(0, 10), "2019-03-15");
+  assert.equal(p?.requiresReview, true);
+  for (const t of [
+    till,
+    other.replace("210.00", "212.00"),
+    other.replace("TOAST 60", "TOAST 61"),
+    other.replace("022", "033"),
+    other.replace("OPEN FOOD", "SOUP"),
+  ])
+    assert.equal(pair(t), null);
+}
+
+import { partialRegisterItems } from "../lib/receipt-cross-read";
+{
+  const rows = Array.from(
+    { length: 12 },
+    (_, i) =>
+      "Food " + i + " " + String(100000000000 + i) + (i < 7 ? " F 1.00 A" : ""),
+  );
+  const text = [
+    "VOIDED ENTRY",
+    "Unclear",
+    ...rows,
+    "SUBTOTAL 12.00",
+    "TAX 1 5.000 % 0.60",
+    "TOTAL 12.60",
+    "ITEMS SOLD 12",
+  ].join("\n");
+  const raw = scan(text).receiptText;
+  const p = {
+    ...scan(text),
+    backupParser: undefined,
+    total: "12.60",
+    items: [],
+  };
+  const partial = partialRegisterItems(p, raw);
+  assert.equal(partial.items.length, 7);
+  assert.equal(partial.requiresReview, true);
+  assert.equal(partial.total, "12.60");
+  assert.equal(
+    partialRegisterItems(p, scan(text.replace("12.00", "13.00")).receiptText),
+    p,
+  );
+  assert.equal(
+    partialRegisterItems(p, scan(text.replace("0.60", "0.70")).receiptText).tax,
+    null,
+  );
+  const extra = { ...p, items: [{ description: "Milk", amount: "2.00" }] };
+  assert.equal(partialRegisterItems(extra, raw), extra);
+}
 console.log("Cross-read receipt checks passed");

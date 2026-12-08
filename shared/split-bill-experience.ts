@@ -86,6 +86,71 @@ export function receiptBoilerplate(name?: string | null) {
   );
 }
 
+// A repeated register ID and a thank-you slogan sometimes survive even
+// a visual fallback. Reject only when the receipt explains the label.
+export function receiptNonMerchantText(name: string | null, text: string) {
+  if (!name) return false;
+  if (/^[a-z .'-]+, +[a-z]{2} +[\dO]{5}(?:-\d{4})?$/i.test(name.trim()) ||
+      /^\(?\d{3}\)?[ .-]+\d{3}[ .-]+\d{4} +\d[\d-]* +.+\b(?:st|street|ave|road|rd|drive)\.?$/i.test(name.trim()))return true;
+  const station =
+    /^(\d{2,8}) +(?:BAR|SERVER|CASHIER|REGISTER) +[A-Z0-9]{1,3}$/i.exec(
+      name,
+    );
+  if (!text) return false;
+  const rows = text.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+  const key=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  const wanted=key(name);
+  if(!wanted)return false;
+  // A menu behind the slip may contribute long priced sentences.
+  // Match the actual phrase and require check/settlement evidence.
+  if(name.trim().split(/\s+/).length>=5&&rows.some(row=>/\bcheck closed\b/i.test(row))&&
+     rows.some(row=>key(row.replace(/ +[$£€₱]?\d+[.,]\d\d$/,""))===wanted&&/ +[$£€₱]?\d+[.,]\d\d$/.test(row)))return true;
+  if (
+    /^[\p{L}][\p{M}\s:.,-]*$/u.test(name) &&
+    /[:]/.test(name)
+  )
+    return true;
+  // On a cropped check a dish below a quantity and price can be the
+  // first legible uppercase line. Never use it as the restaurant.
+  const index = rows.findIndex((row) => key(row) === key(name));
+  if (
+    index > 2 &&
+    /^\d+ +[$£€₱]\d+\.\d\d$/.test(rows[index - 1]) &&
+    rows.slice(0, index).some((row) => /^table *:/i.test(row)) &&
+    rows.slice(index + 1).some((row) => /^subtotal\b/i.test(row))
+  )
+    return true;
+  if (station) {
+    const id = station[1];
+    const at = rows.findIndex((row) =>
+      new RegExp(
+        "^" + id + " +(?:BAR|SERVER|CASHIER|REGISTER) +[A-Z0-9]{1,3}$",
+        "i",
+      ).test(row),
+    );
+    return (
+      at >= 0 &&
+      rows
+        .slice(at + 1, at + 3)
+        .some((row) => /\b(?:Chk|Check) +\d+/i.test(row)) &&
+      rows
+        .slice(at + 2)
+        .some((row) => new RegExp("^-*" + id + " +Check Closed", "i").test(row))
+    );
+  }
+  const footer = rows
+    .join("\n")
+    .replace(/(thank you for (?:tasting|trying|enjoying))\nour /gi, "$1 our ")
+    .match(
+      /\bthank you for (?:tasting|trying|enjoying) our +["“']([^"”'\n]{3,50})(?:["”']|$)/im,
+    );
+  return (
+    !!footer &&
+    key(footer[1]) === key(name) &&
+    !rows.slice(0, 5).some((row) => key(row).includes(key(name)))
+  );
+}
+
 export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
   if (!title) return false;
   const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
@@ -196,7 +261,18 @@ function printedCreditNames(source?: string | null) {
   const body = offset < 0 ? source : source.slice(offset + marker.length);
   for (const raw of body.split(/\r?\n/)) {
     if (raw.length > 160) continue;
-    const m = /^(?:1\s+)?(.+?)\s+(?:\([$£€₱]?(\d+\.\d\d)\)|-[$£€₱]?(\d+\.\d\d)|[$£€₱]?(\d+\.\d\d)-)$/.exec(raw.trim());
+    // Some registers print the unit price, offer, negative quantity and
+    // unsigned extension. Require the percentage and signed fraction to
+    // independently explain the same credit before using its name.
+    const offer = /^(\d{1,7}\.\d\d) +(\d{1,2})% *OFF +([\p{L}][\p{L} &'’-]{1,48}) +-0\.(\d\d) +-?(\d{1,7}\.\d\d)$/iu.exec(raw.trim());
+    let row = raw.trim();
+    if (offer) {
+      const [,unit,rate,name,fraction,credit] = offer;
+      if (!Number(rate) || Number(rate)!==Number(fraction) ||
+          Math.round(Math.round(Number(unit)*100)*Number(rate)/100)!==Math.round(Number(credit)*100)) continue;
+      row = rate+"% OFF "+name.trim()+" -"+credit;
+    }
+    const m = /^(?:1\s+)?(.+?)\s+(?:\([$£€₱]?(\d+\.\d\d)\)|-[$£€₱]?(\d+\.\d\d)|[$£€₱]?(\d+\.\d\d)-)$/.exec(row);
     if (!m) continue;
     const value = Math.round(Number(m[2] ?? m[3] ?? m[4]) * 100);
     let label = m[1].trim();
@@ -657,6 +733,14 @@ export function receiptMetadataLine(
   amount?: string | null,
 ) {
   const s = description.trim().replace(/\s+/g, " ");
+  if (/^ST[A-Z#]* *\d+ +OP#? *\d+ +(?:TE|TC|TR)#? *\d+ +TR#?$/i.test(s))return true;
+  if (/^WAS +[$£€₱]?\d+\.\d\d +YOU SAVED$/i.test(s))return true;
+  if(amount && /^\d{6,}\.\d\d$/.test(amount) && !source.includes(amount) &&
+     s.split(/\s+/).some(token=>/^0\d{10,13}$/.test(token) && token.replace(/^0+/,"")===amount.replace(".","")))return true;
+  // A US postal code in a captured address can acquire a decimal.
+  const zip=/\b[A-Z]{2} +(\d{5})\b/.exec(s)?.[1];
+  if(zip && /,\s*[A-Z]{2} +\d{5}\b/.test(s) && source.includes(zip) &&
+      Math.round(Number(amount)*100)===Number(zip) && !source.includes(Number(amount).toFixed(2)))return true;
   // Masked card identifiers and bank footers sometimes acquire a price.
   if (/^(?:credit |debit )?card (?:no\.?|number|#)\s*:?\s*[\d*x -]{4,30}$/i.test(s)) return true;
   if (/\bbank\b.{0,50}\btotal$/i.test(s) && /\bcard (?:no\.?|number)\s*:?\s*\d/i.test(source)) return true;
