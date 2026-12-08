@@ -657,6 +657,9 @@ export function receiptMetadataLine(
   amount?: string | null,
 ) {
   const s = description.trim().replace(/\s+/g, " ");
+  // Masked card identifiers and bank footers sometimes acquire a price.
+  if (/^(?:credit |debit )?card (?:no\.?|number|#)\s*:?\s*[\d*x -]{4,30}$/i.test(s)) return true;
+  if (/\bbank\b.{0,50}\btotal$/i.test(s) && /\bcard (?:no\.?|number)\s*:?\s*\d/i.test(source)) return true;
   // Long, zero-padded stock numbers can acquire a fictitious decimal
   // point. Require the exact digits next to this product and no price
   // on that printed line. A high price alone is never a rejection.

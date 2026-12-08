@@ -1,3 +1,4 @@
+import { receiptBranchBrand } from "./merchant-labels";
 import { receiptMetadataLine } from "../../shared/split-bill-experience";
 import { suggestedUSPurchaseDate, pairedBrokenDate, pairedTicketDate } from "./receipt-date-evidence";
 import { printedBusinessHeader, stackedBusinessHeader } from "./receipt-business-header";
@@ -1607,7 +1608,30 @@ export function separateMenuExtensions(p: Bill, raw: string): Bill {
   let changed = false;
   const rows = lines(text);
   p = printedExtensions(p, rows);
+  // Persistence keeps the extended price and label. Restore a suffix
+  // count only when the visual quantity, unit arithmetic and the printed
+  // extension followed by an "each" row independently agree.
+  const each = new Map<string, number>();
+  for (const m of text.matchAll(
+    /[×x]\s*(\d{1,3})?\s*\$?(\d+\.\d\d)\s*(?:\n(\d{1,3}))?\s*\n\([$S]?(\d+\.\d\d) +each\)/gi,
+  )) {
+    const count = Number(m[1] ?? m[3]);
+    if ((m[1] && m[3]) || count < 2 || count * cents(m[4]) !== cents(m[2]))
+      continue;
+    const k = m[2] + "|" + m[4];
+    each.set(k, each.has(k) ? 0 : count);
+  }
   const items = p.items.map((i) => {
+    const units = each.get(i.amount + "|" + i.unitPrice);
+    if (
+      units &&
+      units === i.quantity &&
+      p.items.filter((row) => row.amount === i.amount).length === 1 &&
+      !/(?:^\d+\s|[×@]|\bx\s*\d+\b)/i.test(i.description)
+    ) {
+      changed = true;
+      return { ...i, description: i.description + " × " + units };
+    }
     const m = i.description.match(
       /^(.+?)\s+\(([1-9]\d?)\s*@\s*\$?(\d{1,5}\.\d\d)\)$/,
     );
@@ -1990,6 +2014,13 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
     }
   }
   if (!b || !p.merchantName || current.length < 4) return p;
+  const chain = receiptBranchBrand(p.merchantName);
+  if (
+    chain &&
+    [left, right].every((header) => header.some((row) => key(row) === current))
+  ) {
+    return reviewed(chain);
+  }
   // A clipped logo can leave only its middle letters. Offer the longer
   // reading only when the boxes overlap above the same generic subtitle.
   if (
@@ -2022,6 +2053,17 @@ export function pairedShopLines(p: Bill, raw: string, phone?: string): Bill {
         return reviewed(right[0] + " " + right[1]);
       }
     }
+  }
+  // Short initial-based brands are often mistaken for receipt codes.
+  // Preserve the initials when both headings agree above a generic venue.
+  if (
+    /^(barrestaurant|restaurant|familyrestaurant|cafe|bakery)$/.test(current) &&
+    /^[A-Z] *& *[A-Z]$/.test(left[0]) &&
+    left[0] === right[0] &&
+    key(left[1] ?? "") === current &&
+    key(right[1] ?? "") === current
+  ) {
+    return reviewed(left[0] + " " + left[1]);
   }
   const stacked = stackedBusinessHeader(a, b, p.merchantName);
   if (stacked && stacked !== p.merchantName) return reviewed(stacked);
@@ -2428,6 +2470,100 @@ function disputedCurrencyItems(
     confidence: Math.min(35, p.confidence),
   };
 }
+// Keep the printed total editable when tax/discount annotations conflict.
+// Both readings must independently show the same ordered prices, subtotal
+// and final amount. Do not use this as an automatic settlement.
+export function pairedInvoiceTable(p: Bill, raw: string, phone?: string): Bill {
+  if (
+    !phone ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.currencyWarning
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function read(text: string) {
+    const rows = lines(text);
+    const start = rows.findIndex((x) =>
+      /\bITEM DESCRIPTION QTY PRICE$/i.test(x),
+    );
+    const end = rows.findIndex((x) => /^SUB TOTAL /i.test(x));
+    if (
+      start < 0 ||
+      end <= start ||
+      /\b(?:refund|void|cancelled)\b/i.test(text)
+    )
+      return;
+    const body = rows.slice(start + 1, end).filter((x) => !/^NO$/i.test(x));
+    const items = body.map((x) =>
+      /^(.{2,70} \d+pcs) +[$s](\d+\.\d\d)$/i.exec(x),
+    );
+    if (!items.length || items.some((x) => !x)) return;
+    const sub = /^SUB TOTAL +[$s](\d+\.\d\d)$/i.exec(rows[end])?.[1];
+    const totals = rows
+      .slice(end + 1)
+      .flatMap((x) => /\bTOTAL +[$s](\d+\.\d\d)$/i.exec(x)?.[1] ?? []);
+    if (
+      !sub ||
+      !positive(Number(sub)) ||
+      totals.length !== 1 ||
+      totals[0] !== sub ||
+      items.reduce((n, m) => n + Math.round(Number(m![2]) * 100), 0) !==
+        Math.round(Number(sub) * 100)
+    )
+      return;
+    return {
+      total: sub,
+      items: items.map((m) => ({ description: m![1], amount: m![2] })),
+    };
+  }
+  const l = read(a),
+    r = read(b);
+  if (
+    !l ||
+    !r ||
+    l.total !== r.total ||
+    l.items.length !== r.items.length ||
+    [p.total, p.subtotal].some((v) => v && Number(v) !== Number(l.total)) ||
+    [p.tax, p.discount, p.rounding, p.serviceCharge, p.tip].some(Number)
+  )
+    return p;
+  const items = [];
+  for (const [j, item] of l.items.entries()) {
+    const other = r.items[j],
+      prefix = new RegExp("^" + (j + 1) + " +");
+    const name = item.description.replace(prefix, ""),
+      second = other.description.replace(prefix, "");
+    if (
+      !key(name).replace(/[0-9]/g, "") ||
+      item.amount !== other.amount ||
+      name.match(/\d+/g)?.join() !== second.match(/\d+/g)?.join() ||
+      receiptEditDistance(key(name), key(second)) > (name.length >= 10 ? 1 : 0)
+    )
+      return p;
+    if (!prefix.test(item.description) && !prefix.test(other.description))
+      return p;
+    items.push({
+      description: prefix.test(item.description)
+        ? item.description
+        : other.description,
+      amount: item.amount,
+    });
+  }
+  return {
+    ...p,
+    items,
+    total: l.total,
+    subtotal: l.total,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    localizedTotalNeedsReview: true,
+    confidence: Math.min(30, p.confidence),
+  };
+}
+
 export function excludeReceiptMetadata(p: Bill): Bill {
   if (p.participants.length || p.splitAllocations.length) return p;
   const source = readLocalReceiptOcrText(p.receiptText) ?? "";

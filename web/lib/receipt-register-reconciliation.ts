@@ -890,6 +890,42 @@ export function recoverRegisterRecap(
 
 // The taxable base, first tax and intermediate gross are distinct from
 // the second levy and service. Check every extension before combining taxes.
+// Fiscal registers sometimes read the percent sign as 7, Z or a slash.
+// Require the printed rate digits and every intermediate cent amount.
+function printedLevyRates(source?: string | null) {
+  const body = source && readLocalReceiptOcrText(source);
+  if (!body) return null;
+  const blocks = [
+    ...body
+      .replace(/[ \t]+/g, " ")
+      .matchAll(
+        /^SALES TAX (\d{1,2})(?:%|Z|7|\/)\.? (\d+\.\d\d) (\d+\.\d\d) (\d+\.\d\d)\r?\n(RESORT|LOCAL|CITY|STATE) TAX *(\d{1,2})(?:%|Z|7|\/)\.? (\d+\.\d\d)\r?\nSER[VU]ICE *(\d{1,2})(?:%|Z|7|\/)\.? (\d+\.\d\d)\r?\nTOTAL (\d+\.\d\d)\s*$/gim,
+      ),
+  ];
+  if (blocks.length !== 1) return null;
+  const m = blocks[0];
+  const cents = (i: number) => Math.round(Number(m[i]) * 100);
+  const base = cents(2);
+  const agrees = (rate: number, amount: number) =>
+    Number(m[rate]) > 0 &&
+    Math.round((base * Number(m[rate])) / 100) === cents(amount);
+  if (
+    !Number.isSafeInteger(cents(10)) ||
+    base <= 0 ||
+    base + cents(3) !== cents(4) ||
+    cents(4) + cents(7) + cents(9) !== cents(10) ||
+    !agrees(1, 3) ||
+    !agrees(6, 7) ||
+    !agrees(8, 9)
+  )
+    return null;
+  return {
+    sales: "Sales Tax " + m[1] + "%",
+    local: m[5].toUpperCase() + " Tax " + m[6] + "%",
+    service: "Service " + m[8] + "%",
+  };
+}
+
 function readLevies(b: Bill) {
   const text = readLocalReceiptOcrText(b.receiptText);
   if (
@@ -1179,11 +1215,28 @@ export function preservePrintedCharges(p: Bill, phone?: Bill | null): Bill {
     };
     const parts = split(p);
     if (parts && JSON.stringify(parts) === JSON.stringify(split(phone))) {
+      const rates = printedLevyRates(p.receiptText);
+      const verified =
+        rates &&
+        JSON.stringify(rates) ===
+          JSON.stringify(printedLevyRates(phone.receiptText))
+          ? rates
+          : null;
+      // Itemize the service once, just like the two taxes. Older clients
+      // otherwise synthesize a generic charge and lose the printed rate.
+      const detailed = verified
+        ? [
+            { ...parts[0], description: verified.sales },
+            { ...parts[1], description: verified.local },
+            { description: verified.service, amount: p.serviceCharge },
+          ]
+        : parts;
       const expanded = review(base, {
         items: [
           ...items,
-          ...parts.map((i) => ({ ...i, quantity: 1, unitPrice: i.amount })),
+          ...detailed.map((i) => ({ ...i, quantity: 1, unitPrice: i.amount })),
         ],
+        serviceCharge: verified ? null : p.serviceCharge,
         tax: null,
       });
       if (editableReceiptItems(expanded).length) return expanded;
@@ -2278,4 +2331,155 @@ function pairedGuestTable(p: Bill, h: Bill, a: string, b: string): Bill | null {
   return first && JSON.stringify(first) === JSON.stringify(read(b))
     ? review(p, { ...first, deviceItemEvidence: h.receiptText })
     : null;
+}
+
+// A gift card sale and its activation confirmation describe one purchase.
+// The store number beside the operator ID is not the transaction date.
+// Restrict this recovery to a single US cash purchase with two timestamps.
+export function pairedGiftActivation(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    p.receiptText === h.receiptText ||
+    [p, h].some(
+      (x) =>
+        x.currency !== "USD" ||
+        x.currencyWarning ||
+        x.participants.length ||
+        x.splitAllocations.length ||
+        [x.tax, x.tip, x.discount, x.serviceCharge, x.rounding].some(Number),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !/^.+ (?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]) \d{5}$/m.test(
+      a,
+    ) ||
+    [a, b].some((t) =>
+      /\b(?:refund|return|void|declined|cancelled|reversal|reload|fee|pending|failed)\b/i.test(
+        t,
+      ),
+    )
+  )
+    return null;
+  function read(text: string, primary: boolean) {
+    const rows = text
+      .trim()
+      .split(/\r?\n/)
+      .map((s) => s.trim().replace(/ +/g, " "));
+    const at = rows.findIndex((s) => /^gif *t car[d)] /i.test(s));
+    if (
+      at < 1 ||
+      rows
+        .slice(0, at)
+        .some((s) => /\d+\.\d\d\b|\b(?:total|activation)\b/i.test(s))
+    )
+      return;
+    const [sale, sub, total, cash, change, activation] = rows.slice(at, at + 6);
+    const price =
+      /^gif *t car[d)] +[\d/ -]{4,24} +(\d+\.\d\d)(?: [0O])?$/i.exec(sale)?.[1];
+    if (
+      !activation ||
+      !price ||
+      !cents(price) ||
+      !/^sub[ti]o[t1l]al /i.test(sub) ||
+      sub.split(" ").at(-1) !== price ||
+      !/^total? /i.test(total) ||
+      !(primary ? /^cash t/i : /^cas(?:h|ii) t/i).test(cash) ||
+      !/^chang?e d/i.test(change) ||
+      !/^(?:shop[. ]card |gift card )?activation /i.test(activation) ||
+      activation.split(" ").at(-1)?.replace(",", ".") !== price
+    )
+      return;
+    const printed = total.split(" ").at(-1)!;
+    if ((primary ? printed : printed.replace("(", "0")) !== price) return;
+    const tender = cash.split(" ").at(-1)!,
+      back = change.split(" ").at(-1)!;
+    if (
+      ![tender, back].every((s) => /^\d+\.\d\d$/.test(s)) ||
+      cents(tender) - cents(back) !== cents(price)
+    )
+      return;
+    const tail = rows.slice(at + 6);
+    if (
+      tail.some((s) =>
+        /\b(?:activation|subtotal|total|cash|change|gift card)\b/i.test(s),
+      )
+    )
+      return;
+    if (tail.some((row) => /\b(?:expires?|birth|valid until)\b/i.test(row)))
+      return;
+    const dates = tail.flatMap(
+      (s) =>
+        /^\(?([\dO]{2}\/\d\d\/\d\d) +\d\d[: ]\d\d:\d\d$/i
+          .exec(s)?.[1]
+          ?.replace(/^O/, "0") ?? [],
+    );
+    if (dates.length !== 2 || dates[0] !== dates[1]) return;
+    return { price, date: dates[0], tender, back, head: rows.slice(0, 5) };
+  }
+  const l = read(a, true),
+    r = read(b, false);
+  if (
+    !l ||
+    !r ||
+    l.price !== r.price ||
+    l.tender !== r.tender ||
+    l.back !== r.back ||
+    l.date !== r.date
+  )
+    return null;
+  const [m, d, y] = l.date.split("/");
+  const iso = "20" + y + "-" + m + "-" + d + "T00:00:00.000Z";
+  const stamp = Date.parse(iso);
+  if (
+    !Number.isFinite(stamp) ||
+    new Date(stamp).toISOString() !== iso ||
+    stamp > Date.now() + 86400000 ||
+    [p, h].some(
+      (x) =>
+        (x.billDate && x.billDate.slice(0, 10) !== iso.slice(0, 10)) ||
+        (x.total && cents(x.total) !== cents(l.price)),
+    )
+  )
+    return null;
+  const names = l.head.filter(
+    (s) =>
+      /^[a-z][a-z '&-]{3,40}$/i.test(s) &&
+      !receiptHeaderNoise(s) &&
+      r.head.some(
+        (t) => t.replace(/ +[>*]+$/, "").toLowerCase() === s.toLowerCase(),
+      ),
+  );
+  if (
+    names.length !== 1 ||
+    [p, h].some(
+      (x) =>
+        x.merchantName &&
+        !receiptHeaderNoise(x.merchantName) &&
+        key(x.merchantName) !== key(names[0]),
+    )
+  )
+    return null;
+  return review(p, {
+    merchantName: names[0],
+    billDate: iso,
+    total: l.price,
+    subtotal: l.price,
+    items: [{ description: "Gift Card", amount: l.price }],
+    paymentMethod: "Cash",
+    tenders: [],
+    receiptAccountMatch: null,
+    reviewOnlyItems: [],
+    deviceItemEvidence: h.receiptText,
+  });
+}
+function receiptHeaderNoise(s: string) {
+  return /\b(?:manager|customer|receipt|cashier|store|copy|welcome|thank|sales|invoice)\b/i.test(
+    s,
+  );
 }

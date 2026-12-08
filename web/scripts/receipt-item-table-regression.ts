@@ -3850,8 +3850,12 @@ import {
   assert.equal(paired?.tax, "1.40");
   const detailed = preservePrintedCharges(paired!, levy);
   assert.equal(detailed.tax, null);
-  assert.deepEqual(detailed.items.slice(-2).map(i => i.amount), ["1.00", "0.40"]);
+  assert.deepEqual(detailed.items.slice(-3).map(i => i.amount), ["1.00", "0.40", "2.00"]);
+  assert.equal(detailed.serviceCharge, null);
   assert.equal(editableReceiptItems(detailed).length, 5);
+  assert.deepEqual(editableReceiptItems(detailed).slice(-3).map(i=>i.description), ["Sales Tax 5%", "CITY Tax 2%", "Service 10%"]);
+  const disputed = preservePrintedCharges(paired!, {...levy,receiptText:opticalText(levyText.replace("City Tax 2%","City Tax 9%"))});
+  assert.equal(disputed.items.at(-1)?.description,"CITY Tax");
   assert.equal(paired?.serviceCharge, "2.00");
   assert.equal(paired?.items[0].quantity, 2);
   assert.equal(matchingLevyReceipt(levy, levy), null);

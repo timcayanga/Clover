@@ -61,3 +61,11 @@ When table and guest metadata runs into the first dish, consider skipping backup
 - Skip redundant script recognition only on recurring, high-confidence register prices. Keep uncertain digits eligible for verification.
 - For grocery receipts with a final TAX and BAL, distinguish tare weights and produce identifiers from charged items. Require matching prices, weight extensions, coupons and final arithmetic across both readings. Keep the reconstructed bill under review.
 - A clipped second reading may end exactly at tax. In that case the first reading still needs an explicit optical alternative for the full payable and matching item, discount and tax evidence. A contradictory second total blocks recovery.
+
+### Paired receipt readings and register items
+
+- Keep both original readings. Shorten a known chain heading only with agreement on the printed branch. Preserve an initial-based brand above a generic venue label when both headings agree.
+- Treat gift activation as evidence of the sale only when amount, cash less change, merchant and repeated sale timestamps agree. Never count activation as another purchase.
+- For shifted warehouse columns and GST-inclusive registers, match signed prices, discounts and the printed settlement. Keep gift-card tender separate. Never add included GST again.
+- Keep unpriced meal choices with the priced meal. Count service once when separating it from printed levies. Require review for uncertain reconstructed names or amounts.
+- On dense Latin receipts, repeated clear standalone tax flags may skip contrast recognition. Skip contrast on a tagged price only with at least 99% character confidence, no disputed digits, a matching signed subtotal and matching tax-inclusive total. Keep contrast for summaries, uncertain prices and dates. Preserve the script fallback. A skipped crop adds no confidence.

@@ -927,3 +927,129 @@ export function pairedMealBundles(p: Bill, h?: Bill | null): Bill | null {
     confidence: Math.min(55, p.confidence),
   };
 }
+
+// Abbreviated counter checks print TXTL (tax) and TOTL below the meal
+// choices. A detached price belongs to the preceding product. Never
+// charge again for a side without its own price.
+export function recoverCounterChoices(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    !phone ||
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    [p.tip, p.serviceCharge, p.rounding, p.discount].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function read(text: string) {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(refund|void|discount|deposit|balance|partial|tip)\b/i.test(text)
+    )
+      return;
+    const match =
+      /^TXTL\s+(\d+\.\d\d)\s+TOTL\s+(\d+\.\d\d)\s+CASH\s+(?:CHNG\s+)?(\d+\.\d\d)(?:\s+CHNG)?\s*$/im.exec(
+        text.trim(),
+      );
+    if (
+      !match ||
+      match.index + match[0].length !== text.trim().length ||
+      cents(match[3]) < cents(match[2])
+    )
+      return;
+    const rows = text
+      .trim()
+      .slice(0, match.index)
+      .trim()
+      .replace(/\r?\n(?=\d+\.\d\d$)/gm, " ")
+      .split(/\r?\n/);
+    const items: { name: string; amount: string; choices: string[] }[] = [];
+    for (const source of rows) {
+      const row = source.trim().replace(/^\d{1,3}p'? +/i, "");
+      const priced = /^1 +([#a-z][a-z\d# &'-]{2,50}) +(\d+\.\d\d)$/i.exec(row);
+      if (priced) {
+        items.push({ name: priced[1], amount: priced[2], choices: [] });
+        continue;
+      }
+      if (/\d+\.\d\d|\b(?:total|subtotal|tax|cash)\b/i.test(row)) return;
+      if (!items.length) continue;
+      if (/^(?:\d+ +)?1 +SUB FIXN$/i.test(row)) continue;
+      if (!/^[a-z][a-z &/'-]{1,35}$/i.test(row)) return;
+      items[items.length - 1].choices.push(row);
+    }
+    const sum = items.reduce((s, i) => s + cents(i.amount), 0);
+    if (
+      !items.some((i) => /^#\d+ /.test(i.name) && i.choices.length) ||
+      sum + cents(match[1]) !== cents(match[2])
+    )
+      return;
+    return {
+      items,
+      subtotal: (sum / 100).toFixed(2),
+      tax: match[1],
+      total: match[2],
+      cash: match[3],
+    };
+  }
+  const l = read(a),
+    r = read(b);
+  if (
+    !l ||
+    !r ||
+    l.items.length !== r.items.length ||
+    l.tax !== r.tax ||
+    l.total !== r.total ||
+    l.cash !== r.cash ||
+    (p.tax && p.tax !== l.tax)
+  )
+    return p;
+  const items = [];
+  for (const [j, x] of l.items.entries()) {
+    const y = r.items[j];
+    if (
+      x.amount !== y.amount ||
+      JSON.stringify(x.choices) !== JSON.stringify(y.choices)
+    )
+      return p;
+    if (x.name !== y.name) {
+      // A damaged letter is recoverable only from another identical meal
+      // with the same extension in both transcripts.
+      const diff = [...x.name].filter((c, i) => c !== y.name[i]);
+      if (
+        x.name.length !== y.name.length ||
+        diff.length !== 1 ||
+        !/[a-z]/i.test(diff[0]) ||
+        y.name[[...x.name].findIndex((c, i) => c !== y.name[i])] !== "#" ||
+        !l.items.some(
+          (z, k) =>
+            z.name === x.name &&
+            z.amount === x.amount &&
+            r.items[k].name === x.name,
+        )
+      )
+        return p;
+    }
+    items.push({
+      description: [x.name, ...x.choices].join(" · "),
+      amount: x.amount,
+    });
+  }
+  return {
+    ...p,
+    items,
+    subtotal: l.subtotal,
+    tax: l.tax,
+    total: l.total,
+    deviceItemEvidence: phone,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 40),
+  };
+}

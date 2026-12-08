@@ -1,9 +1,9 @@
 import { recoverNumberedCoupon, recoverPrintedFees, reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
-import {recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
+import {recoverInclusiveRegister,recoverShiftedRegister,recoverWeightedBalance,recoverClippedRegister,recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
 import {pairedCounterMeal,restoreMenuDetails} from "@/lib/receipt-menu-continuations";
-import { excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
+import { pairedInvoiceTable, excludeMarginFragments, excludeReceiptMetadata, pairedMenuLayout, pairedShopLines, pairedMenuQualifiers, repeatedRegisterLabels, supportedShop, separateMenuExtensions, pairedNumberedMeals, recoverJoinedPrice, reviewFinalRead, crossReadHeading, recoverFadedCheck, recoverGuestCheck, simplifyMenuIndexes, restoreMenuCounts, pairedFoodCheck } from "@/lib/receipt-cross-read";
 import { recoverBoundedBasket } from "@/lib/receipt-bounded-basket";
 import { recoverPairedDue } from "@/lib/receipt-paired-due";
 import { pairedTakeout } from "@/lib/receipt-paired-takeout";
@@ -13,7 +13,7 @@ import { pairedLeadingPrices } from "@/lib/receipt-leading-price";
 import { pairedInclusiveGrid, pairedServiceColumns, pairedSterlingStatement, pairedSterlingTable, recoverCodedServiceTable } from "@/lib/receipt-sterling-table";
 import { recoverQuantityTable } from "@/lib/receipt-quantity-table";
 import { retailTender } from "@/lib/receipt-retail-recap";
-import { pairedMealBundles, pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
+import { recoverCounterChoices, pairedMealBundles, pairedMenuChoices, pairedPrintedColumns, pairedServiceMenu, retainPrintedCounts, trimImpossibleHeader } from "@/lib/receipt-paired-columns";
 import { corroboratePrintedColumns, corroborateTaxDepartments } from "@/lib/receipt-column-corroboration";
 import { pairedInclusiveVat, recoverGrossPriceTable } from "@/lib/receipt-inclusive-vat";
 import { pairedBarcodeSale, pairedGstTable, recoverCountedGst } from "@/lib/receipt-paired-gst";
@@ -26,7 +26,7 @@ import { corroboratedRegisterDay } from "@/lib/receipt-date-evidence";
 import { pairedHeader, reviewFaintHeading, reviewDamagedHeading } from "@/lib/receipt-paired-header";
 import { recoverPricedProof } from "@/lib/receipt-priced-proof";
 import { recoverWitnessedSummary } from "@/lib/receipt-witnessed-summary";
-import { pairedDiningOrder, pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
+import { pairedGiftActivation, pairedDiningOrder, pairedNetSale, pairedRegisterPreview, recoverSingleRegisterTotal, recoverCodedBasket, preservePrintedCharges, corroborateRegisterLabels, matchingLevyReceipt, recoverRegisterRecap, reconcilePrintedExtensions } from "@/lib/receipt-register-reconciliation";
 import { corroboratePurchaseTimestamp, corroborateMerchant, reconcileDetachedRegister, corroboratedTaxCorrection, matchingPrintedBasket, singleTakeout, recoverOrderedColumns, restorePrintedDescriptions } from "@/lib/receipt-ordered-lines";
 import { previewsPerMinute } from "@/lib/qa-upload-policy";
 import { firstFinancialReader, decideImportParserRoute } from "@/lib/import-parser-routing";
@@ -390,6 +390,7 @@ export async function POST(request: Request) {
           }
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
+              ?? pairedGiftActivation(preview, phone)
               ?? pairedFoodCheck(preview, phone)
               ?? reviewedRegisterPreview(preview, phone)
               ?? settledWarehouse(preview, phone)
@@ -480,6 +481,10 @@ export async function POST(request: Request) {
           preview = recoverPrintedFees(preview, initial.receiptText, secondText);
           preview = pairedMenuLayout(preview, initial.receiptText, secondText);
           preview = excludeMarginFragments(preview, initial.receiptText, secondText);
+          preview = pairedInvoiceTable(preview, initial.receiptText, secondText);
+          preview = recoverCounterChoices(preview, initial.receiptText, secondText);
+          preview = recoverInclusiveRegister(preview, initial.receiptText, secondText);
+          preview = recoverShiftedRegister(preview, initial.receiptText, secondText);
           preview = recoverWeightedBalance(preview, initial.receiptText, secondText);
           preview = recoverClippedRegister(preview, initial.receiptText, secondText);
           preview = excludeReceiptMetadata(separateMenuExtensions(preview, initial.receiptText));

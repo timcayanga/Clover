@@ -312,19 +312,115 @@ for (const [input, alternate, confidence, expected] of [
   assert.deepEqual(refineReceiptItemWords(source, once), once);
 }
 {
-  const { recurringRegisterBoxes } = require("../lib/receipt-ocr-worker.cjs");
+  const {
+    balancedRegisterBoxes,
+    recurringRegisterBoxes,
+    repeatedTaxFlags,
+    denseRegisterBoxes,
+  } = require("../lib/receipt-ocr-worker.cjs");
   const rows = Array.from({ length: 5 }, (_, i) => ({
     text: "2.50 E",
     box: [i],
     minConfidence: 0.99,
   }));
-  const products = rows.map((row,i)=>({...row,text:"12345 ORGANIC MILK",box:[10+i]}));
-  const flags = rows.map((row,i)=>({...row,text:"E",box:[30+i]}));
-  assert.equal(recurringRegisterBoxes([...rows,...rows,...flags]).length,15);
-  assert.equal(recurringRegisterBoxes([...rows,...flags]).length,5);
-  const weak = {...products[0],minConfidence:0.5,box:[22]};
-  assert.equal(recurringRegisterBoxes([...rows,...products]).length,5);
-  assert.equal(recurringRegisterBoxes([...rows,...rows,...products,weak]).length,15);
+  const products = rows.map((row, i) => ({
+    ...row,
+    text: "12345 ORGANIC MILK",
+    box: [10 + i],
+  }));
+  const flags = rows.map((row, i) => ({ ...row, text: "E", box: [30 + i] }));
+  const cell = (text: string, x: number, y: number) => ({
+    text,
+    minConfidence: 0.999,
+    box: [
+      [x, y],
+      [x + 5, y],
+      [x + 5, y + 1],
+      [x, y + 1],
+    ],
+  });
+  const column = Array.from({ length: 20 }, (_, i) =>
+    cell(i === 0 ? "1.00-A" : "1.00 A", 50, i * 2),
+  );
+  const summary = [
+    cell("SUBTOTAL", 1, 50),
+    cell("18.00", 50, 50),
+    cell("TAX", 1, 52),
+    cell("1.00", 50, 52),
+    cell("TOTAL", 1, 54),
+    cell("19.00", 50, 54),
+  ];
+  assert.deepEqual(
+    balancedRegisterBoxes([...summary, ...column]),
+    column.map((c) => c.box),
+  );
+  assert.deepEqual(
+    balancedRegisterBoxes([
+      ...summary.slice(0, -1),
+      cell("19.01", 50, 54),
+      ...column,
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      cell("1.00 A", 50, 0),
+    ]),
+    [],
+  );
+  assert.equal(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      { ...column[0], weakDigits: [0] },
+    ]).length,
+    19,
+  );
+  assert.equal(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      { ...column[0], minConfidence: 0.95 },
+    ]).length,
+    19,
+  );
+  const clearSku = cell("123456 GREEN BEANS", 1, 2);
+  assert.ok(balancedRegisterBoxes([...summary, ...column, clearSku]).includes(clearSku.box));
+  assert.ok(!balancedRegisterBoxes([...summary, ...column, {...clearSku,minConfidence:0.8}]).includes(clearSku.box));
+  const date = cell("11/19/26", 1, 3);
+  assert.ok(!balancedRegisterBoxes([...summary, ...column, date]).includes(date.box));
+  const register = [
+    ...["TOTAL", "SUBTOTAL", "TAX", "12/04/26"].map((text) => ({
+      text,
+      minConfidence: 1,
+    })),
+    ...Array(20).fill(rows[0]),
+    ...Array(10).fill(products[0]),
+    { ...products[0], weakDigits: [1] },
+  ];
+  assert.equal(denseRegisterBoxes(register).length, 30);
+  assert.deepEqual(denseRegisterBoxes(register.slice(1)), []);
+  const dense = [
+    ...rows,
+    ...rows,
+    ...flags,
+    ...products,
+    { ...flags[0], box: [50], minConfidence: 0.4 },
+  ];
+  assert.deepEqual(
+    repeatedTaxFlags(dense, new Set(recurringRegisterBoxes(dense))),
+    flags,
+  );
+  assert.equal(recurringRegisterBoxes([...rows, ...rows, ...flags]).length, 15);
+  assert.equal(recurringRegisterBoxes([...rows, ...flags]).length, 5);
+  const weak = { ...products[0], minConfidence: 0.5, box: [22] };
+  assert.equal(recurringRegisterBoxes([...rows, ...products]).length, 5);
+  assert.equal(
+    recurringRegisterBoxes([...rows, ...rows, ...products, weak]).length,
+    15,
+  );
   assert.deepEqual(recurringRegisterBoxes(rows.slice(1)), []);
   assert.deepEqual(
     recurringRegisterBoxes([

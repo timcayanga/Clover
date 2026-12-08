@@ -1,3 +1,6 @@
+import { recoverInclusiveRegister, recoverShiftedRegister } from "../lib/receipt-register-savings";
+import { recoverCounterChoices } from "../lib/receipt-paired-columns";
+import { pairedGiftActivation } from "../lib/receipt-register-reconciliation";
 import { recoverWeightedBalance, recoverClippedRegister } from "../lib/receipt-register-savings";
 import { excludeMarginFragments } from "../lib/receipt-cross-read";
 import { pairedMenuSpelling } from "../lib/receipt-menu-check";
@@ -22,6 +25,7 @@ import {
   needsReceiptPhotoBackup,
 } from "../lib/device-receipt";
 import {
+  pairedInvoiceTable,
   excludeReceiptMetadata,
   pairedMenuLayout,
   pairedPaidRegister,
@@ -2129,4 +2133,183 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
   ])
     assert.equal(recoverWeightedBalance(p, a, bad), p);
 }
+{
+  const text =
+    "Oak Market\n101 Main St\nPortland OR 97301\nGIFT CARD 123456 25.00 0\nSUBTOTAL 25.00\nTOTAL 25.00\nCASH TEND 30.00\nCHANGE DUE 5.00\nSHOP.CARD ACTIVATION 25.00\n06/15/23 11:11:00\n06/15/23 11:12:00";
+  const a = { ...scan(text), merchantName: "Oak Market" },
+    b = {
+      ...scan(text.replace("Oak Market", "Oak Market >*")),
+      merchantName: "Oak Market",
+    };
+  const result = pairedGiftActivation(a, b);
+  assert.equal(result?.merchantName, "Oak Market");
+  assert.equal(result?.billDate, "2023-06-15T00:00:00.000Z");
+  assert.deepEqual(result?.items, [
+    { description: "Gift Card", amount: "25.00" },
+  ]);
+  assert.ok(result?.requiresReview);
+  for (const bad of [
+    text.replace("5.00\nSHOP", "4.00\nSHOP"),
+    text.replace("ACTIVATION 25", "ACTIVATION 15"),
+    text.replace("06/15", "06/16"),
+    text + "\nVOID",
+    text.replace("GIFT", "Milk 2.00\nGIFT"),
+  ])
+    assert.equal(
+      pairedGiftActivation(a, { ...scan(bad), merchantName: "Oak Market" }),
+      null,
+    );
+}
+{
+  const text = "Soup × 2 $12.00\n($6.00 each)\nTea × $9.00\n3\n($3.00 each)";
+  const p = {
+    ...scan(text),
+    items: [
+      { description: "Soup", quantity: 2, unitPrice: "6.00", amount: "12.00" },
+      { description: "Tea", quantity: 3, unitPrice: "3.00", amount: "9.00" },
+    ],
+  };
+  const result = separateMenuExtensions(p, p.receiptText);
+  assert.deepEqual(
+    result.items.map((i) => i.description),
+    ["Soup × 2", "Tea × 3"],
+  );
+  assert.deepEqual(
+    separateMenuExtensions(result, p.receiptText).items,
+    result.items,
+  );
+  assert.equal(
+    separateMenuExtensions(p, scan(text.replace("6.00", "5.00")).receiptText)
+      .items[0].description,
+    "Soup",
+  );
+}
+{
+  const text =
+    "Market\n12345 Oranges 7.00 A\n999999 /12345 1.00-A\nSUBTOTAL\nTAX 6.00\n**** TOTAL 0.50\n6.50";
+  const a = scan(text),
+    b = scan(text.replace("6.50", "650"));
+  const result = recoverShiftedRegister(a, a.receiptText, b.receiptText);
+  assert.equal(result.total, "6.50");
+  assert.equal(result.tax, "0.50");
+  assert.equal(result.discount, "1.00");
+  assert.equal(result.items.length, 1);
+  for (const bad of [
+    text.replace("6.50", "7.50"),
+    text.replace("Oranges", "Waffles"),
+    text.replace("/12345", "/12346"),
+    text.replace("7.00", "5.00"),
+  ])
+    assert.equal(
+      recoverShiftedRegister(a, a.receiptText, scan(bad).receiptText),
+      a,
+    );
+}
+{
+  const text =
+    "Grill\n1 #2 Lunch 5.00\nICED TEA\n1 #2 Lunch 5.00\nRICE\nTXTL 1.00\nTOTL 11.00\nCASH 15.00\nCHNG";
+  const a = scan(text),
+    b = scan(text.replace("Lunch 5", "Lunch\n5"));
+  const result = recoverCounterChoices(a, a.receiptText, b.receiptText);
+  assert.equal(result.total, "11.00");
+  assert.deepEqual(
+    result.items.map((i) => i.description),
+    ["#2 Lunch · ICED TEA", "#2 Lunch · RICE"],
+  );
+  for (const bad of [
+    text.replace("RICE", "SOUP"),
+    text.replace("11.00", "12.00"),
+    text.replace("1.00", "2.00"),
+  ])
+    assert.equal(
+      recoverCounterChoices(a, a.receiptText, scan(bad).receiptText),
+      a,
+    );
+}
+{
+  const name = "IN-N-OUT BURGER SAN DIEGO";
+  const a = scan(name + "\nGuest 1"),
+    b = scan(name + "\nGuest #1");
+  const p = { ...a, merchantName: name };
+  const result = pairedShopLines(p, a.receiptText, b.receiptText);
+  assert.equal(result.merchantName, "In-N-Out Burger");
+  assert.equal(result.receiptText, a.receiptText);
+  assert.equal(
+    pairedShopLines(p, a.receiptText, scan("Other Shop").receiptText)
+      .merchantName,
+    name,
+  );
+}
+{
+  const text =
+    "Oak Market VIC 3000\nABN No: 11 222 333 444\nTOTAL (INCL GST) 18.00\nShop Card 10.00";
+  const box = (text: string, x: number, y: number) => ({
+    text,
+    box: [x, y, x + 0.1, y + 0.01],
+  });
+  const opticalLines = [
+    ...["Bread", "Fruit", "Coupon"].flatMap((name, j) => {
+      const y = 0.1 + j * 0.12,
+        price = ["8.00", "12.00", "2.00"][j];
+      return [
+        box(name.toUpperCase(), 0.1, y),
+        box(price + (j === 2 ? "-A" : " A"), 0.7, y + 0.01),
+        box(price, 0.4, y + 0.03),
+      ];
+    }),
+    box("TOTAL (INCL GST)", 0.2, 0.7),
+  ];
+  const read = (text: string) => encodeLocalReceiptOcr({ text, opticalLines });
+  const a = read(text),
+    b = read(text.replace("18.00", "1800"));
+  const p = {
+    ...scan(""),
+    currencySource: "user_default" as const,
+    currencyMentions: [],
+  };
+  const result = recoverInclusiveRegister(p, a, b);
+  assert.equal(result.total, "18.00");
+  assert.equal(result.currency, "AUD");
+  assert.equal(result.discount, "2.00");
+  assert.equal(result.items.length, 2);
+  assert.equal(recoverInclusiveRegister(p, a, b.replace("1800", "1900")), p);
+  assert.equal(
+    recoverInclusiveRegister(p, a, b.replace("2.00-A", "2.00 A")),
+    p,
+  );
+  assert.equal(recoverInclusiveRegister(p, a, b + " USD"), p);
+}
+{
+  const text =
+    "ITEM DESCRIPTION QTY PRICE\n1 Apple 2pcs $5.00\nSUB TOTAL $5.00\nCard no: 1234 ****\nCity Bank TOTAL $5.00";
+  const p = {
+    ...scan(text),
+    subtotal: null,
+    tax: null,
+    discount: null,
+    tip: null,
+    serviceCharge: null,
+    rounding: null,
+    items: ["Card no: 1234", "City Bank TOTAL", "Bank Cake"].map(
+      (description) => ({ description, amount: "5.00" }),
+    ),
+  };
+  const other = scan(text.replace("Apple", "APPLE")).receiptText;
+  const result = pairedInvoiceTable(p, p.receiptText, other);
+  assert.equal(result.total, "5.00");
+  assert.equal(result.requiresReview, true);
+  assert.deepEqual(result.items, [
+    { description: "1 Apple 2pcs", amount: "5.00" },
+  ]);
+  assert.equal(
+    pairedInvoiceTable(
+      p,
+      p.receiptText,
+      scan(text.replace("2pcs", "3pcs")).receiptText,
+    ),
+    p,
+  );
+  assert.deepEqual(excludeReceiptMetadata(p).items, [p.items[2]]);
+}
+
 console.log("Cross-read receipt checks passed");

@@ -659,7 +659,7 @@ function strongerDateReading(primary, variant, witness) {
   return witness;
 }
 // Dense register receipts repeat one-letter tax flags beside prices.
-// Keep the Latin contrast pass for all amounts. Defer the script witness
+// Use a separate arithmetic check for contrast. Defer the script witness
 // only for clear, recurring price formats, and restore it on Korean text.
 function recurringRegisterBoxes(lines) {
   const groups = new Map();
@@ -675,7 +675,7 @@ function recurringRegisterBoxes(lines) {
   // A clear SKU followed by an uppercase product label adds little script
   // evidence. Keep the independent contrast pass and all uncertain labels.
   // A standalone tax code repeats down the same register column. It
-  // still gets contrast recognition, and any script signal restores it.
+  // can skip contrast on Latin pages. Any Korean signal restores the witness.
   for (const [flag, group] of groups) {
     if (group.length < 5) continue;
     const flags = lines.filter(line => line.text.trim() === flag &&
@@ -685,6 +685,108 @@ function recurringRegisterBoxes(lines) {
   const products = lines.filter(line => line.minConfidence >= 0.95 &&
     !line.weakDigits?.length && /^\d{5,9} +[A-Z][A-Z ]{3,30}$/.test(line.text));
   return products.length >= 5 ? prices.concat(products.map(line => line.box)) : prices;
+}
+
+function registerLabel(text) {
+  return text
+    .trim()
+    .toUpperCase()
+    .replace(/^SIJB/, "SUB")
+    .replace(/TOTAI$/, "TOTAL");
+}
+
+// Only elide a contrast crop when two independent printed checks balance
+// in cents. This is a scheduling hint. Never infer a missing amount from it.
+// Totals, dates, uncertain digits and untagged amounts keep both readings.
+function balancedRegisterBoxes(lines) {
+  const amounts = [];
+  for (const line of lines) {
+    const m = /^(\d{1,6})\.(\d\d) *(-?) *([AEFNT]?)$/.exec(line.text.trim());
+    if (!m) continue;
+    amounts.push({
+      line,
+      cents: Number(m[1] + m[2]) * (m[3] ? -1 : 1),
+      tag: m[4],
+    });
+  }
+  if (amounts.length < 23) return [];
+  amounts.sort((a, b) => a.line.box[0][1] - b.line.box[0][1]);
+  const summary = amounts.splice(-3);
+  for (const [i, label] of ["SUBTOTAL", "TAX", "TOTAL"].entries()) {
+    const matches = lines.filter((l) => registerLabel(l.text) === label);
+    const { line, tag, cents } = summary[i];
+    if (matches.length !== 1 || tag || cents < 0) return [];
+    const [x, y] = line.box[0],
+      height = line.box[3][1] - y;
+    const [left, top] = matches[0].box[0];
+    if (!(height > 0 && left < x && Math.abs(top - y) <= height * 1.5))
+      return [];
+  }
+  const [sub, tax, total] = summary;
+  if (
+    !sub.cents ||
+    sub.cents + tax.cents !== total.cents ||
+    amounts.reduce((n, a) => n + a.cents, 0) !== sub.cents
+  )
+    return [];
+  const tagged = amounts.filter((a) => a.tag);
+  if (tagged.length < 10) return [];
+  // The same balanced register may repeat isolated tax flags and clearly
+  // printed SKU labels. Never skip a standalone number, date, or price
+  // outside the checked column. Preserve ambiguous product descriptions.
+  const flags = new Set(tagged.map(a=>a.tag));
+  const stock = lines.filter(l => l.minConfidence >= 0.98 &&
+    !l.weakDigits?.length && !l.characterAlternatives?.length &&
+    (flags.has(l.text) || /^\d{5,10} +[A-Z][A-Z &\x27*-]{3,30}$/.test(l.text)));
+  return tagged
+    .filter(
+      ({ line }) =>
+        line.minConfidence >= 0.99 &&
+        !line.weakDigits?.length &&
+        !line.characterAlternatives?.length,
+    )
+    .map((a) => a.line.box).concat(stock.map(l=>l.box));
+}
+
+// On long English register slips the second script recognizer spends most
+// of its time on stock codes and repeated price columns. Keep uncertain
+// words and dates. Any Hangul signal restores every box.
+function denseRegisterBoxes(lines) {
+  const clear = lines.filter(
+    (l) => l.minConfidence >= 0.92 && !l.weakDigits?.length,
+  );
+  // A worn U can split into IJ and the final L often reads as I.
+  const words = new Set(lines.map((l) => registerLabel(l.text)));
+  if (!words.has("SUBTOTAL") || !words.has("TOTAL") || !words.has("TAX"))
+    return [];
+  const prices = clear.filter((l) =>
+    /^\d{1,5}\.\d{2} *-? *[AEFNT]?$/.test(l.text),
+  );
+  const stock = clear.filter((l) =>
+    /^(?:[EF] +)?\d{5,11}(?: +(?:\/ *\d{4,11}|[A-Z][A-Z &'*-]{2,30}))?$/.test(
+      l.text,
+    ),
+  );
+  if (prices.length < 20 || stock.length < 10) return [];
+  const wordsToKeep = /^(?:SUBTOTAL|TOTAL|TAX)$/;
+  const labels = clear.filter(
+    (l) => /^[A-Z][A-Z &'*-]{2,30}$/.test(l.text) && !wordsToKeep.test(l.text),
+  );
+  // Isolated punctuation and single glyphs cannot corroborate a date or
+  // name. Keep their Latin contrast read, even for a faint tax flag.
+  const fragments = lines.filter((l) => /^[A-Za-z0-9:. *-]{1,2}$/.test(l.text));
+  const couponIds = lines.filter((l) =>
+    /^\d{8,12} *\/ *\d{4,10}$/.test(l.text),
+  );
+  return [...prices, ...stock, ...labels, ...fragments, ...couponIds].map(
+    (l) => l.box,
+  );
+}
+
+function repeatedTaxFlags(lines, deferredBoxes) {
+  return lines.filter(
+    (line) => deferredBoxes.has(line.box) && /^[AEFNT]$/.test(line.text.trim()),
+  );
 }
 
 function isClearNumericBox(line) {
@@ -844,7 +946,9 @@ async function run(preview, timings) {
   }
   // A confident standalone number offers no useful script evidence. Keep it
   // for the selected recognizer, and check every box on any Korean signal.
-  const deferredBoxes = new Set([...latin.filter(isClearNumericBox).map(line => line.box), ...recurringRegisterBoxes(latin)]);
+  const dense = denseRegisterBoxes(latin);
+  const recurring = new Set(recurringRegisterBoxes(latin));
+  const deferredBoxes = new Set([...latin.filter(isClearNumericBox).map(line => line.box), ...recurring, ...dense]);
   // Faint year strokes can disappear in the normalized crops. Enhance only
   // uncertain dates for the independent recognizer in the existing pass.
   const weakDates = new Map(latin.filter(line => line.weakDigits?.length &&
@@ -875,11 +979,16 @@ async function run(preview, timings) {
   const first = language === "korean" ? korean : latin;
   const witnesses = language === "latin" ? korean : latin;
   const independentByBox = new Map(witnesses.map(line => [line.box, line]));
-  const agreedBoxes = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
+  const skipContrast = new Set(first.filter(line => agreedWordLine(line, independentByBox.get(line.box))).map(line => line.box));
+  // Keep the primary text. Skipping a crop adds no corroborating evidence.
+  if (language === "latin") {
+    if (dense.length) for (const box of balancedRegisterBoxes(first)) skipContrast.add(box);
+    for (const flag of repeatedTaxFlags(first, recurring)) skipContrast.add(flag.box);
+  }
   // Only first-pass boxes are emitted below. An empty primary crop has
   // no candidate to compare against, so a second inference is discarded.
   const primaryBoxes = new Set(first.map(line => line.box));
-  const alternativeImages = lineImages.filter(line => primaryBoxes.has(line.box) && !agreedBoxes.has(line.box));
+  const alternativeImages = lineImages.filter(line => primaryBoxes.has(line.box) && !skipContrast.has(line.box));
   // Small register photos lose strokes in the cents and year. Use the
   // existing alternate recognition batch to enhance those cells only.
   const enhanceFigures = Math.max(image.width, image.height) <= 2048 &&
@@ -1053,7 +1162,7 @@ async function run(preview, timings) {
     confidence: score(lines),
   };
 }
-module.exports = { recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
+module.exports = { balancedRegisterBoxes, denseRegisterBoxes, repeatedTaxFlags, recurringRegisterBoxes, pageInitialConfusions, supportedInitial, fragmentedPage, usableGrouping, suggestedDateYear, corroboratedTimestamp, recognitionThreads, isClearNumericBox, run, rows, modelDictionary, tensor, corroborateWords, mostLikelyClass, agreedWordLine, strongerDateReading };
 if (parentPort) {
   // Load the pinned models during upload assembly and image decoding.
   // run() reuses these promises and performs recognition only once.
