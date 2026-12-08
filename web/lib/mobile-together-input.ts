@@ -103,10 +103,20 @@ export const mobileSplitBillInput = z
               .object({
                 description: z.string().max(500),
                 amount: z.string().max(40),
+                // Older clients send null or partial OCR metadata. Keep the
+                // source line even when its optional unit breakdown is unusable.
+                quantity: z.unknown().optional(),
+                unitPrice: z.unknown().optional(),
               })
-              // The editor sends OCR metadata on background refinement. Persist
-              // only the description and amount of each source line.
-              .strip(),
+              .strip()
+              .transform(({ quantity, unitPrice, ...line }) => {
+                const valid = typeof quantity === "number" && Number.isInteger(quantity) &&
+                  quantity > 0 && quantity <= 9999 && typeof unitPrice === "string" &&
+                  /^\d{1,12}\.\d{2}$/.test(unitPrice) && /^\d{1,12}\.\d{2}$/.test(line.amount) &&
+                  Number(unitPrice) > 0 &&
+                  quantity * Number(unitPrice.replace(".", "")) === Number(line.amount.replace(".", ""));
+                return { ...line, ...(valid ? { quantity, unitPrice } : {}) };
+              }),
           )
           .max(500),
       })

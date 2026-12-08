@@ -4,8 +4,33 @@ import { readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 // the photo. Locate an unread band immediately above the shop phone.
 // Never enlarge a detected price or send a second image/request.
 export function missingHeadingBox(raw: string, width: number, height: number) {
-  if (width >= height || height > 768 || width < 180) return null;
+  if (width >= height || height > 960 || width < 180) return null;
   const evidence = readReceiptOpticalEvidence(raw);
+  // When OCR starts at a street address, preserve the unread logo above
+  // it. Require a nearby domain and leave the complete price table visible.
+  const first = [...evidence].sort((a, b) => a.box[1] - b.box[1])[0];
+  if (
+    first &&
+    first.box[1] > 0.1 &&
+    first.box[1] < 0.26 &&
+    /^\d{1,6} .+\b(?:ave|avenue|street|st|road|rd|blvd|drive|dr)\.?$/i.test(
+      first.text.trim(),
+    ) &&
+    evidence.some(
+      (line) =>
+        line.box[1] > first.box[1] &&
+        line.box[1] < first.box[1] + 0.12 &&
+        /[a-z]\.(?:com|net|org)\b/i.test(line.text),
+    )
+  ) {
+    return {
+      left: 0,
+      top: 0,
+      width,
+      height: Math.floor(height * first.box[1]),
+    };
+  }
+  if (height > 768) return null;
   const rows = evidence
     .filter((r) => r.box[0] < 0.54 && r.box[2] > 0.46 && r.box[1] < 0.55)
     .sort((a, b) => a.box[1] - b.box[1]);
@@ -52,6 +77,34 @@ export async function emphasizeMissingHeading(
   const box = missingHeadingBox(raw, width, height);
   if (!box) return jpeg;
   const { default: sharp } = await import("sharp");
+  if (box.top === 0 && box.width === width) {
+    const detail = await sharp(jpeg)
+      .extract(box)
+      .greyscale()
+      .normalize()
+      .resize(1400)
+      .sharpen({ sigma: 1.2 })
+      .png()
+      .toBuffer({ resolveWithObject: true });
+    return sharp({
+      create: {
+        width: 1400,
+        height: detail.info.height + height + 16,
+        channels: 3,
+        background: "white",
+      },
+    })
+      .composite([
+        { input: detail.data, left: 0, top: 0 },
+        {
+          input: jpeg,
+          left: Math.floor((1400 - width) / 2),
+          top: detail.info.height + 16,
+        },
+      ])
+      .jpeg({ quality: 96 })
+      .toBuffer();
+  }
   const [full, top] = await Promise.all([
     sharp(jpeg)
       .resize(620, 960, { fit: "contain", background: "white" })

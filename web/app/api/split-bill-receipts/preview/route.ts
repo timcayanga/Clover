@@ -1,6 +1,8 @@
-import { inclusiveRandBasket, retainPaidCounterTotal } from "@/lib/receipt-register-recap";
+import { slantedRegister } from "@/lib/receipt-slanted-register";
+import { recoverMarginTip } from "@/lib/receipt-margin-tip";
+import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
+import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
 import { emphasizeMissingHeading } from "@/lib/receipt-heading.server";
-import { reviewNumberedStorefront } from "@/lib/receipt-cross-read";
 import { reviewRegisterYear } from "@/lib/receipt-contact-date";
 import { pairedVenueBasket } from "@/lib/receipt-bounded-basket";
 import { pairedPickupTable, recoverDepartmentCheck } from "@/lib/receipt-pickup-table";
@@ -93,7 +95,7 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   image.resize({width:size,height:size,fit:"inside",withoutEnlargement:edge>=512});
   if (edge < 512) image.normalise().sharpen({sigma:0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
-  const jpeg = edge < 512
+  const jpeg = edge <= 960
     ? await emphasizeMissingHeading(original, evidence, info.width, info.height).catch(() => original)
     : original;
   return [{page:1,dataUrl:"data:image/jpeg;base64,"+jpeg.toString("base64")}];
@@ -404,8 +406,9 @@ export async function POST(request: Request) {
           if (offlineSync && preview && phone && (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview))) {
             preview = pairedShopLines(preview, preview.receiptText, phone.receiptText);
           }
-          const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
-            ? inclusiveRandBasket(preview)
+          const register = offlineSync && !devicePreview && preview ? slantedRegister(preview, phone) : null;
+          const agreed = register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+            ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedCounterSubtotal(preview, phone)
               ?? corroboratedGuestCheck(preview, phone)
               ?? pairedCanadianSale(preview, phone)
@@ -446,7 +449,7 @@ export async function POST(request: Request) {
               ?? pairedTakeout(preview, phone)
               ?? pairedInclusiveGrid(preview, phone)
               ?? pairedInclusiveVat(preview, phone)
-            : null;
+            : null);
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";
           const initial = agreed ?? preview ?? parseReceiptPhotoText("", currency);
@@ -529,9 +532,12 @@ export async function POST(request: Request) {
           preview = normalizePricedSides(preview, initial.receiptText, secondText);
           preview = retainDisputedTax(preview, initial.receiptText, secondText);
           preview = reviewTrailingCredit(preview, initial.receiptText, secondText, corroboration);
+          preview = preferVerifiedStorefront(preview, initial.receiptText, corroboration);
           preview = reviewNumberedStorefront(preview, initial.receiptText, secondText, corroboration);
           preview = reviewRegisterYear(preview, initial.receiptText, secondText);
           preview = retainPaidCounterTotal(preview);
+          preview = recoverMarginTip(preview, phone);
+          preview = mixedMenuTax(preview, initial.receiptText, secondText);
           if (paymentAsMerchant(preview.merchantName) || receiptNonMerchant(preview, initial.receiptText) || (secondText && receiptNonMerchant(preview, secondText))) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }

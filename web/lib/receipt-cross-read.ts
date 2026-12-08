@@ -3867,3 +3867,60 @@ export function reviewNumberedStorefront(
     confidence: Math.min(60, p.confidence),
   };
 }
+
+// A faint logo may disappear from OCR while its own website survives.
+// Require a visually read name and an exact domain stem. Never generate
+// an article, branch or trade name from a URL.
+export function preferVerifiedStorefront(
+  p: Bill,
+  raw: string,
+  v?: Record<string, unknown>,
+): Bill {
+  if (
+    !p.backupParser?.schemaValidated ||
+    !p.total ||
+    !v ||
+    !positive(v.total) ||
+    cents(p.total) !== cents(v.total) ||
+    typeof v.merchant_raw !== "string" ||
+    typeof v.confidence_score !== "number" ||
+    v.confidence_score < 85
+  )
+    return p;
+  const name = v.merchant_raw.trim();
+  if (
+    !/^[a-z][a-z '&’.-]{3,54}$/i.test(name) ||
+    /\.(?:com|net|org)\b/i.test(name)
+  )
+    return p;
+  const stem = key(name.replace(/^the +/i, ""));
+  if (stem.length < 5) return p;
+  const headers = lines(readLocalReceiptOcrText(raw) ?? "").slice(0, 6);
+  const domains = headers
+    .map((s) =>
+      s.match(
+        /^(?:https?:\/\/)?(?:w{1,3}\.)?([a-z0-9-]+)\.(?:com|net|org)\/?$/i,
+      ),
+    )
+    .filter((m) => m !== null);
+  if (
+    domains.length !== 1 ||
+    ![stem, stem + "restaurant", stem + "cafe", stem + "market"].includes(
+      key(domains[0][1]),
+    )
+  )
+    return p;
+  if (
+    p.merchantName &&
+    key(p.merchantName) !== key(domains[0][0]) &&
+    key(p.merchantName) !== stem
+  )
+    return p;
+  if (receiptNonMerchant({ ...p, merchantName: name }, raw)) return p;
+  return {
+    ...p,
+    merchantName: name,
+    requiresReview: true,
+    confidence: Math.min(75, p.confidence),
+  };
+}

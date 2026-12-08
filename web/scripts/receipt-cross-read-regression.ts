@@ -3239,3 +3239,180 @@ Order Closed`;
   const paidExtra = scan(text.replace("Lettuce $0.00", "Lettuce $0.20"));
   assert.deepEqual(retainPaidCounterTotal(paidExtra).items, paidExtra.items);
 }
+
+import { pairedSoldItems } from "../lib/receipt-register-recap";
+import { preferVerifiedStorefront } from "../lib/receipt-cross-read";
+import { slantedRegister } from "../lib/receipt-slanted-register";
+import { recoverMarginTip } from "../lib/receipt-margin-tip";
+{
+  const t = `OAK
+MARKET
+Salem, OR 97301
+Tea $4
+2 @ $4.00 ea $8.00 F
+Milk $2.00 F
+Subtotal : $10.00
+Net Sales: $10.00
+Total : $10.00
+Sold Items: 3
+Paid:
+Returns after 01/11/2017
+Thanks from Oak Market
+123 7890 02/10/2021 07:10 PM
+63011070712307890021020210`;
+  const read = (text: string) => ({ ...scan(text), total: "10.00" });
+  const sale = pairedSoldItems(
+    read(t),
+    read(t.replace("Net Sales", "Net Sal es")),
+  );
+  assert.equal(sale?.billDate?.slice(0, 10), "2021-02-10");
+  assert.equal(sale?.merchantName, "OAK MARKET");
+  assert.deepEqual(sale?.items[0], {
+    description: "Tea",
+    amount: "8.00",
+    quantity: 2,
+    unitPrice: "4.00",
+  });
+  for (const bad of [
+    t.replace("3\nPaid", "4\nPaid"),
+    t.replace("2 @", "3 @"),
+    t.replace("21020210", "21020220"),
+    t.replace("Milk", "Rice"),
+    t + "\nVOID",
+  ])
+    assert.equal(pairedSoldItems(read(t), read(bad)), null);
+}
+{
+  const raw = scan("123 Oak Ave\nwww.oakgroverestaurant.com").receiptText;
+  const p = {
+    ...scan(""),
+    merchantName: "www.oakgroverestaurant.com",
+    total: "11.00",
+  };
+  const visual = {
+    merchant_raw: "The Oak Grove",
+    total: 11,
+    confidence_score: 96,
+  };
+  assert.equal(
+    preferVerifiedStorefront(p, raw, visual).merchantName,
+    visual.merchant_raw,
+  );
+  assert.equal(preferVerifiedStorefront(p, raw, { ...visual, total: 10 }), p);
+  assert.equal(
+    preferVerifiedStorefront(p, raw, {
+      ...visual,
+      merchant_raw: "Other Grove",
+    }),
+    p,
+  );
+  const box = missingHeadingBox(
+    encodeLocalReceiptOcr({
+      text: "Shop",
+      opticalLines: [
+        { text: "123 Oak Ave", confidence: 0.9, box: [0.2, 0.15, 0.6, 0.18] },
+        { text: "oakgrove.com", confidence: 0.9, box: [0.2, 0.22, 0.6, 0.25] },
+      ],
+    }),
+    520,
+    900,
+  );
+  assert.equal(box?.height, 135);
+}
+const opticalCell = (text: string, x: number, y: number, width = 0.12) => ({
+  text,
+  confidence: 0.95,
+  box: [x, y, x + width, y + 0.01] as [number, number, number, number],
+});
+{
+  const text =
+    "survey.orchard.com\nOrchard\nSUBTOTAL 10.00\nTAX 1 10.000 % 1.00\nTOTAL 11.00\nDEBIT TEND 11.00\nCHANGE DUE 0.00\n# ITEMS SOLD 4";
+  const cells = ["Milk", "Bread", "Tea", "Jam"].flatMap((name, i) => [
+    opticalCell(name, 0.2, 0.2 + i * 0.04),
+    opticalCell(String(123456789000 + i), 0.4, 0.22 + i * 0.04),
+    opticalCell(i + 1 + ".00 X", 0.7, 0.24 + i * 0.04),
+  ]);
+  const read = (opticalLines: typeof cells) => ({
+    ...scan(""),
+    receiptText: encodeLocalReceiptOcr({ text, opticalLines }),
+    billDate: day,
+    total: "11.00",
+    subtotal: "10.00",
+    tax: "1.00",
+  });
+  const p = read(cells);
+  assert.deepEqual(
+    slantedRegister(p, p)?.items.map((i) => i.description),
+    ["Milk", "Bread", "Tea", "Jam"],
+  );
+  assert.equal(slantedRegister(read(cells.slice(1)), p), null);
+  assert.equal(
+    slantedRegister(
+      read(
+        cells.map((c) => (c.text === "2.00 X" ? { ...c, text: "2.00 N" } : c)),
+      ),
+      p,
+    ),
+    null,
+  );
+}
+{
+  const c = opticalCell;
+  const cells = [
+    c("Price", 0.65, 0.2),
+    c("Soup", 0.16, 0.3),
+    c("Tea", 0.16, 0.4),
+    c("Subtotal", 0.16, 0.5),
+    c("Discount", 0.16, 0.56),
+    c("Tax 10.00%", 0.16, 0.6),
+    c("Total", 0.16, 0.7),
+    c("Gratuity", 0.31, 0.8),
+    c("Total", 0.31, 0.9),
+    ...["7.00", "4.00", "11.00", "-1.00", "1.00", "11.00", "2.00", "13.00"].map(
+      (s, i) => c(s, 0.65, [0.31, 0.41, 0.51, 0.57, 0.61, 0.71, 0.81, 0.91][i]),
+    ),
+    ...["12.00", "13.00", "14.00"].map((s, i) => c(s, 0.87, 0.32 + i * 0.05)),
+  ];
+  const read = (opticalLines: typeof cells) => ({
+    ...scan("Oak Cafe"),
+    receiptText: encodeLocalReceiptOcr({ text: "Oak Cafe", opticalLines }),
+  });
+  const phone = read([...cells, c("Gratuity 2,00", 0.3, 0.8)]);
+  assert.equal(recoverMarginTip(read(cells), phone).total, "13.00");
+  assert.equal(
+    recoverMarginTip(
+      read(
+        cells.map((c) => (c.text === "13.00" ? { ...c, text: "15.00" } : c)),
+      ),
+      phone,
+    ).total,
+    null,
+  );
+}
+
+import { mixedMenuTax } from "../lib/receipt-register-recap";
+{
+  const text = `Oak Cafe
+Table 5
+1..Soup 10.00
+1..*Tea 11.00
+(*Item shown with tax included)
+Items 20.00
+Local tax 2.00
+TOTAL 22.00`;
+  const p = { ...scan(text), total: "22.00" };
+  const result = mixedMenuTax(p, p.receiptText, scan(text).receiptText);
+  assert.equal(result.tax, "2.00");
+  assert.deepEqual(
+    result.items.map((i) => i.amount),
+    ["10.00", "11.00", "1.00"],
+  );
+  assert.ok(result.requiresReview && result.itemAmountsNeedReview);
+  for (const bad of [
+    text.replace("*Tea", "Tea"),
+    text.replace("Soup", "Pie"),
+    text.replace("11.00", "11.30"),
+    text + "\nVOID",
+  ])
+    assert.equal(mixedMenuTax(p, p.receiptText, scan(bad).receiptText), p);
+}

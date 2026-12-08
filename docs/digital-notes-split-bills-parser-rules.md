@@ -141,3 +141,11 @@ When both reads show a quantity/item/amount header, remove a leaked staff or col
 - Prefer a numbered storefront over street text only when independent readings agree on the branch and the footer supports the brand. Conflicting register years require review.
 - On inclusive South African VAT slips, reconcile both bands, weighed prices, item count, tender and total. Do not add inclusive VAT again.
 - Keep a corroborated closed-order card total editable even if an item price is damaged. Preserve missing prices for review and group free modifiers with their parent. Never allocate a residual across uncertain lines. Preserve genuine void and refund warnings.
+
+### Storefronts, tilted registers and mixed tax
+
+- A missing logo above a street address can be enlarged in the existing image request. Keep the whole receipt. A matching website can corroborate a high-confidence visual storefront when the total agrees. Never invent a name from a URL.
+- Use the local grocery route only when independent optical readings support the register timestamp, encoded date, purchase count, line prices and recap. Keep unit price and quantity as source evidence separately from editable allocations.
+- For slanted receipts, check the order and spacing of product, barcode and price columns separately. Require the printed count, subtotal, taxable sum, tender and total to reconcile. Keep repeated purchases. Fall through on disagreement.
+- Exclude prices on adjacent paper using the printed price column. Require another optical reading and an independently reconciled discount, tax, tip and final total before suggesting the handwritten payable.
+- When only starred items include tax, preserve the full printed tax in receipt evidence and allocate just the additional tax for review. Never add the entire tax twice. Do not invent balancing items or remove modifiers to match an incomplete label.

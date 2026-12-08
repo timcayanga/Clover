@@ -17,7 +17,7 @@ export type Preview = {
   billDate: string | null;
   currency: string;
   total: string | null;
-  items: { description: string; amount: string | null }[];
+  items: { description: string; amount: string | null; quantity?: number | null; unitPrice?: string | null }[];
   serviceCharge?: string | null;
   discount?: string | null;
   discountParts?: string[];
@@ -422,10 +422,19 @@ export function saveBody(row: PendingBill) {
       text: p.receiptText,
       ...(items.some(i=>i.amount.startsWith("-")) && p.discount ? {discount:p.discount,discountParts:p.discountParts} : {}),
       confidence: p.confidence,
-      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(({ description, amount }) => ({
-        description,
-        amount: amount ?? "",
-      })),
+      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(item => {
+        const quantity = "quantity" in item ? item.quantity : null;
+        const unitPrice = "unitPrice" in item ? item.unitPrice : null;
+        const priced = typeof quantity === "number" && Number.isSafeInteger(quantity) &&
+          quantity > 0 && quantity <= 9999 && typeof unitPrice === "string" &&
+          /^\d{1,12}\.\d{2}$/.test(unitPrice) && cents(unitPrice) > 0 &&
+          quantity * cents(unitPrice) === cents(item.amount ?? "");
+        return {
+          description: item.description,
+          amount: item.amount ?? "",
+          ...(priced ? { quantity, unitPrice } : {}),
+        };
+      }),
       dateSource:
         !row.edited.date && !plausibleScanDate(p.billDate, row.date) && date === row.date
           ? "upload"

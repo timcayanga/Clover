@@ -45,7 +45,7 @@ async function checkScanDate(billDate: string, expected: string) {
                 tax: "8.00",
                 discount: "20.00",
                 discountParts: ["5.00", "15.00"],
-                items: [{ description: "Coffee", amount: "100.00" }],
+                items: [{ description: "Coffee", amount: "100.00", quantity: 2, unitPrice: "50.00" }],
                 confidence: 80,
                 receiptText: "Coffee 100\n" + billDate.split("-").slice(1).concat(billDate.slice(0, 4)).join("/"),
               },
@@ -79,6 +79,14 @@ async function checkScanDate(billDate: string, expected: string) {
     await new Promise((resolve) => setImmediate(resolve));
     const parsed = mobileSplitBillInput.parse(saved);
     assert.equal(parsed.billDate, expected);
+    assert.equal(parsed.receipt?.items[0].quantity, 2);
+    assert.equal(parsed.receipt?.items[0].unitPrice, "50.00");
+    for (const quantity of [null, 3, "unknown"]) {
+      const legacy = mobileSplitBillInput.parse({
+        ...parsed, receipt: { ...parsed.receipt, items: [{ ...parsed.receipt!.items[0], quantity }] },
+      });
+      assert.deepEqual(legacy.receipt?.items, [{ description: "Coffee", amount: "100.00" }]);
+    }
     const payload = mobileSplitBillPayload(parsed);
     assert.deepEqual(
       payload.items.map((i) => [i.description, i.amount]),
