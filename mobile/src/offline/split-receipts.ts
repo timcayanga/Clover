@@ -259,6 +259,16 @@ function printedText(source?: string | null) {
   return offset < 0 ? "" : source.slice(offset + marker.length);
 }
 
+// Allow the neighboring calendar day for travel. A misread future year
+// must not displace an earlier usable date or appear as a verified purchase.
+function plausibleScanDate(value: string | null, upload: string) {
+  const day = value?.slice(0, 10);
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const time = Date.parse(day);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(day) &&
+    time <= Date.parse(upload.slice(0, 10)) + 86400000 ? day : undefined;
+}
+
 function merge(row: PendingBill, p: Preview): PendingBill {
   // Shared bills need the disputed breakdown in the editor before anyone
   // can approve a split. Solo bills can sync the payable with review evidence.
@@ -314,7 +324,9 @@ function merge(row: PendingBill, p: Preview): PendingBill {
         new Date(d).toISOString().startsWith(d),
     ),
   );
-  const candidate = dates.size === 1 ? [...dates][0] : undefined;
+  const scanDate = plausibleScanDate(p.billDate, row.date);
+  const previous = plausibleScanDate(old.date, row.date) ?? row.date;
+  const candidate = dates.size === 1 ? plausibleScanDate([...dates][0], row.date) : undefined;
   const printedDate =
     !p.billDate ||
     p.billDate.slice(0, 10) === row.date ||
@@ -357,10 +369,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     date: edited.date
       ? old.date
       : printedDate ||
-        (p.billDate?.slice(0, 10) === row.date && old.date !== row.date
-          ? old.date
-          : p.billDate?.slice(0, 10)) ||
-        old.date,
+        (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even
     // when confirmation is required. Mixed readings still keep the old code.
@@ -413,7 +422,7 @@ export function saveBody(row: PendingBill) {
         amount: amount ?? "",
       })),
       dateSource:
-        !row.edited.date && !p.billDate && date === row.date
+        !row.edited.date && !plausibleScanDate(p.billDate, row.date) && date === row.date
           ? "upload"
           : undefined,
       needsReview:
@@ -423,7 +432,7 @@ export function saveBody(row: PendingBill) {
           p.reviewOnlyItems?.length || items.some(i=>i.amount.startsWith("-")) || p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||
-          !p.billDate ||
+          !plausibleScanDate(p.billDate, row.date) ||
           !total ||
           !items.length
         ),

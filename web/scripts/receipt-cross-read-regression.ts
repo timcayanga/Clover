@@ -1,5 +1,7 @@
+import { pairedGuestPrices, pricedTicket } from "../lib/receipt-unit-columns";
+import { pairedServiceSummary, reviewedRegisterPreview } from "../lib/receipt-service-summary";
 import {paymentAsMerchant, needsReceiptPhotoBackup} from "../lib/device-receipt";
-import {pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
+import {pairedPaidRegister, pairedShopLines, pairedMenuQualifiers, supportedShop, repeatedRegisterLabels, separateMenuExtensions} from "../lib/receipt-cross-read";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
@@ -517,7 +519,7 @@ import {
   assert.equal(read(bundle, bundle + "\nTax"), "Lunch · 1 rice, 1 salad");
   assert.equal(read(bundle, bundle.replace("salad", "bread")), "Lunch");
 }
-console.log("Cross-read receipt checks passed");
+
 
 import { recoverRegisterColumn } from "../lib/receipt-register-savings";
 import { pairedSterlingStatement } from "../lib/receipt-sterling-table";
@@ -926,6 +928,21 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     ),
     shop,
   );
+  const located = { ...shop, merchantName: "Oak Cafe - Portland" };
+  const address = t("Oak Cafe - Portland\n10 Main St\nPortland, OR 97201");
+  assert.equal(
+    pairedShopLines(located, address, address).merchantName,
+    "Oak Cafe",
+  );
+  const heading = t("Oak Cafe\nOak Cafe - Portland");
+  assert.equal(
+    pairedShopLines(located, heading, heading).merchantName,
+    "Oak Cafe",
+  );
+  assert.equal(
+    pairedShopLines(located, address, t("Oak Cafe - Portland")),
+    located,
+  );
   const branch = { ...shop, merchantName: "Oak Cafe #901" };
   assert.equal(
     pairedShopLines(branch, t("Oak Cafe #109"), t("Oak Cafe#109 Phone"))
@@ -937,3 +954,346 @@ import { pairedNumberedMeals } from "../lib/receipt-cross-read";
     branch,
   );
 }
+{
+  const text = [
+    "River Cafe #123",
+    "20 Main Street",
+    "Boston, MA 02110",
+    "Order Id: A1357",
+    "1 Coffee $3.00",
+    "1 Toast $5.00",
+    "Sub Total $8.00",
+    "Sales Tax $0.40",
+    "Order Total $8.40",
+    "Visa $8.40",
+    "AUTHORIZED AMOUNT $8.40",
+  ].join("\n");
+  const read = (value: string) => ({ ...scan(value), billDate: day });
+  const left = read(text);
+  const right = read(text.replace("Street", "St"));
+  const result = pairedPaidRegister(left, right);
+  assert.equal(result?.merchantName, "River Cafe");
+  assert.deepEqual(
+    result?.items.map((i) => [i.description, i.amount]),
+    [
+      ["Coffee", "3.00"],
+      ["Toast", "5.00"],
+    ],
+  );
+  assert.equal(result?.total, "8.40");
+  assert.equal(result?.requiresReview, true);
+  for (const conflict of [
+    text,
+    text.replace("Toast", "Bread"),
+    text.replace("A1357", "A1358"),
+    text.replace("5.00", "6.00"),
+    text.replace("AMOUNT $8.40", "AMOUNT $9.40"),
+    text.replace("Sub Total", "Add cream\nSub Total"),
+    text + "\nTip $1.00",
+  ])
+    assert.equal(pairedPaidRegister(left, read(conflict)), null);
+  assert.equal(pairedPaidRegister(left, { ...right, total: "9.00" }), null);
+}
+{
+  const text = scan("TH ORCHARDPEA\nMain Street").receiptText;
+  const bill = {
+    ...scan(""),
+    merchantName: "TH ORCHARDPEA",
+    total: "8.00",
+    billDate: day,
+    items: [
+      { description: "Orchard Blend", amount: "5.00" },
+      { description: "Tea Cake", amount: "3.00" },
+    ],
+  };
+  const visual = {
+    merchant_raw: "The Orchard Tea Room",
+    total: 8,
+    transaction_date: day.slice(0, 10),
+  };
+  assert.equal(
+    supportedShop(bill, text, visual).merchantName,
+    visual.merchant_raw,
+  );
+  assert.equal(supportedShop(bill, text, { ...visual, total: 9 }), bill);
+  assert.equal(
+    supportedShop({ ...bill, items: bill.items.slice(0, 1) }, text, visual)
+      .merchantName,
+    bill.merchantName,
+  );
+}
+{
+  const read = (text: string) => ({ ...scan(text), billDate: day });
+  const order = [
+    "Oak Cafe",
+    "Bill: 22 Table : 5",
+    "2 Tea 8.00",
+    "1 Cake 2.00",
+    "Subtotal 10.00",
+    "Tax 1.00",
+    "Total 11.00",
+    "Service Charge 20% 2.00",
+    "Total $13.00",
+    "Suggested Tip : 15% (1.65)",
+    "20% (2.20)",
+  ].join("\n");
+  const other = order.replace("Table :", "Table:");
+  const result = pairedServiceSummary(read(order), read(other));
+  assert.equal(result?.total, "13.00");
+  assert.equal(result?.items[0].quantity, 2);
+  assert.equal(result?.requiresReview, true);
+  for (const conflict of [
+    other.replace("Cake", "Soup"),
+    other.replace("20% 2", "25% 2"),
+    other.replace("11.00", "11.01"),
+    other + "\nTip $1.00",
+  ])
+    assert.equal(pairedServiceSummary(read(order), read(conflict)), null);
+  assert.equal(
+    pairedServiceSummary(read(order), { ...read(other), billDate: null }),
+    null,
+  );
+  const discounted = [
+    "Rewards",
+    "River Cafe",
+    "34 Market St",
+    "Portland, OR 97201",
+    "Check #43",
+    "Lunch $10.00",
+    "10% (10.00%) - $1.00",
+    "Subtotal $9.00",
+    "Service Charge (20%) $2.00",
+    "Tax $0.90",
+    "Total $11.90",
+  ].join("\n");
+  const shifted = discounted
+    .replace("Lunch ", "Lunch\n")
+    .replace("Tax $0.90", "$0.90\nTax");
+  const check = pairedServiceSummary(read(discounted), read(shifted));
+  assert.equal(check?.merchantName, "River Cafe");
+  assert.equal(check?.discount, "1.00");
+  assert.equal(check?.total, "11.90");
+  assert.equal(
+    pairedServiceSummary(
+      read(discounted),
+      read(shifted.replace("1.00", "1.01")),
+    ),
+    null,
+  );
+}
+{
+  const read = (text: string) => ({
+    ...scan(text),
+    billDate: day,
+    total: "15.75",
+    subtotal: "15.00",
+    tax: "0.75",
+  });
+  const table = [
+    "Guest check",
+    "River Cafe",
+    "124 Main Street",
+    "https://www.rivercafe.com",
+    "QTY NAME U/P PRICE",
+    "2 Tea 3.00 6.00",
+    "1 Lunch",
+    "9.00",
+    "Subtotal: 15.00",
+    "Tax(5%): 0.75",
+    "Total: 15.75",
+  ].join("\n");
+  const other = table.replace("2 Tea 3.00 6.00", "Tea 3.80 6.00\n2");
+  const result = pairedGuestPrices(read(table), read(other));
+  assert.equal(result?.merchantName, "River Cafe");
+  assert.equal(result?.items[0].quantity, 2);
+  assert.equal(result?.items[0].unitPrice, "3.00");
+  assert.equal(result?.items[1].amount, "9.00");
+  for (const conflict of [
+    other.replace("rivercafe", "another"),
+    other.replace("Lunch", "Dinner"),
+    other.replace("6.00", "7.00"),
+    other.replace("\n2\n", "\n3\n"),
+    other + "\nTip 1.00",
+  ])
+    assert.equal(pairedGuestPrices(read(table), read(conflict)), null);
+}
+{
+  const text = [
+    "River",
+    "Cafe",
+    "#31 Main Street",
+    "Invoice",
+    "Ticket No:3 Date:24-Nov-16",
+    "Table No: 2 Time:9:12 PM",
+    "Items Qty Price Total",
+    "Tea 1 2.00 2.00",
+    "Tea 1 2.00 2.00",
+    "Total: $ 4.00",
+  ].join("\n");
+  const read = (s: string) => ({ ...scan(s), merchantName: "Cafe" });
+  const ticket = pricedTicket(read(text));
+  assert.equal(ticket?.merchantName, "River Cafe");
+  assert.equal(ticket?.billDate, "2016-11-24T00:00:00.000Z");
+  assert.equal(ticket?.total, "4.00");
+  assert.equal(ticket?.items.length, 2);
+  assert.equal(ticket?.requiresReview, true);
+  for (const conflict of [
+    text.replace("4.00", "5.00"),
+    text.replace("1 2.00", "2 2.00"),
+    text + "\nUnpaid",
+  ])
+    assert.equal(pricedTicket(read(conflict)), null);
+}
+{
+  const summary =
+    "Subtotal: $20.00\nLunch Discount 50% Off: -$10.00\nTax: $1.00\nTotal: $11.00\nYou have saved: $10.00";
+  const read = (s: string) => ({
+    ...scan("River Cafe\n" + s + "\n" + summary),
+    billDate: day,
+    total: "11.00",
+    tax: "1.00",
+    subtotal: "20.00",
+  });
+  const left = read("A Soup $8.00\nBread\n$12.00");
+  const right = read("1 Soup $8-00\n1 Bread $12.00");
+  const result = reviewedRegisterPreview(left, right);
+  assert.equal(result?.discount, "10.00");
+  assert.deepEqual(
+    result?.items.map((i) => i.description),
+    ["Soup", "Bread"],
+  );
+  assert.equal(
+    reviewedRegisterPreview(left, {
+      ...right,
+      currencyWarning: "Check currency",
+    }),
+    null,
+  );
+  assert.equal(
+    reviewedRegisterPreview(left, read("1 Soup $8.00\n1 Rice $12.00")),
+    null,
+  );
+  assert.equal(
+    reviewedRegisterPreview(left, { ...right, total: "12.00" }),
+    null,
+  );
+}
+{
+  const raw = (s: string) => scan(s).receiptText;
+  const wrong = { ...scan(""), merchantName: "No cheese" };
+  const a = raw("River Cafe #1245\n33 Market St");
+  const b = raw("River Cafe #1245 Special\n33 Market St");
+  assert.equal(pairedShopLines(wrong, a, b).merchantName, "River Cafe");
+  assert.equal(
+    pairedShopLines(wrong, a, raw("River Cafe #1246\n33 Market St")),
+    wrong,
+  );
+  const counted = {
+    ...wrong,
+    items: [
+      { description: "Adult", amount: "20.00", quantity: 4, unitPrice: "5.00" },
+    ],
+  };
+  assert.equal(
+    separateMenuExtensions(
+      counted,
+      raw("Qty Description Total Tax\n4 Adult 20.00 SR"),
+    ).items[0].description,
+    "4 × Adult",
+  );
+  assert.equal(
+    separateMenuExtensions(
+      counted,
+      raw("Qty Description Total Tax\n3 Adult 20.00 SR"),
+    ),
+    counted,
+  );
+}
+{
+  const ticket = [
+    "River Kitchen",
+    "Restaurant",
+    "15 Rue Centrale",
+    "75006 PARIS",
+    "TEL 01.22.33.44.55",
+    "Table 1",
+    "1 Verre Vin 6.00",
+    "1 Pizza 6.00",
+    "HT Service Compris TVA TTC",
+    "TVA 20% 10.00 2.00 12.00",
+    "TOTAL 12.00",
+    "03-06-2024 12:00:00",
+    "RCS. 123 456 789 01234",
+  ].join("\n");
+  const read = (s: string) => ({
+    ...scan(s),
+    billDate: day,
+    total: "12.00",
+    currencySource: "user_default" as const,
+  });
+  const other = ticket.replace("Pizza", "Piz2a");
+  const result = reviewedRegisterPreview(read(ticket), read(other));
+  assert.equal(result?.currency, "EUR");
+  assert.equal(result?.merchantName, "River Kitchen");
+  assert.equal(result?.items.length, 2);
+  assert.equal(result?.tax, null);
+  assert.equal(result?.requiresReview, true);
+  for (const conflict of [
+    other.replace("6.00", "7.00"),
+    other.replace("PARIS", "LYON"),
+    other.replace("Piz2a", "Pie"),
+    other + "\nUSD",
+    other.replace("RCS", "Ref"),
+  ])
+    assert.equal(reviewedRegisterPreview(read(ticket), read(conflict)), null);
+}
+{
+  const phone = scan(
+    "River Cafe\n1 Soup 4.00\n2 Tea 6.00\n@ 3.00\nSubtotal 10.00\nTax 1.00\nTotal 11.00",
+  );
+  const bill = {
+    ...scan("River Cafe\n€ 4.00"),
+    merchantName: "River Cafe",
+    billDate: day,
+    currencyWarning: "Check currency",
+    subtotal: "10.00",
+    tax: "1.00",
+    total: "11.00",
+    items: [{ description: "Table 22", amount: "22.00" }],
+  };
+  const visual = {
+    merchant_raw: "River Cafe",
+    transaction_date: day.slice(0, 10),
+    total: 11,
+    subtotal: 10,
+    tax: 1,
+    line_items: [
+      { description: "Soup", quantity: 1, amount: 4, confidence_score: 95 },
+      {
+        description: "Tea",
+        quantity: 2,
+        unit_price: 3,
+        amount: 6,
+        confidence_score: 95,
+      },
+    ],
+  };
+  const result = reviewFinalRead(
+    bill,
+    bill.receiptText,
+    phone.receiptText,
+    visual,
+  );
+  assert.equal(result.currencyWarning, bill.currencyWarning);
+  assert.equal(result.requiresReview, true);
+  assert.deepEqual(
+    result.items.map((i) => i.amount),
+    ["4.00", "6.00"],
+  );
+  const conflict = reviewFinalRead(bill, bill.receiptText, phone.receiptText, {
+    ...visual,
+    tax: 2,
+  });
+  assert.deepEqual(conflict.items, bill.items);
+}
+console.log("Cross-read receipt checks passed");

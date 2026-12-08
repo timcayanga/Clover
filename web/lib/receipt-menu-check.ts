@@ -260,6 +260,60 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
     const k = matches[0],
       tail = lines[k + 1] ?? "",
       following = priced.exec(lines[k + 2] ?? "");
+    // A beverage choice can sit between two priced purchases while
+    // the phone places the first price on its own line.
+    if (
+      /\b(?:drink|beverage|soda|juice|tea|coffee)\b/i.test(item.description) &&
+      /^[a-z][a-z '-]{2,32}$/i.test(tail) &&
+      next?.amount &&
+      following &&
+      following[2] === next.amount &&
+      dish(following[1]) === norm(next.description) &&
+      !/\b(?:total|tax|server|charge|payment|discount|subtotal|tip|cash|table|order|guest|change|tender|service|paid|receipt)\b/i.test(
+        tail,
+      ) &&
+      !p.items.some((row) => norm(row.description) === norm(tail))
+    ) {
+      const matches = other.filter((line, j) => {
+        const after = priced.exec(other[j + 1] ?? "");
+        return (
+          line === tail &&
+          dish(other[j - 2] ?? "") === norm(item.description) &&
+          other[j - 1]?.replace(/^[$£€₱]/, "") === item.amount &&
+          after?.[2] === next.amount &&
+          !!after &&
+          dish(after[1]) === norm(next.description)
+        );
+      });
+      if (matches.length === 1) {
+        changed = true;
+        return { ...item, description: item.description + " · " + tail };
+      }
+    }
+    // A final exclusion belongs to the dish only when both reads
+    // put it between the same price and the same dining-mode marker.
+    if (
+      !next &&
+      /^no [a-z][a-z '-]{1,28}$/i.test(tail) &&
+      /^(?:eat-in|dine-in|take-out|to go)$/i.test(lines[k + 2] ?? "") &&
+      !/\b(?:tax|change|charge|tip|refund|payment)\b/i.test(tail)
+    ) {
+      const hits = other.filter((line, j) => {
+        const before = priced.exec(other[j - 1] ?? "");
+        return (
+          line.replace(/^(?:tio|ro) /i, "no ").toLowerCase() ===
+            tail.toLowerCase() &&
+          before &&
+          before[2] === item.amount &&
+          dish(before[1]) === norm(item.description) &&
+          other[j + 1] === lines[k + 2]
+        );
+      });
+      if (hits.length === 1) {
+        changed = true;
+        return { ...item, description: item.description + " · " + tail };
+      }
+    }
     if (
       !/^(?:w[./] *|with |add |extra |no |ground |shredded |grilled |roasted |fried )[a-z][a-z '&.-]{1,36}$/i.test(
         tail,
@@ -703,6 +757,7 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
   if (!a || !b || a === b) return p;
   const vocabulary = new Set([
     ...menuWords,
+    "veggie",
     "drink",
     "vegetarian",
     "traditional",
@@ -739,7 +794,57 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
     if (!item.amount) return item;
     const l = left.get(cents(item.amount)),
       r = right.get(cents(item.amount));
-    if (!l || !r) return item;
+    if (!r) return item;
+    // Short menu abbreviations are ambiguous. Only accept an observed
+    // r/n repair when the entire label matches at this price and the
+    // original spelling occurs once in the other transcript.
+    const words = item.description.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    const abbreviated = item.description
+      .match(/\b[a-z]{3,9}r\b/gi)
+      ?.find((word) =>
+        /^(?:blkbn|chkn|bcn|brwn|grn|onion|salmon|chicken)$/i.test(
+          word.slice(0, -1) + "n",
+        ),
+      );
+    if (
+      abbreviated &&
+      a.toLowerCase().split(abbreviated.toLowerCase()).length === 2
+    ) {
+      const corrected =
+        abbreviated.slice(0, -1) + (abbreviated.endsWith("R") ? "N" : "n");
+      const target = words
+        .map((w) =>
+          w === abbreviated.toLowerCase() ? corrected.toLowerCase() : w,
+        )
+        .join(" ");
+      const matches = r.filter(
+        (row) => row.join(" ").replace(/^1 /, "") === target,
+      );
+      if (matches.length === 1) {
+        changed = true;
+        return {
+          ...item,
+          description: item.description.replace(abbreviated, corrected),
+        };
+      }
+    }
+    if (!l) return item;
+    // A dropped letter can survive both optical reads. Restrict phrase
+    // corrections to common dishes with one matching price in both.
+    if (
+      /\bFench +(?:Toast|Fries|Onion)\b/i.test(item.description) &&
+      [l, r].every(
+        (rows) =>
+          rows.length === 1 &&
+          rows[0].join(" ").replace(/^1 /, "") === words.join(" "),
+      )
+    ) {
+      changed = true;
+      return {
+        ...item,
+        description: item.description.replace(/\bFench\b/i, "French"),
+      };
+    }
     const description = item.description.replace(
       /\b[a-zA-Z1]{5,}\b/g,
       (word) => {

@@ -262,6 +262,9 @@ assert.equal(suggestBillCategory("City Water", ["Monthly bill"])?.name, "Utiliti
 
 {
   const charge=(receiptText:string)=>receiptAdjustmentItems([{description:"Lunch",amount:"20.00"}],{total:"21.70",tax:"1.70",receiptText})[0]?.description;
+  assert.equal(charge("Sales Tax $1.70"),"Sales Tax");
+  assert.equal(charge("Sales Tax $1.07"),"Tax");
+  assert.equal(charge("Sales Tax $1.70\nCity tax 0.25"),"Tax");
   assert.equal(charge("<VAT 8.5% 1.70"),"VAT 8.5%");
   assert.equal(charge("Sales Tax 8.5 $1.70"),"Sales Tax 8.5");
   assert.equal(charge("Sales Tax 8.6 $1.70"),"Tax");

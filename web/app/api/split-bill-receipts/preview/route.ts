@@ -1,3 +1,4 @@
+import { reviewedRegisterPreview } from "@/lib/receipt-service-summary";
 import { pairedMenuPrice, backedMenuPrice } from "@/lib/receipt-price-evidence";
 import {recoverRegisterColumn,recoverRegisterSavings,settledWarehouse,reviewRegisterNumbers} from "@/lib/receipt-register-savings";
 import {pairedUnitColumns} from "@/lib/receipt-unit-columns";
@@ -387,6 +388,7 @@ export async function POST(request: Request) {
           const agreed = offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? corroboratedGuestCheck(preview, phone)
               ?? pairedFoodCheck(preview, phone)
+              ?? reviewedRegisterPreview(preview, phone)
               ?? settledWarehouse(preview, phone)
               ?? pairedCounterMeal(preview, phone)
               ?? pairedUnitColumns(preview, phone)

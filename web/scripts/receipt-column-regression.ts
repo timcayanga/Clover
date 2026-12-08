@@ -1,3 +1,4 @@
+import { retainMenuModifiers } from "../lib/receipt-menu-check";
 import { pairedLeadingPrices } from "../lib/receipt-leading-price";
 import { cashlessGstTable } from "../lib/receipt-cashless-gst";
 import { classifyUnsettledPurchaseDocument as settlementState } from "../lib/purchase-document-payment";
@@ -751,4 +752,48 @@ import { recoverRoundedTaxTable, restorePackSizes } from "../lib/receipt-priced-
   assert.equal(pairedServiceMenu(a,b,{...absent,currency:"EUR"}),null);
   assert.equal(pairedServiceMenu(a,uk("6.00\n2 Soup\n1 Tea 4.00","123 4567 88"),absent),null);
   assert.equal(pairedServiceMenu(disputedMenu,paired,absent),null);
+}
+{
+  const scan = (text: string) => ({
+    ...parseReceiptPhotoText("", "USD"),
+    receiptText: encodeLocalReceiptOcr({ text }),
+  });
+  const a = {
+    ...scan("Fench Toast 4.00"),
+    items: [{ description: "Fench Toast", amount: "4.00" }],
+  };
+  assert.equal(
+    pairedMenuSpelling(a, scan("Cafe\nFench Toast 4.00")).items[0].description,
+    "French Toast",
+  );
+  assert.equal(pairedMenuSpelling(a, scan("Cafe\nFench Toast 5.00")), a);
+  const b = {
+    ...scan("BlkBr Soup .99"),
+    items: [{ description: "BlkBr Soup", amount: "4.99" }],
+  };
+  assert.equal(
+    pairedMenuSpelling(b, scan("1 BlkBn Soup 4.99")).items[0].description,
+    "BlkBn Soup",
+  );
+  assert.equal(pairedMenuSpelling(b, scan("1 BlkBn Salad 4.99")), b);
+}
+{
+  const scan = (text: string) => ({
+    ...parseReceiptPhotoText("", "USD"),
+    receiptText: encodeLocalReceiptOcr({ text }),
+  });
+  const a = {
+    ...scan("Drink 2.00\nLemonade\nBurger 6.00\nNo onions\nEAT-IN"),
+    total: "8.00",
+    items: [
+      { description: "Drink", amount: "2.00" },
+      { description: "Burger", amount: "6.00" },
+    ],
+  };
+  const other = "Drink\n2.00\nLemonade\nBurger 6.00\nTIO onions\nEAT-IN";
+  assert.deepEqual(
+    retainMenuModifiers(a, scan(other)).items.map((i) => i.description),
+    ["Drink · Lemonade", "Burger · No onions"],
+  );
+  assert.equal(retainMenuModifiers(a, scan(other.replace("6.00", "7.00"))), a);
 }

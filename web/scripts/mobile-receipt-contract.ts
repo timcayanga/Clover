@@ -9,6 +9,11 @@ import {
 // Exercise the actual app queue under tsx without pulling React Native type
 // declarations into the server project. Only storage and transport are fakes.
 export async function checkMobileReceiptContract() {
+  await checkScanDate("2026-11-19", "2026-11-19");
+  await checkScanDate("2037-03-18", "2026-12-06");
+}
+
+async function checkScanDate(billDate: string, expected: string) {
   const { SplitReceiptQueue } = createRequire(import.meta.url)(
     "../../mobile/src/offline/split-receipts.ts",
   );
@@ -34,7 +39,7 @@ export async function checkMobileReceiptContract() {
               receiptStorageKey: "split-bill-receipts/test",
               preview: {
                 merchantName: "Cafe",
-                billDate: "2026-11-19",
+                billDate,
                 currency: "PHP",
                 total: "88.00",
                 tax: "8.00",
@@ -42,7 +47,7 @@ export async function checkMobileReceiptContract() {
                 discountParts: ["5.00", "15.00"],
                 items: [{ description: "Coffee", amount: "100.00" }],
                 confidence: 80,
-                receiptText: "Coffee 100",
+                receiptText: "Coffee 100\n" + billDate.split("-").slice(1).concat(billDate.slice(0, 4)).join("/"),
               },
             }),
           ),
@@ -73,6 +78,7 @@ export async function checkMobileReceiptContract() {
     );
     await new Promise((resolve) => setImmediate(resolve));
     const parsed = mobileSplitBillInput.parse(saved);
+    assert.equal(parsed.billDate, expected);
     const payload = mobileSplitBillPayload(parsed);
     assert.deepEqual(
       payload.items.map((i) => [i.description, i.amount]),

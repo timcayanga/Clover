@@ -284,3 +284,167 @@ export function recoverGrossPriceTable(p: Bill): Bill {
     confidence: Math.min(40, p.confidence),
   };
 }
+
+// French restaurant tickets include VAT and service in each menu price.
+// A register ID, local telephone and postal address together can resolve
+// a default currency. Require agreement on every extended price and VAT
+// gross column, with at least one independently balanced net/tax breakdown.
+function frenchTable(p: Bill) {
+  if (
+    !p.total ||
+    !p.billDate ||
+    (p.currency !== "EUR" && p.currencySource !== "user_default") ||
+    [p.tip, p.discount, p.rounding, p.serviceCharge].some(Number)
+  )
+    return null;
+  const text = readLocalReceiptOcrText(p.receiptText);
+  if (
+    !text ||
+    classifyUnsettledPurchaseDocument(text) ||
+    hasConflictingCashSettlement(text) ||
+    /[$£₱]|\b(?:USD|CHF|GBP|CAD|annul[eé]|remise|acompte|pourboire|refund|deposit|discount|change)\b/i.test(
+      text,
+    )
+  )
+    return null;
+  const rows = text
+    .trim()
+    .replace(/(\d),(\d\d)\b/g, "$1.$2")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const merchant = rows[0];
+  const registration = rows.find((s) => /^RCS[. :] +(?:\d *){14}$/i.test(s));
+  const city = rows.slice(2, 6).find((s) => /^\d{5} +[A-Z -]+$/i.test(s));
+  if (
+    !registration ||
+    !city ||
+    !/^[A-Z][A-Z '&.-]{3,58}$/i.test(merchant) ||
+    key(rows[1] ?? "") !== "restaurant" ||
+    !/^TEL *:? *0[1-5](?:[. ]\d\d){4}$/im.test(text)
+  )
+    return null;
+  const vat = rows.findIndex((s) => /^HT.*T[UV]A +[TI][TI]C$/i.test(s));
+  const end = rows.findIndex((s) => /^TOTAL +\d+\.\d\d$/i.test(s));
+  if (
+    vat < 1 ||
+    end <= vat + 1 ||
+    rows[end].split(/ +/)[1] !== p.total ||
+    rows.filter((s) => /^total\b/i.test(s)).length !== 1
+  )
+    return null;
+  const stamp = /\b(\d\d)-(\d\d)-(20\d\d) +\d\d:\d\d:\d\d\b/.exec(
+    rows[end + 1] ?? "",
+  );
+  if (
+    !stamp ||
+    !p.billDate.startsWith([stamp[3], stamp[2], stamp[1]].join("-"))
+  )
+    return null;
+  const gross: string[] = [];
+  let balanced = true;
+  for (const row of rows.slice(vat + 1, end)) {
+    if (/^[BD]ont Service\b/i.test(row)) continue;
+    const parts = prices(row);
+    if (!/^T[UV]A /i.test(row) || parts.length !== 3) return null;
+    if (cents(parts[0]) + cents(parts[1]) !== cents(parts[2])) balanced = false;
+    gross.push(parts[2]);
+  }
+  if (
+    !gross.length ||
+    gross.reduce((s, v) => s + cents(v), 0) !== cents(p.total)
+  )
+    return null;
+  const items = [];
+  let start = vat;
+  while (start > 0) {
+    const m = /^([1-9]\d?) +([a-z][a-z0-9 '&.-]{1,74}) +(\d+\.\d\d)$/i.exec(
+      rows[start - 1],
+    );
+    if (!m) break;
+    if (!cents(m[3]) || /\b(?:total|service|taxe|tva)\b/i.test(m[2]))
+      return null;
+    items.unshift({
+      quantity: Number(m[1]),
+      description: m[2].replace(/^UERRE\b/i, "VERRE"),
+      amount: m[3],
+    });
+    start--;
+  }
+  if (
+    items.length < 2 ||
+    items.reduce((s, i) => s + cents(i.amount), 0) !== cents(p.total) ||
+    [...rows.slice(0, start), ...rows.slice(end + 1)].some(
+      (s) => !/^TEL\b/i.test(s) && prices(s).length,
+    )
+  )
+    return null;
+  return { merchant, registration, city, gross, balanced, items };
+}
+
+export function pairedFrenchTable(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.total ||
+    p.total !== h.total ||
+    p.billDate !== h.billDate ||
+    p.receiptText === h.receiptText ||
+    !/\bRCS\b/i.test(p.receiptText)
+  )
+    return null;
+  const a = frenchTable(p),
+    b = frenchTable(h);
+  if (
+    !a ||
+    !b ||
+    a.merchant !== b.merchant ||
+    a.registration !== b.registration ||
+    a.city !== b.city ||
+    a.gross.join("/") !== b.gross.join("/") ||
+    (!a.balanced && !b.balanced) ||
+    a.items.length !== b.items.length
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (const [i, left] of a.items.entries()) {
+    const right = b.items[i];
+    if (left.amount !== right.amount || left.quantity !== right.quantity)
+      return null;
+    const words = left.description.split(/ +/),
+      other = right.description.split(/ +/);
+    if (words.length !== other.length) return null;
+    for (let j = 0; j < words.length; j++) {
+      if (words[j] === other[j]) continue;
+      // Prefer an observed alphabetic spelling for common OCR confusions.
+      const fold = (s: string) =>
+        s.toUpperCase().replace(/2/g, "Z").replace(/U/g, "V");
+      if (fold(words[j]) !== fold(other[j])) return null;
+      const standard = [words[j], other[j]].filter((word) =>
+        /^(?:verre|provence|vin|olive|pizza|veau|vert|vapeur|vigne|vanille)$/i.test(
+          word,
+        ),
+      );
+      if (standard.length !== 1) return null;
+      words[j] = standard[0];
+    }
+    items.push({
+      ...left,
+      description:
+        (left.quantity > 1 ? left.quantity + " × " : "") + words.join(" "),
+    });
+  }
+  return {
+    ...p,
+    merchantName: a.merchant,
+    currency: "EUR",
+    currencySource: "receipt_location",
+    total: p.total,
+    subtotal: p.total,
+    tax: null,
+    items,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 45),
+  };
+}

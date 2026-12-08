@@ -113,6 +113,13 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
+  if (kind === "Tax") {
+    const sales = [...body.matchAll(/^\s*Sales[ \t]+Tax[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d{2})[ \t]*\r?$/gim)];
+    if (sales.length === 1 && Number(sales[0][1]) === Number(amount) &&
+        !/^\s*(?:total taxes|(?:city|county|state|liquor|resort) tax)\b/im.test(body)) {
+      return "Sales Tax";
+    }
+  }
   // Preserve explicit aggregate tax and gratuity labels only for a
   // unique printed amount. Suggested percentages are not actual charges.
   const named = kind==="Tax" ? "Total Taxes" : kind==="Tip" ? "Gratuity" : null;
