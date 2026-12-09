@@ -1,5 +1,6 @@
 import {corroborateSpelling,needsSpellingView} from "./receipt-detail-spelling";
-import {reviewTable} from "./receipt-register-proof";
+import {splitHeading,corroborateHeading,tenderGap,pairedTender,kitchenGap,pairedKitchen,bulletCandidate, needsColumnSpelling, repeatedColumnWord} from "./receipt-section-table";
+import {registerProof,reviewTable} from "./receipt-register-proof";
 import { reconcilePrintedLabels } from "../../shared/split-bill-experience";
 import { needsInvoiceView, invoiceView } from "./receipt-invoice-view";
 import { reconciledTaxCaption } from "../../shared/split-bill-experience";
@@ -216,7 +217,11 @@ function completeMenu(p: Bill, t: string, other: string) {
 
 // Only request another local view for an identifiable gap.
 export function detailWidth(p: Bill) {
-  return needsStructuralRead(p) ? 1700 : needsSpellingView(p) ? 1100 : null;
+  const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (tenderGap(p, text)) return p.total ? 1100 : 1700;
+  if (kitchenGap(p, text)) return 1700;
+  if (bulletCandidate(p, text) || needsColumnSpelling(p, text)) return 1100;
+  return needsStructuralRead(p) ? 1700 : needsSpellingView(p) || splitHeading(p,text) ? 1100 : null;
 }
 export function needsDetailRead(p: Bill) {
   return detailWidth(p) !== null;
@@ -289,6 +294,57 @@ export function recoverDetail(p: Bill, detail: unknown): Bill {
     raw = readLocalReceiptOcrText(p.receiptText);
   if (!raw || !primary.length) return p;
   const other = orderReceiptOpticalLines(extra.opticalLines);
+  const pairedHeading = corroborateHeading(p,raw,other);
+  if (pairedHeading && !needsStructuralRead(p)) return {...pairedHeading,receiptText:attachDetail(p.receiptText,extra.opticalLines)};
+  const tender = pairedTender(p, raw, other);
+  if (tender)
+    return {
+      ...tender,
+      receiptText: attachDetail(p.receiptText, extra.opticalLines),
+    };
+  const kitchen = pairedKitchen(p, raw, primary, extra.opticalLines);
+  if (kitchen)
+    return {
+      ...kitchen,
+      receiptText: attachDetail(p.receiptText, extra.opticalLines),
+    };
+  const bullet = bulletCandidate(p, raw);
+  if (
+    bullet &&
+    other.split("\n").includes("TOTAL •" + bullet) &&
+    !/\b(refund|void|return|credit|reversal)\b/i.test(other) &&
+    other.match(/^TOTAL .+$/gim)?.length === 1
+  ) {
+    const checked = registerProof(
+      p,
+      raw.replace("TOTAL -" + bullet, "TOTAL •" + bullet),
+    );
+    if (
+      checked?.total === bullet &&
+      checked.items.length === p.items.length &&
+      checked.items.every(
+        (item, i) =>
+          item.description === p.items[i].description &&
+          item.amount === p.items[i].amount,
+      )
+    )
+      return {
+        ...checked,
+        reviewedSectionEvidence: "paired-price-mark",
+        requiresReview: true,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(40, p.confidence),
+        receiptText: attachDetail(p.receiptText, extra.opticalLines),
+      };
+  }
+  if (needsColumnSpelling(p, raw)) {
+    const updated = repeatedColumnWord(p, primary, extra.opticalLines);
+    if (updated)
+      return {
+        ...updated,
+        receiptText: attachDetail(p.receiptText, extra.opticalLines),
+      };
+  }
   if (!needsStructuralRead(p)) {
     const spelling = corroborateSpelling(p, extra.opticalLines);
     if (spelling !== p)

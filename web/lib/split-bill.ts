@@ -123,8 +123,10 @@ export type ReceiptPreviewAccountMatch = {
 
 export type ReceiptPreviewResult = {
   deviceCardTable?: boolean;
+  reviewedSectionEvidence?: "scoped-tax" | "paired-columns" | "paired-price-mark";
   invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;
+  alternateOpticalDate?: string;
   deviceItemEvidence?: string;
   discountParts?: string[];
   reviewOnlyItems?: {description:string;amount:string}[];

@@ -16,6 +16,7 @@ export type Preview = {
   deviceCardTable?: boolean;
   invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;
+  alternateOpticalDate?: string;
   merchantName: string | null;
   billDate: string | null;
   currency: string;
@@ -416,7 +417,9 @@ function merge(row: PendingBill, p: Preview): PendingBill {
         invalidTitle(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
-      : p.disputedSaleDate ? row.date : printedDate ||
+      : p.disputedSaleDate
+        ? (p.alternateOpticalDate && p.requiresReview && scanDate ? scanDate : row.date)
+        : printedDate ||
         (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even

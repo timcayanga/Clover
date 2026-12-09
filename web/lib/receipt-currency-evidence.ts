@@ -29,6 +29,8 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const before = line.slice(0, match.index);
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
+    // Masked account suffixes can end in three letters that resemble an ISO code.
+    if (/[x*•]{2,}\d{0,6}$/i.test(before) && !/^\s*\d+[.,]\d{2}/.test(after)) continue;
     // SVC is also an ISO code. A service charge is not a currency declaration.
     if (/^SVC$/i.test(raw) && /^\s*(?:chg|charge|fee)\b/i.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();

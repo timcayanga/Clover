@@ -1,3 +1,4 @@
+import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
 import { trimMerchantAddress } from "@/lib/receipt-printed-context";
 import { corroboratedSummary } from "@/lib/receipt-register-proof";
 import { extendedVatInvoice } from "@/lib/receipt-invoice-view";
@@ -687,6 +688,8 @@ export async function POST(request: Request) {
           if (offlineSync && !partial && !devicePreview) preview = corroboratedSummary(preview, rawTable, otherText);
           if (offlineSync && !partial) preview = preservePrintedLabels(namedTaxItem(preview, rawTable), rawTable, otherText);
           if (offlineSync) preview = trimMerchantAddress(preview,rawTable);
+          if (offlineSync && phone && !devicePreview && !hasUncertainPhotoDate(phone.receiptText))
+            preview = reconcileInvoiceHeader(preview, phone, readLocalReceiptOcrText(phone.receiptText) ?? "");
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

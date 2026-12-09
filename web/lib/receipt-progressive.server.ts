@@ -153,6 +153,31 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     return null;
   // Hash-bound OCR must independently reconstruct every product and the
   // repeated tender before bypassing cloud OCR. Keep the result reviewable.
+  // These markers are rebuilt by parseDeviceReceipt from hash-bound optical
+  // evidence. Keep the reconstructed editable table instead of replacing it
+  // with an independent read. Never authorize a group allocation from it.
+  if (
+    preview.reviewedSectionEvidence &&
+    primary.opticalLines?.length &&
+    preview.requiresReview &&
+    preview.itemAmountsNeedReview &&
+    preview.merchantName &&
+    preview.billDate &&
+    !preview.disputedSaleDate &&
+    !preview.currencyWarning &&
+    !hasUncertainPhotoDate(preview.receiptText) &&
+    !hasConflictingReceiptTotalReading(primary.opticalLines) &&
+    !preview.reviewOnlyItems?.length &&
+    !preview.invoiceSuggestion &&
+    preview.total &&
+    !hasConflictingCashSettlement(text) &&
+    editableReceiptItems(preview).reduce(
+      (sum, i) => sum + Math.round(Number(i.amount) * 100),
+      0,
+    ) === Math.round(Number(preview.total) * 100)
+  ) {
+    return { verified: preview, suggestion: null };
+  }
   const till = primary.opticalLines?.length && canadianTill(preview,text);
   if (till && !hasUncertainPhotoDate(preview.receiptText) && JSON.stringify(till.items)===JSON.stringify(preview.items)) return {verified:till,suggestion:null};
   const paid = primary.opticalLines?.length && paidSurveyOrder(preview,text);

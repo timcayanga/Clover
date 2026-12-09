@@ -1,3 +1,4 @@
+import { tradingHeading, sectionTable, countedInclusiveCash, merchantDomain } from "./receipt-section-table";
 import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
 import { joinBrokenWords, recoverDetail, reviewOpticalTable } from "./receipt-optical-recovery";
 import { countedSale, printedInvoiceSuggestion, sizeSaleForReview } from "./receipt-counted-sale";
@@ -551,9 +552,10 @@ function printedServiceBreakdown(
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const result = parsePrimaryReceipt(evidence, currency);
   if (!result || result.reliable) return result;
+  const primary = tradingHeading(result.preview,readLocalReceiptOcrText(result.preview.receiptText)??"");
   const preview = evidence && typeof evidence === "object" && "detail" in evidence
-    ? recoverDetail(result.preview, evidence.detail)
-    : result.preview;
+    ? recoverDetail(primary, evidence.detail)
+    : primary;
   return { ...result, preview: joinBrokenWords(preview) };
 }
 function parsePrimaryReceipt(evidence:unknown,currency:string) {
@@ -568,8 +570,17 @@ function parsePrimaryReceipt(evidence:unknown,currency:string) {
   }};
   if (classifyUnsettledPurchaseDocument(text)) return { ...result, preview: p };
   const fields=printedFields(p,text);
-  const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : datedGuestCheck(fields,text);
+  const corrected = merchantDomain(
+    hasUncertainPhotoDate(p.receiptText)
+      ? { ...fields, billDate: p.billDate }
+      : datedGuestCheck(fields, text),
+    text,
+  );
   const optics = readReceiptOpticalEvidence(p.receiptText);
+  const section =
+    countedInclusiveCash(corrected, text) ??
+    sectionTable(corrected, text, optics);
+  if (section) return { ...result, reliable: false, preview: section };
   const register = !hasConflictingReceiptTotalReading(optics) && !hasConflictingCashSettlement(text)
     ? registerProof(corrected, text) ?? offsetPriceColumn(corrected,text,optics) : null;
   const sale = register ?? reviewOpticalTable(corrected,text,optics) ?? countedSale(corrected, text) ?? sizeSaleForReview(corrected,text);

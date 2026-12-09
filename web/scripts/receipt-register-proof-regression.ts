@@ -293,6 +293,300 @@ assert.equal(
   null,
 );
 assert.equal(shiftedTender(base, [...tilted, box("Cake", 0.1, 0.1)]), null);
-const branch={...cad,merchantName:"MARKET 118 TORONTO"};
-assert.equal(trimMerchantAddress(branch,"MARKET 118 TORONTO\nTORONTO ON").merchantName,"MARKET");
-assert.equal(trimMerchantAddress(branch,"MARKET 118 TORONTO"),branch);
+const branch = { ...cad, merchantName: "MARKET 118 TORONTO" };
+assert.equal(
+  trimMerchantAddress(branch, "MARKET 118 TORONTO\nTORONTO ON").merchantName,
+  "MARKET",
+);
+assert.equal(trimMerchantAddress(branch, "MARKET 118 TORONTO"), branch);
+
+import {
+  sectionTable,
+  repeatedColumnWord,
+  needsColumnSpelling,
+  bulletCandidate,
+} from "../lib/receipt-section-table";
+import type { OpticalTextLine } from "../../shared/device-text-evidence";
+{
+  const blank = {
+    ...p,
+    total: null,
+    billDate: null,
+    items: [],
+    merchantName: "Your local store",
+  };
+  const copy =
+    "Market\nYour local store:\n12/21/2020 08:10 AM\nHEALT\nH RECEIPT\n123456789 BAND\nAID $4.00 +\nTAX $0.20\nHEALTH IT\nEM TOTAL $4.20\nFSA/HRA";
+  const h = sectionTable(blank, copy, []);
+  assert.equal(h?.merchantName, "Market");
+  assert.equal(h?.billDate?.slice(0, 10), "2020-12-21");
+  assert.equal(h?.items[0].description, "BAND AID");
+  assert.equal(h?.total, "4.20");
+  assert.ok(h?.requiresReview);
+  assert.equal(sectionTable(blank, copy.replace("4.20", "4.21"), []), null);
+  assert.equal(sectionTable({ ...blank, total: "8.20" }, copy, []), null);
+  assert.equal(sectionTable(blank, "REFUND\n" + copy, []), null);
+  const line = (text: string, x: number, y: number): OpticalTextLine => ({
+    text,
+    box: [x, y, x + 0.12, y + 0.04],
+    confidence: 0.75,
+  });
+  const lines = [
+    line("1,00", 0.5, 0.3),
+    line("1,00", 0.5, 0.4),
+    line("2,00€", 0.8, 0.29),
+    line("3,00 €", 0.8, 0.39),
+    line("TOMATO RED", 0.1, 0.3),
+    line("SALAD", 0.1, 0.34),
+    line("TOMATO GREEN", 0.1, 0.4),
+  ];
+  const text =
+    "CAJA 1 04/02/2021 12:30\nCantidad\nDescripción\nImporte\nN°.de Artículos: 2\nTotal : 5,00 €";
+  const euro = { ...blank, currency: "EUR" };
+  const table = sectionTable(euro, text, lines);
+  assert.equal(table?.billDate?.slice(0, 10), "2021-02-04");
+  assert.deepEqual(
+    table?.items.map((i) => i.description),
+    ["TOMATO RED SALAD", "TOMATO GREEN"],
+  );
+  assert.equal(sectionTable(euro, text, lines.slice(1)), null);
+  assert.equal(sectionTable(euro, text.replace("5,00", "5,20"), lines), null);
+  assert.equal(
+    sectionTable({ ...euro, participants: ["A"] }, text, lines),
+    null,
+  );
+  const damaged = [
+    line("TOMATO RED", 0.1, 0.3),
+    line("TOMATO GREEN", 0.1, 0.4),
+  ];
+  const raw = [
+    line("TOMATO".replace("M", "N") + " RED", 0.1, 0.3),
+    line("TOMATO".replace("T", "F") + " GREEN", 0.1, 0.4),
+  ];
+  const bill = {
+    ...table!,
+    items: raw.map((i) => ({ description: i.text, amount: "2.50" })),
+  };
+  assert.ok(needsColumnSpelling(bill, text));
+  assert.deepEqual(
+    repeatedColumnWord(bill, raw, damaged)?.items.map((i) => i.description),
+    damaged.map((i) => i.text),
+  );
+  assert.equal(repeatedColumnWord(bill, raw, damaged.slice(1)), null);
+  const signed = { ...blank, currency: "GBP", itemAmountsNeedReview: true };
+  const dots = "1 Tea •2.00\n1 Soup •4.00\nTOTAL -6.00";
+  assert.equal(bulletCandidate(signed, dots), "6.00");
+  assert.equal(bulletCandidate(signed, "REFUND\n" + dots), null);
+  assert.equal(bulletCandidate(signed, dots.replaceAll("•", "")), null);
+}
+
+import {
+  countedInclusiveCash,
+  merchantDomain,
+  pairedTender,
+  pairedKitchen,
+} from "../lib/receipt-section-table";
+import { readPrintedReceiptCurrency } from "../lib/receipt-currency-evidence";
+{
+  const blank = { ...p, total: null, items: [], itemAmountsNeedReview: true };
+  const cash = "CASH 20.00\nTotal: 14.30\nChange Due 5.10";
+  assert.equal(
+    pairedTender(
+      { ...blank, total: "14.30" },
+      cash,
+      cash.replace("14.30", "14.90"),
+    )?.total,
+    "14.90",
+  );
+  assert.equal(pairedTender(blank, cash, cash), null);
+  assert.equal(
+    pairedTender(blank, cash, "REFUND\n" + cash.replace("14.30", "14.90")),
+    null,
+  );
+  const grocery = "TOTAL TAX\n45.50\nCARD TENDER 45 50\nCASH CHANGE 00";
+  const detail = "SUBTOTAL 45.50\nTOTAL TAX .00\n45.50\nCARD TENDER 45.50";
+  assert.equal(pairedTender(blank, grocery, detail)?.total, "45.50");
+  assert.equal(
+    pairedTender(blank, grocery, detail.replace(".00", ".10")),
+    null,
+  );
+  assert.equal(readPrintedReceiptCurrency("acct:xxx2KGS"), null);
+  assert.equal(readPrintedReceiptCurrency("TOTAL KGS 40.00")?.currency, "KGS");
+  const banner = { ...blank, merchantName: "MasterCard accepted" };
+  assert.equal(
+    merchantDomain(banner, "-Cafe Bay\nGST (RM)\ninfo@cafebay.com.my")
+      .merchantName,
+    "Cafe Bay",
+  );
+  assert.equal(
+    merchantDomain(banner, "Cafe Bay\nGST (RM)\ninfo@other.com.my"),
+    banner,
+  );
+  const market = { ...blank, currency: "MYR", total: "8.50" };
+  const receipt =
+    "Description Amount\nPaper\n2pc @ 3.00 6.00 T\nPen 2.30 T\nTotal RM Incl. of GST 8.50\nCash -10.00\nCHANGE 1.70\nItem Count 3\nGST Summary Amount (RM) Tax (RM)\nT@ 6% 7.83 0.47\nTotal Savings 0.00";
+  const corrected = countedInclusiveCash(market, receipt);
+  assert.equal(corrected?.total, "8.30");
+  assert.ok(corrected?.requiresReview);
+  assert.equal(corrected?.items[0].quantity, 2);
+  for (const bad of [
+    receipt.replace("1.70", "1.50"),
+    receipt.replace("7.83", "7.84"),
+    receipt.replace("Count 3", "Count 4"),
+    "VOID\n" + receipt,
+  ])
+    assert.equal(countedInclusiveCash(market, bad), null);
+  const line = (text: string, x: number, y: number): OpticalTextLine => ({
+    text,
+    box: [x, y, x + 0.1, y + 0.02],
+  });
+  const menu = "Table: 2\n> No ice\nAMOUNT DUE:";
+  const rows = [
+    line("Table: 2", 0.1, 0.1),
+    line("1 Soup", 0.1, 0.2),
+    line("> No salt", 0.1, 0.24),
+    line("1 Rice", 0.1, 0.3),
+    line("1 Tea", 0.1, 0.4),
+    line("3.20", 0.7, 0.18),
+    line("1.00", 0.7, 0.28),
+    line("2.00", 0.7, 0.38),
+    line("SUB TOTAL:", 0.1, 0.5),
+    line("AMOUNT DUE:", 0.1, 0.6),
+    line("$6.20", 0.7, 0.58),
+  ];
+  assert.deepEqual(
+    pairedKitchen(blank, menu, rows, rows)?.items.map((i) => i.description),
+    ["Soup", "Rice", "Tea"],
+  );
+  assert.equal(
+    pairedKitchen(
+      blank,
+      menu,
+      rows,
+      rows.filter((l) => l.text !== "Tea" && l.text !== "1 Tea"),
+    ),
+    null,
+  );
+  assert.equal(
+    pairedKitchen(
+      blank,
+      menu,
+      rows,
+      rows.filter((l) => l.text !== "1.00"),
+    ),
+    null,
+  );
+}
+{
+  const menu =
+    "Table: 3\n2 Soup 8.00\nLunch Menu (8.00)\n1 Tea 2.00\nLunch Menu (2.00)\nSUB TOTAL: 10.00\nTax 1: 1.00\nTOTAL: 11.00\n15% Gratuity = $1.50";
+  const blank = { ...p, total: null, items: [] };
+  const parsed = sectionTable(blank, menu, []);
+  assert.equal(parsed?.items.length, 2);
+  assert.equal(parsed?.items[0].amount, "8.00");
+  assert.equal(parsed?.items[0].quantity, 2);
+  assert.equal(parsed?.total, "11.00");
+  assert.ok(parsed?.requiresReview);
+  assert.equal(sectionTable(blank, menu.replace("(8.00)", "(7.00)"), []), null);
+  assert.equal(sectionTable(blank, menu.replace("11.00", "12.00"), []), null);
+}
+import { reconcileInvoiceHeader } from "../lib/receipt-section-table";
+{
+  const receipt =
+    "info@marketplace.de\n13. 06. 2020 11:02:48\n2 x Soup 3,00 6,00\n1 x Tea 1,50\nRechnungsbetrag EUR 7,50\nBar gegeben 10,00\nRückgeld 2,50";
+  const phone = {
+    ...p,
+    merchantName: "Marketplace",
+    currency: "EUR",
+    billDate: "2020-06-13",
+    total: null,
+    items: [],
+  };
+  const parsed = sectionTable(phone, receipt, [])!;
+  assert.equal(parsed.total, "7.50");
+  assert.equal(parsed.items.length, 2);
+  assert.equal(sectionTable(phone, receipt.replace("2,50", "2,70"), []), null);
+  const server = {
+    ...parsed,
+    billDate: "2020-05-13",
+    merchantName: "Markatplace",
+  };
+  const merged = reconcileInvoiceHeader(server, parsed, receipt);
+  assert.equal(merged.billDate?.slice(0, 10), "2020-05-13");
+  assert.ok(merged.disputedSaleDate);
+  assert.equal(merged.merchantName, "Marketplace");
+  assert.equal(merged.items, server.items);
+  assert.equal(
+    reconcileInvoiceHeader(server, { ...parsed, total: "9.50" }, receipt),
+    server,
+  );
+}
+
+import { createHash } from "node:crypto";
+import { deviceBillRead } from "../lib/receipt-progressive.server";
+{
+  const bytes = Buffer.from("synthetic section receipt");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const read = (total: string) => {
+    const text = [
+      "City Market",
+      "Better everyday",
+      "12/21/2020 08:10 PM",
+      "HEALT",
+      "H RECEIPT",
+      "123456789 BAND",
+      "AID $4.00 +",
+      "TAX $0.20",
+      "HEALTH IT",
+      "EM TOTAL $" + total,
+      "FSA/HRA plans",
+    ].join("\n");
+    return {
+      sha256,
+      primary: {
+        version: 1,
+        source: "google_mlkit",
+        pagesRead: 1,
+        totalPages: 1,
+        complete: true,
+        durationMs: 100,
+        text,
+        opticalLines: text.split("\n").map((text, i) => ({
+          text,
+          confidence: 0.9,
+          box: [0.1, 0.04 + i * 0.06, 0.8, 0.08 + i * 0.06],
+        })),
+      },
+    };
+  };
+  const result = deviceBillRead(read("4.20"), "USD", bytes)?.verified;
+  assert.equal(result?.total, "4.20");
+  assert.equal(result?.items[0].description, "BAND AID");
+  assert.ok(result?.requiresReview);
+  assert.ok(result?.itemAmountsNeedReview);
+  assert.equal(
+    deviceBillRead(read("4.20"), "USD", Buffer.from("different bytes")),
+    null,
+  );
+  assert.ok(!deviceBillRead(read("4.21"), "USD", bytes)?.verified);
+}
+import {
+  tradingHeading,
+  corroborateHeading,
+} from "../lib/receipt-section-table";
+{
+  const text = "Har bour &\nKitchen\nService included";
+  const shop = tradingHeading({ ...p, merchantName: "Service included" }, text);
+  assert.equal(shop.merchantName, "Har bour & Kitchen");
+  assert.equal(
+    corroborateHeading(shop, text, "Harbour &\nKitchen")?.merchantName,
+    "Harbour & Kitchen",
+  );
+  assert.equal(corroborateHeading(shop, text, "Harbor &\nKitchen"), null);
+  const legal = { ...p, merchantName: "Dining Co Sdn Bhd" };
+  assert.equal(
+    tradingHeading(legal, "Park Gri11\nDining Co Sdn Bhd").merchantName,
+    "Park Grill",
+  );
+  assert.equal(tradingHeading(legal, "Welcome\nDining Co Sdn Bhd"), legal);
+}

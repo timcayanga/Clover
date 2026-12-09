@@ -442,13 +442,13 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     await parallel.close();
     console.log("PASS fresh transfer overlaps recognition and finalizes once with durable evidence");
   }
-  for (const edited of [false,true]) {
+  for (const alternate of [false,true]) for (const edited of [false,true]) {
     let savedDate;
     const disputed = new SplitReceiptQueue(store,{
       ...services, changed:()=>{}, saved:()=>{},
       read:async()=>({preview,evidence:null}),
       upload:async()=>({attemptId:"date",receiptStorageKey:"source",preview:{
-        ...preview,billDate:null,disputedSaleDate:true,receiptText:"11/19/26"
+        ...preview,billDate:alternate?"2026-10-15":null,alternateOpticalDate:alternate?"2026-11-19":undefined,requiresReview:true,disputedSaleDate:true,receiptText:"11/19/26"
       }}),
       save:async(_,body)=>{savedDate=body.billDate;return {id:"date"};},
     });
@@ -457,7 +457,7 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     if(edited) await disputed.update("scan",{date:"2026-11-20"});
     disputed.connect(true);
     await settle();
-    assert.equal(savedDate,edited?"2026-11-20":seed.date);
+    assert.equal(savedDate,edited?"2026-11-20":alternate?"2026-10-15":seed.date);
     await disputed.close();
   }
   let queue=new SplitReceiptQueue(store,services);

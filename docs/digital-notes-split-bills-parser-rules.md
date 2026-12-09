@@ -223,3 +223,12 @@ disputes against the original and record them separately from the frozen score.
 - The server may skip further image recognition only for a supported tender layout that it can reconstruct from the matching image evidence. Keep review flags. Never use this shortcut to authorize a split.
 - When weak spelling has another plausible reading on the page, Android may use a bounded local detail view. Keep the original image identity. Require the same printed position and stronger evidence. Preserve uncertainty and user edits on sync.
 - Run `web/scripts/receipt-register-proof-regression.ts` with the existing receipt regressions. Include negative cases for conflicting totals, changes in quantity, ambiguous columns, conflicting countries and weaker spelling evidence.
+
+### Preserving the first read through sync
+
+- Reconstruct supported receipt sections from the image-bound optical evidence on the server. Never trust a client flag claiming that the arithmetic passed. Keep the source transcript and any alternate optical view separate from the suggested items.
+- A health-purchase copy can show only eligible items. Its scoped total must match those items plus tax. A reimbursement summary is not an additional purchase. Keep the result reviewable.
+- For tilted quantity columns, use the printed count, column positions and total together. For dining checks with kitchen instructions, require both optical views to agree on the price column. Do not charge unpriced instructions, repeated parenthesized prices or suggested tips.
+- Use a bounded extra local view for specific ambiguities. A minus-like mark needs explicit bullet evidence in the other view, repeated bullet prices and reconciled department counts and subtotals. Keep review required before splitting. Never infer missing purchases from a cash difference.
+- A matched merchant domain can correct a payment banner or a damaged name. Conflicting dates remain disputed. Preserve the independently read server date when the phone proposes a different invoice date.
+- Measure first editable fields and persisted readback separately. Preserve the original reference scores when correcting labels from the photographs. Record any quantity representation differences separately.
