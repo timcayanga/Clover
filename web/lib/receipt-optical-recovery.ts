@@ -1,3 +1,5 @@
+import {corroborateSpelling,needsSpellingView} from "./receipt-detail-spelling";
+import {reviewTable} from "./receipt-register-proof";
 import { reconcilePrintedLabels } from "../../shared/split-bill-experience";
 import { needsInvoiceView, invoiceView } from "./receipt-invoice-view";
 import { reconciledTaxCaption } from "../../shared/split-bill-experience";
@@ -213,7 +215,13 @@ function completeMenu(p: Bill, t: string, other: string) {
 }
 
 // Only request another local view for an identifiable gap.
+export function detailWidth(p: Bill) {
+  return needsStructuralRead(p) ? 1700 : needsSpellingView(p) ? 1100 : null;
+}
 export function needsDetailRead(p: Bill) {
+  return detailWidth(p) !== null;
+}
+function needsStructuralRead(p: Bill) {
   const initial = readLocalReceiptOcrText(p.receiptText) ?? "";
   if (needsInvoiceView(p, initial)) return true;
   if (
@@ -281,6 +289,15 @@ export function recoverDetail(p: Bill, detail: unknown): Bill {
     raw = readLocalReceiptOcrText(p.receiptText);
   if (!raw || !primary.length) return p;
   const other = orderReceiptOpticalLines(extra.opticalLines);
+  if (!needsStructuralRead(p)) {
+    const spelling = corroborateSpelling(p, extra.opticalLines);
+    if (spelling !== p)
+      return {
+        ...spelling,
+        receiptText: attachDetail(p.receiptText, extra.opticalLines),
+      };
+    return p;
+  }
   const cash =
     invoiceView(p, raw, other) ??
     settledTray(p, raw, other) ??
@@ -405,27 +422,6 @@ function safeSale(p: Bill, t: string) {
     !/\b(?:refund|void|cashback|deposit|coupon|discount|return)\b/i.test(t)
   );
 }
-function reviewTable(p: Bill, items: Bill["items"], pay: number) {
-  if (
-    !pay ||
-    (p.total && minor(p.total) !== pay) ||
-    !items.length ||
-    items.some((i) => !minor(i.amount)) ||
-    items.reduce((s, i) => s + Number(minor(i.amount)), 0) !== pay
-  )
-    return null;
-  return {
-    ...p,
-    items,
-    total: money(pay),
-    subtotal: money(pay),
-    tax: null,
-    requiresReview: true,
-    itemAmountsNeedReview: true,
-    confidence: Math.min(50, p.confidence),
-  };
-}
-
 // Scale receipts often print weight beside the total. Verify the extension
 // and tax independently, then require the same amount at the cash tender.
 export function weighedSale(p: Bill, t: string, other = "") {

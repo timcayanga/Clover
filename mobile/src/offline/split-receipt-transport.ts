@@ -14,11 +14,11 @@ import type { RemoteReceipt, SplitReceiptQueue } from "./split-receipts";
 type Services = ConstructorParameters<typeof SplitReceiptQueue>[1];
 // Limit the wait on the first preview. The optional task owns its temporary
 // file even if it completes after the deadline. Never mutate a queued scan.
-async function boundedDetailRead(uri: string) {
+async function boundedDetailRead(uri: string, width: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = async () => {
     const { manipulateAsync, SaveFormat } = require("expo-image-manipulator") as typeof import("expo-image-manipulator");
-    const image = await manipulateAsync(uri, [{ resize: { width: 1700 } }], { format: SaveFormat.JPEG, compress: 0.97 });
+    const image = await manipulateAsync(uri, [{ resize: { width } }], { format: SaveFormat.JPEG, compress: 0.97 });
     if (image.uri === uri) return;
     try {
       return (await readReceiptEvidence(image.uri, false))?.primary;
@@ -58,13 +58,14 @@ export async function readOriginalReceipt(
     if (preview && !parsed?.reliable && evidence.primary.source === "google_mlkit" && evidence.primary.complete) {
       try {
         const recovery = require("../../../web/lib/receipt-optical-recovery") as {
-          needsDetailRead: (preview: Preview) => boolean;
+          detailWidth: (preview: Preview) => number | null;
           recoverDetail: (preview: Preview, detail: unknown) => Preview;
         };
-        if (recovery.needsDetailRead(preview)) {
+        const width = recovery.detailWidth(preview);
+        if (width) {
           // The original stays the upload and hash identity. This temporary
           // local view is only used to corroborate damaged text.
-          const detail = await boundedDetailRead(uri);
+          const detail = await boundedDetailRead(uri, width);
           const improved = recovery.recoverDetail(preview, detail);
           if (improved !== preview) {
             evidence.detail = detail;

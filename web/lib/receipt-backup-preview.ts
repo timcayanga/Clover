@@ -1,3 +1,4 @@
+import {inclusiveCashProof} from "./receipt-register-proof";
 import { reconcileRepeatedUnitPrices } from "./receipt-column-corroboration";
 import { taxIncludedBasket, singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
@@ -1656,6 +1657,13 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   if (!audit.schemaValidated || (p.backupParser?.confidence ?? 0) < 85)
     return p;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
+  if (!classifyUnsettledPurchaseDocument(text) && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(readReceiptOpticalEvidence(local.receiptText)) &&
+      !/^(?:void|refund|cancelled|unpaid|return)\b/im.test(text) &&
+      (!local.total || local.total === p.total) && !p.reviewOnlyItems?.length) {
+    const included = inclusiveCashProof(p, text, backup);
+    if (included) return included;
+  }
   const printed = asText(backup.merchant_raw);
   // Only repair an incomplete basket. Preserve any already balanced interpretation.
   const visualTotal = asAmount(backup.total);

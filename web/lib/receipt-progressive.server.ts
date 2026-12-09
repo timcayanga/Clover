@@ -1,3 +1,5 @@
+import {tenderTable,sameTenderAcrossViews} from "./receipt-register-proof";
+import {hasConflictingReceiptTotalReading} from "./local-receipt-ocr-envelope";
 import { sidewaysRegister, paidSurveyOrder, canadianTill } from "./receipt-optical-recovery";
 import { withoutExchangePolicy } from "./receipt-counted-sale";
 import {supportedPhoneTable} from "./receipt-balanced-columns";
@@ -159,6 +161,28 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   if (sideways && !hasUncertainPhotoDate(preview.receiptText) && sideways.total === preview.total && sideways.merchantName === preview.merchantName &&
       JSON.stringify(sideways.items) === JSON.stringify(preview.items)) {
     return { verified: sideways, suggestion: null };
+  }
+  const detail = "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
+  if (primary.complete && primary.opticalLines?.length && detail?.complete && detail.opticalLines?.length &&
+      preview.billDate && detail.opticalLines.some(line=>line.text.trim()===preview.billDate!.slice(0,10)) &&
+      !detail.opticalLines.some(line=>/^\d{4}-\d{2}-\d{2}$/.test(line.text.trim()) && line.text.trim()!==preview.billDate!.slice(0,10)) &&
+      !hasConflictingReceiptTotalReading(detail.opticalLines) &&
+      !hasUncertainPhotoDate(preview.receiptText) && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(primary.opticalLines) &&
+      sameTenderAcrossViews(preview,primary.opticalLines,detail.opticalLines)) {
+    return {verified:{...preview,requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,preview.confidence)},suggestion:null};
+  }
+  // Rebuild a tender-backed table from the hash-matched transcript. Other
+  // layouts still benefit from independent server spelling and date checks.
+  if (primary.complete && primary.opticalLines?.length && preview.billDate && preview.merchantName &&
+      !hasUncertainPhotoDate(preview.receiptText) && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(primary.opticalLines) &&
+      /^(?:PAYMENTS|Credit Card|Debit Card|Cashless|TOTAL-TAX)\b/im.test(text)) {
+    const checked = tenderTable(preview, text);
+    if (checked && checked.total === preview.total && checked.merchantName === preview.merchantName &&
+        JSON.stringify(checked.items) === JSON.stringify(preview.items)) {
+      return {verified:checked,suggestion:null};
+    }
   }
   if (primary.opticalLines?.length && supportedPhoneTable(preview,text)) return {verified:preview,suggestion:null};
   // The hash-bound register transcript proves the arithmetic and tender.

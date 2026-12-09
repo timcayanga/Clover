@@ -169,6 +169,7 @@ export function printedContext(
     : p.merchantName;
   if (device && merchantName && merchantName === p.merchantName)
     merchantName = footerSuggestion(merchantName, t, raw);
+  merchantName = receiptHeading(merchantName,t);
   let billDate = p.billDate;
   const matched = !!(
     other &&
@@ -743,4 +744,103 @@ function footerSuggestion(name: string, t: string, raw: string) {
   return matches.size === 1 && word !== first
     ? word[0].toUpperCase() + word.slice(1) + head[2]
     : name;
+}
+
+// Ignore promotional and address lines that sometimes outrank a short
+// shop heading. Keep branch text unless the selected name is demonstrably
+// metadata or the same business printed over adjacent heading lines.
+export function receiptHeading(current: string | null, t: string) {
+  const rows = t
+    .trim()
+    .split(/\r?\n/)
+    .slice(0, 12)
+    .map((s) => s.trim());
+  const [a = "", b = "", c = ""] = rows;
+  if (!current || !rows.includes(current)) return current;
+  if (
+    /^COMANDA$/i.test(a) &&
+    /^[\p{L} &'’-]{3,50}$/u.test(b) &&
+    /^[A-Z]-\d{8}$/i.test(c) &&
+    /^(?:AVDA|CALLE|PLAZA)\b/i.test(current)
+  )
+    return b;
+  if (
+    /^[\p{L} '’-]{2,50} &$/u.test(a) &&
+    /^(?:Grill|Bar|Cafe|Kitchen|Restaurant|Bakery|Lounge)$/i.test(b) &&
+    [a, b].includes(current)
+  )
+    return a + " " + b;
+  if (
+    /^[A-Z][A-Z &'-]{2,45}$/.test(a) &&
+    /^C[O0]\. \(M\) SDN\.? BHD$/i.test(b) &&
+    [a, b].includes(current) &&
+    /GST Reg No/i.test(t)
+  )
+    return a + " " + b.replace(/^C0/i, "CO");
+  if (
+    /\b(?:receipt|chance|win)\b/i.test(current) &&
+    /\bmanager\b/i.test(rows.join(" "))
+  ) {
+    const idx = rows.findIndex((s) => /^ID\s*[#$]/i.test(s));
+    const name = rows[idx + 1];
+    if (
+      idx >= 0 &&
+      idx < 5 &&
+      /^[\p{L}’'-]{3,32}$/u.test(name ?? "") &&
+      /\b(?:money|save)\b/i.test(rows[idx + 2] ?? "")
+    )
+      return name;
+  }
+  // A damaged email address is not a shop. Require a near-identical
+  // heading and a country domain before recovering the first domain word.
+  const domain = current.match(
+    /^info[^a-z]([a-z]{5,32})-[a-z]+[,.] *[a-z]{2}$/i,
+  )?.[1];
+  if (
+    domain &&
+    domain.length === a.length &&
+    /^[a-z]+$/i.test(a) &&
+    [...a.toLowerCase()].filter((v, i) => v !== domain[i].toLowerCase())
+      .length === 1
+  )
+    return a[0] + domain.slice(1);
+  return current;
+}
+
+// Vision sometimes returns the entire hotel/address block as the shop.
+// Use the short heading only when it is also printed on its own and the
+// following lines contain both a street address and a postal locality.
+export function trimMerchantAddress(p: Bill, source: string): Bill {
+  // A store number followed by the separately printed locality is
+  // address information. Keep the unmodified branch heading in OCR.
+  const branch = p.currency === "CAD" && !p.invoiceSuggestion
+    ? p.merchantName?.match(/^([A-Z][A-Z &'-]+) \d{2,6} ([A-Z]+)$/i) : null;
+  if (branch) {
+    const header = source.split(/\r?\n/).slice(0, 6).map(v => v.trim().toUpperCase());
+    if (header.includes(branch[0].toUpperCase()) && header.some(v =>
+      v.startsWith(branch[2].toUpperCase() + " ") && / (?:QC|ON|BC|AB|MB|SK|NS|NB|NL|PE)$/.test(v)
+    )) return {...p, merchantName:branch[1], requiresReview:true, confidence:Math.min(50,p.confidence)};
+  }
+  const parts = p.merchantName?.split(/\r?\n/).map((s) => s.trim());
+  if (!parts || parts.length < 3 || !parts[0] || p.invoiceSuggestion) return p;
+  const header = source.split(/\r?\n/).slice(0, 6);
+  if (!header.some((s) => s.trim().toLowerCase() === parts[0].toLowerCase()))
+    return p;
+  if (
+    !parts
+      .slice(1)
+      .some((s) =>
+        /^\d+ .+\b(?:street|st|road|rd|boulevard|blvd|ave|avenue|drive|dr)\.?$/i.test(
+          s,
+        ),
+      ) ||
+    !parts.some((s) => /\b[A-Z]{2} +\d{5}(?:-\d{4})?$/.test(s))
+  )
+    return p;
+  return {
+    ...p,
+    merchantName: parts[0],
+    requiresReview: true,
+    confidence: Math.min(50, p.confidence),
+  };
 }

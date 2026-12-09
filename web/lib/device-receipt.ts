@@ -1,3 +1,4 @@
+import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
 import { joinBrokenWords, recoverDetail, reviewOpticalTable } from "./receipt-optical-recovery";
 import { countedSale, printedInvoiceSuggestion, sizeSaleForReview } from "./receipt-counted-sale";
 import { exactCounterTax } from "./receipt-counter-tax";
@@ -567,8 +568,11 @@ function parsePrimaryReceipt(evidence:unknown,currency:string) {
   }};
   if (classifyUnsettledPurchaseDocument(text)) return { ...result, preview: p };
   const fields=printedFields(p,text);
-  const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : fields;
-  const sale = reviewOpticalTable(corrected,text,readReceiptOpticalEvidence(p.receiptText)) ?? countedSale(corrected, text) ?? sizeSaleForReview(corrected,text);
+  const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : datedGuestCheck(fields,text);
+  const optics = readReceiptOpticalEvidence(p.receiptText);
+  const register = !hasConflictingReceiptTotalReading(optics) && !hasConflictingCashSettlement(text)
+    ? registerProof(corrected, text) ?? offsetPriceColumn(corrected,text,optics) : null;
+  const sale = register ?? reviewOpticalTable(corrected,text,optics) ?? countedSale(corrected, text) ?? sizeSaleForReview(corrected,text);
   if (sale) return { ...result, reliable: false, preview: {
     ...sale, billDate: hasUncertainPhotoDate(p.receiptText) ? null : sale.billDate,
   }};

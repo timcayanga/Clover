@@ -214,3 +214,12 @@ disputes against the original and record them separately from the frozen score.
 - Match repeated products separately. Require the printed count, amount and tender checks for register shortcuts. Keep uncertain spellings editable. Never manufacture a tax registration number from its expected format.
 - Keep an unpaid invoice or open tab behind approval even when its printed total and items agree. An empty item list is appropriate when only the face value can be verified.
 - Run `web/scripts/receipt-optical-recovery-regression.ts` alongside the receipt regressions. Include negative cases for conflicting dates, tenders, currency, duplicate labels and invoice approval.
+
+### First preview and register evidence
+
+- Measure the first editable fields before any network correction. Score the saved bill again after reload. A review hold, missing line, extra line or incorrect price fails the complete receipt check. Report unresolved saves separately in latency summaries.
+- Keep the reference snapshot and image hashes fixed for every retest. Record questionable labels separately. A retest on known examples cannot establish unfamiliar receipt accuracy.
+- The shared register reader checks integer cents, repeated tender, quantities, item counts and printed tax or fee evidence as available. Repeated products remain separate. A percentage, old promotional price, kitchen note or department total is not another charge.
+- The server may skip further image recognition only for a supported tender layout that it can reconstruct from the matching image evidence. Keep review flags. Never use this shortcut to authorize a split.
+- When weak spelling has another plausible reading on the page, Android may use a bounded local detail view. Keep the original image identity. Require the same printed position and stronger evidence. Preserve uncertainty and user edits on sync.
+- Run `web/scripts/receipt-register-proof-regression.ts` with the existing receipt regressions. Include negative cases for conflicting totals, changes in quantity, ambiguous columns, conflicting countries and weaker spelling evidence.

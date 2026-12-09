@@ -1,3 +1,5 @@
+import { trimMerchantAddress } from "@/lib/receipt-printed-context";
+import { corroboratedSummary } from "@/lib/receipt-register-proof";
 import { extendedVatInvoice } from "@/lib/receipt-invoice-view";
 import { namedTaxItem, pairedOpticalSale, preservePrintedLabels } from "@/lib/receipt-optical-recovery";
 import { guardVisualPayable, registerTimestamp, retainRegionalPrint, printedInvoiceSuggestion, pairedCountedSale, retainCountedEvidence, retainTaxLabel, frenchSaleDay } from "@/lib/receipt-counted-sale";
@@ -682,7 +684,9 @@ export async function POST(request: Request) {
               billDate: hasUncertainPhotoDate(initial.receiptText) || hasUncertainPhotoDate(witness ?? "") ? null : partial.billDate };
           }
           if (offlineSync && !devicePreview) preview = guardVisualPayable(preview, initial, rawTable, otherText, corroboration);
+          if (offlineSync && !partial && !devicePreview) preview = corroboratedSummary(preview, rawTable, otherText);
           if (offlineSync && !partial) preview = preservePrintedLabels(namedTaxItem(preview, rawTable), rawTable, otherText);
+          if (offlineSync) preview = trimMerchantAddress(preview,rawTable);
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
