@@ -1,4 +1,5 @@
-import { recoverPrintedStore, recoverGrossExtensions, recoverCardExtensions, corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
+import {contextualLabels} from "@/lib/receipt-context-repair";
+import { recoverWrappedVisual, recoverPrintedStore, recoverGrossExtensions, recoverCardExtensions, corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
 import { trimMerchantAddress } from "@/lib/receipt-printed-context";
 import { corroboratedSummary } from "@/lib/receipt-register-proof";
@@ -168,11 +169,18 @@ const tryReceiptBackup = async (params: {
   };
   const pdf = isReceiptPdf(params.file);
   if ((!pdf && !isUploadPhoto(params.file.name,params.file.type)) || !process.env.OPENAI_API_KEY?.trim()) return keepLocal("disabled");
+  // An apparent payment and total can agree even when an order number
+  // was parsed as a more expensive product. Request visual review through
+  // the normal permission and allowance gates for such impossible baskets.
+  const impossibleCharge = !!params.phone?.total && !!params.preview.total &&
+    !params.preview.invoiceSuggestion && !params.preview.discount &&
+    Number(params.phone.total) === Number(params.preview.total) &&
+    params.preview.items.some(i=>Number(i.amount)>Number(params.preview.total));
   const reconciled = pdf
     ? !assessReceiptPreviewQuality(params.preview).issues.length ||
       ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
         canUseLocalReceiptPreview(params.receiptText, params.preview))
-    : !params.preview.checkedLayout && !needsReceiptPhotoBackup(params.preview);
+    : !impossibleCharge && !params.preview.checkedLayout && !needsReceiptPhotoBackup(params.preview);
   const route = decideImportParserRoute({
     importMode: "receipt", fileType: pdf ? "application/pdf" : params.file.type,
     imageImport: !pdf, allowPhotoBackup: !pdf,
@@ -717,6 +725,7 @@ export async function POST(request: Request) {
             preview = corroborateCheckedPrint(preview, phone, corroboration);
           }
           if (direct) preview = retainCheckedReview(direct, preview, corroboration);
+          if (offlineSync) preview = contextualLabels(recoverWrappedVisual(preview, phone ?? deviceRead?.spelling, corroboration));
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

@@ -384,6 +384,11 @@ function supportedDetails(
     const words = item.description.toLowerCase().split(/\s+/);
     const proposed = label.toLowerCase().split(/\s+/);
     const raw = readLocalReceiptOcrText(local.receiptText)?.toLowerCase() ?? "";
+    // Keep printed spelling when a later reader substitutes a synonym
+    // or spelling variant. Ignore combining marks in faint optical text.
+    const fold = (s:string) => s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+    const printed = fold(raw);
+    if (printed.includes(fold(item.description)) && !printed.includes(fold(label.trim()))) return item;
     if (
       words.length === proposed.length &&
       proposed.some(
@@ -469,7 +474,16 @@ export function retainCheckedReview(
           key(i.description)
       );
     });
-  const keepRows = hasCheckedBreakdown(local) && (lostRepeat || addedCodes);
+  // Do not let a second reader erase a product prefix or replace a
+  // known letter with a placeholder at the same charge.
+  const stripped = local.items.length === aligned.items.length &&
+    local.items.some((item,i) => {
+      const next = aligned.items[i];
+      return next.amount === item.amount &&
+        ((/[?�]/.test(next.description) && !/[?�]/.test(item.description)) ||
+        (/^[A-Z] /.test(item.description) && key(item.description.slice(2)) === key(next.description)));
+    });
+  const keepRows = hasCheckedBreakdown(local) && (lostRepeat || addedCodes || stripped);
   const selected =
     conflict ||
     keepRows ||
@@ -477,10 +491,11 @@ export function retainCheckedReview(
     hasCheckedQuantities(local)
       ? { ...local, backupParser: remote.backupParser }
       : aligned;
-  return {
-    ...(visual && !conflict && !keepRows
+  const checked = visual && !conflict && !keepRows
       ? supportedDetails(local, selected, visual)
-      : selected),
+      : selected;
+  return {
+    ...(visual && !conflict ? corroborateUnitLabels(local,checked,visual) : checked),
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(50, selected.confidence),
@@ -766,4 +781,202 @@ export function recoverGrossExtensions(
     requiresReview: true,
     confidence: Math.min(p.confidence, 40),
   };
+}
+
+// A wrapped modifier can be returned as an unpriced row. Recover a
+// reviewable basket only if the printed extension sequence is independently
+// visible on the phone, and the quoted subtotal, tax and total all reconcile.
+export function recoverWrappedVisual(
+  p: Bill,
+  phone: Bill | null | undefined,
+  v: Record<string, unknown> | undefined,
+): Bill {
+  if (
+    !v ||
+    !phone ||
+    p.reviewOnlyItems?.length ||
+    p.disputedSaleDate ||
+    phone.disputedSaleDate ||
+    !p.backupParser?.schemaValidated ||
+    p.invoiceSuggestion ||
+    phone.invoiceSuggestion ||
+    p.participants?.length ||
+    p.splitAllocations?.length ||
+    p.items.some((i) => i.participantIds?.length) ||
+    phone.participants?.length ||
+    phone.splitAllocations?.length ||
+    hasCheckedBreakdown(p) ||
+    p.currencyWarning ||
+    v.currency !== p.currency ||
+    p.currency !== phone.currency ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding ||
+    v.discount ||
+    v.tip ||
+    v.service_charge ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length > 80
+  )
+    return p;
+  const cents = (x: unknown) =>
+    typeof x === "number" &&
+    x > 0 &&
+    Number.isSafeInteger(Math.round(x * 100)) &&
+    Math.abs(Math.round(x * 100) - x * 100) < 1e-6
+      ? Math.round(x * 100)
+      : NaN;
+  const sub = cents(v.subtotal),
+    tax = cents(v.tax),
+    total = cents(v.total);
+  if (
+    sub + tax !== total ||
+    (p.tax && amount(p.tax) !== tax) ||
+    (p.subtotal && amount(p.subtotal) !== sub) ||
+    [phone.total, p.total].some((value) => value && amount(value) !== total)
+  )
+    return p;
+  const quote = String(
+    (v.parser_evidence as { source_text?: unknown })?.source_text ?? "",
+  ).replace(/(\d),(\d\d)\b/g, "$1.$2");
+  const money = (n: number) => (n / 100).toFixed(2);
+  if (
+    ![sub, tax, total].every((n) => quote.split(/[^0-9.]+/).includes(money(n)))
+  )
+    return p;
+  const raw = readLocalReceiptOcrText(phone.receiptText) ?? "";
+  if (
+    !/\btax\b/i.test(raw) ||
+    !/(?:visa|mastercard|debit|cash|paid)/i.test(raw) ||
+    /\b(?:refund|void|unpaid|partial|deposit|discount|gratuity|tip|change due)\b/i.test(
+      raw,
+    )
+  )
+    return p;
+  const prices: string[] = raw.match(/\b\d+\.\d\d\b/g) ?? [];
+  const items: Items = [];
+  let index = 0;
+  for (const row of v.line_items) {
+    const name =
+      typeof row?.description === "string" ? row.description.trim() : "";
+    if (
+      !name ||
+      name.length > 150 ||
+      !row.parser_evidence?.source_text ||
+      row.participant_allocations?.length ||
+      /\b(?:tax|total|subtotal|discount|tip|change|payment|visa|cash|balance|coupon|free|void|refund)\b/i.test(
+        name,
+      )
+    )
+      return p;
+    if (row.amount === null) {
+      if (
+        !items.length ||
+        row.quantity ||
+        row.unit_price ||
+        /\d/.test(name) ||
+        !name
+          .split(/\s+/)
+          .some(
+            (w: string) =>
+              w.length >= 4 && raw.toLowerCase().includes(w.toLowerCase()),
+          )
+      )
+        return p;
+      items[items.length - 1].description += " " + name;
+      continue;
+    }
+    const n = cents(row.amount);
+    if (
+      !Number.isFinite(n) ||
+      row.quantity > 1 ||
+      (row.unit_price != null && cents(row.unit_price) !== n)
+    )
+      return p;
+    index = prices.indexOf(money(n), index);
+    if (index < 0) return p;
+    index++;
+    items.push({ description: name, amount: money(n) });
+  }
+  if (items.length < 2 || sum(items) !== sub || prices.length !== items.length)
+    return p;
+  return {
+    ...p,
+    items,
+    subtotal: money(sub),
+    tax: money(tax),
+    total: money(total),
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(40, p.confidence),
+  };
+}
+
+// Restore typography on counted till rolls without changing one cent or
+// inferring a date from an unreadable month. Require every extension and
+// the quantity at the beginning of each independent source quote.
+function corroborateUnitLabels(
+  local: Bill,
+  p: Bill,
+  v: Record<string, unknown>,
+): Bill {
+  if (
+    !local.items.some((i) => i.unitPrice && /^\d+ × /.test(i.description)) ||
+    !Array.isArray(v.line_items) ||
+    v.line_items.length !== local.items.length ||
+    !(Number(v.confidence_score) >= 80 && Number(v.confidence_score) <= 100) ||
+    !local.merchantName ||
+    typeof v.merchant_raw !== "string" ||
+    v.currency !== local.currency ||
+    p.participants?.length ||
+    p.splitAllocations?.length
+  )
+    return p;
+  const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const items: Items = [];
+  for (let j = 0; j < local.items.length; j++) {
+    const item = local.items[j],
+      row = v.line_items[j],
+      label = row?.description;
+    const quote = row?.parser_evidence?.source_text;
+    if (
+      typeof label !== "string" ||
+      typeof quote !== "string" ||
+      !item.quantity ||
+      !quote.startsWith(item.quantity + " ") ||
+      !compact(quote).includes(compact(label)) ||
+      Math.round(Number(row.amount) * 100) !== amount(item.amount ?? "")
+    )
+      return p;
+    const old = item.description.replace(/^\d+ × /, "");
+    if (
+      !label.trim() ||
+      label.length > 120 ||
+      receiptEditDistance(compact(old), compact(label)) > 1 ||
+      old.replace(/\D/g, "") !== label.replace(/\D/g, "")
+    )
+      return p;
+    items.push({
+      ...item,
+      description: (item.quantity > 1 ? item.quantity + " × " : "") + label,
+    });
+  }
+  const raw = readLocalReceiptOcrText(local.receiptText) ?? "";
+  const head = raw.split("\n").slice(0, 2);
+  const merchant = v.merchant_raw.trim();
+  const glyphs = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/8/g, "&")
+      .replace(/[iIl|]/g, "l")
+      .replace(/[^a-z&]/g, "");
+  const supported =
+    merchant.length >= 6 &&
+    merchant.length <= 80 &&
+    head.some((s) => s.trim() === local.merchantName) &&
+    [head.join(" "), head.slice().reverse().join(" ")].some(
+      (s) => glyphs(s) === glyphs(merchant),
+    );
+  return { ...p, items, merchantName: supported ? merchant : p.merchantName };
 }

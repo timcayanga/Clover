@@ -1052,6 +1052,12 @@ function leadingPrices(p: Bill, t: string) {
     }
     const i = product(label, price, qty);
     if (!i) return null;
+    // The compact editor displays only description and extension. Keep
+    // the verified count there as well as in structured allocation data.
+    if (qty > 1) {
+      i.description = qty + " × " + i.description;
+      i.unitPrice = money(price / qty);
+    }
     items.push(i);
     count += qty;
   }

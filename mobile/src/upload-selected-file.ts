@@ -22,7 +22,7 @@ export async function selectedReceiptDraftId(file: SelectedFile, currency: strin
   return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export type ReceiptEvidence = {primary:DeviceTextEvidence; detail?:DeviceTextEvidence; witness?:DeviceTextEvidence; sha256:string};
+export type ReceiptEvidence = {primary:DeviceTextEvidence; extensionViews?:DeviceTextEvidence[]; badgeViews?:DeviceTextEvidence[]; detail?:DeviceTextEvidence; witness?:DeviceTextEvidence; sha256:string};
 
 export async function readReceiptEvidence(uri:string, waitForSlot=false):Promise<ReceiptEvidence | undefined> {
   const ai = CloverLocalAI;

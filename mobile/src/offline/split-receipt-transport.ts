@@ -1,6 +1,9 @@
 import { ApiError } from "../api";
 import type { Preview } from "./split-receipts";
-import { pendingReceiptLines, receiptScope } from "../../../shared/split-bill-experience";
+import {
+  pendingReceiptLines,
+  receiptScope,
+} from "../../../shared/split-bill-experience";
 import {
   readReceiptEvidence,
   selectedReceiptDraftId,
@@ -14,23 +17,55 @@ import type { RemoteReceipt, SplitReceiptQueue } from "./split-receipts";
 type Services = ConstructorParameters<typeof SplitReceiptQueue>[1];
 // Limit the wait on the first preview. The optional task owns its temporary
 // file even if it completes after the deadline. Never mutate a queued scan.
-async function boundedDetailRead(uri: string, width: number) {
+async function boundedDetailRead(
+  uri: string,
+  width: number,
+  region?: { x: number; y: number; bottom: number },
+  angle = 0,
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = async () => {
-    const { manipulateAsync, SaveFormat } = require("expo-image-manipulator") as typeof import("expo-image-manipulator");
-    const image = await manipulateAsync(uri, [{ resize: { width } }], { format: SaveFormat.JPEG, compress: 0.97 });
+    const { manipulateAsync, SaveFormat } =
+      require("expo-image-manipulator") as typeof import("expo-image-manipulator");
+    const actions: Parameters<typeof manipulateAsync>[1] = [];
+    if (region) {
+      const { Image } =
+        require("react-native") as typeof import("react-native");
+      const [w, h] = await new Promise<[number, number]>((resolve, reject) =>
+        Image.getSize(uri, (w, h) => resolve([w, h]), reject),
+      );
+      const originX = Math.floor(region.x * w),
+        originY = Math.floor(region.y * h);
+      actions.push({
+        crop: {
+          originX,
+          originY,
+          width: w - originX,
+          height: Math.floor(region.bottom * h) - originY,
+        },
+      });
+    }
+    if (angle) actions.push({ rotate: angle });
+    actions.push({ resize: { width } });
+    const image = await manipulateAsync(uri, actions, {
+      format: SaveFormat.JPEG,
+      compress: angle || region?.x === 0 ? 0.99 : 0.97,
+    });
     if (image.uri === uri) return;
     try {
       return (await readReceiptEvidence(image.uri, false))?.primary;
     } finally {
-      const { File } = require("expo-file-system") as typeof import("expo-file-system");
+      const { File } =
+        require("expo-file-system") as typeof import("expo-file-system");
       new File(image.uri).delete();
     }
   };
   try {
     return await Promise.race([
       read().catch(() => undefined),
-      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1400); }),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 1400);
+      }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -55,14 +90,123 @@ export async function readOriginalReceipt(
       };
     const parsed = parseDeviceReceipt(evidence, currency);
     let preview = parsed?.preview;
-    if (preview && !parsed?.reliable && evidence.primary.source === "google_mlkit" && evidence.primary.complete) {
+    if (
+      preview &&
+      !parsed?.reliable &&
+      evidence.primary.source === "google_mlkit" &&
+      evidence.primary.complete
+    ) {
       try {
-        const recovery = require("../../../web/lib/receipt-optical-recovery") as {
-          detailWidth: (preview: Preview) => number | null;
-          recoverDetail: (preview: Preview, detail: unknown) => Preview;
-        };
+        const recovery =
+          require("../../../web/lib/receipt-optical-recovery") as {
+            detailWidth: (preview: Preview) => number | null;
+            recoverDetail: (preview: Preview, detail: unknown) => Preview;
+          };
         const width = recovery.detailWidth(preview);
-        if (width) {
+        const column = require("../../../web/lib/receipt-description-column");
+        const region = column.descriptionColumn(preview, evidence.primary);
+        if (region) {
+          const detail = await boundedDetailRead(uri, 1050, region);
+          const improved = column.reconcileDescriptionColumn(
+            preview,
+            evidence.primary,
+            detail,
+          );
+          if (improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        } else if (column.ambiguousBadges(preview)) {
+          const a = await boundedDetailRead(uri, 1050, undefined, 8);
+          const b = a && (await boundedDetailRead(uri, 1050, undefined, 12));
+          if (a && b) {
+            const improved = column.reconcileBadges(preview, [a, b]);
+            if (improved !== preview) {
+              evidence.badgeViews = [a, b];
+              preview = improved;
+            }
+          }
+        } else if (
+          require("../../../web/lib/receipt-guest-column").guestColumnNeeded(
+            preview,
+          )
+        ) {
+          const detail = await boundedDetailRead(uri, 1050, undefined, -4);
+          const improved =
+            require("../../../web/lib/receipt-guest-column").guestColumn(
+              preview,
+              detail,
+            );
+          if (improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        } else if (
+          require("../../../web/lib/receipt-context-repair").missingCounterDate(
+            preview,
+          )
+        ) {
+          const detail = await boundedDetailRead(uri, 560);
+          const improved =
+            detail?.complete &&
+            require("../../../web/lib/receipt-context-repair").counterDate(
+              preview,
+              detail.text,
+            );
+          if (improved && improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        } else if (
+          require("../../../web/lib/receipt-product-column").productColumnNeeded(
+            preview,
+          )
+        ) {
+          const detail = await boundedDetailRead(uri, 1700);
+          const improved =
+            require("../../../web/lib/receipt-product-column").productColumn(
+              preview,
+              detail,
+            );
+          if (improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        } else if (
+          require("../../../web/lib/receipt-extension-consensus").needsExtensions(
+            preview,
+          )
+        ) {
+          const a = await boundedDetailRead(uri, 1100);
+          const b = a && (await boundedDetailRead(uri, 1350));
+          if (a && b) {
+            const improved =
+              require("../../../web/lib/receipt-extension-consensus").reconcileExtensions(
+                preview,
+                [a, b],
+              );
+            if (improved !== preview) {
+              evidence.extensionViews = [a, b];
+              preview = improved;
+            }
+          }
+        } else if (
+          require("../../../web/lib/receipt-context-repair").cashMenuRegion(
+            preview,
+          )
+        ) {
+          const menu = require("../../../web/lib/receipt-context-repair");
+          const detail = await boundedDetailRead(
+            uri,
+            1050,
+            menu.cashMenuRegion(preview),
+          );
+          const improved = menu.cashMenu(preview, detail);
+          if (improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        } else if (width) {
           // The original stays the upload and hash identity. This temporary
           // local view is only used to corroborate damaged text.
           const detail = await boundedDetailRead(uri, width);
@@ -77,12 +221,19 @@ export async function readOriginalReceipt(
       }
     }
     if (!preview) return { evidence };
-    const items = pendingReceiptLines(preview.items, preview.total, evidence.primary.text);
+    const items = pendingReceiptLines(
+      preview.items,
+      preview.total,
+      evidence.primary.text,
+    );
     if (items === preview.items) return { evidence, preview };
     return {
       evidence,
       preview: {
-        ...preview, items, requiresReview: true, itemAmountsNeedReview: true,
+        ...preview,
+        items,
+        requiresReview: true,
+        itemAmountsNeedReview: true,
         confidence: Math.min(40, preview.confidence),
       },
     };

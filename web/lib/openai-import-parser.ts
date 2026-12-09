@@ -1555,7 +1555,7 @@ Group the title, stock row and quantity times price into one purchase with the e
 Keep model numbers inside names but omit separate bracketed barcodes. Check letters against digits in short words.
 A price beside multiple units may already be extended. Compare the printed row amounts with
 the subtotal before multiplying. Exclude savings recaps and original prices shown for comparison.
-Keep each priced row, including repeated items. Attach unpriced modifiers to the matching item. Never duplicate a charge for a wrapped description.
+Keep each priced row, including repeated items. Append unpriced wrapped text verbatim to the preceding product name in the same row. Keep printed brand initials and abbreviations. Read the purchased quantity separately from numbers inside the product name. Exclude survey prizes, tax IDs, return deadlines and payment authorization codes. Never duplicate a charge for a wrapped description.
 Use gross prices and subtotal before separate discounts. Sum separate taxes once, excluding repeated
 recaps. Record service, discount and actual tip separately. Ignore suggested tips. Use printed payable.
 Check handwritten tips and final amounts. Flag conflicts and never infer a tip from an unlabeled number.
@@ -4185,7 +4185,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? (params.checkedQuantities ? "-checked-extensions-v2" : "-register-v25") : "-itemized-v22") : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? (params.checkedQuantities ? "-checked-extensions-v2" : "-register-v25") : "-itemized-v23") : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

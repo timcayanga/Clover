@@ -257,3 +257,10 @@ disputes against the original and record them separately from the frozen score.
 - Keep the backup response structured even for short rows. Separate the label, extension and source quote so a leading quantity or decimal comma cannot invalidate a whole response during string splitting. Use full quantity and unit fields for complex tables. Keep the existing permission and usage checks.
 - Preserve independently assignable repetitions when a visual response merges them. Require corroboration before replacing a storefront with another name. Ignore shopping-centre unit ranges in date parsing and distinguish an OCR-damaged opening timestamp from a currency amount.
 - Run the anchored table checks with `web/node_modules/.bin/tsx web/scripts/receipt-anchored-table-regression.ts`. Check the device path and the stored readback separately. A corrected result after sync still counts as a first-preview miss.
+
+### First preview and reconciliation
+
+- Select targeted local image regions only when the document layout supports them. Separate quantity gutters, product codes and description columns. Keep repeated purchases distinct.
+- Resolve competing printed prices only when the supported row candidates yield one allocation in cents. Leave ambiguous rows editable for review. Keep original optical evidence and preserve supported spelling through sync.
+- Check fees, taxes and extended prices against the printed total. An impossible charge needs review or eligible fallback. Reconciliation alone cannot establish that an invoice was paid.
+- Exercise the first preview with `web/scripts/receipt-first-read-recovery-regression.ts`. Check saved fields separately and preserve the untouched first-run score when correcting reference transcriptions.
