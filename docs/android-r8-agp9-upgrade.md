@@ -1,6 +1,6 @@
 # Android R8 and AGP 9 upgrade — November 6, 2026
 
-The source now uses Expo 58.0.23, React Native 0.88.1, AGP 9.2.1 and Gradle 9.4.1. The previous Expo 57 / RN 0.86 toolchain resolved AGP 8.12.0 even though its Gradle wrapper was already version 9. Upgrading the wrapper alone would not resolve Google's AGP warning.
+The source now uses Expo 58.1.2, React Native 0.88.2, AGP 9.2.1 and Gradle 9.4.1. The previous Expo 57 / RN 0.86 toolchain resolved AGP 8.12.0 even though its Gradle wrapper was already version 9. Upgrading the wrapper alone would not resolve Google's AGP warning.
 
 Release builds retain code minification, resource shrinking, full R8 and `proguard-android-optimize.txt`. Optimized resource shrinking is explicitly enabled, even though AGP 9 enables it by default with resource shrinking. The generated `verifyCloverReleaseOptimization` task validates the resolved AGP and effective release configuration before `preReleaseBuild`. Explicitly disabling optimized shrinking causes that task to fail.
 

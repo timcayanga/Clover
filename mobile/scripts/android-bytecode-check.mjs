@@ -16,7 +16,7 @@ function artifact(group, name, version, suffix) {
 }
 const artifacts = [
   artifact("com.clerk", "clerk-android-api", "1.4.1", ".aar"),
-  artifact("com.facebook.react", "react-android", "0.88.1", "-release.aar"),
+  artifact("com.facebook.react", "react-android", "0.88.2", "-release.aar"),
   artifact("com.google.android.material", "material", "1.13.0", ".aar"),
 ];
 const asm = artifact("org.ow2.asm", "asm", "9.8", ".jar");

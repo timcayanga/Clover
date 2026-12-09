@@ -5,9 +5,9 @@ import vm from 'node:vm';
 import { join } from 'node:path';
 import { mobileRoot, hash } from './forge-security-patch.mjs';
 import { verifyBracesPatch } from './braces-security-patch.mjs';
-const paths=verifyBracesPatch();
+const installedPaths=verifyBracesPatch();
 const manifest=JSON.parse(readFileSync(new URL('./braces-security-manifest.json',import.meta.url),'utf8'));
-for(const path of paths){
+for(const path of installedPaths){
  const req=createRequire(join(mobileRoot,path,'index.js')),braces=req('./');
  assert.deepEqual(braces.expand('src/{app,lib}/*.{ts,tsx}'),['src/app/*.ts','src/app/*.tsx','src/lib/*.ts','src/lib/*.tsx']);
  assert.deepEqual(braces.expand('{1..3}'),['1','2','3']);
@@ -23,9 +23,12 @@ for(const path of paths){
  let deep={type:'text',value:'x'};for(let i=0;i<12000;i++)deep={type:'root',nodes:[deep]};
  assert.throws(()=>mod.exports(deep),/call stack/);
 }
-console.log('PASS braces mitigation: vulnerable control, deep strings/ASTs, parser/walkers, ordinary Metro glob patterns and source integrity');
+if (installedPaths.length) console.log('PASS braces mitigation: vulnerable control, deep strings/ASTs, parser/walkers, ordinary Metro glob patterns and source integrity');
 const { assessAudit } = await import('./production-audit-policy.mjs');
 const { bracesAdvisory } = await import('./braces-security-patch.mjs');
+if (!installedPaths.length) console.log('PASS braces absent from lockfile and installed tree. No audit exemption applies.');
+// Exercise the advisory policy with a synthetic dependency even when absent.
+const paths=['node_modules/braces'];
 const report={auditReportVersion:2,metadata:{vulnerabilities:{high:3,critical:0}},vulnerabilities:{
  metro:{severity:'high',via:['metro-config','braces']},'metro-config':{severity:'high',via:['metro']},
  braces:{severity:'high',nodes:paths,via:[{name:'braces',severity:'high',url:bracesAdvisory}]}

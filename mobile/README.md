@@ -81,7 +81,7 @@ npm run build:android
 
 Requirements for this version:
 
-- Expo 58.0.23, React Native 0.88.1, React 19.3, AGP 9.2.1 and Gradle 9.4.1.
+- Expo 58.1.2, React Native 0.88.2, React 19.3, AGP 9.2.1 and Gradle 9.4.1.
   Use Node 24 (`nvm use` in `mobile/`); Node 25 is not supported by this Expo SDK.
 
 - iOS: full Xcode 26.4+, an iOS Simulator runtime, CocoaPods 1.15.2+.

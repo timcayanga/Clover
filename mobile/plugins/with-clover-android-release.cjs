@@ -101,7 +101,7 @@ module.exports = config => {
     // closed on upgrades so an upstream fix can replace them, rather than drift.
     const rn = JSON.parse(await fs.readFile(path.join(project, "node_modules/react-native/package.json")));
     const clerk = await fs.readFile(path.join(project, "node_modules/@clerk/expo-native-components/android/build.gradle"), "utf8");
-    if (rn.version !== "0.88.1" || !clerk.includes('clerkAndroidApiVersion = "1.4.1"')) {
+    if (rn.version !== "0.88.2" || !clerk.includes('clerkAndroidApiVersion = "1.4.1"')) {
       throw new Error("Review the Clover Android compatibility shims after the React Native/Clerk upgrade.");
     }
     const catalog = await fs.readFile(path.join(project, "node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml"), "utf8");
