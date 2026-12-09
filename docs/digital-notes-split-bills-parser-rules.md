@@ -270,3 +270,9 @@ disputes against the original and record them separately from the frozen score.
 For uncertain point-of-sale layouts, keep the original OCR envelope and recover charged rows from the printed column structure. Keep repeated purchases separate. Distinguish extended amounts from unit prices, tenders and summaries. Do not add inclusive tax twice. Check the printed subtotal, adjustments and payable in minor units before treating arithmetic as reconciled. Arithmetic alone cannot verify a merchant, date or product spelling.
 
 Use a bounded detail crop only when the original stock table has ambiguous lettering and matching product identifiers can anchor the correction. Preserve uncertainty through online reconciliation. Keep unpaid invoices and contradictory evidence in review. The regression examples live in `web/scripts/receipt-counter-summary-regression.ts`.
+
+### When the second optical view disagrees
+
+Keep the original evidence and the edited bill separate. For uncertain register and menu layouts, a bounded local detail view can recover text missed on the full image. Treat spelling repairs as suggestions. During online reconciliation, match the date, currency, total, ordered amounts and a unique line price before retaining a paired label. Leave conflicts editable. Never assume the same price identifies a repeated item.
+
+For dense registers with missing item text, include an enlarged region beside the original in the same permitted visual request. Keep unidentified charges visible for review. Only restore printed tax labels when the independent rates and amounts reconcile. Repeated invoice totals alone do not prove payment. Test with `web/scripts/receipt-secondary-print-regression.ts`.

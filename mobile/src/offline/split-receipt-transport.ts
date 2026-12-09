@@ -106,7 +106,28 @@ export async function readOriginalReceipt(
         const column = require("../../../web/lib/receipt-description-column");
         const region = column.descriptionColumn(preview, evidence.primary);
         const counter = require("../../../web/lib/receipt-counter-summary");
-        if (counter.stockNeedsCrop(preview)) {
+        if (
+          require("../../../web/lib/receipt-secondary-print").needsSecondaryPrint(
+            preview,
+          )
+        ) {
+          const detail = await boundedDetailRead(uri, 1450);
+          if (detail?.complete) {
+            const next = parseDeviceReceipt(
+              { ...evidence, detail },
+              currency,
+            )?.preview;
+            if (
+              next &&
+              (!preview.total ||
+                Number(next.total) === Number(preview.total)) &&
+              next.items.length >= preview.items.length
+            ) {
+              evidence.detail = detail;
+              preview = next;
+            }
+          }
+        } else if (counter.stockNeedsCrop(preview)) {
           const detail = await boundedDetailRead(uri, 1450, {
             x: 0,
             y: 0.2,
@@ -239,6 +260,41 @@ export async function readOriginalReceipt(
           if (improved !== preview) {
             evidence.detail = detail;
             preview = improved;
+          }
+        }
+        const labels = require("../../../web/lib/receipt-secondary-print");
+        if (preview && evidence.detail && !preview.merchantName) {
+          const next = parseDeviceReceipt(evidence, currency)?.preview;
+          if (
+            next?.merchantName &&
+            next.total === preview.total &&
+            next.items.length === preview.items.length &&
+            next.items.every(
+              (item, i) => item.amount === preview?.items[i].amount,
+            )
+          )
+            preview = next;
+        }
+        if (preview && labels.needsBeverageView(preview)) {
+          const detail = await boundedDetailRead(uri, 1150, {
+            x: 0,
+            y: 0.25,
+            bottom: 0.52,
+            quality: 0.97,
+          });
+          if (detail?.complete) {
+            const next = parseDeviceReceipt(
+              { ...evidence, labelView: detail },
+              currency,
+            )?.preview;
+            if (
+              next &&
+              next.total === preview.total &&
+              next.items.length === preview.items.length
+            ) {
+              evidence.labelView = detail;
+              preview = next;
+            }
           }
         }
       } catch {

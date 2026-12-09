@@ -1,3 +1,4 @@
+import {secondaryPrint,beverageView} from './receipt-secondary-print';
 import {reconcileExtensions} from "./receipt-extension-consensus";
 import {productColumn} from "./receipt-product-column";
 import {guestColumn} from "./receipt-guest-column";
@@ -569,7 +570,24 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const secondary=evidence && typeof evidence==="object" && "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
   const invoice=productColumn(shiftedInvoice(baseTable),secondary);
   const summary=counterSummary(secondary?.complete ? cashMenu(counterDate(guestColumn(invoice,secondary),secondary.text),secondary) : invoice);
-  const table=secondary?.complete && secondary.source==="google_mlkit" ? stockSpelling(summary,orderReceiptOpticalLines(secondary.opticalLines??[])) : summary;
+  const detailText =
+    secondary?.complete && secondary.source === "google_mlkit"
+      ? orderReceiptOpticalLines(secondary.opticalLines ?? [])
+      : "";
+  const paired = detailText
+    ? secondaryPrint(stockSpelling(summary, detailText), detailText)
+    : summary;
+  const labels =
+    evidence && typeof evidence === "object" && "labelView" in evidence
+      ? normalizeDeviceTextEvidence(evidence.labelView)
+      : null;
+  const table =
+    labels?.complete && labels.source === "google_mlkit"
+      ? beverageView(
+          paired,
+          orderReceiptOpticalLines(labels.opticalLines ?? []),
+        )
+      : paired;
   if(evidence && typeof evidence==="object" && "extensionViews" in evidence)return {...result,preview:reconcileExtensions(table,evidence.extensionViews)};
   if(evidence && typeof evidence==="object" && "badgeViews" in evidence)return {...result,preview:reconcileBadges(table,evidence.badgeViews)};
   return { ...result, preview: evidence && typeof evidence === "object" && "primary" in evidence && "detail" in evidence

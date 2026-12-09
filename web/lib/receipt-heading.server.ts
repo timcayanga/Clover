@@ -330,3 +330,36 @@ export async function withTableDetail(
     .jpeg({ quality: 94 })
     .toBuffer();
 }
+
+// Some photographed registers have readable tender lines and a nearly
+// empty OCR band directly above them. Magnify that band alongside the
+// intact page in the same consented request. Keep original coordinates.
+export function missingRegisterBox(raw: string, width: number, height: number) {
+  const lines = readReceiptOpticalEvidence(raw);
+  const cash = lines.filter((l) =>
+    /^cash(?: tend(?:ered)?)?$/i.test(l.text.trim()),
+  );
+  if (
+    cash.length !== 1 ||
+    !lines.some((l) => /^# *items/i.test(l.text)) ||
+    !lines.some((l) => /^change/i.test(l.text))
+  )
+    return null;
+  const y = cash[0].box[1];
+  const band = lines.filter((l) => l.box[1] >= y - 0.15 && l.box[1] < y);
+  if (band.length < 4 || band.some((l) => /^subtotal\b/i.test(l.text)))
+    return null;
+  const left = Math.max(
+    0,
+    Math.floor((Math.min(...band.map((l) => l.box[0])) - 0.07) * width),
+  );
+  const top = Math.max(0, Math.floor((y - 0.16) * height));
+  const right = Math.min(
+    width,
+    Math.ceil((Math.max(...band.map((l) => l.box[2])) + 0.07) * width),
+  );
+  const bottom = Math.min(height, Math.ceil((y + 0.05) * height));
+  if (!(right - left >= 160 && bottom - top >= 90 && right - left <= 950))
+    return null;
+  return { left, top, width: right - left, height: bottom - top };
+}

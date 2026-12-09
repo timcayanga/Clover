@@ -2923,6 +2923,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
   preferStrongReceiptPhoto?: boolean;
   denseRegister?: boolean;
   checkedQuantities?: boolean;
+  registerDetail?: boolean;
   singleVisualRequest?: boolean;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
   onDiagnostic?: (diagnostic: OpenAIImportDiagnostic) => void;
@@ -3409,7 +3410,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
           input: [
             {
               role: "system",
-              content: [{ type: "input_text", text: compactPhoto ? photoInstructions + (shortPrices ? (params.checkedQuantities ? checkedInstructions : denseInstructions) : " Keep evidence brief. Separate quantity, unit price and the charged extension. Preserve the exact printed spelling and repeats. Exclude uncharged modifiers and tax already included in prices.") : systemInstructions }],
+              content: [{ type: "input_text", text: compactPhoto ? photoInstructions + (params.registerDetail ? " The right panel enlarges the SAME register rows. Read each once. Preserve exact model, size, plan duration and printed product code including leading zeroes in each item label. Never guess a digit. Include each numbered tax label, rate and amount in source_text and their sum in tax, never as purchases." : "") + (shortPrices ? (params.checkedQuantities ? checkedInstructions : denseInstructions) : " Keep evidence brief. Separate quantity, unit price and the charged extension. Preserve the exact printed spelling and repeats. Exclude uncharged modifiers and tax already included in prices.") : systemInstructions }],
             },
             {
               role: "user",

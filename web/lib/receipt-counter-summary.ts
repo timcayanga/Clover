@@ -995,7 +995,7 @@ function serviceExtension(p: Bill, raw: string, t: string): Bill | null {
     )
       return null;
     items.push({
-      description: line[2].replace(/^0INNER$/i, "DINNER"),
+      description: q+" "+line[2].replace(/^0INNER$/i, "DINNER")+(line[3]?" @ "+line[3]:""),
       quantity: q,
       unitPrice: money(cents / q),
       amount: money(cents),

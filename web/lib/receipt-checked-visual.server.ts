@@ -1,3 +1,4 @@
+import {strongerPrintedLabel} from "./receipt-secondary-print";
 import { receiptEditDistance } from "./receipt-paired-header";
 import {
   editableReceiptItems,
@@ -567,20 +568,55 @@ export function retainCheckedReview(
             /\b(?:beer|bier|wine|wein|water|wasser|juice|saft)\b|bier\b/i.test(
               old.description,
             );
-          return lostSku || lostUnit
+          return lostSku ||
+            lostUnit ||
+            strongerPrintedLabel(old, item.description)
             ? { ...item, description: old.description }
             : item;
         })
       : final.items;
-  return {
-    ...final,
-    items,
-    merchantName:
-      lostName || lostBranch ? local.merchantName : final.merchantName,
-    requiresReview: true,
-    itemAmountsNeedReview: true,
-    confidence: Math.min(50, selected.confidence),
-  };
+  // Visual cleanup can reintroduce an earlier OCR error. Restore only labels
+  // reconstructed from two optical views with an unambiguous price and a
+  // matching basket. A disagreement stays editable and requires review.
+  const paired =
+    sameRows &&
+    local.billDate &&
+    local.currency === final.currency &&
+    local.total &&
+    Number(local.total) === Number(final.total) &&
+    local.pairedItemLabels;
+  const reviewedItems = paired
+    ? items.map((item, index) => {
+        const original = local.items[index];
+        if (
+          !original.amount ||
+          items.filter((row) => Number(row.amount) === Number(original.amount))
+            .length !== 1
+        )
+          return item;
+        if (
+          !paired.some(
+            (row) =>
+              row.amount === original.amount &&
+              row.description === original.description,
+          )
+        )
+          return item;
+        return { ...item, description: original.description };
+      })
+    : items;
+  return identifyRegisterCharges(
+    {
+      ...final,
+      items: reviewedItems,
+      merchantName:
+        lostName || lostBranch ? local.merchantName : final.merchantName,
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+      confidence: Math.min(50, selected.confidence),
+    },
+    visual,
+  );
 }
 
 export function hasCheckedBreakdown(p: Bill) {
@@ -1060,4 +1096,111 @@ function corroborateUnitLabels(
       (s) => glyphs(s) === glyphs(merchant),
     );
   return { ...p, items, merchantName: supported ? merchant : p.merchantName };
+}
+
+// Only name otherwise unidentified register charges if the independent
+// image read prints each rate and extension, and the math agrees. Keep
+// these as individual rows so an aggregate tax cannot be counted twice.
+export function identifyRegisterCharges(
+  p: Bill,
+  v?: Record<string, unknown>,
+): Bill {
+  const unknown = p.items.filter(
+    (i) => i.description === "Unidentified charge",
+  );
+  if (
+    !p.billDate ||
+    !unknown.length ||
+    p.checkedLayout !== "suggestion" ||
+    !p.requiresReview ||
+    p.tax ||
+    !p.total ||
+    !v ||
+    Number(v.total) !== Number(p.total) ||
+    v.currency !== p.currency ||
+    v.transaction_date !== p.billDate?.slice(0, 10) ||
+    !Array.isArray(v.line_items)
+  )
+    return p;
+  const purchases = p.items.filter(
+    (i) => i.description !== "Unidentified charge",
+  );
+  const sub = sum(purchases),
+    tax = sum(unknown);
+  if (
+    !tax ||
+    sub + tax !== amount(p.total) ||
+    Math.round(Number(v.tax) * 100) !== tax ||
+    Math.round(Number(v.subtotal) * 100) !== sub ||
+    v.line_items.length !== purchases.length
+  )
+    return p;
+  const quote = String(
+    (v.parser_evidence as { source_text?: unknown })?.source_text ?? "",
+  );
+  const taxes = [...quote.matchAll(/^(TAX +\d+ +([\d.]+) *%) +([\d.]+)$/gim)];
+  if (
+    (taxes.length && taxes.length !== unknown.length) ||
+    new Set(taxes.map((m) => m[3])).size !== taxes.length ||
+    new Set(unknown.map((i) => i.amount)).size !== unknown.length
+  )
+    return p;
+  const labels = new Map<string, string>();
+  for (const m of taxes) {
+    if (
+      !unknown.some((i) => i.amount === m[3]) ||
+      !(Number(m[2]) > 0 && Number(m[2]) <= 100) ||
+      purchases.filter(
+        (i) =>
+          Math.round((amount(i.amount ?? "") * Number(m[2])) / 100) ===
+          amount(m[3]),
+      ).length !== 1
+    )
+      return p;
+    labels.set(m[3], m[1]);
+  }
+  const rows = v.line_items as {
+    amount?: number;
+    description?: string;
+    parser_evidence?: { source_text?: string };
+  }[];
+  if (
+    !purchases.every(
+      (i) =>
+        rows.filter((r) => r && Number(r.amount) === Number(i.amount))
+          .length === 1,
+    )
+  )
+    return p;
+  const items = p.items.map((i) => {
+    if (i.description === "Unidentified charge")
+      return { ...i, description: labels.get(i.amount!) ?? i.description };
+    const row = rows.find((r) => r && Number(r.amount) === Number(i.amount));
+    const label = row?.description;
+    if (
+      typeof label !== "string" ||
+      !label ||
+      label.length > 120 ||
+      typeof row?.parser_evidence?.source_text !== "string" ||
+      !row.parser_evidence.source_text.includes(label)
+    )
+      return i;
+    const code = label.match(/ (\d{10,14})$/)?.[1];
+    const old = i.description.match(/ ([OQ\d]{10,14})$/i)?.[1];
+    if (
+      !code ||
+      !old ||
+      old.replace(/[OQ]/gi, "0") !== code ||
+      receiptEditDistance(label.toUpperCase(), i.description.toUpperCase()) > 3
+    )
+      return i;
+    return { ...i, description: label };
+  });
+  if (items.every((i, j) => i.description === p.items[j].description)) return p;
+  return {
+    ...p,
+    items,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, p.confidence),
+  };
 }

@@ -122,6 +122,8 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  // Recomputed from optical evidence. Only for resolving conflicting review suggestions.
+  pairedItemLabels?: Array<{description:string; amount:string}>;
   checkedLayout?: "reconciled" | "suggestion";
   deviceCardTable?: boolean;
   reviewedSectionEvidence?: "scoped-tax" | "paired-columns" | "paired-price-mark";

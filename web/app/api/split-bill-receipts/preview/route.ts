@@ -20,7 +20,7 @@ import { slantedRegister } from "@/lib/receipt-slanted-register";
 import { recoverMarginTip } from "@/lib/receipt-margin-tip";
 import { preferVerifiedStorefront, reviewNumberedStorefront } from "@/lib/receipt-cross-read";
 import { inclusiveRandBasket, retainPaidCounterTotal, pairedSoldItems, mixedMenuTax } from "@/lib/receipt-register-recap";
-import { emphasizeMissingHeading, registerInkBox } from "@/lib/receipt-heading.server";
+import { emphasizeMissingHeading, registerInkBox, missingRegisterBox } from "@/lib/receipt-heading.server";
 import { pairedTaxLadder, reviewCashNet, reviewCountedOptions } from "@/lib/receipt-reviewed-table";
 import { pairedPrintedTable, reviewHeaderAndGlyphs, reviewDenseRegister, reviewCardRegister, reviewPrintedLedger, pairedNetExtensions, reviewRegisterFields, reviewVerifiedBasket } from "@/lib/receipt-verified-basket";
 import { pairedSeatCheck, pairedCounterMode, reviewPrintedCharges, reviewProductGlyphs, reviewPrintedDetails } from "@/lib/receipt-printed-details";
@@ -128,6 +128,37 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   // Enlarge a damaged timestamp within the same request. The original
   // remains visible so the reader can distinguish a sale from a deadline.
   const optical=readReceiptOpticalEvidence(evidence);
+  const missed = !ink && missingRegisterBox(evidence, width, height);
+  if (missed) {
+    try {
+      const zoom = await sharp(data, { raw: { width, height, channels: 3 } })
+        .extract(missed)
+        .resize({ width: 1152, height: 800, fit: "inside" })
+        .greyscale()
+        .normalise()
+        .sharpen({ sigma: 1 })
+        .png()
+        .toBuffer({ resolveWithObject: true });
+      const page = await sharp(original)
+        .extend({
+          right: zoom.info.width + 24,
+          bottom: Math.max(0, zoom.info.height - info.height),
+          background: "white",
+        })
+        .composite([{ input: zoom.data, left: info.width + 24, top: 0 }])
+        .jpeg({ quality: 94 })
+        .toBuffer();
+      return [
+        {
+          page: 1,
+          dataUrl: "data:image/jpeg;base64," + page.toString("base64"),
+          registerDetail: true,
+        },
+      ];
+    } catch {
+      /* Keep the intact page if enlargement fails. */
+    }
+  }
   const stamps=optical.filter(l=>/\b\d\d?\/\d\d?\/\d{3}\b|\b[a-z]{3}\d\d?['’]\d[a-z]\b/i.test(l.text));
   if(!ink&&edge<=960&&stamps.length===1){
     try {
@@ -215,7 +246,7 @@ const tryReceiptBackup = async (params: {
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
       preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
-      denseRegister, checkedQuantities: params.checkedQuantities,
+      denseRegister, checkedQuantities: params.checkedQuantities, registerDetail:pageImages.some(page=>"registerDetail" in page && page.registerDetail===true),
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
       parsedRows: [],

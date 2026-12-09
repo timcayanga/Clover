@@ -1005,7 +1005,7 @@ export function printedInvoiceSuggestion(p: Bill, t: string): Bill | null {
     )
   )
     return null;
-  const sale = exclusiveGst(p, t) ?? dirhamInvoice(p, t) ?? australianTab(p, t);
+  const sale = nzRegisterInvoice(p,t) ?? exclusiveGst(p, t) ?? dirhamInvoice(p, t) ?? australianTab(p, t);
   if (!sale?.total || sale.items.some((i) => !i.amount)) return null;
   return {
     ...p,
@@ -1321,4 +1321,50 @@ export function guardVisualPayable(
 export function sizeSaleForReview(p:Bill,t:string){
  const sale=shoeSale(p,t,true);
  return sale?{...sale,deviceCardTable:true}:null;
+}
+
+// A tax invoice with a repeated total is useful for review, but the second
+// number alone is not proof of payment. Only call from printedInvoiceSuggestion.
+function nzRegisterInvoice(p: Bill, t: string) {
+  if (
+    !/^TAX INVOICE\nGST# ?\d{3}-\d{3}-\d{3}$/im.test(t) ||
+    !/^Phone 0[34679]-\d{3}-\d{4}$/im.test(t)
+  )
+    return null;
+  const head = t.match(/^CALL\nAGAIN\n([A-Z][A-Z '&.-]{3,42})$/m);
+  const stamp = t.match(/^REG (\d\d)-(\d\d)-(20\d\d) \d\d:\d\d$/m);
+  const block = t.match(
+    /\n((?:1 [^\n$]{1,70} \$\d+\.\d\d\n){1,60})TOTAL \$(\d+\.[ O0-9]{2,3})\n\$(\d+\.\d\d)\nTAX INVOICE/i,
+  );
+  if (
+    !head ||
+    !stamp ||
+    !block ||
+    block[2].replace(/ /g, "").replace(/O/gi, "0") !== block[3]
+  )
+    return null;
+  const billDate = localDate(p, +stamp[3], +stamp[2], +stamp[1]);
+  if (!billDate) return null;
+  const items = block[1]
+    .trim()
+    .split("\n")
+    .map((row) => {
+      const [name, amount] = row.slice(2).split(" $");
+      return {
+        description: name.replace(/^0(?=[A-Z]{4})/, "O"),
+        amount,
+        quantity: 1,
+      };
+    });
+  return reviewed(
+    {
+      ...p,
+      billDate,
+      merchantName: head[1],
+      currency: "NZD",
+      currencySource: "receipt_location",
+    },
+    items,
+    minor(block[3]) ?? 0,
+  );
 }
