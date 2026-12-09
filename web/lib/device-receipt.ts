@@ -3,6 +3,7 @@ import {productColumn} from "./receipt-product-column";
 import {guestColumn} from "./receipt-guest-column";
 import {contextualLabels,tenderEvidence,shiftedInvoice,counterDate,cashMenu} from "./receipt-context-repair";
 import { anchoredTable, excludeHeaderCharges } from "./receipt-anchored-table";
+import {counterSummary,stockSpelling} from "./receipt-counter-summary";
 import {checkedLayout} from "./receipt-checked-layout";
 import { tradingHeading, sectionTable, countedInclusiveCash, merchantDomain } from "./receipt-section-table";
 import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
@@ -567,7 +568,8 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const baseTable = contextualLabels(tenderEvidence(excludeHeaderCharges(anchoredTable(joinBrokenWords(preview))),raw));
   const secondary=evidence && typeof evidence==="object" && "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
   const invoice=productColumn(shiftedInvoice(baseTable),secondary);
-  const table=secondary?.complete ? cashMenu(counterDate(guestColumn(invoice,secondary),secondary.text),secondary) : invoice;
+  const summary=counterSummary(secondary?.complete ? cashMenu(counterDate(guestColumn(invoice,secondary),secondary.text),secondary) : invoice);
+  const table=secondary?.complete && secondary.source==="google_mlkit" ? stockSpelling(summary,orderReceiptOpticalLines(secondary.opticalLines??[])) : summary;
   if(evidence && typeof evidence==="object" && "extensionViews" in evidence)return {...result,preview:reconcileExtensions(table,evidence.extensionViews)};
   if(evidence && typeof evidence==="object" && "badgeViews" in evidence)return {...result,preview:reconcileBadges(table,evidence.badgeViews)};
   return { ...result, preview: evidence && typeof evidence === "object" && "primary" in evidence && "detail" in evidence

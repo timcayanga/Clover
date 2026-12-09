@@ -1,3 +1,4 @@
+import {needsCounterView,pairedCounter,hasServiceExtension} from "./receipt-counter-summary";
 import {tableWidth,pairedTable} from "./receipt-anchored-table";
 import { euroColumns } from "./receipt-euro-columns";
 import {
@@ -232,6 +233,7 @@ export function detailWidth(p: Bill) {
   )
     return 1100;
   const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (needsCounterView(p,text)) return hasServiceExtension(text) ? 1850 : 1450;
   const width=tableWidth(p,text); if(width)return width;
   if (/^Service en salle$/im.test(text) && /^SIRET /m.test(text)) return 2000;
   // Small seat checks and stylized restaurant headers often lose decimal
@@ -317,6 +319,7 @@ export function recoverDetail(p: Bill, detail: unknown): Bill {
     raw = readLocalReceiptOcrText(p.receiptText);
   if (!raw || !primary.length) return p;
   const other = orderReceiptOpticalLines(extra.opticalLines);
+  const counter=pairedCounter(p,raw,other); if(counter)return {...counter,receiptText:attachDetail(p.receiptText,extra.opticalLines)};
   const table=pairedTable(p,raw,other); if(table)return {...table,receiptText:attachDetail(p.receiptText,extra.opticalLines)};
   const header = detailPrint(p, raw, other);
   if (header)

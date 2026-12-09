@@ -264,3 +264,9 @@ disputes against the original and record them separately from the frozen score.
 - Resolve competing printed prices only when the supported row candidates yield one allocation in cents. Leave ambiguous rows editable for review. Keep original optical evidence and preserve supported spelling through sync.
 - Check fees, taxes and extended prices against the printed total. An impossible charge needs review or eligible fallback. Reconciliation alone cannot establish that an invoice was paid.
 - Exercise the first preview with `web/scripts/receipt-first-read-recovery-regression.ts`. Check saved fields separately and preserve the untouched first-run score when correcting reference transcriptions.
+
+### Printed counter receipts
+
+For uncertain point-of-sale layouts, keep the original OCR envelope and recover charged rows from the printed column structure. Keep repeated purchases separate. Distinguish extended amounts from unit prices, tenders and summaries. Do not add inclusive tax twice. Check the printed subtotal, adjustments and payable in minor units before treating arithmetic as reconciled. Arithmetic alone cannot verify a merchant, date or product spelling.
+
+Use a bounded detail crop only when the original stock table has ambiguous lettering and matching product identifiers can anchor the correction. Preserve uncertainty through online reconciliation. Keep unpaid invoices and contradictory evidence in review. The regression examples live in `web/scripts/receipt-counter-summary-regression.ts`.

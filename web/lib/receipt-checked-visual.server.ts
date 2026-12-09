@@ -494,8 +494,89 @@ export function retainCheckedReview(
   const checked = visual && !conflict && !keepRows
       ? supportedDetails(local, selected, visual)
       : selected;
+  const final =
+    visual && !conflict
+      ? corroborateUnitLabels(local, checked, visual)
+      : checked;
+  // A shorter visual heading sometimes drops a branch or a letter. Only
+  // restore it when the original heading contains the whole longer name.
+  const compact = (s: string) =>
+    s
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/[^\p{L}\d]/gu, "");
+  const full = compact(local.merchantName ?? "");
+  const shorter = compact(final.merchantName ?? "");
+  const heading = compact(
+    (readLocalReceiptOcrText(local.receiptText) ?? "")
+      .split("\n")
+      .slice(0, 3)
+      .join(" "),
+  );
+  const lostName =
+    !conflict &&
+    local.checkedLayout === "suggestion" &&
+    full.length <= 80 &&
+    shorter.length >= 6 &&
+    full.length > shorter.length &&
+    heading.includes(full) &&
+    !heading.includes(shorter) &&
+    full.length === shorter.length + 1 &&
+    receiptEditDistance(full, shorter) === 1;
+  const lostBranch =
+    !conflict &&
+    local.checkedLayout === "suggestion" &&
+    shorter.length >= 6 &&
+    full.length <= 80 &&
+    full.startsWith(shorter) &&
+    local.merchantName
+      ?.toLowerCase()
+      .startsWith((final.merchantName ?? "").toLowerCase() + " ") &&
+    (readLocalReceiptOcrText(local.receiptText) ?? "")
+      .split("\n")
+      .slice(0, 3)
+      .some(
+        (line) =>
+          compact(line) === full.slice(shorter.length) &&
+          /^[\p{L} '-]{2,32}$/u.test(line) &&
+          !receiptNonMerchantText(line, local.receiptText),
+      ) &&
+    heading.includes(full);
+  // Preserve a printed product identifier or volume when visual cleanup
+  // removed it. Never transfer labels between unequal prices or rows.
+  const source = readLocalReceiptOcrText(local.receiptText) ?? "";
+  const sameRows =
+    final.billDate === local.billDate &&
+    final.items.length === local.items.length &&
+    final.items.every(
+      (item, i) => Number(item.amount) === Number(local.items[i].amount),
+    );
+  const items =
+    !conflict && local.checkedLayout === "suggestion" && sameRows
+      ? final.items.map((item, index) => {
+          const old = local.items[index];
+          if (Number(old.amount) !== Number(item.amount)) return item;
+          const sku = old.description.match(/^(\d{8,14}) (.+)$/);
+          const lostSku =
+            sku &&
+            source.includes(sku[1]) &&
+            compact(sku[2]) === compact(item.description);
+          const lostUnit =
+            /\d[,\.]\d+l$/i.test(old.description) &&
+            old.description.slice(0, -1) + "1" === item.description &&
+            /\b(?:beer|bier|wine|wein|water|wasser|juice|saft)\b|bier\b/i.test(
+              old.description,
+            );
+          return lostSku || lostUnit
+            ? { ...item, description: old.description }
+            : item;
+        })
+      : final.items;
   return {
-    ...(visual && !conflict ? corroborateUnitLabels(local,checked,visual) : checked),
+    ...final,
+    items,
+    merchantName:
+      lostName || lostBranch ? local.merchantName : final.merchantName,
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(50, selected.confidence),

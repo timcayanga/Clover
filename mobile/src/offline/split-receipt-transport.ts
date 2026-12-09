@@ -20,7 +20,7 @@ type Services = ConstructorParameters<typeof SplitReceiptQueue>[1];
 async function boundedDetailRead(
   uri: string,
   width: number,
-  region?: { x: number; y: number; bottom: number },
+  region?: { x: number; y: number; bottom: number; quality?: number },
   angle = 0,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +49,7 @@ async function boundedDetailRead(
     actions.push({ resize: { width } });
     const image = await manipulateAsync(uri, actions, {
       format: SaveFormat.JPEG,
-      compress: angle || region?.x === 0 ? 0.99 : 0.97,
+      compress: region?.quality ?? (angle || region?.x === 0 ? 0.99 : 0.97),
     });
     if (image.uri === uri) return;
     try {
@@ -105,7 +105,32 @@ export async function readOriginalReceipt(
         const width = recovery.detailWidth(preview);
         const column = require("../../../web/lib/receipt-description-column");
         const region = column.descriptionColumn(preview, evidence.primary);
-        if (region) {
+        const counter = require("../../../web/lib/receipt-counter-summary");
+        if (counter.stockNeedsCrop(preview)) {
+          const detail = await boundedDetailRead(uri, 1450, {
+            x: 0,
+            y: 0.2,
+            bottom: 0.82,
+            quality: 0.97,
+          });
+          if (detail?.complete) {
+            const improved = parseDeviceReceipt(
+              { ...evidence, detail },
+              currency,
+            )?.preview;
+            const before = preview.items;
+            if (
+              improved &&
+              improved.items.length === before.length &&
+              improved.items.some(
+                (item, i) => item.description !== before[i].description,
+              )
+            ) {
+              evidence.detail = detail;
+              preview = improved;
+            }
+          }
+        } else if (region) {
           const detail = await boundedDetailRead(uri, 1050, region);
           const improved = column.reconcileDescriptionColumn(
             preview,

@@ -63,6 +63,8 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
         /^\s+0[.,]00\s*$/.test(after)) continue;
     // SVC is also a currency code. A service percentage is not a currency declaration.
     if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
+    if (cleaned === "SVC" && /\d(?:[.,]\d+)?\s*%\s*$/.test(before) &&
+        /^\s+\d+[.,]\d{2}\s*$/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an
     // item name as a currency (e.g. "try 10"). Labelled totals accept OCR case.
     const acceptableCode = allowBareMark || raw === cleaned;
