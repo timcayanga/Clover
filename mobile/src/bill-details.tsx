@@ -453,7 +453,7 @@ export function BillDetails({
       {bill.settlementStatus === "awaiting_payer" && !bill.payments?.length && <ChoiceField
         label="Assign Payer" value="" options={(bill.participants ?? []).map(p => ({value:p.id,label:p.name}))}
         onChange={payerId => void edit({payerId}).catch(report)} />}
-      <SplitItemGrid
+      <SplitItemGrid billTotal={bill.total} selfName={user?.fullName || "You"}
         people={people.map((p) => ({
           ...p,
           avatarUrl:

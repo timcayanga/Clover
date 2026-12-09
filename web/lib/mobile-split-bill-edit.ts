@@ -155,7 +155,11 @@ export function mergeMobileBillEdit(
   }
   const calculated = Number(bill.total ?? oldItems) + newItems - oldItems;
   const entered = body.total ?? body.missingTotal;
-  const total = entered ? Number(entered) : calculated;
+  const total = entered
+    ? Number(entered)
+    : bill.rawPayload?.guidedSplit === true
+      ? Number(bill.total)
+      : calculated;
   const adjustment = Number(bill.rawPayload?.billAmountAdjustment ?? 0) + total - calculated;
   const incomplete = !Number(bill.total) && !body.missingTotal && !body.items.length;
   if (!incomplete && (!body.items.length || !Number.isFinite(total) || total <= 0))

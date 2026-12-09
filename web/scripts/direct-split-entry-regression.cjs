@@ -347,7 +347,7 @@ async function main() {
       react: {...ui.h,createContext:()=>({})}, "./entry-overlay":{EntryOverlay:"Overlay"}, "react-native-safe-area-context":{useSafeAreaInsets:()=>({bottom:0})}, "react/jsx-runtime": jsx, "react-native": {Platform:{OS:platform},View:"View",TextInput:"Input",Pressable:"Button"},
       "@clerk/expo": {useUser:()=>({user:{fullName:"Personal profile name"}})},
       "expo-crypto": {randomUUID:require("node:crypto").randomUUID}, "expo-image-picker": {requestCameraPermissionsAsync:async()=>({granted:true}),launchCameraAsync:async()=>({canceled:false,assets:[captured]}),launchImageLibraryAsync:async()=>({canceled:false,assets:[captured]})}, "expo-document-picker": {getDocumentAsync:async()=>({canceled:false,assets:[{...captured,name:captured.fileName}]})},
-      "./split-people-field": {...load("../mobile/src/split-people-field.tsx", {"react/jsx-runtime":jsx,"react-native":{},"./app-text":{},"./ui":{}}), PeopleSuggestions:"Suggestions"}, "./split-item-grid": {SplitItemGrid:"Items"}, "../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
+      "./split-people-field": {...load("../mobile/src/split-people-field.tsx", {"react/jsx-runtime":jsx,"react-native":{},"./app-text":{},"./ui":{}}), PeopleSuggestions:"Suggestions"}, "./split-item-grid": {SplitItemGrid:"Items"}, "expo-router":{router:{push:()=>{}}},"../../shared/conversational-split":load("../shared/conversational-split.ts",{"./split-bill-experience":load("../shared/split-bill-experience.ts")}),"../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
       "./add-entry-methods": {AddEntryMethods:"Methods"}, "./upload": loadPhotoUpload(platform),
       "./ai-consent": {useCloudAiConsent:()=>({ensure:async()=>true,prompt:null})},
       "./upload-selected-file": load("../mobile/src/upload-selected-file.ts", {...readerDeps,"expo-crypto":{}, "./offline/file-storage":{}, "../../shared/receipt-upload":{receiptMultipartLimit:1572864}, "react-native":{Platform:{OS:platform}}, "./upload":loadPhotoUpload(platform)}, {FormData:class { append(key,part){this[key]=part;} }}),
@@ -472,6 +472,25 @@ async function main() {
     assert.equal(saved[3].expense.splitOnly,true);
     assert.equal(saved[3].receipt.needsReview,true);
     assert.deepEqual(saved[3].reviewedItems.map(r=>r.amount),["10.75","1.25"]);
+    // An explicit instruction session stays open even for a reliable scoped receipt.
+    visible=true;progressive=false;reliableForScopedSplit=true;
+    captured.fileName="guided.jpg";captured.mimeType="image/jpeg";
+    context.circleId="trip";
+    control("kind","split").props.onSplit("Bread for Bea\nEverything else equally");
+    render();
+    control("kind","split").props.onUploadSource("camera");
+    await flush();render();await flush();
+    assert.equal(visible,true);
+    assert.equal(saved.length,4);
+    control("title","Apply split").props.onPress();
+    assert.deepEqual(Array.from(render().find(n=>n.type==="Items").props.items[0].participantIds),["Bea"]);
+    control("title","Save Expense").props.onPress();
+    await flush();
+    assert.equal(saved.length,5);
+    assert.equal(saved[4].guidedSplit,true);
+    assert.deepEqual(saved[4].reviewedItems[0].participantIndexes,[1]);
+    assert.equal(saved[4].reviewedItems[1].splitMethod,"exact");
+    assert.deepEqual(saved[4].reviewedItems[1].allocations.map(a=>a.value),["0.63","0.62"]);
     ui.stop();
   }
   const {receiptServiceChargeItem} = load("../shared/split-bill-experience.ts");
@@ -544,7 +563,7 @@ async function main() {
     const { SplitBillEntry } = load(
       "components/split-bill-entry.tsx",
       {
-        "../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
+        "expo-router":{router:{push:()=>{}}},"../../shared/conversational-split":load("../shared/conversational-split.ts",{"./split-bill-experience":load("../shared/split-bill-experience.ts")}),"../../shared/split-bill-experience": load("../shared/split-bill-experience.ts"),
         "@/lib/preview-receipt-client": { previewReceiptFile: (file) => {
           const form = new FormData(); form.set("file", file); return fetch("/api/split-bill-receipts/preview",{body:form});
         } },

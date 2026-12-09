@@ -17,7 +17,7 @@ export function AddEntryMethods({
   enabled = true,
   context,
   onDraft,
-  onReviewForm,
+  onSplit,onReviewForm,
   onUpload,
   onUploadSource,
   connect,
@@ -33,6 +33,7 @@ export function AddEntryMethods({
   enabled?: boolean;
   context?: EntryFormContext;
   onDraft?: (draft: EntryDraft) => void;
+  onSplit?:(instructions:string,camera?:boolean)=>void;
   onReviewForm?: (draft: AddFormDraft) => void;
   onUpload?: () => void;
   onUploadSource?: (source: "file" | "camera" | "library") => void;
@@ -54,7 +55,7 @@ export function AddEntryMethods({
       {connect && (tab === "connect" || connectVisited) ? <View style={{ display: tab === "connect" ? "flex" : "none" }}>{connect}</View> : null}
       {visited ? (
         <View style={{ display: tab === "ask" ? "flex" : "none", gap: 16 }}>
-          <TransactionChat
+          <TransactionChat onSplit={onSplit}
             active={tab === "ask"}
             context={context}
             onReviewForm={

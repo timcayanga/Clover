@@ -3415,11 +3415,11 @@ export const buildSplitBillSettlement = (params: {
   }));
 
   const creditors = participants
-    .filter((participant) => participant.balance > 0.01)
+    .filter((participant) => participant.balance > 0.005)
     .map((participant) => ({ ...participant }))
     .sort((left, right) => right.balance - left.balance);
   const debtors = participants
-    .filter((participant) => participant.balance < -0.01)
+    .filter((participant) => participant.balance < -0.005)
     .map((participant) => ({ ...participant }))
     .sort((left, right) => left.balance - right.balance);
 
@@ -3433,7 +3433,7 @@ export const buildSplitBillSettlement = (params: {
     const debtor = debtors[debtorIndex];
     const amount = Math.min(creditor.balance, Math.abs(debtor.balance));
 
-    if (amount > 0.01) {
+    if (amount > 0.005) {
       transfers.push({
         fromParticipantId: debtor.id,
         fromParticipantName: debtor.name,
@@ -3446,11 +3446,11 @@ export const buildSplitBillSettlement = (params: {
     creditor.balance -= amount;
     debtor.balance += amount;
 
-    if (creditor.balance <= 0.01) {
+    if (creditor.balance <= 0.005) {
       creditorIndex += 1;
     }
 
-    if (debtor.balance >= -0.01) {
+    if (debtor.balance >= -0.005) {
       debtorIndex += 1;
     }
   }

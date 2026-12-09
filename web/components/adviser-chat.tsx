@@ -2,6 +2,9 @@
 import { previewReceiptFile } from "@/lib/preview-receipt-client";
 import type { AskPageContext } from "../../shared/ask-clover-page";
 import "./ask-clover-entry.css";
+import { useUser } from "@clerk/nextjs";
+import { SplitBillEntry } from "./split-bill-entry";
+import { asksForSplit, splitPrompt } from "../../shared/conversational-split";
 import { askCloverExamples, formatAskExampleAmount } from "../../shared/ask-clover-examples";
 import { entryExample } from "../../shared/entry-examples";
 
@@ -95,6 +98,7 @@ type AdviserAction = {
 
 type AdviserChatProps = {
   formContext?: EntryFormContext;
+  onSplit?:(instructions:string,file?:File)=>void;
   onReviewForm?: (draft:AddFormDraft)=>void;
   workspaceId?: string;
   prompts: AdviserPrompt[];
@@ -216,13 +220,34 @@ export function AdviserChat(props: AdviserChatProps) {
   }, [props.workspaceId, scopeRevision]);
   return scope ? <ScopedAdviserChat key={scope} {...props} workspaceId={scope} storageKey={`${props.storageKey || adviserChatStorageKey}:${scope}`} /> : scopeError ? <div className="adviser-chat__loading"><p role="alert">{scopeError}</p><button type="button" className="button button--secondary" onClick={() => setScopeRevision(value => value + 1)}>Retry Ask Clover</button></div> : <div className="adviser-chat__loading" role="status" aria-label="Loading Ask Clover">Opening Ask Clover…</div>;
 }
-function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initialPrompt = "", layout = "embedded", minimal = false, surface = "general", pageLabel, pageContext, workspaceId, formContext, onReviewForm }: AdviserChatProps & {workspaceId:string}) {
+function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initialPrompt = "", layout = "embedded", minimal = false, surface = "general", pageLabel, pageContext, workspaceId, formContext, onSplit,onReviewForm }: AdviserChatProps & {workspaceId:string}) {
   const [entryDraft,setEntryDraft] = useState<EntryDraft|null>(null);
   const [entryLocked,setEntryLocked] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [attachments,setAttachments] = useState<AdviserAttachment[]>([]);
   const [attaching,setAttaching] = useState(false);
+  const { user: splitUser } = useUser();
+  const files = useRef(new Map<string, File>());
+  const [split, setSplit] = useState<{ instructions: string; file?: File; workspaceId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    for (const id of files.current.keys())
+      if (!attachments.some((a) => a.id === id)) files.current.delete(id);
+  }, [attachments]);
+  const openSplit = (instructions: string) => {
+    const file = attachments.length ? files.current.get(attachments[0].id) : undefined;
+    if (attachments.length > 1 || (attachments.length && !file)) {
+      setError("Attach one receipt for this split.");
+      return;
+    }
+    if (onSplit) {
+      onSplit(splitPrompt(instructions), file);
+      return;
+    }
+    setSplit({ instructions: splitPrompt(instructions), file, workspaceId });
+  };
   const attachmentInput = useRef<HTMLInputElement>(null);
   const attachmentActive = useRef(true);
   const attachmentBusy = useRef(false);
@@ -299,6 +324,7 @@ function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initia
       return;
     }
 
+    if((onSplit||!formContext)&&asksForSplit(trimmed)){openSplit(trimmed);return;}
     aiPermissionPending.current = true;
     try {
       if (!(await requestAiConsent())) {
@@ -574,6 +600,17 @@ function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initia
 
   const attachFile = async (file?: File) => {
     if (!file || attachmentBusy.current || isSending || entryLocked) return;
+    if (
+      !attachments.length &&
+      (onSplit || !formContext) &&
+      asksForSplit(input) &&
+      /^(image\/|application\/pdf)/.test(file.type)
+    ) {
+      const instructions = splitPrompt(input);
+      if (onSplit) onSplit(instructions, file);
+      else setSplit({ instructions, file, workspaceId });
+      return;
+    }
     const problem=adviserFileProblem(file);
     if (problem || attachments.length>=3) {setError(problem || "Attach up to three files.");return;}
     attachmentBusy.current=true;setAttaching(true);setError(null);
@@ -589,7 +626,10 @@ function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initia
       }
       const data=await response.json();
       if(!response.ok) throw new Error(data.error || "Unable to attach this file.");
-      if(attachmentActive.current) setAttachments(current=>[...current,data.attachment]);
+      if (attachmentActive.current) {
+        files.current.set(data.attachment.id, file);
+        setAttachments((current) => [...current, data.attachment]);
+      }
     } catch(error) {if(attachmentActive.current)setError(error instanceof Error?error.message:"Unable to attach this file.");}
     finally {attachmentBusy.current=false;if(attachmentActive.current)setAttaching(false);}
   };
@@ -615,6 +655,7 @@ function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initia
           ))}
         </div>
       ) : null}
+      {(onSplit||!formContext)&&<button type="button" className="button button-secondary" disabled={attaching||isSending||entryLocked} onClick={()=>openSplit(input)}>Split a receipt</button>}
       {attachments.length ? <div className="adviser-chat__attachments" aria-label="Attached files">{attachments.map(file=><span key={file.id}><span>{file.name}</span><button type="button" aria-label={`Remove ${file.name}`} disabled={isSending||attaching||entryLocked} onClick={()=>setAttachments(current=>current.filter(item=>item.id!==file.id))}>×</button></span>)}</div> : null}
 
       <div className="adviser-chat__composer-bar adviser-chat__composer-bar--files">
@@ -653,6 +694,7 @@ function ScopedAdviserChat({ prompts, storageKey = adviserChatStorageKey, initia
 
   return (
     <div className={`adviser-experience adviser-experience--${layout}${minimal || formContext ? " adviser-experience--entry" : ""}`}>
+      {split&&<SplitBillEntry currentUserName={splitUser?.fullName||"You"} startSplit={split} onClose={()=>setSplit(null)} onSaved={()=>{setAttachments([]);setInput("");}}/>}
       {!minimal ? <button className="button button-secondary adviser-history-toggle" type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(!historyOpen)}>Your chats</button> : null}
       <aside className={`adviser-history${historyOpen ? " is-open" : ""}`} aria-label="Chat history">
         <div className="adviser-history__header">

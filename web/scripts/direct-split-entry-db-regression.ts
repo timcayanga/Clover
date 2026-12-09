@@ -581,6 +581,166 @@ async function main() {
     const savedExpense = (await circleResponse.json()).bill;
     assert.deepEqual(savedExpense.participants.map((person:{name:string})=>person.name),["Alex"]);
     assert.equal(savedExpense.group.id,group.id);
+    const { mobileInput, expected } = await import("./conversational-split-regression");
+    const mobile = mobileInput(workspace.id);
+    const converted = mobileSplitBillPayload(mobileSplitBillInput.parse(mobile));
+    const read = async (payload: unknown) => {
+      const response = await post(payload);
+      const data = await response.json();
+      assert.equal(response.status, 201, JSON.stringify(data));
+      return data.bill;
+    };
+    const dinner = await read(converted);
+    assert.deepEqual(
+      Object.fromEntries(
+        dinner.settlement.participants.map((p: any) => [p.name, Math.round(p.owed * 100)]),
+      ),
+      expected,
+    );
+    assert.equal(dinner.settlement.transfers.length, 4);
+    assert.equal(dinner.items.length, 6);
+    const retry = await read(mobileSplitBillPayload(mobileSplitBillInput.parse(mobile)));
+    assert.equal(retry.id, dinner.id);
+    assert.deepEqual(retry.settlement, dinner.settlement);
+    for (const patch of [
+      { total: "3148.36" },
+      { creditEvidence: { discount: "1" } },
+      { payments: [], items: converted.items.map((i) => ({ ...i, participantIds: ["unrelated"] })) },
+      { tax: "10" },
+    ]) {
+      assert.equal(
+        (
+          await post({
+            ...converted,
+            ...patch,
+            expense: { ...converted.expense, attemptId: randomUUID() },
+          })
+        ).status,
+        400,
+      );
+    }
+    const { mergeMobileBillEdit: editGuided } = await import("../lib/mobile-split-bill-edit");
+    const { PATCH: updateGuided, GET: readGuided } =
+      await import("../app/api/split-bills/[billId]/route");
+    const context = { params: Promise.resolve({ billId: dinner.id }) };
+    const editRows = dinner.items.map(
+      ({ id, description, amount, participantIds, splitMethod, allocations }: any) => ({
+        id,
+        description,
+        amount: String(amount),
+        participantIds,
+        splitMethod,
+        allocations,
+      }),
+    );
+    const milk = editRows.find((i: any) => i.description === "Thai Milk Tea");
+    milk.participantIds = [dinner.participants.find((p: any) => p.name === "Anton").id];
+    const editBody = editGuided(dinner, { title: dinner.title, items: editRows });
+    const patch = (value: unknown) =>
+      updateGuided(
+        new Request("https://staging.clover.ph/api/split-bills/" + dinner.id, {
+          method: "PATCH",
+          headers: { origin: "https://staging.clover.ph", "content-type": "application/json" },
+          body: JSON.stringify(value),
+        }),
+        context,
+      );
+    const edited = await patch(editBody);
+    assert.equal(edited.status, 200, JSON.stringify(await edited.clone().json()));
+    assert.equal((await patch({ ...editBody, total: "1" })).status, 400);
+    const reopened = await (await readGuided(new Request("https://clover.test"), context)).json();
+    assert.deepEqual(
+      Object.fromEntries(
+        reopened.bill.settlement.participants.map((p: any) => [p.name, Math.round(p.owed * 100)]),
+      ),
+      { ...expected, George: 89874, Anton: 93749 },
+    );
+    const { POST: requestPayment } =
+      await import("../app/api/split-bills/[billId]/payment-requests/route");
+    assert.equal(await db.splitBillPaymentRequest.count({ where: { billId: dinner.id } }), 0);
+    const method = await db.splitBillPaymentProfile.create({
+      data: {
+        userId: user.id,
+        label: "QA only",
+        provider: "Bank",
+        currency: "PHP",
+        accountName: "Daryl",
+        accountNumber: "0000",
+      },
+    });
+    const transfer = reopened.bill.settlement.transfers.find(
+      (t: any) => t.fromParticipantName === "George",
+    );
+    const requestShare = (amount: string) =>
+      requestPayment(
+        new Request("https://clover.test", {
+          method: "POST",
+          body: JSON.stringify({
+            amount,
+            paymentProfileId: method.id,
+            recipientParticipantId: transfer.fromParticipantId,
+            payeeParticipantId: transfer.toParticipantId,
+          }),
+        }),
+        context,
+      );
+    assert.equal((await requestShare("898.75")).status, 400);
+    const paymentLink = await (await requestShare("898.74")).json();
+    assert.match(paymentLink.request.shareUrl, /^\/split-bill\/request\//);
+    assert.equal(Number(paymentLink.request.amount), 898.74);
+    assert.equal((await (await requestShare("898.74")).json()).request.id, paymentLink.request.id);
+    assert.equal(await db.splitBillPaymentRequest.count({ where: { billId: dinner.id } }), 1);
+    console.log(
+      "PASS isolated payment link, edited amount, overcharge rejection and duplicate protection",
+    );
+    const webInput = {
+      ...converted,
+      expense: { ...body().expense },
+      items: converted.items.map((i) => ({ ...i, id: randomUUID() })),
+    };
+    const webDinner = await read({
+      ...webInput,
+      participants: webInput.participants.map((p) => ({ ...p, id: "web-" + p.id })),
+      items: webInput.items.map((i) => ({
+        ...i,
+        participantIds: i.participantIds.map((id) => "web-" + id),
+        allocations: i.allocations.map((a) => ({ ...a, participantId: "web-" + a.participantId })),
+      })),
+      payments: webInput.payments.map((p) => ({ ...p, participantId: "web-" + p.participantId })),
+    });
+    assert.deepEqual(
+      Object.fromEntries(
+        webDinner.settlement.participants.map((p: any) => [p.name, Math.round(p.owed * 100)]),
+      ),
+      expected,
+    );
+    const shared = {
+      ...draft,
+      guidedSplit: true,
+      total: "10.01",
+      participants: [{ name: "Alex" }, { name: "Bea" }],
+      reviewedItems: [{ description: "Tea", amount: "10.01", participantIndexes: [0, 1] }],
+    };
+    const offline = await read(mobileSplitBillPayload(mobileSplitBillInput.parse({
+      ...shared,guidedSplit:undefined,circleId:undefined,expense:{...body().expense,splitOnly:true},
+      reviewedItems:[{...shared.reviewedItems[0],splitMethod:"exact",allocations:[
+        {participantIndex:0,value:"2.00"},{participantIndex:1,value:"8.01"}
+      ]}]
+    })));
+    assert.equal(offline.settlement.transfers[0].amount,8.01);
+    for (const circleId of [undefined, circle.id]) {
+      const bill = await read(
+        mobileSplitBillPayload(
+          mobileSplitBillInput.parse({ ...shared, circleId, expense: { ...body().expense } }),
+        ),
+      );
+      assert.equal(bill.group.id, group.id);
+      assert.equal(bill.settlement.transfers[0].amount, 5);
+    }
+    console.log(
+      "PASS guided web, native, group and Circle saves, credits, payment transfers, tamper rejection and retry",
+    );
+
     assert.equal(
       await snapshot(),
       before,

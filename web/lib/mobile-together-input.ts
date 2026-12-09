@@ -4,7 +4,7 @@ import { z } from "zod";
 import { editableReceiptItems, freeItemsMatchSource, receiptCreditsMatch, nonnegativeReceiptShares } from "../../shared/split-bill-experience";
 import { hasPrintedItemizedTotal } from "./receipt-item-table";
 import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
-import { parseReceiptPhotoText } from "./split-bill";
+import { mergeSplitBillItemSplitMetadata,parseReceiptPhotoText } from "./split-bill";
 import { circleTypes } from "./circles";
 
 export const mobileCircleInput = z
@@ -25,6 +25,7 @@ export const mobileCircleInput = z
 
 export const mobileSplitBillInput = z
   .object({
+    guidedSplit:z.boolean().optional(),
     expense: z.object({workspaceId:z.string().min(1),attemptId:z.string().uuid(),splitOnly:z.boolean().optional(),accountId:z.string().nullable().optional(),categoryId:z.string().nullable().optional()}).optional(),
     groupId:z.string().min(1).optional(),
     circleId:z.string().min(1).max(128).optional(),
@@ -152,7 +153,7 @@ export const mobileSplitBillInput = z
       });
     }
     const credits=value.reviewedItems?.filter(item=>item.amount.startsWith("-")) ?? [];
-    if (credits.length && (!value.expense?.splitOnly || !value.receipt || !(Number(value.total)>0) ||
+    if (credits.length && (!(value.expense?.splitOnly || (value.guidedSplit && value.expense && !value.transactionId)) || !value.receipt || !(Number(value.total)>0) ||
         !receiptCreditsMatch(value.reviewedItems!,value.receipt.discount,value.receipt.discountParts,value.receipt.text) ||
         !nonnegativeReceiptShares(value.participants.length,value.reviewedItems!) ||
         credits.some(item=>(item.splitMethod ?? "equal")!=="equal" || item.allocations?.length))) {
@@ -236,8 +237,9 @@ export function mobileSplitBillPayload(
   const needsReview = input.receipt?.needsReview === true || unitemized || recovered.length > 0;
   const items: NonNullable<typeof input.reviewedItems> = input.reviewedItems ??
     (recovered.length ? recovered : input.total ? [{description:unitemized ? "Unitemized amount" : input.title,amount:input.total}] : []);
-  return {
+  const payload = {
     ...(input.transactionId ? { transactionId: input.transactionId } : {}),
+    ...(input.guidedSplit?{guidedSplit:true,creditEvidence:{discount:input.receipt?.discount,discountParts:input.receipt?.discountParts}}:{}),
     ...(input.expense?{expense:input.expense}:{}),
     ...(input.circleId ? {circleId:input.circleId} : {}),
     ...(input.groupId?{groupId:input.groupId}:{}),
@@ -298,6 +300,13 @@ export function mobileSplitBillPayload(
             },
           ],
   };
+  // Offline edits also travel through this mapper. Bind allocations to stable
+  // item IDs before the create route generates its database rows.
+  if(!input.guidedSplit&&payload.items.some(i=>i.splitMethod!=="equal")){
+    const numbered=payload.items.map(i=>({...i,id:randomUUID()}));
+    return {...payload,items:numbered,rawPayload:mergeSplitBillItemSplitMetadata(payload.rawPayload??null,numbered)};
+  }
+  return payload;
 }
 
 export const mobileGroupInput = z

@@ -295,6 +295,7 @@ deps["./pending-split-bills"]=load("pending-split-bills");
 Object.assign(deps["../../shared/split-bill-experience"],{
   splitItemTotals:()=>({"0":88}),splitMethods:[{value:"equal",label:"Equally"}],
 });
+deps["../../shared/conversational-split"]={};
 deps["./split-item-grid"]=load("split-item-grid");
 deps["./bill-autosave"]=load("bill-autosave");
 const {BillDetails}=load("bill-details");

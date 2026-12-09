@@ -4,11 +4,16 @@ import vm from 'node:vm';
 import ts from 'typescript';
 const source = fs.readFileSync(new URL('../app/(tabs)/adviser.tsx', import.meta.url), 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-function render(wide, keyboardOpen, embedded = false, empty = false) {
+const rules={};
+const rulesCode=ts.transpileModule(fs.readFileSync(new URL('../../shared/conversational-split.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+vm.runInNewContext(rulesCode,{exports:rules,require:()=>({})});
+function render(wide, keyboardOpen, embedded = false, empty = false, state = []) {
+  let index=0;
   let arrayCount = 0;
   const exports = {};
   const dependencies = {
-    react: { useEffect() {}, useRef: value => ({ current: value }), useState: value => [Array.isArray(value) && arrayCount++ === 0 && !empty ? [{ role: 'user', content: 'How much did I spend?' }, { role: 'assistant', content: 'Here is your summary.' }] : value, () => {}] },
+    "../../../shared/conversational-split":rules,
+    react: { useEffect() {}, useRef: value => ({ current: value }), useState: value => {const i=index++;return [i in state?state[i]:Array.isArray(value) && arrayCount++ === 0 && !empty ? [{ role: 'user', content: 'How much did I spend?' }, { role: 'assistant', content: 'Here is your summary.' }] : value, next => {state[i]=next}] } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { View: 'View', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'ios' }, Pressable: 'Pressable' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 44, bottom: 34 }) },
@@ -56,3 +61,17 @@ for (const keyboard of [false, true]) {
  assert.equal(composers[0].parent.props.children.at(-1).type,'AdviserInputTools','Suggestions precede the bottom composer');
 }
 console.log('PASS empty contextual chat keeps suggestions above the single bottom composer');
+
+for(const action of ['onSend','onPhoto']){
+  const state=[];
+  const current=()=>render(false,false,false,true,state);
+  const composer=()=>find(current(),node=>node.type==='AdviserInputTools')[0].node.props;
+  const instructions='Split the bill between Alex and Bea\nTea for Alex\nEverything else equally';
+  composer().onChangeText(instructions);
+  composer()[action]();
+  const editor=find(current(),node=>node.type==='BillEditor');
+  assert.equal(editor.length,1);
+  assert.equal(editor[0].node.props.initialMethod,'upload');
+  assert.equal(editor[0].node.props.startSplit.instructions,instructions);
+}
+console.log('PASS native Ask text and photo handoff preserve instructions');

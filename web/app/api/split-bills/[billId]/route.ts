@@ -1,3 +1,5 @@
+import {checkedSplit} from "../../../../../shared/conversational-split";
+import {mergeSplitBillItemSplitMetadata} from "@/lib/split-bill";
 import { upsertSplitBillPeopleFromNames } from "@/lib/split-bill-people";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -320,10 +322,56 @@ const buildBillPayload = async (userId: string, input: z.infer<typeof billSchema
   });
   const existingSource = await prisma.splitBill.findFirst({
     where: { id: billId, userId },
-    select: { receiptStorageKey: true, receiptText: true, rawPayload: true },
+    select: {
+      receiptStorageKey: true,
+      receiptText: true,
+      rawPayload: true,
+      items: { where: { amount: { lt: 0 } }, select: { id: true, amount: true, description: true } },
+    },
   });
   const existingRaw = existingSource?.rawPayload && typeof existingSource.rawPayload === "object" && !Array.isArray(existingSource.rawPayload) ? existingSource.rawPayload as Record<string, unknown> : {};
   const preservedRaw = { ...existingRaw, ...input.rawPayload, ...(existingRaw.splitBillActivity ? { splitBillActivity: existingRaw.splitBillActivity } : {}), ...(existingRaw.billResolvedAt ? { billResolvedAt: existingRaw.billResolvedAt } : {}) };
+  if (existingRaw.guidedSplit === true) {
+    if (
+      input.payments.length &&
+      (input.payments.some((p) => Number(p.amount) < 0) ||
+        input.payments.reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0) !==
+          Math.round(Number(input.total) * 100))
+    )
+      throw Error("Match payments to the bill total.");
+    const metadata = z
+      .record(
+        z.string(),
+        z.object({
+          splitMethod: z.enum(["equal", "exact", "percentage", "shares"]),
+          allocations: z.array(z.object({ participantId: z.string(), value: z.string() })),
+        }),
+      )
+      .parse((preservedRaw as Record<string, unknown>).splitBillItemSplits);
+    const rows = input.items.map((item, index) => {
+      const id = normalizedItems[index].sourceId;
+      if (
+        Number(item.amount) < 0 &&
+        !existingSource?.items.some(
+          (i) => i.id === id && i.description === item.description && i.amount.equals(item.amount),
+        )
+      )
+        throw Error("Keep the original receipt discount.");
+      if (!metadata[id]) throw Error("Check the split for each item.");
+      return { ...item, id, amount: String(item.amount), ...metadata[id] };
+    });
+    if ([input.tax, input.tip, input.discount].some(Number))
+      throw Error("Include fees and discounts as individual lines.");
+    const plan = checkedSplit(
+      participantEntries.map((p) => ({ id: p.sourceId, name: p.name })),
+      rows,
+      String(input.total),
+    );
+    Object.assign(preservedRaw, mergeSplitBillItemSplitMetadata(null, plan.items), {
+      guidedSplit: true,
+      userItemAllocations: true,
+    });
+  }
   const resolvedRawPayload = await resolveReceiptAccountResolution(userId, preservedRaw);
   const requestedReceiptStorageKey = normalizeOptionalString(input.receiptStorageKey ?? null);
   const existingReceiptStorageKey = existingSource?.receiptStorageKey ?? null;

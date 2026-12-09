@@ -1,3 +1,4 @@
+import {asksForSplit,splitPrompt} from "../../shared/conversational-split";
 import { currencyMark } from "../../shared/currency-mark";
 import { uploadSelectedFile } from "./upload-selected-file";
 import { removeUploadCopy } from "./upload";
@@ -541,6 +542,7 @@ type Suggestion = {
   payload: Partial<TransactionDraft>;
 };
 export function TransactionChat({
+  onSplit,
   onReview,
   context,
   page = "transactions",
@@ -549,6 +551,7 @@ export function TransactionChat({
   onReviewForm,
   active = true,
 }: {
+  onSplit?:(instructions:string,camera?:boolean)=>void;
   onReview: (draft: TransactionDraft) => void;
   context?: EntryFormContext;
   page?: string;
@@ -621,6 +624,7 @@ export function TransactionChat({
       );
       return;
     }
+    if(onSplit&&asksForSplit(input)){onSplit(splitPrompt(input));return;}
     lock.current = true;
     setBusy(true);
     setError("");
@@ -763,6 +767,7 @@ export function TransactionChat({
           </View>
         </View>
       )}
+      {onSplit&&<Pressable accessibilityRole="button" disabled={busy} onPress={()=>onSplit(splitPrompt(input))}><Body>Split a receipt</Body></Pressable>}
       <AdviserInputTools
         active={active}
         expanded
@@ -774,7 +779,7 @@ export function TransactionChat({
         onText={(text) =>
           setInput((current) => `${current}${current ? " " : ""}${text}`)
         }
-        onPhoto={() => void takePhoto()}
+        onPhoto={() => onSplit?onSplit(splitPrompt(input),true):void takePhoto()}
       />
 
       </View>

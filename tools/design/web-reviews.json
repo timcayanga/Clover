@@ -118,5 +118,41 @@
     "digest": "ab83312dd906d0acbcad070faa87aa7855088ed12d735aed652495f57c0ed7ea",
     "frame": "https://www.figma.com/design/DFgo4Ifh72W0e0rhkN0MpG/Branding?node-id=2-411",
     "ownerRequest": "okay let's use the refined app icon. please update the favicon and upload to the app stores so that the icon will be updated in the next app update"
+  },
+  "web/components/add-entry-methods.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Passes split instructions through the existing entry tabs. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "5e8ebbdf8246a5333c105cdc4f1c593d1543d525a10cc3294c06a5ed6e742022",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/components/adviser-chat.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Hands the selected receipt and instructions to the existing bill modal. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "6f1a2857c270bfab3ce4980b25eed6d8973f8f3c5786bd3231fe97c32e8da75e",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/components/circle-detail-workspace.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Supplies the expense total to the existing shared allocation grid. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "b3d760a18865e339e56eb2f91d2b915a3a22787100ff89afb1f7cc4d206498d8",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/components/split-bill-entry.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Adds instructions and payer selection in the existing modal. Chromium checked the four editor contexts with simulated preview. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "57fd7d38a5842a027e644ea8a132a3b8707fd43916616029922609cdf1f0ba9d",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/components/split-bill-workspace.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Uses the shared grid for editing saved allocations and retains the existing payment tools. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "ae08189309425de3a2fbf1d1f6076445b77e3c388e85c598059f0294c4dc5376",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/components/split-item-grid.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "d55aa3e84ff872407500883c2e28ecae02f30430bfd9c635f747865baa22e979",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   }
 }

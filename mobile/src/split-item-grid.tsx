@@ -10,7 +10,9 @@ import {
   type SplitPerson,
 } from "../../shared/split-bill-experience";
 
+import {previewInstructions} from "../../shared/conversational-split";
 export function SplitItemGrid({
+  billTotal, selfName, hideInstructions,
   people,
   items,
   currency,
@@ -25,6 +27,9 @@ export function SplitItemGrid({
   flat = false,
 }: {
   flat?: boolean;
+  billTotal?: string | null;
+  selfName?: string;
+  hideInstructions?: boolean;
   fixedItems?: boolean;
   wholeItem?: {description:string; amount:string};
   equalLabel?: "Equal" | "Equally";
@@ -39,6 +44,19 @@ export function SplitItemGrid({
 }) {
   const { colors } = useTheme();
   const [editingAmount, setEditingAmount] = useState<string | number | null>(null);
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const enabled =
+    !hideInstructions && !!onChange && !!billTotal && !Math.round(adjustment * 100) && items.length > 0;
+  const { plan, error } =
+    enabled && prompt?.trim()
+      ? previewInstructions(prompt, people, items, billTotal!, selfName)
+      : { plan: null, error: "" };
+  const apply = () => {
+    if (plan) {
+      onChange?.(plan.items);
+      setPrompt(null);
+    }
+  };
   const totals = splitItemTotals(people, items, adjustment);
   const update = (index: number, patch: Partial<SplitItem>) =>
     onChange(
@@ -54,6 +72,15 @@ export function SplitItemGrid({
     <>
       <Section>
         <SectionTitle>Line Items</SectionTitle>
+        {enabled&&<View style={{gap:8}}>
+          <Pressable accessibilityRole="button" style={{minHeight:44,justifyContent:"center"}} onPress={()=>setPrompt(prompt===null?"":null)}><Body>{prompt===null?"Split with Clover":"Close instructions"}</Body></Pressable>
+          {prompt!==null&&<>
+            <TextInput accessibilityLabel="Split instructions" multiline maxLength={4000} value={prompt} onChangeText={setPrompt} style={{color:colors.ink,minHeight:90,fontFamily:"Poppins-Regular"}} placeholder={"Tea for Alex and Kai\nEverything else equally"}/>
+            {error?<Body>{error}</Body>:null}
+            {plan&&<>{people.map(p=><Body key={p.id}>{p.name} · {money(String(plan.totals[p.id]/100),currency)}</Body>)}
+              <Pressable accessibilityRole="button" style={{minHeight:44,justifyContent:"center"}} onPress={apply}><Body>Apply split</Body></Pressable></>}
+          </>}
+        </View>}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator

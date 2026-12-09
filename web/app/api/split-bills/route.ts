@@ -1,3 +1,6 @@
+import {checkedSplit} from "../../../../shared/conversational-split";
+import {receiptCreditsMatch} from "../../../../shared/split-bill-experience";
+import {mergeSplitBillItemSplitMetadata} from "@/lib/split-bill";
 import { normalizeRegionalPreferences } from "@/lib/regional-preferences";
 import {displayRates} from "@/lib/display-rates";
 import {directoryPersonBalances} from "@/lib/split-bill-balance-summary";
@@ -39,6 +42,8 @@ const itemSchema = z.object({
   id: z.string().optional(),
   description: z.string().trim().min(1),
   amount: z.union([z.string(), z.number()]),
+  splitMethod: z.enum(["equal", "exact", "percentage", "shares"]).optional(),
+  allocations: z.array(z.object({ participantId: z.string(), value: z.string() })).optional(),
   participantIds: z.array(z.string()).default([]),
 });
 
@@ -50,6 +55,8 @@ const paymentSchema = z.object({
 });
 
 const billSchema = z.object({
+  guidedSplit:z.boolean().optional(),
+  creditEvidence:z.object({discount:z.string().nullish(),discountParts:z.array(z.string()).optional()}).optional(),
   expense: z.object({ workspaceId:z.string().min(1).max(128), attemptId:z.string().uuid(), splitOnly:z.boolean().optional(), accountId:z.string().nullable().optional(), categoryId:z.string().nullable().optional() }).optional(),
   title: z.string().trim().min(1),
   note: z.string().trim().nullable().optional(),
@@ -322,6 +329,49 @@ const buildBillPayload = async (userId: string, input: z.infer<typeof billSchema
     };
   });
 
+  if (input.guidedSplit) {
+    if (
+      existingBillId ||
+      !input.expense ||
+      input.transactionId ||
+      ![input.tax, input.tip, input.discount].every((v) => !Number(v))
+    )
+      throw Error("Check this new split before saving.");
+    const rows = input.items.map((i, index) => ({
+      ...i,
+      id: normalizedItems[index].sourceId,
+      amount: String(i.amount),
+    }));
+    if (new Set(rows.map((i) => i.id)).size !== rows.length) throw Error("Duplicate bill item.");
+    const people = participantEntries.map((p) => ({ id: p.sourceId, name: p.name }));
+    const plan = checkedSplit(people, rows, String(input.total));
+    if (
+      rows.some((i) => Number(i.amount) < 0) &&
+      (input.sourceType !== "receipt" ||
+        !input.receiptStorageKey ||
+        !receiptCreditsMatch(
+          rows,
+          input.creditEvidence?.discount,
+          input.creditEvidence?.discountParts,
+          input.receiptText,
+        ))
+    )
+      throw Error("Check the printed discount.");
+    if (
+      input.payments.length &&
+      (input.payments.some(
+        (p) =>
+          !participantIds.includes(p.participantId) || !/^\d+(?:\.\d{1,2})?$/.test(String(p.amount)),
+      ) ||
+        input.payments.reduce((s, p) => s + Math.round(Number(p.amount) * 100), 0) !==
+          Math.round(Number(input.total) * 100))
+    )
+      throw Error("Match payments to the bill total.");
+    input.rawPayload = mergeSplitBillItemSplitMetadata(
+      { ...input.rawPayload, guidedSplit: true, userItemAllocations: true },
+      plan.items,
+    );
+  }
   const normalizedPayments = input.payments.map((payment) => {
     const participantId = payment.participantId.trim();
     if (!participantIdMap.has(participantId)) {
@@ -577,7 +627,16 @@ const persistSplitBill = async (
     }
 
     await upsertSplitBillPeopleFromNames(tx, userId, payload.participants.map(person => person.name));
-    if(mode === "create" && input.expense && !input.expense.splitOnly)await createDirectBillExpense(tx,userId,bill,input.expense,payload.items.map(i=>({description:i.description,amount:String(i.amount)})), input.circleId ? 1 : 2);
+    if (mode === "create" && input.expense && !input.expense.splitOnly)
+      await createDirectBillExpense(
+        tx,
+        userId,
+        bill,
+        input.expense,
+        payload.items.map((i) => ({ description: i.description, amount: String(i.amount) })),
+        input.circleId ? 1 : 2,
+        input.guidedSplit === true,
+      );
     return tx.splitBill.findUniqueOrThrow({
       where: { id: bill.id },
       include: getBillInclude,

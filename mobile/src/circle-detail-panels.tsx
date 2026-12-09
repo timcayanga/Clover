@@ -689,7 +689,7 @@ function ExpenseSheet({expense, index, people, editable, format, onClose, onUpda
             }}/> : expense.paidByName ? <Body>Paid by {expense.paidByName}</Body> : null}
           {expense.visibility !== "summary" && (editable ?
             <View pointerEvents={busy ? "none" : "auto"} style={{gap: 12}}>
-              <SplitItemGrid circleSplitControls={splitBy} fixedItems people={people} items={selection} currency={expense.currency}
+              <SplitItemGrid billTotal={scope==="all"?String(expense.amount):undefined} circleSplitControls={splitBy} fixedItems people={people} items={selection} currency={expense.currency}
                 onChange={next => void save(scope === "all" ? next : items.map((item, i) => i === Number(scope) ? next[0] : item))}/>
             </View> : items.map((item, i) => <Body key={i}>{item.description} · {money(item.amount, expense.currency)}</Body>))}
           {expense.kind === "split_bill" && <PlanAction title="Open Bill Details" onPress={() => {onClose(); router.push({pathname: "/split-bills", params: {billId: expense.id}});}}/>}
