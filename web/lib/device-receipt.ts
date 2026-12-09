@@ -1,3 +1,4 @@
+import {layoutSuggestion} from "./receipt-layout";
 import {recoverBalancedSequence} from "./receipt-balanced-sequence";
 import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
 import {secondaryPrint,beverageView} from './receipt-secondary-print';
@@ -569,7 +570,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     ? normalizeDeviceTextEvidence(evidence.detail) : null;
   const recovered = detail?.complete && detail.source === "google_mlkit"
     ? registerDetail(local, orderReceiptOpticalLines(detail.opticalLines ?? [])) : local;
-  const preview = recoverBalancedSequence(recovered);
+  const preview = layoutSuggestion(recoverBalancedSequence(recovered));
   return preview === result.preview ? result : { ...result, preview };
 }
 

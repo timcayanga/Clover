@@ -94,6 +94,9 @@ def audit(refs, attempts):
     counts = collections.Counter()
     failures = {"first": collections.Counter(), "saved": collections.Counter()}
     times = []
+    routes = collections.Counter()
+    lost = collections.Counter()
+    stages = collections.defaultdict(list)
     for n, ref in refs.items():
         x = seen.get(n, {})
         f = x.get("firstFields")
@@ -116,6 +119,26 @@ def audit(refs, attempts):
                 if not f or collections.Counter(cents(i.get("amount")) for i in f.get("items", [])) != expected:
                     counts["prices_seen_but_first_list_differs"] += 1
         saved = differences(ref, z and (*z[1:5], z[6]))
+        if f and z:
+            lost.update(set(saved) - set(first))
+        for field in ("firstAt", "previewAt"):
+            if valid_time(x.get(field)):
+                stages[field].append(x[field])
+        for step in x.get("steps", []):
+            if len(step) < 4 or not isinstance(step[3], str):
+                continue
+            header = step[3]
+            # Only report known route names. Never output arbitrary headers.
+            route = re.search(r"receipt_device;desc=([a-z_]+)", header)
+            if not route:
+                continue
+            name = route[1]
+            routes[name if name in {"checked_visual","server","accepted","partial_review","rotated_review","items_review"} else "other"] += 1
+            for metric in ("receipt_ocr", "receipt_backup"):
+                match = re.search(metric + r";dur=(\d+(?:\.\d+)?)", header)
+                if match:
+                    stages[metric].append(float(match[1]))
+            break
         failures["first"].update(first)
         failures["saved"].update(saved)
         counts["first_correct"] += not first
@@ -133,7 +156,14 @@ def audit(refs, attempts):
             counts["saved_correct_under_10s"] += int(not saved and z[0] < 10000)
             counts["both_correct_under_10s"] += int(not first and not saved and z[0] < 10000)
     times.sort()
-    return dict(images=len(refs), repeats_ignored=repeats, counts=counts, mismatches=failures,
+    def timing(values):
+        ordered = sorted(values)
+        return dict(observed=len(ordered), p50_ms=ordered[math.ceil(.5*len(ordered))-1],
+                    p95_ms=ordered[math.ceil(.95*len(ordered))-1], maximum_ms=ordered[-1])
+    if times:
+        stages["readback"] = times
+    return dict(routes=routes, correct_fields_lost_on_save=lost,
+                timing={k:timing(v) for k,v in stages.items()}, images=len(refs), repeats_ignored=repeats, counts=counts, mismatches=failures,
                 completed_p95_ms=times[math.ceil(.95*len(times))-1] if times else None,
                 passed=counts["both_correct_under_10s"]*100 >= 95*len(refs) and counts["under_10s"] == len(refs))
 

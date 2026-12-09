@@ -22,6 +22,16 @@ class Audit(unittest.TestCase):
         self.assertEqual(result["counts"]["untested"],1)
         self.assertEqual(result["repeats_ignored"],1)
 
+    def test_stage_loss(self):
+        row = dict(ok, previewAt=800, reload=ok["reload"][:6]+[items[:1]],
+                   steps=[[0,0,0,"receipt_device;desc=server, receipt_ocr;dur=47.5"]])
+        result = audit({"a":ref}, [row,ok])
+        self.assertEqual(result["routes"], {"server":1})
+        self.assertEqual(result["timing"]["receipt_ocr"]["p95_ms"],47.5)
+        self.assertEqual(result["timing"]["previewAt"]["observed"],1)
+        self.assertEqual(result["correct_fields_lost_on_save"], {"lines":1})
+        self.assertFalse(result["passed"])
+
     def test_boundary_and_lines(self):
         for ms in (10000,-1,None,"900",float("nan")):
             self.assertFalse(audit({"a":ref},[dict(ok,reload=[ms,*ok["reload"][1:]])])["passed"])

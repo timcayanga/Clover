@@ -462,6 +462,14 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       const unique = fields.items.filter(i => key(i.description) === key(item.description) &&
         cents(i.amount) === cents(item.amount)).length === 1;
       if (!unique) return item;
+      // Some visual reads include the count in both the label and quantity.
+      // Remove one prefix only if the actual printed line contains it once.
+      const repeated = item.description.match(/^(\d+) × (\1\s*[x×]\s+.+)$/i);
+      if (repeated && optical.split("\n").some(line =>
+        line.replace(/\s*[x×]\s*/i," x ").toLowerCase().startsWith(
+          repeated[2].replace(/\s*[x×]\s*/i," x ").toLowerCase()+" "))) {
+        return {...item,description:repeated[2]};
+      }
       const matches = original.filter(i => key(i.description) === key(item.description) &&
         cents(i.amount ?? "") === cents(item.amount));
       if (matches.length !== 1) return item;
