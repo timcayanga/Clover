@@ -114,6 +114,11 @@ export function receiptLocationCandidates(text: string) {
   // A UK postcode beside a domestic London phone number and VAT ID
   // supports GBP even when OCR turns a zero in the postcode into O.
   const header = source.split(/\r?\n/).slice(0, 14).join("\n");
+  // Restrict airport location hints to a US terminal address. An itinerary,
+  // product name or destination alone does not establish the sale currency.
+  const terminal = header.match(/^(?:Newark Liberty|Los Angeles|San Francisco|John F[.]? Kennedy|Denver|Miami|Orlando|Seattle-Tacoma) (?:Intl[.]?|International) Airport\r?\nTerminal [A-Z0-9]+ (?:Food Court|Concourse|Gate|Level)\b/im);
+  if (terminal && !/\b(?:itinerary|boarding pass|departure|arrival)\b/i.test(source))
+    matches.push({currency:"USD",evidence:terminal[0]});
   // A checksummed Australian Business Number and GST together distinguish
   // Australian register receipts from other dollar regions.
   const abn = header.match(/^ *A\.?B\.?N\.? *:? *((?:\d[ -]*){10}\d) *$/im);
@@ -231,6 +236,10 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
   const lines = body.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
   for (const [index, line] of lines.entries()) {
     if (secondaryAmount.test(line)) continue;
+    // An OCR-damaged OPEN timestamp (e.g. 3PEN) can look like Peruvian
+    // currency. Require a timestamp and a neighboring CLOSE marker.
+    if (/^[03O]PEN *:? *[0-9Il]{1,2}\/[0-9Il]{1,2}\/\d{2,4} +\d{1,2} *: *\d{2}/i.test(line) &&
+        /^CLOSE\b/i.test(lines[index+1]??"")) continue;
     // Currency units above a printed price column also survive OCR as a
     // separate line. Require a financial column heading adjacent to the unit.
     const previousLine = lines[index - 1] ?? "";

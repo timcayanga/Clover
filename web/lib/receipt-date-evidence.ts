@@ -35,6 +35,9 @@ const toIsoDate = (year: number, month: number, day: number) => {
 };
 
 export const normalizePrintedMonth = (sourceText: string) => {
+  // A shopping centre unit range such as #04-02/14, #04-32/33
+  // is not a transaction date. Mask only the range in the date reader.
+  sourceText = sourceText.replace(/#\d{1,3}-\d{1,4}\/\d{1,4}, *#?\d{1,3}-\d{1,4}\/\d{1,4}\b/g, " ");
   // Correct a zero inside a printed month only in a complete date.
   // The month dictionary and calendar check still reject invalid dates.
   return sourceText.replace(/\b(\d{1,2}[ \t]+)([a-z0]{3,9})(?=,?[ \t]+20\d{2}\b)/gi,

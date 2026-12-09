@@ -1,3 +1,4 @@
+import { anchoredTable, excludeHeaderCharges } from "./receipt-anchored-table";
 import {checkedLayout} from "./receipt-checked-layout";
 import { tradingHeading, sectionTable, countedInclusiveCash, merchantDomain } from "./receipt-section-table";
 import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
@@ -557,7 +558,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const preview = evidence && typeof evidence === "object" && "detail" in evidence
     ? recoverDetail(primary, evidence.detail)
     : primary;
-  return { ...result, preview: joinBrokenWords(preview) };
+  return { ...result, preview: excludeHeaderCharges(anchoredTable(joinBrokenWords(preview))) };
 }
 function parsePrimaryReceipt(evidence:unknown,currency:string) {
   const result=readDeviceReceipt(evidence,currency);

@@ -1,4 +1,4 @@
-import { corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
+import { recoverPrintedStore, recoverGrossExtensions, recoverCardExtensions, corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
 import { trimMerchantAddress } from "@/lib/receipt-printed-context";
 import { corroboratedSummary } from "@/lib/receipt-register-proof";
@@ -253,7 +253,8 @@ const tryReceiptBackup = async (params: {
     const faded = recoverFadedCheck(guest, params.phone, visual);
     const column = recoverRegisterColumn(recoverRegisterSavings(crossReadHeading(faded, params.phone, visual), params.phone, visual), params.phone, visual);
     const joined = recoverJoinedPrice(column, params.phone, visual);
-    const restored = backedMenuPrice(joined, params.phone, visual);
+    const card = recoverCardExtensions(backedMenuPrice(joined, params.phone, visual), visual);
+    const restored = recoverGrossExtensions(recoverPrintedStore(card, visual), visual);
     const registerDay = !restored.billDate && params.phone && restored.backupParser?.schemaValidated
       ? corroboratedRegisterDay(readLocalReceiptOcrText(restored.receiptText) ?? "", readLocalReceiptOcrText(params.phone.receiptText) ?? "", visual.transaction_date)
       : null;

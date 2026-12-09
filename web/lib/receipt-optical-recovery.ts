@@ -1,3 +1,4 @@
+import {tableWidth,pairedTable} from "./receipt-anchored-table";
 import { euroColumns } from "./receipt-euro-columns";
 import {
   pairedLayout,
@@ -231,6 +232,7 @@ export function detailWidth(p: Bill) {
   )
     return 1100;
   const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  const width=tableWidth(p,text); if(width)return width;
   if (/^Service en salle$/im.test(text) && /^SIRET /m.test(text)) return 2000;
   // Small seat checks and stylized restaurant headers often lose decimal
   // points or merge columns on enlargement. Reuse the single detail pass.
@@ -315,6 +317,7 @@ export function recoverDetail(p: Bill, detail: unknown): Bill {
     raw = readLocalReceiptOcrText(p.receiptText);
   if (!raw || !primary.length) return p;
   const other = orderReceiptOpticalLines(extra.opticalLines);
+  const table=pairedTable(p,raw,other); if(table)return {...table,receiptText:attachDetail(p.receiptText,extra.opticalLines)};
   const header = detailPrint(p, raw, other);
   if (header)
     return {
