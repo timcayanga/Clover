@@ -284,3 +284,13 @@ Keep the original image and optical boxes. On a tilted receipt, test a consisten
 For uncertain supported layouts the phone can request one bounded alternate optical view. The server reconstructs the suggestion from matched evidence. An alternate view of the same photo is correlated evidence. A recovered basket stays editable and requires review. Never clear an invoice, date dispute, participant assignment or currency conflict to make the arithmetic pass. Keep the existing consent and allowance checks for visual fallback. A missing purchase date needs a dated sale stamp. A customer ID birth date is ineligible.
 
 Check both the first editable fields and the persisted readback. Compare the complete item multiset including repeated prices. When the visual pass strips a printed SKU or quantity extension, restore it only with matching purchase evidence. Keep blind measurements separate from development reruns, and retain failed and slow attempts. Run `web/scripts/receipt-shifted-prices-regression.ts` with the receipt regression suite.
+
+### Damaged register print and sync
+
+For a narrow single-item US ticket with detached tender labels, try one bounded alternate view with compressed height and mild rotation. Check the date in both views, the item and modifiers, the repeated subtotal and payable, subtotal plus tax, and cash less change. Keep the original optical evidence. A conflicting item price still needs review.
+
+On older single-item registers, a long product code between the description and price can look like a quantity. Require a one-item sale, corroborated price and tax, printed payable and matching cash less change before suggesting one unit. Keep disputed subtotals provisional. Resolve two-digit years only with matching register dates and a unique supported century. Preserve the provisional product spelling through visual cleanup only for a matching single-item sale with supporting optical text.
+
+Food terms and product spelling repairs are provisional vocabulary suggestions. Keep them editable. Never infer financial values from a brand or menu. A partial Mexican Grill logo needs independent slogan, menu and register context. An [unrelated receipt](https://www.fec.gov/files/legal/murs/7089/17044422539.pdf#page=135) documents the slogan. [Contemporary reporting](https://www.deseret.com/1997/7/18/19324220/move-over-elmo-nano-baby-has-come-to-town/) supports the toy vocabulary but does not verify a particular purchase or SKU.
+
+Keep the original blind score, reviewed transcription aliases and subsequent development scores separate. A corrected match after tuning cannot establish accuracy on unfamiliar photos.

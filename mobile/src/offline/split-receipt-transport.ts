@@ -22,6 +22,7 @@ async function boundedDetailRead(
   width: number,
   region?: { x: number; y: number; bottom: number; quality?: number },
   angle = 0,
+  compactPrint = false,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const read = async () => {
@@ -46,7 +47,14 @@ async function boundedDetailRead(
       });
     }
     if (angle) actions.push({ rotate: angle });
-    actions.push({ resize: { width } });
+    if (compactPrint) {
+      const { Image } = require("react-native") as typeof import("react-native");
+      const [w,h] = await new Promise<[number, number]>((resolve,reject) =>
+        Image.getSize(uri,(w,h)=>resolve([w,h]),reject));
+      const height = Math.round(width * h / w * 0.65);
+      if (!(height > 0 && height <= 3000)) return;
+      actions.push({rotate:4},{resize:{width,height}});
+    } else actions.push({ resize: { width } });
     const image = await manipulateAsync(uri, actions, {
       format: SaveFormat.JPEG,
       compress: region?.quality ?? (angle || region?.x === 0 ? 0.99 : 0.97),
@@ -109,7 +117,7 @@ export async function readOriginalReceipt(
         const register = require("../../../web/lib/receipt-shifted-prices");
         const registerWidth = register.registerDetailWidth(preview);
         if (registerWidth) {
-          const detail = await boundedDetailRead(uri, registerWidth, undefined, register.registerAngle(preview));
+          const detail = await boundedDetailRead(uri, registerWidth, undefined, register.registerAngle(preview), register.compactPrint(preview));
           if (detail?.complete) {
             const next = parseDeviceReceipt({ ...evidence, detail }, currency)?.preview;
             if (next && (next.total || (!preview.billDate && next.billDate)) && (!preview.total || Number(next.total) === Number(preview.total))) {

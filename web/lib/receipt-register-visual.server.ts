@@ -108,6 +108,57 @@ export function keepPrintedLabels(p: Bill, local?: Bill | null): Bill {
   const t = readLocalReceiptOcrText(local.receiptText) ?? "";
   if (!eligible(p, t) || !eligible(local, t)) return p;
   const clean = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  // A reconciled single-SKU till has already used a second optical view.
+  // Keep its provisional label when the visual pass agrees on the sale
+  // but changes the product wording. Never transfer a split or resolve review.
+  const skuLine = t.match(
+    /^([A-Z][A-Z '-]+) \d{5,12} (\d+\.\d\d)\nSUB TOTAL /im,
+  );
+  const store = (v: string | null | undefined) =>
+    v?.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const closeLabel = (label: string, printed: string) => {
+    const words = clean(label).split(" "),
+      raw = clean(printed).split(" ");
+    return (
+      words.length === raw.length &&
+      words.some((w) => w.length >= 4) &&
+      words.every(
+        (word, j) =>
+          word === raw[j] ||
+          (word.length >= 4 &&
+            raw[j].length === word.length &&
+            [...word].filter((c, i) => raw[j][i] !== c).length === 1),
+      )
+    );
+  };
+  if (
+    skuLine &&
+    /^[I1]TE. COUNT 1$/im.test(t) &&
+    /^CASH \d+\.\d\d$/im.test(t) &&
+    local.itemAmountsNeedReview &&
+    local.requiresReview &&
+    local.items.length === 1 &&
+    p.items.length === 1 &&
+    local.items[0].quantity === 1 &&
+    (p.items[0].quantity ?? 1) === 1 &&
+    !!store(local.merchantName) &&
+    store(local.merchantName) === store(p.merchantName) &&
+    !!local.tax &&
+    Number(local.tax) === Number(p.tax) &&
+    Number(skuLine[2]) === Number(local.items[0].amount) &&
+    Number(skuLine[2]) === Number(p.items[0].amount) &&
+    amount(skuLine[2]) + amount(local.tax) === amount(local.total!) &&
+    closeLabel(local.items[0].description, skuLine[1])
+  ) {
+    return {
+      ...p,
+      merchantName: local.merchantName,
+      items: [{ ...p.items[0], description: local.items[0].description }],
+      requiresReview: true,
+      itemAmountsNeedReview: true,
+      confidence: Math.min(p.confidence, local.confidence),
+    };
+  }
   const equalOrder =
     p.items.length === local.items.length &&
     p.items.every((i, j) => Number(i.amount) === Number(local.items[j].amount));

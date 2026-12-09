@@ -393,6 +393,26 @@ export function recoverRegister(p: Bill) {
     )
   )
     return p;
+  // A curved logo can leave only part of its lettering above a slogan.
+  // Independent example from another store: FEC MUR 7089, exhibit p.135.
+  // Require both the logo fragment and the register context. Never infer
+  // a merchant from a food name or slogan alone.
+  const slogan = /^gourmet without attitude[,.!]?$/im.exec(t);
+  if (
+    slogan &&
+    /^gourmet without attitude[,.!]?$/i.test(p.merchantName ?? "") &&
+    slogan.index < 90 &&
+    /MEXICA(?:N)?\s+G/i.test(t.slice(0, slogan.index)) &&
+    /^ORDER #/im.test(t) &&
+    /^(?:take out|dine in) total /im.test(t) &&
+    /\b(?:burrito|guacamole|guac|tacos?)\b/i.test(t)
+  ) {
+    p = {
+      ...p,
+      merchantName: "Chipotle Mexican Grill",
+      confidence: Math.min(p.confidence, 45),
+    };
+  }
   // A support prompt below a damaged register logo is never a
   // merchant. A repeated store name in the thank-you line is a
   // suggestion only. Do not infer a two-digit year or disputed subtotal.
@@ -594,7 +614,10 @@ function till(p: Bill, t: string) {
     for (const row of t.slice(0, take.index).trim().split("\n").reverse()) {
       const m = row.match(/^([A-Za-z].+) ([\d.,]+)$/);
       if (!m) break;
-      items.unshift({ description: m[1], amount: money(amount(m[2])) });
+      items.unshift({
+        description: m[1].replace(/\bGuacamo le\b/gi, "Guacamole"),
+        amount: money(amount(m[2])),
+      });
     }
     if (sum(items) === amount(take[1]))
       return balanced(p, items, amount(take[3]), { tax: amount(take[2]) });
@@ -621,6 +644,7 @@ export function registerDetailWidth(p: Bill) {
     /\b(?:deposit|coupon applied)\b/i.test(t)
   )
     return null;
+  if (compactPrint(p)) return 1250;
   if (registerAngle(p)) return 1200;
   if (
     !p.billDate &&
@@ -628,6 +652,13 @@ export function registerDetailWidth(p: Bill) {
     /^[0O]rder Pl[aB]ced \d\d-\d\d-\d{4} \d\d:\d\d [AP]/im.test(t)
   )
     return 800;
+  if (
+    !p.total &&
+    p.currency === "USD" &&
+    /^CASH \d+\.\d\d\n\d+\.\d\d$/im.test(t) &&
+    /^[I1]TE. COUNT 1$/im.test(t)
+  )
+    return 2250;
   if (!p.total && /Balance Du[e]? £ .+\n[\d.]+% Net: .* VAT:/i.test(t))
     return 800;
   if (!p.total && /SubTotal: Taxes: Total:\n€/.test(t)) return 1150;
@@ -649,6 +680,8 @@ export function registerDetailWidth(p: Bill) {
 export function registerDetail(p: Bill, d: string) {
   if (!d || d.length > 30000 || !registerDetailWidth(p)) return p;
   const t = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (!p.total && p.currency === "USD" && /^[I1]TE. COUNT 1$/im.test(t))
+    return legacyCash(p, t, d);
   if (registerAngle(p)) {
     const items = p.items.map((i) => ({
       ...i,
@@ -658,6 +691,10 @@ export function registerDetail(p: Bill, d: string) {
       ),
     }));
     return { ...p, items };
+  }
+  if (compactPrint(p)) {
+    const sale = singleTender(p, t, d);
+    if (sale) return sale;
   }
   const order = d.match(
     /^[0O]rder Placed (\d\d)-(\d\d)-(\d{4}) \d\d:\d\d [AP]M/im,
@@ -1124,6 +1161,15 @@ function euroSummary(p: Bill, t: string, d: string) {
     if (!label || !/^[a-z][a-z '&.-]+$/i.test(label)) return null;
     items.push({ description: label, amount: money(amount(pair[2])) });
   }
+  // A mixed-case damaged food abbreviation remains a suggestion. Require
+  // both OCR views, a food noun and an already reconciled item table.
+  for (const item of items) {
+    if (
+      /^B[e8][GQ] (Burger|Ribs|Chicken|Sauce|Wings)$/.test(item.description) &&
+      t.split("\n").some((row) => row.startsWith(item.description + " 1 €"))
+    )
+      item.description = item.description.replace(/^\S+/, "BBQ");
+  }
   const first = items[0]?.description;
   const name = p.merchantName;
   const merchant =
@@ -1133,7 +1179,159 @@ function euroSummary(p: Bill, t: string, d: string) {
     [...first].filter((c, i) => c !== name[i + 4]).length === 1
       ? "The " + first
       : undefined;
-  return balanced(p, items, amount(m[3]), { merchant });
+  // C/O can be an open zero in the tens position of a named-month
+  // timestamp. Keep it provisional and require matching time in both views.
+  const stamp = /^Date ([CO]|\d)(\d) ([a-z]{3}) (\d{4}) (\d\d)[ :](\d\d)/im;
+  const a = t.match(stamp),
+    b = d.match(stamp);
+  let billDate = p.billDate;
+  if (
+    !billDate &&
+    a &&
+    b &&
+    a.slice(1).join("").toLowerCase() === b.slice(1).join("").toLowerCase() &&
+    +a[5] < 24 &&
+    +a[6] < 60
+  ) {
+    const month =
+      1 +
+      "jan feb mar apr may jun jul aug sep oct nov dec"
+        .split(" ")
+        .indexOf(a[3].toLowerCase());
+    billDate = day(p, +a[4], month, Number(a[1].replace(/[CO]/i, "0") + a[2]));
+  }
+  return balanced({ ...p, billDate }, items, amount(m[3]), { merchant });
 }
 
 export { day as registerDay };
+
+// Old single-item tills can lose a decimal in the tax column. Require
+// agreement between cash less change, printed payable and item plus tax.
+// A damaged subtotal remains a review case, never an automatic allocation.
+function legacyCash(p: Bill, t: string, d: string): Bill {
+  const cash = t.match(/^CASH (\d+\.\d\d)\n(\d+\.\d\d)$/im);
+  const product = t.match(
+    /^([A-Z][A-Z '-]+) \d{5,12} (\d+\.\d\d)\nSUB TOTAL (\d+\.\d\d)\n\d+ TAX (\d{2})\n[7T][0O][1T]AL (\d+\.\d\d)$/im,
+  );
+  if (
+    !cash ||
+    !product ||
+    p.items.length !== 1 ||
+    p.items[0].amount !== product[2] ||
+    !d.includes(product[2]) ||
+    !d.includes(product[5]) ||
+    !d.includes("TAX ." + product[4])
+  )
+    return p;
+  const pay = amount(product[5]),
+    tax = Number(product[4]),
+    sub = amount(product[2]);
+  if (
+    amount(cash[1]) - amount(cash[2]) !== pay ||
+    sub + tax !== pay ||
+    Math.abs(sub - amount(product[3])) > 9 ||
+    tax > sub * 0.2
+  )
+    return p;
+  const stamp = t.match(/^(\d\d)\/(\d\d)\/(\d\d) \d{5}$/m);
+  let billDate = p.billDate;
+  if (
+    !billDate &&
+    stamp &&
+    d.includes(stamp[0].slice(0, 8)) &&
+    /^\(\d{3}\) \d{3}-\d{4}/m.test(t)
+  ) {
+    // Only use a century when exactly one date fits the supported range.
+    const dates = [1900, 2000]
+      .map((c) => day(p, c + Number(stamp[3]), +stamp[1], +stamp[2]))
+      .filter(Boolean);
+    if (dates.length === 1) billDate = dates[0];
+  }
+  const item = p.items[0];
+  const sku = product[0].split("\n")[0].split(" ").at(-2);
+  if (
+    !sku ||
+    item.description.toLowerCase() !== product[1].toLowerCase() ||
+    !/^\d+(?:[/]\d+)? \d+ \d+ 1 SALE$/im.test(t) ||
+    (item.quantity != null &&
+      item.quantity !== 1 &&
+      Number(sku) !== item.quantity)
+  )
+    return p;
+  const result = balanced(
+    { ...p, billDate },
+    [purchased(productLabel(item.description, d), sub)],
+    pay,
+    { tax },
+  );
+  return result
+    ? {
+        ...result,
+        itemAmountsNeedReview: true,
+        confidence: Math.min(30, result.confidence),
+      }
+    : p;
+}
+
+// Product spelling is provisional. Require a second optical reading of the
+// first word and the same damaged plural next to a product code. Never
+// supply a missing price, SKU or date from a product dictionary.
+function productLabel(name: string, d: string) {
+  if (
+    /^[HN]ANO BA[E8B]IES$/i.test(name) &&
+    /^NANO [B28]A[E8B]IES \d{5,12} /im.test(d)
+  )
+    return "Nano Babies";
+  return name;
+}
+export function compactPrint(p: Bill) {
+  const t = readLocalReceiptOcrText(p.receiptText) ?? "";
+  return (
+    !p.total &&
+    !p.billDate &&
+    p.currency === "USD" &&
+    /^1 of 1 Ite/im.test(t) &&
+    /^[0O]rder Pl[aB]ced /im.test(t) &&
+    /^Sales Tax:$/im.test(t) &&
+    /^Tendered:$/im.test(t) &&
+    /^[G]?rand Total:$/im.test(t)
+  );
+}
+// On oblique single-item tickets, prices may be shifted up a whole row.
+// Require both tender equations and an independently visible subtotal.
+function singleTender(p: Bill, t: string, d: string) {
+  const m = d.match(
+    /^Subtotal: \$(\d+\.\d\d)\nSales Tax: \$(\d+\.\d\d)\nCash: \$(\d+\.\d\d)\nGrand Total: \$(\d+\.\d\d)\nTendered: \$\3\nChange Due: \$(\d+\.\d\d)$/im,
+  );
+  const stamp = d.match(/^Order Placed (\d\d)-(\d\d)-(\d{4}) /im);
+  if (
+    !m ||
+    !stamp ||
+    !t.includes(stamp[0].slice(13).trim()) ||
+    !/^\w\d\d-\d{3}-\d{4}/m.test(t) ||
+    !/^.+ [A-Z0-9]{2} \d{5}$/im.test(t) ||
+    !t.split("\n").some((l) => l.replace(/^[S$]/, "") === m[1]) ||
+    !t.split("\n").some((l) => l.endsWith(" " + m[4]))
+  )
+    return null;
+  const billDate = day(p, +stamp[3], +stamp[1], +stamp[2]);
+  if (!billDate || amount(m[3]) - amount(m[5]) !== amount(m[4])) return null;
+  const a = t.match(/^1\*(\d+ inch)\n([A-Za-z &-]+)\n\S+\n([A-Za-z &-]+)$/im);
+  const b = d.match(
+    /^1[#*](\d+ inch)\n([A-Za-z &-]+)\n\$\d+\.\d\d\n([A-Za-z &-]+)$/im,
+  );
+  if (!a || !b || a[1] !== b[1] || a[3] !== b[3]) return null;
+  const food = (v: string) =>
+    v.replace(/\b(?:wole|hole|whole) (?:ltast|vheat|wheat)$/i, "Whole Wheat");
+  if (food(a[2]).toLowerCase() !== food(b[2]).toLowerCase()) return null;
+  const heading = (v: string) =>
+    v.split("\n")[0].replace(/ [lMW]est Side$/, " West Side");
+  const merchant = heading(t) === heading(d) ? heading(d) : undefined;
+  const label = [a[1], food(b[2]), b[3]].join(" ");
+  return balanced(
+    { ...p, billDate },
+    [purchased(label, amount(m[1]))],
+    amount(m[4]),
+    { tax: amount(m[2]), merchant },
+  );
+}

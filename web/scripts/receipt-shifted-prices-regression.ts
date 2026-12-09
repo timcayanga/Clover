@@ -194,3 +194,76 @@ assert.equal(
 console.log(
   "Date corroboration, cross-currency totals and conflicting tenders passed",
 );
+
+const vintage =
+  "SHOP\n12/3 222 111 1 SALE\nBLUE BALL 123456 10.00\nSUB TOTAL 10.03\n5 TAX 50\nTOTAL 10.50\nCASH 12.00\n1.50\n05/12/98 11111\nITEM COUNT 1\n(555) 555-1234";
+const till = (text: string) => ({
+  ...r,
+  ...sample(text),
+  items: [{ description: "BLUE BALL", amount: "10.00", quantity: 123456 }],
+  billDate: null,
+  checkedLayout: undefined,
+});
+const other = "10.00\nTAX .50\n10.50\n05/12/98";
+const oldTill = registerDetail(till(vintage), other);
+assert.equal(oldTill.total, "10.50");
+assert.equal(oldTill.items[0].quantity, 1);
+assert.equal(oldTill.billDate?.slice(0, 10), "1998-05-12");
+assert.ok(oldTill.requiresReview && oldTill.itemAmountsNeedReview);
+for (const txt of [
+  vintage.replace("1.50", "1.49"),
+  vintage.replace("10.03", "11.00"),
+  vintage + "\nREFUND",
+])
+  assert.equal(registerDetail(till(txt), other).total, null);
+assert.equal(
+  registerDetail(till(vintage), other.replace(".50", ".51")).total,
+  null,
+);
+const narrow = {
+  ...till(vintage),
+  items: [],
+  receiptText: encodeLocalReceiptOcr({
+    text: "Cafe West Side\nTown OH 12345\n555-333-2222\n1 of 1 Items\nOrder Placed 03-15-2021 11:10 AM\n1*10 inch\nThin crust\n$8.50\nExtra herbs\n$8.50\nSales Tax:\nCash: 9.00\nGrand Total:\nTendered:",
+  }),
+};
+const straight =
+  "Cafe West Side\nOrder Placed 03-15-2021 11:10 AM\n1#10 inch\nThin crust\n$8.50\nExtra herbs\nSubtotal: $8.50\nSales Tax: $0.50\nCash: $10.00\nGrand Total: $9.00\nTendered: $10.00\nChange Due: $1.00";
+const one = registerDetail(narrow, straight);
+assert.equal(one.total, "9.00");
+assert.equal(one.tax, "0.50");
+assert.equal(one.items[0].description, "10 inch Thin crust Extra herbs");
+assert.equal(one.receiptText, narrow.receiptText);
+assert.ok(one.requiresReview && one.itemAmountsNeedReview);
+for (const bad of [
+  straight.replace("$1.00", "$1.01"),
+  straight.replace("$0.50", "$0.51"),
+  straight.replace("herbs", "onion"),
+  straight.replace("2021", "2022"),
+])
+  assert.equal(registerDetail(narrow, bad).total, null);
+const renamed = {
+  ...oldTill,
+  items: [{ ...oldTill.items[0], description: "Blue Bell" }],
+};
+assert.equal(
+  keepPrintedLabels(renamed, oldTill).items[0].description,
+  "BLUE BALL",
+);
+assert.equal(
+  keepPrintedLabels({ ...renamed, tax: "0.30" }, oldTill).items[0].description,
+  "Blue Bell",
+);
+assert.equal(
+  keepPrintedLabels({ ...renamed, merchantName: "Different" }, oldTill).items[0]
+    .description,
+  "Blue Bell",
+);
+const unrelated = {
+  ...oldTill,
+  items: [{ ...oldTill.items[0], description: "BLUE TABLE" }],
+};
+assert.equal(
+  keepPrintedLabels(renamed, unrelated).items[0].description,
+  "Blue Bell",
+);
