@@ -1,3 +1,5 @@
+import { exactCounterTax } from "./receipt-counter-tax";
+import { extendedCash, singlePack, alternatingFiscal, cashWithModifiers, inclusiveStockRows, registerReview, cleanMenuGlyphs } from "./receipt-register-review";
 import {balancedColumns,cashColumn,countedMenu,offsetMenu,printedFields} from "./receipt-balanced-columns";
 import {printedContext} from "./receipt-printed-context";
 import { departments, sidewaysTender, contactHeading, inclusiveCash, printedMenu, reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
@@ -551,14 +553,25 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if(!text||p.invoiceSuggestion||classifyUnsettledPurchaseDocument(text))return {...result,preview:p};
   const fields=printedFields(p,text);
   const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : fields;
-  const table=offsetMenu(corrected,readReceiptOpticalEvidence(p.receiptText)) ?? countedMenu(corrected,text) ?? cashColumn(corrected,text) ?? balancedColumns(corrected,text);
+  const table = exactCounterTax(corrected, text) ??
+    extendedCash(corrected, text) ??
+    singlePack(corrected, text) ??
+    alternatingFiscal(corrected, text) ??
+    cashWithModifiers(corrected, text) ??
+    inclusiveStockRows(corrected, text) ??
+    offsetMenu(corrected,readReceiptOpticalEvidence(p.receiptText)) ??
+    countedMenu(corrected, text) ??
+    cashColumn(corrected, text) ??
+    balancedColumns(corrected, text) ??
+    registerReview(corrected, text);
   if(table && editableReceiptItems(corrected).length && corrected.total){
     // Never replace a complete breakdown just because another table also balances.
     const existing=editableReceiptItems(corrected);
     const same=existing.length===table.items.length && existing.every((i,k)=>Number(i.amount)===Number(table.items[k].amount));
-    if(!same || !table.items.every((i,k)=>existing[k].description.trim().startsWith(i.description)))return {...result,preview:corrected};
+    if(!same || !table.items.every((i,k)=>existing[k].description.trim().startsWith(i.description)))return {...result,preview:cleanMenuGlyphs(corrected)};
   }
-  return {...result,preview:table??corrected};
+  const candidate=cleanMenuGlyphs(table??corrected);
+  return {...result,preview:hasUncertainPhotoDate(p.receiptText)?{...candidate,billDate:p.billDate}:candidate};
 }
 function readDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;

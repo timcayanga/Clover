@@ -1,3 +1,6 @@
+import { pairedCounterTax, corroborateRegisterDay } from "@/lib/receipt-counter-tax";
+import { venueRegister, surveyCheck, retainTenderCurrency, countedGuest } from "@/lib/receipt-guest-register.server";
+import { retainPrintedUnits, pairedExtendedCash, cashWithModifiers, pairedStockRows, pairedRegisterReview } from "@/lib/receipt-register-review";
 import { pricedMenu } from "@/lib/receipt-priced-menu";
 import { pairedPostage } from "@/lib/receipt-postage";
 import { readReceiptOpticalEvidence as photoLines } from "@/lib/local-receipt-ocr-envelope";
@@ -468,7 +471,16 @@ export async function POST(request: Request) {
           const paired = partial ?? table ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
           const postage = offlineSync && !devicePreview && preview ? pairedPostage(preview,rawTable,otherText) : null;
           const menu = offlineSync && !devicePreview && preview ? pricedMenu(preview,rawTable,otherText) : null;
-          const agreed = dense ?? paired ?? register ?? postage ?? menu ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+          const cashItems = offlineSync && !devicePreview && preview ? cashWithModifiers(preview, rawTable) : null;
+          const matchedRegister = offlineSync && !devicePreview && preview
+            ? pairedCounterTax(preview, rawTable, otherText)
+              ?? venueRegister(preview, rawTable, otherText)
+              ?? surveyCheck(preview, rawTable, otherText)
+              ?? pairedExtendedCash(preview, rawTable, otherText)
+              ?? pairedStockRows(preview, rawTable, otherText)
+              ?? pairedRegisterReview(preview, rawTable, otherText)
+            : null;
+          const agreed = cashItems ?? matchedRegister ?? dense ?? paired ?? register ?? postage ?? menu ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterMode(preview, phone ?? deviceRead?.spelling)
@@ -630,6 +642,18 @@ export async function POST(request: Request) {
             if (!priorDate && preview.billDate && (hasUncertainPhotoDate(initial.receiptText) || (witness && hasUncertainPhotoDate(witness)))) {
               preview = { ...preview, billDate: null, requiresReview: true };
             }
+          }
+          if (offlineSync && corroboration) {
+            const guest = countedGuest(initial, rawTable, otherText, witness ?? "", corroboration);
+            if (guest && (!preview.total || Number(preview.total) === Number(guest.total)) && (!preview.billDate || preview.billDate.slice(0,10) === guest.billDate?.slice(0,10)) && !hasUncertainPhotoDate(initial.receiptText) && !hasUncertainPhotoDate(witness ?? "")) {
+              preview = { ...preview, ...guest, backupParser: preview.backupParser };
+            }
+            preview = retainTenderCurrency(retainPrintedUnits(preview, rawTable, otherText), rawTable, otherText);
+          }
+          if (offlineSync && !hasUncertainPhotoDate(initial.receiptText) && !hasUncertainPhotoDate(witness ?? "")) preview = corroborateRegisterDay(preview, rawTable, otherText);
+          if (cashItems || matchedRegister) {
+            const disputed = hasUncertainPhotoDate(initial.receiptText) || (witness && hasUncertainPhotoDate(witness));
+            preview = { ...preview, billDate: disputed ? null : preview.billDate, requiresReview: true, itemAmountsNeedReview: true };
           }
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
