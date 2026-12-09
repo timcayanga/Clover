@@ -1,3 +1,4 @@
+import { corroborateRegister, includedVatService, keepPrintedLabels } from "@/lib/receipt-register-visual.server";
 import {contextualLabels} from "@/lib/receipt-context-repair";
 import { recoverWrappedVisual, recoverPrintedStore, recoverGrossExtensions, recoverCardExtensions, corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
@@ -107,7 +108,7 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>, singleOrder = false) {
   const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
   // Keep the original upload intact. On small scans, give the single
@@ -120,11 +121,14 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
   // where a damaged timestamp already needed two independent crop reads.
   const faded = evidence.includes('"calendarReview":');
   const smallPrint = edge >= 400 && edge < 760 && width < 500 && !ink;
-  const size = smallPrint ? Math.min(1440,edge*3) : edge < 400 && width < 200 ? Math.min(1600,edge*4) : edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
+  // A small single-item ticket fits in one enlarged view. Keep the complete image.
+  const compactOrder = singleOrder && smallPrint && !faded;
+  const size = compactOrder ? Math.min(1024,edge*2) : smallPrint ? Math.min(1440,edge*3) : edge < 400 && width < 200 ? Math.min(1600,edge*4) : edge < 512 ? (faded ? Math.min(1280,edge*3) : Math.min(768,edge*2)) : 1800;
   image.resize({width:size,height:size,fit:"inside",withoutEnlargement:!smallPrint && edge>=512});
   if (smallPrint) image.sharpen({sigma:0.55});
   else if (edge < 512) image.normalise().sharpen({sigma:faded ? 1.3 : edge < 400 && width < 200 ? 0.45 : 0.7});
   const {data: original,info} = await image.jpeg({quality:90}).toBuffer({resolveWithObject:true});
+  if (compactOrder) return [{page:1,dataUrl:"data:image/jpeg;base64,"+original.toString("base64")}];
   // Enlarge a damaged timestamp within the same request. The original
   // remains visible so the reader can distinguish a sale from a deadline.
   const optical=readReceiptOpticalEvidence(evidence);
@@ -231,7 +235,9 @@ const tryReceiptBackup = async (params: {
     const { bytes } = params;
     const pageImages = pdf
       ? await import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
-      : await receiptPhotoPage(bytes, params.preview.receiptText, params.oriented);
+      : await receiptPhotoPage(bytes, params.preview.receiptText, params.oriented,
+          Boolean(params.spelling?.billDate && params.spelling.merchantName &&
+            /^1 of 1 Ite/im.test(readLocalReceiptOcrText(params.spelling.receiptText) ?? "")));
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
@@ -757,6 +763,11 @@ export async function POST(request: Request) {
           }
           if (direct) preview = retainCheckedReview(direct, preview, corroboration);
           if (offlineSync) preview = contextualLabels(recoverWrappedVisual(preview, phone ?? deviceRead?.spelling, corroboration));
+          if (offlineSync) {
+            preview = includedVatService(preview, phone, corroboration);
+            preview = keepPrintedLabels(preview, direct);
+            preview = corroborateRegister(preview, phone ?? deviceRead?.spelling, corroboration);
+          }
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

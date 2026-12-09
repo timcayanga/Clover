@@ -106,7 +106,18 @@ export async function readOriginalReceipt(
         const column = require("../../../web/lib/receipt-description-column");
         const region = column.descriptionColumn(preview, evidence.primary);
         const counter = require("../../../web/lib/receipt-counter-summary");
-        if (
+        const register = require("../../../web/lib/receipt-shifted-prices");
+        const registerWidth = register.registerDetailWidth(preview);
+        if (registerWidth) {
+          const detail = await boundedDetailRead(uri, registerWidth, undefined, register.registerAngle(preview));
+          if (detail?.complete) {
+            const next = parseDeviceReceipt({ ...evidence, detail }, currency)?.preview;
+            if (next && (next.total || (!preview.billDate && next.billDate)) && (!preview.total || Number(next.total) === Number(preview.total))) {
+              evidence.detail = detail;
+              preview = next;
+            }
+          }
+        } else if (
           require("../../../web/lib/receipt-secondary-print").needsSecondaryPrint(
             preview,
           )

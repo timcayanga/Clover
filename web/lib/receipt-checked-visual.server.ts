@@ -568,7 +568,9 @@ export function retainCheckedReview(
             /\b(?:beer|bier|wine|wein|water|wasser|juice|saft)\b|bier\b/i.test(
               old.description,
             );
-          return lostSku ||
+          const oilCode = /\bOLIVES? .*\bXVOO$/i.test(old.description) &&
+            old.description.slice(0, -2) + "00" === item.description;
+          return oilCode || lostSku ||
             lostUnit ||
             strongerPrintedLabel(old, item.description)
             ? { ...item, description: old.description }
@@ -610,7 +612,9 @@ export function retainCheckedReview(
       ...final,
       items: reviewedItems,
       merchantName:
-        lostName || lostBranch ? local.merchantName : final.merchantName,
+        lostName || lostBranch || (!conflict && sameRows && local.checkedLayout === "suggestion" &&
+          local.merchantName === source.split("\n")[0] &&
+          shorter.replace(/([a-z])\1\1/gi, "$1$1") === full) ? local.merchantName : final.merchantName,
       requiresReview: true,
       itemAmountsNeedReview: true,
       confidence: Math.min(50, selected.confidence),

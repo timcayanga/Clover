@@ -276,3 +276,11 @@ Use a bounded detail crop only when the original stock table has ambiguous lette
 Keep the original evidence and the edited bill separate. For uncertain register and menu layouts, a bounded local detail view can recover text missed on the full image. Treat spelling repairs as suggestions. During online reconciliation, match the date, currency, total, ordered amounts and a unique line price before retaining a paired label. Leave conflicts editable. Never assume the same price identifies a repeated item.
 
 For dense registers with missing item text, include an enlarged region beside the original in the same permitted visual request. Keep unidentified charges visible for review. Only restore printed tax labels when the independent rates and amounts reconcile. Repeated invoice totals alone do not prove payment. Test with `web/scripts/receipt-secondary-print-regression.ts`.
+
+### Register photos with shifted columns
+
+Keep the original image and optical boxes. On a tilted receipt, test a consistent vertical displacement between the description and price columns using the printed total as an anchor. Require a unique matching basket in integer minor units. Keep repeated purchases separate. Exclude addresses, register numbers, payment tenders, change and tax summaries from purchases. Check quantity extensions, explicitly added charges and tax already included in the price separately.
+
+For uncertain supported layouts the phone can request one bounded alternate optical view. The server reconstructs the suggestion from matched evidence. An alternate view of the same photo is correlated evidence. A recovered basket stays editable and requires review. Never clear an invoice, date dispute, participant assignment or currency conflict to make the arithmetic pass. Keep the existing consent and allowance checks for visual fallback. A missing purchase date needs a dated sale stamp. A customer ID birth date is ineligible.
+
+Check both the first editable fields and the persisted readback. Compare the complete item multiset including repeated prices. When the visual pass strips a printed SKU or quantity extension, restore it only with matching purchase evidence. Keep blind measurements separate from development reruns, and retain failed and slow attempts. Run `web/scripts/receipt-shifted-prices-regression.ts` with the receipt regression suite.

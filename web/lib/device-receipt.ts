@@ -1,3 +1,4 @@
+import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
 import {secondaryPrint,beverageView} from './receipt-secondary-print';
 import {reconcileExtensions} from "./receipt-extension-consensus";
 import {productColumn} from "./receipt-product-column";
@@ -558,7 +559,19 @@ function printedServiceBreakdown(
   return subs === 1 && fees === 1;
 }
 
+
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
+  const result = parseDeviceBase(evidence, currency);
+  if (!result || result.reliable) return result;
+  const local = recoverRegister(result.preview);
+  const detail = evidence && typeof evidence === "object" && "detail" in evidence
+    ? normalizeDeviceTextEvidence(evidence.detail) : null;
+  const preview = detail?.complete && detail.source === "google_mlkit"
+    ? registerDetail(local, orderReceiptOpticalLines(detail.opticalLines ?? [])) : local;
+  return preview === result.preview ? result : { ...result, preview };
+}
+
+function parseDeviceBase(evidence: unknown, currency: string) {
   const result = parsePrimaryReceipt(evidence, currency);
   if (!result || result.reliable) return result;
   const primary = tradingHeading(checkedLayout(result.preview),readLocalReceiptOcrText(result.preview.receiptText)??"");
