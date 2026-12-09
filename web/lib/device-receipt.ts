@@ -1,4 +1,5 @@
-import { countedSale, printedInvoiceSuggestion } from "./receipt-counted-sale";
+import { joinBrokenWords, recoverDetail, reviewOpticalTable } from "./receipt-optical-recovery";
+import { countedSale, printedInvoiceSuggestion, sizeSaleForReview } from "./receipt-counted-sale";
 import { exactCounterTax } from "./receipt-counter-tax";
 import { extendedCash, singlePack, alternatingFiscal, cashWithModifiers, inclusiveStockRows, registerReview, cleanMenuGlyphs } from "./receipt-register-review";
 import {balancedColumns,cashColumn,countedMenu,offsetMenu,printedFields} from "./receipt-balanced-columns";
@@ -547,6 +548,14 @@ function printedServiceBreakdown(
 }
 
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
+  const result = parsePrimaryReceipt(evidence, currency);
+  if (!result || result.reliable) return result;
+  const preview = evidence && typeof evidence === "object" && "detail" in evidence
+    ? recoverDetail(result.preview, evidence.detail)
+    : result.preview;
+  return { ...result, preview: joinBrokenWords(preview) };
+}
+function parsePrimaryReceipt(evidence:unknown,currency:string) {
   const result=readDeviceReceipt(evidence,currency);
   if(!result?.preview||result.reliable)return result;
   const p=printedContext(result.preview,result.preview.receiptText,undefined,undefined,true);
@@ -559,7 +568,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if (classifyUnsettledPurchaseDocument(text)) return { ...result, preview: p };
   const fields=printedFields(p,text);
   const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : fields;
-  const sale = countedSale(corrected, text);
+  const sale = reviewOpticalTable(corrected,text,readReceiptOpticalEvidence(p.receiptText)) ?? countedSale(corrected, text) ?? sizeSaleForReview(corrected,text);
   if (sale) return { ...result, reliable: false, preview: {
     ...sale, billDate: hasUncertainPhotoDate(p.receiptText) ? null : sale.billDate,
   }};

@@ -390,7 +390,7 @@ export function countedSale(p: Bill, t: string) {
 
 // A retail size between the product and extension is not another price.
 // Exclude the exchange policy below change from the sale itself.
-function shoeSale(p: Bill, t: string) {
+function shoeSale(p: Bill, t: string, allowTenderReview=false) {
   const m = t.match(
     /^SKU Descrip\w* SP Siz\w* W\w* [Q@]ty Amount\n([^\n]+) (\d{1,2}(?:\.5)?) (\d+\.\d\d)\nTax (\d+\.\d\d)\nTotal \$\s*(\d+\.\d\d)\nAmount Paid (\d+\.\d\d)\nChange \$\s*(\d+\.\d\d)$/im,
   );
@@ -407,7 +407,7 @@ function shoeSale(p: Bill, t: string) {
     !pay ||
     !cash ||
     change == null ||
-    cash - change !== pay ||
+    (cash - change !== pay && (!allowTenderReview || Math.abs(cash-change-pay)>9)) ||
     !minor(m[3]) ||
     !minor(m[4])
   )
@@ -1189,7 +1189,7 @@ export function retainRegionalPrint(
 
 // Refund policy boilerplate often follows the settled cash line. Allow only
 // the narrow negative policy wording, never a refund event or a void.
-function withoutExchangePolicy(t: string) {
+export function withoutExchangePolicy(t: string) {
   return t.replace(/^no exchange\/refund (?:on|without) [^\n]*$/gim, (line) =>
     /\d+[.,]\d\d|\b(?:void|credited|returned)\b/i.test(line) ? line : "",
   );
@@ -1313,4 +1313,12 @@ export function guardVisualPayable(
         "Confirm the amount. Neither OCR reading supports the visual total.",
     },
   };
+}
+
+
+// A damaged cash tender digit need not erase the printed payable. Require
+// independent server support before the mobile queue can save it.
+export function sizeSaleForReview(p:Bill,t:string){
+ const sale=shoeSale(p,t,true);
+ return sale?{...sale,deviceCardTable:true}:null;
 }

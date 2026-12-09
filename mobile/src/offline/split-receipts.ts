@@ -1,7 +1,7 @@
 import { printedUnits } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
+  reconcilePrintedLabels, receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
   receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
@@ -245,9 +245,21 @@ function needsReceiptConfirmation(row: PendingBill) {
   if (remote?.invoiceSuggestion || row.devicePreview?.invoiceSuggestion) return true;
   // A balanced phone table alone does not establish currency or sale date.
   if (!row.devicePreview?.deviceCardTable) return false;
-  return !remote?.billDate || !!remote.disputedSaleDate || !!remote.currencyWarning ||
-    !remote.total || cents(remote.total) !== cents(row.devicePreview.total ?? "") ||
-    remote.items.length !== row.devicePreview.items.length;
+  const local = row.devicePreview;
+  if (!remote?.billDate || remote.disputedSaleDate || remote.currencyWarning ||
+      !remote.total || cents(remote.total) !== cents(local.total ?? "") ||
+      remote.currency !== local.currency) return true;
+  if (remote.items.length === local.items.length) return false;
+  // Compare a separate printed tax with the equivalent final tax row.
+  // A count difference alone cannot establish that the purchase changed.
+  const tax = local.items[local.items.length - 1];
+  const normalize = (s:string) => s.replace(/^1 +/,"").trim().toLowerCase();
+  return !remote.tax || !tax || !/^taxes?$/i.test(tax.description) ||
+    cents(remote.tax) !== cents(tax.amount ?? "") ||
+    remote.items.length + 1 !== local.items.length ||
+    remote.items.some((item,index) => normalize(item.description) !== normalize(local.items[index].description) ||
+      cents(item.amount ?? "") !== cents(local.items[index].amount ?? "")) ||
+    local.items.reduce((sum,item)=>sum+cents(item.amount ?? ""),0) !== cents(remote.total);
 }
 
 export function needsApproval(row: PendingBill) {
@@ -286,6 +298,19 @@ function plausibleScanDate(value: string | null, upload: string) {
 }
 
 function merge(row: PendingBill, p: Preview): PendingBill {
+  // A later scan can mistake an address or invoice number for a price.
+  // Keep the local invoice and any edits unless the incoming table explains
+  // the same face value. The queue still stores both original readings.
+  const local = row.devicePreview?.invoiceSuggestion;
+  if (local && row.fields.total && p !== row.devicePreview) {
+    const incoming = p.invoiceSuggestion ?? p;
+    const balanced = incoming.currency === local.currency &&
+      cents(incoming.total ?? "") === cents(local.total) &&
+      incoming.items.length > 0 &&
+      incoming.items.every(i => positive(i.amount ?? "")) &&
+      incoming.items.reduce((sum,i) => sum + cents(i.amount ?? ""),0) === cents(local.total);
+    if (!balanced) return row;
+  }
   // Present the printed invoice amount without treating it as payment.
   // Keep the original preview on the queue so even solo saves need approval.
   if(p.invoiceSuggestion)p={...p,...p.invoiceSuggestion,tax:null,serviceCharge:null,tip:null,requiresReview:true,itemAmountsNeedReview:true};
@@ -406,6 +431,13 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     total,
     items: retain || keep ? previousItems : cleaned,
   };
+  // A partial server table may still have a clearer label. Reconcile
+  // against the retained rows only after choosing the balanced table.
+  if (!edited.items && !edited.total && !edited.currency && row.devicePreview &&
+      !p.currencyWarning && !p.invoiceSuggestion && !local &&
+      (!p.total || cents(p.total) === cents(fields.total))) {
+    fields.items = reconcilePrintedLabels(fields, printedText(p.receiptText) ?? "", printedText(row.devicePreview.receiptText) ?? "");
+  }
   return {
     ...row,
     fields,

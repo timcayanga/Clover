@@ -183,6 +183,15 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
 // Preserve a printed rate only when it explains the exact adjustment.
+// Keep the printed tax caption only when the complete summary agrees.
+export function reconciledTaxCaption(body:string, base:number, tax:number) {
+  const matches = [...body.matchAll(/^sub-?total *: *([$]?) *(\d+\.\d\d)\r?\n(?:[a-z] )?(Taxes|Sales) *: *[$]? *(\d+\.\d\d)\r?\nTotal(?: Due)? *: *[$]? *(\d+\.\d\d) *\r?$/gim)];
+  if (matches.length!==1 || base<=0 || tax<=0) return null;
+  const [, ,net,label,fee,gross]=matches[0];
+  const cents=(s:string)=>Number(s.replace(".",""));
+  return cents(net)===base && cents(fee)===tax && cents(gross)===base+tax ? label : null;
+}
+
 function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
   if (!text || (kind!=="Tax" && kind!=="Service Charge" && kind!=="Tip") || !Number.isSafeInteger(base) || base<=0) return kind;
   const marker="\n[[OCR_TEXT]]\n";
@@ -214,6 +223,8 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
         /^total\b/im.test(body.slice(fees[0].index))) return fees[0][1];
   }
   if (kind === "Tax") {
+    const caption = reconciledTaxCaption(body,base,Math.round(Number(amount)*100));
+    if (caption) return caption;
     const sales = [...body.matchAll(/^\s*Sales[ \t]+Tax[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d{2})[ \t]*\r?$/gim)];
     if (sales.length === 1 && Number(sales[0][1]) === Number(amount) &&
         !/^\s*(?:total taxes|(?:city|county|state|liquor|resort) tax)\b/im.test(body)) {
@@ -869,4 +880,61 @@ export function receiptMetadataLine(
       s,
     )
   );
+}
+
+// Correct only from the original server transcript. Never synthesize a
+// registration number or replace a different well-formed identifier.
+export function reconcilePrintedLabels<T extends {description:string;amount:string|null}>(p:{currency:string;total:string;items:T[]},raw:string,phone:string):T[]{
+  const minor=(v:string|null)=>v&&/^\d{1,9}(?:\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):0;
+  const money=(n:number)=>(n/100).toFixed(2);
+  if(!phone||!raw||!minor(p.total)||p.items.some(i=>!minor(i.amount))||p.items.reduce((s,i)=>s+minor(i.amount),0)!==minor(p.total))return p.items;
+  const quebec =
+    p.currency === "CAD" &&
+    /Québec/iu.test(raw) &&
+    /Québec/iu.test(phone) &&
+    [raw, phone].every((s) => s.split("\n").includes("TOTAL $" + p.total));
+  const counter =
+    p.currency === "USD" &&
+    [raw, phone].every(
+      (s) =>
+        /^Counter-(?:Eat In|Take Out) /im.test(s) &&
+        s.includes("Tender $" + p.total),
+    );
+  if (!quebec && !counter) return p.items;
+  const items = p.items.map((i) => {
+    if (quebec) {
+      const old = i.description.match(/^(TPS|TVQ) \(([A-Z0-9]+)\)$/);
+      if (!old) return i;
+      const valid = old[1] === "TPS" ? /^\d{9}RT\d{4}$/ : /^\d{10}TQ\d{4}$/;
+      if (valid.test(old[2])) return i;
+      const candidates = raw
+        .split("\n")
+        .filter((l) => l.startsWith(old[1] + " ("));
+      if (candidates.length !== 1) return i;
+      const printed = candidates[0].match(
+        /^(TPS|TVQ) \(([A-Z0-9]+)\) \$(\d+\.\d\d)$/,
+      );
+      const fold = (s: string) => s.replace(/[OQ]/g, "0");
+      if (
+        !printed ||
+        !valid.test(printed[2]) ||
+        fold(printed[2]) !== fold(old[2]) ||
+        minor(printed[3]) !== minor(i.amount) ||
+        !phone.split("\n").includes(i.description + " $" + printed[3])
+      )
+        return i;
+      return { ...i, description: printed[1] + " (" + printed[2] + ")" };
+    }
+    // A damaged small-size abbreviation can look like Sn. Require an
+    // otherwise identical priced row in each read.
+    if (!/^Sn [A-Za-z]/.test(i.description)) return i;
+    const description = "Sm " + i.description.slice(3);
+    const matches = (s: string, label: string) =>
+      s.split("\n").filter((l) => l === label + " " + money(minor(i.amount)!))
+        .length === 1;
+    return matches(raw, description) && matches(phone, i.description)
+      ? { ...i, description }
+      : i;
+  });
+  return items;
 }

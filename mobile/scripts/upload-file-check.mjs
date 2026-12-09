@@ -575,6 +575,17 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(needsApproval(assigned),true);
   const disputedCurrency={...assigned,participants:[{name:"A"}],edited:{},inferredFee:false,remote:{...assigned.remote,preview:{...assigned.remote.preview,currencyWarning:"Check the currency"}}};
   const invoice={...disputedCurrency,remote:{...assigned.remote,preview:{...assigned.remote.preview,invoiceSuggestion:{currency:"USD",total:"8.00",items:[]}}}};
+  const held={...invoice,devicePreview:invoice.remote.preview,fields:{...invoice.fields,title:"Corner Cafe",total:"8.00",currency:"USD",items:[]}};
+  const weak={...held.devicePreview,invoiceSuggestion:undefined,merchantName:"Street",currencyWarning:null,total:null,items:[{description:"Telephone",amount:"8900.00"}]};
+  assert.deepEqual(queue.accept(held,weak).fields,held.fields);
+  assert.deepEqual(queue.accept(held,{...weak,total:"8.00"}).fields,held.fields);
+  const stronger={...weak,currency:"USD",total:"8.00",merchantName:"Corner Cafe",items:[{description:"Lunch",amount:"8.00"}]};
+  assert.equal(queue.accept({...held,edited:{}},stronger).fields.items[0].description,"Lunch");
+  const separateTax={...disputedCurrency,approved:false,devicePreview:{deviceCardTable:true,currency:"USD",total:"5.50",items:[{description:"Soup",amount:"5.00"},{description:"Taxes",amount:"0.50"}]},remote:{preview:{currency:"USD",billDate:"2024-01-25",total:"5.50",items:[{description:"1 Soup",amount:"5.00"}],tax:"0.50"}}};
+  assert.equal(needsApproval(separateTax),false);
+  for(const conflict of [{currency:"CAD"},{billDate:null},{tax:"0.60"},{items:[{description:"Cake",amount:"5.00"}]}]){
+    assert.equal(needsApproval({...separateTax,remote:{preview:{...separateTax.remote.preview,...conflict}}}),true);
+  }
   assert.equal(needsApproval(invoice),true);
   assert.throws(() => saveBody(invoice), /confirm/i);
   assert.equal(needsApproval({...invoice,approved:true}),false);

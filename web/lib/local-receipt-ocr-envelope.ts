@@ -314,3 +314,17 @@ export function reviewedCalendarDay(source: string, previous: string | null) {
     return previous;
   }
 }
+
+// Preserve the original transcript and all existing evidence, including
+// crop and date provenance, when a second local view fills a gap.
+export function attachDetail(source: string, detailOpticalLines: OpticalTextLine[]) {
+  if (!source.startsWith(PREFIX)) return source;
+  const index = source.indexOf(SEPARATOR, PREFIX.length);
+  if (index < 0) return source;
+  try {
+    const original = JSON.parse(source.slice(PREFIX.length, index));
+    return encodeLocalReceiptOcr({ ...original, detailOpticalLines, text: source.slice(index + SEPARATOR.length) });
+  } catch {
+    return source;
+  }
+}

@@ -1,3 +1,5 @@
+import { sidewaysRegister, paidSurveyOrder, canadianTill } from "./receipt-optical-recovery";
+import { withoutExchangePolicy } from "./receipt-counted-sale";
 import {supportedPhoneTable} from "./receipt-balanced-columns";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { cashlessGstTable } from "./receipt-cashless-gst";
@@ -128,6 +130,7 @@ export function reconciledDeviceBill(evidence: unknown, currency: string, bytes:
 export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8Array) {
   const parsed = matchedDeviceRead(evidence, currency, bytes);
   if (!parsed) return null;
+  if (parsed.preview.invoiceSuggestion) return {verified:null,suggestion:null,spelling:undefined,invoiceOnly:parsed.preview};
   if (parsed.reliable) return { verified: parsed.preview, suggestion: null };
   if (
     !evidence ||
@@ -142,10 +145,21 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
   if (
     classifyUnsettledPurchaseDocument(text) ||
-    /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(text)) ||
+    /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(withoutExchangePolicy(text))) ||
     getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
   )
     return null;
+  // Hash-bound OCR must independently reconstruct every product and the
+  // repeated tender before bypassing cloud OCR. Keep the result reviewable.
+  const till = primary.opticalLines?.length && canadianTill(preview,text);
+  if (till && !hasUncertainPhotoDate(preview.receiptText) && JSON.stringify(till.items)===JSON.stringify(preview.items)) return {verified:till,suggestion:null};
+  const paid = primary.opticalLines?.length && paidSurveyOrder(preview,text);
+  if (paid && !hasUncertainPhotoDate(preview.receiptText)) return {verified:paid,suggestion:null};
+  const sideways = sidewaysRegister(preview, primary.opticalLines ?? []);
+  if (sideways && !hasUncertainPhotoDate(preview.receiptText) && sideways.total === preview.total && sideways.merchantName === preview.merchantName &&
+      JSON.stringify(sideways.items) === JSON.stringify(preview.items)) {
+    return { verified: sideways, suggestion: null };
+  }
   if (primary.opticalLines?.length && supportedPhoneTable(preview,text)) return {verified:preview,suggestion:null};
   // The hash-bound register transcript proves the arithmetic and tender.
   // Skip another read, but never skip review or infer a confirmed split.

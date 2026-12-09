@@ -207,3 +207,10 @@ disputes against the original and record them separately from the frozen score.
 - A visual confidence cutoff can discard a correct counted basket. Moderate confidence may supply review suggestions only when both transcripts support the heading and total, each priced row has optical support, and the item count and arithmetic agree. Keep existing stricter thresholds outside that case.
 - A damaged timestamp can justify a small local crop check. Preserve the original date, require agreement on an unambiguous alternative, and retain disputed dates for review. Never resolve ambiguous numeric date order by choosing the benchmark answer.
 - Evaluate one cold input per image on one revision. Count missing saves, extra lines and timeouts. Report any label corrections separately, retain the original denominator, and distinguish persisted reload timing on an isolated API from production camera and screen timing.
+
+### Supplemental optical evidence
+
+- On Android, request a resized local view only for a specific gap in an uncertain reading. Bound the wait to 1.4 seconds. Keep the original file identity and optical evidence, discard the temporary image, and retain the first reading if the extra view fails.
+- Match repeated products separately. Require the printed count, amount and tender checks for register shortcuts. Keep uncertain spellings editable. Never manufacture a tax registration number from its expected format.
+- Keep an unpaid invoice or open tab behind approval even when its printed total and items agree. An empty item list is appropriate when only the face value can be verified.
+- Run `web/scripts/receipt-optical-recovery-regression.ts` alongside the receipt regressions. Include negative cases for conflicting dates, tenders, currency, duplicate labels and invoice approval.

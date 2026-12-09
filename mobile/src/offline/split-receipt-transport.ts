@@ -12,6 +12,31 @@ import { withUploadCopy } from "./file-storage";
 import type { RemoteReceipt, SplitReceiptQueue } from "./split-receipts";
 
 type Services = ConstructorParameters<typeof SplitReceiptQueue>[1];
+// Limit the wait on the first preview. The optional task owns its temporary
+// file even if it completes after the deadline. Never mutate a queued scan.
+async function boundedDetailRead(uri: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async () => {
+    const { manipulateAsync, SaveFormat } = require("expo-image-manipulator") as typeof import("expo-image-manipulator");
+    const image = await manipulateAsync(uri, [{ resize: { width: 1700 } }], { format: SaveFormat.JPEG, compress: 0.97 });
+    if (image.uri === uri) return;
+    try {
+      return (await readReceiptEvidence(image.uri, false))?.primary;
+    } finally {
+      const { File } = require("expo-file-system") as typeof import("expo-file-system");
+      new File(image.uri).delete();
+    }
+  };
+  try {
+    return await Promise.race([
+      read().catch(() => undefined),
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1400); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function readOriginalReceipt(
   uri: string,
   currency: string,
@@ -26,9 +51,30 @@ export async function readOriginalReceipt(
         parseDeviceReceipt: (
           input: unknown,
           currency: string,
-        ) => { preview: Preview } | null;
+        ) => { preview: Preview; reliable?: boolean } | null;
       };
-    const preview = parseDeviceReceipt(evidence, currency)?.preview;
+    const parsed = parseDeviceReceipt(evidence, currency);
+    let preview = parsed?.preview;
+    if (preview && !parsed?.reliable && evidence.primary.source === "google_mlkit" && evidence.primary.complete) {
+      try {
+        const recovery = require("../../../web/lib/receipt-optical-recovery") as {
+          needsDetailRead: (preview: Preview) => boolean;
+          recoverDetail: (preview: Preview, detail: unknown) => Preview;
+        };
+        if (recovery.needsDetailRead(preview)) {
+          // The original stays the upload and hash identity. This temporary
+          // local view is only used to corroborate damaged text.
+          const detail = await boundedDetailRead(uri);
+          const improved = recovery.recoverDetail(preview, detail);
+          if (improved !== preview) {
+            evidence.detail = detail;
+            preview = improved;
+          }
+        }
+      } catch {
+        // Optional detail must never suppress the original reading.
+      }
+    }
     if (!preview) return { evidence };
     const items = pendingReceiptLines(preview.items, preview.total, evidence.primary.text);
     if (items === preview.items) return { evidence, preview };

@@ -1,3 +1,5 @@
+import { extendedVatInvoice } from "@/lib/receipt-invoice-view";
+import { namedTaxItem, pairedOpticalSale, preservePrintedLabels } from "@/lib/receipt-optical-recovery";
 import { guardVisualPayable, registerTimestamp, retainRegionalPrint, printedInvoiceSuggestion, pairedCountedSale, retainCountedEvidence, retainTaxLabel, frenchSaleDay } from "@/lib/receipt-counted-sale";
 import { pairedCounterTax, corroborateRegisterDay } from "@/lib/receipt-counter-tax";
 import { venueRegister, surveyCheck, retainTenderCurrency, countedGuest } from "@/lib/receipt-guest-register.server";
@@ -465,7 +467,7 @@ export async function POST(request: Request) {
           const otherText = witness ? readLocalReceiptOcrText(witness) ?? "" : "";
           const possiblePayment = /\b(?:paid|tendered?|payment|cash|approved|visa|mastercard)\b/i.test(otherText);
           const partial = !devicePreview && preview && !possiblePayment
-            ? printedInvoiceSuggestion(preview, rawTable) ?? reviewInvoice(preview, rawTable, currency) ??
+            ? extendedVatInvoice(preview,rawTable,deviceRead && "invoiceOnly" in deviceRead ? deviceRead.invoiceOnly : null) ?? printedInvoiceSuggestion(preview, rawTable) ?? reviewInvoice(preview, rawTable, currency) ??
               (/\b(?:total|subtotal|balance|due)\b/i.test(otherText) ? null : incompleteOrder(preview, rawTable))
             : null;
           const table = !devicePreview && preview ? printedMenu(preview, rawTable, false) ?? pairedMenuPrint(preview, rawTable, phone ?? deviceRead?.spelling) : null;
@@ -483,7 +485,7 @@ export async function POST(request: Request) {
             : null;
           const counted = offlineSync && !devicePreview && !partial && preview &&
             !hasUncertainPhotoDate(preview.receiptText) && !hasUncertainPhotoDate(witness ?? "")
-            ? pairedCountedSale(preview, rawTable, otherText) : null;
+            ? pairedOpticalSale(preview, rawTable, phone) ?? pairedCountedSale(preview, rawTable, otherText) : null;
           const agreed = counted ?? cashItems ?? matchedRegister ?? dense ?? paired ?? register ?? postage ?? menu ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
@@ -680,6 +682,7 @@ export async function POST(request: Request) {
               billDate: hasUncertainPhotoDate(initial.receiptText) || hasUncertainPhotoDate(witness ?? "") ? null : partial.billDate };
           }
           if (offlineSync && !devicePreview) preview = guardVisualPayable(preview, initial, rawTable, otherText, corroboration);
+          if (offlineSync && !partial) preview = preservePrintedLabels(namedTaxItem(preview, rawTable), rawTable, otherText);
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
