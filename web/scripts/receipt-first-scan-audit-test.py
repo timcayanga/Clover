@@ -1,0 +1,35 @@
+import runpy
+import unittest
+from pathlib import Path
+
+audit = runpy.run_path(str(Path(__file__).with_name("receipt-first-scan-audit.py")))["audit"]
+ref = dict(sha256="a"*64, merchant="Cafe", date="2026-01-01", currency="PHP",
+           cents=600, items=[["Tea|Milk",300],["Tea",300]])
+items = [["Tea",3],["Milk",3]]
+first = dict(title="Cafe",date=ref["date"],currency="PHP",total=6,
+             items=[dict(description=n,amount=a) for n,a in items])
+ok = dict(n="a",firstAt=100,firstFields=first,
+          reload=[9999,"Cafe",ref["date"],"PHP",6,None,items])
+
+
+class Audit(unittest.TestCase):
+    def test_frozen(self):
+        self.assertTrue(audit({"a":ref},[ok])["passed"])
+        held = dict(ok,reload=None,block="review")
+        result = audit({"a":ref,"b":dict(ref,sha256="b"*64)},[held,ok])
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["counts"]["held"],1)
+        self.assertEqual(result["counts"]["untested"],1)
+        self.assertEqual(result["repeats_ignored"],1)
+
+    def test_boundary_and_lines(self):
+        for ms in (10000,-1,None,"900",float("nan")):
+            self.assertFalse(audit({"a":ref},[dict(ok,reload=[ms,*ok["reload"][1:]])])["passed"])
+        for rows in (items[:1],items*2,[items[1]]*2):
+            self.assertFalse(audit({"a":ref},[dict(ok,reload=ok["reload"][:6]+[rows])])["passed"])
+        with self.assertRaises(ValueError):
+            audit({"a":ref},[dict(ok,evidence={"sha256":"wrong"})])
+
+
+if __name__ == "__main__":
+    unittest.main()

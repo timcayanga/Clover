@@ -196,6 +196,9 @@ export function receiptLocationCandidates(text: string) {
   if (/\bTel\s*(?:No\.?)?\s*:?\s*[0O](?:[ -]*\d){10}\b/i.test(header))
     add("GBP", address.match(/, +[A-Z]{1,2}\d[A-Z\d]? +\d[A-Z]{2}\b/i));
   if (/\b(?:HST|GST|TPS|TVQ)\b/i.test(source)) {
+    // A province immediately followed by a Canadian postal code and
+    // a domestic tax label is stronger than the account's default dollar.
+    add("CAD", address.match(/\b(?:A\.?B|B\.?C|M\.?B|N\.?[BLSUT]|O\.?N|P\.?E|Q\.?C|S\.?K|Y\.?T)\.?[, ]+[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i));
     add("CAD", address.match(/\b(?:Toronto,? *ON|Montreal,? *QC)\b/i));
     if (/\.ca\b/i.test(source) && /\((?:416|647|905|289|365)\)/.test(header))
       add(

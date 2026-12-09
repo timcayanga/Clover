@@ -350,3 +350,42 @@ function printedProduct(row: Source, text: string) {
   }
   return found.length === 1 ? found[0] : null;
 }
+
+// The split editor stores labels and extended amounts. Carry a printed
+// count into that label only when exactly one optical row proves all three.
+export function printedCountLabel(
+  item: Pick<Source, "description" | "amount" | "quantity">,
+  text: string,
+) {
+  const q = item.quantity;
+  if (
+    typeof q !== "number" ||
+    !Number.isInteger(q) ||
+    q < 2 ||
+    q > 99 ||
+    !item.description ||
+    /^\d+\s*(?:[×x*]|\s)/i.test(item.description) ||
+    text.length > 30000
+  )
+    return item.description;
+  const key = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .replace(/\s*-\s*/g, "-");
+  const matches = text
+    .split(/\r?\n/)
+    .map((s) =>
+      s.match(/^(\d{1,2})\s+(?:[x×*]\s+)?(.+?)\s+[$€£₱]?(\d+[.,]\d\d)$/i),
+    )
+    .filter(
+      (m) =>
+        m &&
+        key(m[2]) === key(item.description) &&
+        cents(m[3].replace(",", ".")) === cents(item.amount),
+    );
+  return matches.length === 1 && Number(matches[0]?.[1]) === q
+    ? q + " " + item.description
+    : item.description;
+}

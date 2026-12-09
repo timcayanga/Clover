@@ -101,19 +101,33 @@ export function balanced(
 }
 function optionalCharge(p: Bill, t: string) {
   const match = t.match(
-    /^Total (\d+\.\d\d)\nOptional (?:Gratuity|Service Charge) (\d+(?:\.\d+)?)% (\d+\.\d\d)\nTotal (\d+\.\d\d)\nBalance Due [£$€]?(\d+\.\d\d)$/im,
+    /^Total (\d+\.\d\d)\nOptional (?:Gratuity|Service(?: Charge)?) (\d+(?:\.\d+)?)% (\d+\.\d\d)\nTotal (\d+\.\d\d)\nBalance Due [£$€]? *(\d+\.\d\d)$/im,
   );
   if (
     !match ||
+    (t.match(/^Total\s+/gim) ?? []).length !== 2 ||
+    (t.match(/^Balance Due\b/gim) ?? []).length !== 1 ||
     minor(match[4]) !== minor(match[5]) ||
     Math.round((minor(match[1]) * Number(match[2])) / 100) !== minor(match[3])
   )
     return null;
   const rows = t.slice(0, match.index).trim().split("\n"),
     items: Items = [];
-  for (const row of rows.reverse()) {
-    const m = row.match(/^([\p{L}].+?) (\d+\.\d\d)$/u);
-    if (!m) break;
+  // A short continuation can follow a priced description. Attach it
+  // only to an unfinished phrase. Never drop a second priced row.
+  let wrapped = false;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    let row = rows[i];
+    if (/^[\p{L}][\p{L} '’-]{1,28}$/u.test(row) &&
+        /\b(?:a|an|the|of|with|and|on|in) \d+\.\d\d$/i.test(rows[i-1] ?? "")) {
+      const part = row;
+      row = rows[--i].replace(/ (\d+\.\d\d)$/, " " + part + " $1");
+      wrapped = true;
+    }
+    const m = row.match(/^([\d\p{L}].*?) (\d+\.\d\d)$/u);
+    if (!m || !/\p{L}/u.test(m[1])) break;
+    const extension = m[1].match(/\((\d+) *@ *(\d+\.\d\d)\)$/);
+    if (extension && Number(extension[1])*minor(extension[2]) !== minor(m[2])) return null;
     items.unshift({
       description: m[1].replace(/([a-z]l)1\b/g, "$1l"),
       amount: m[2],
@@ -132,7 +146,7 @@ function optionalCharge(p: Bill, t: string) {
       ? { tip: minor(match[3]) }
       : { fee: minor(match[3]) }),
     merchant,
-    settled: true,
+    settled: !wrapped && !/Optional Service +[0-9]/i.test(match[0]),
   });
 }
 // An invoice may print the stock code and extension above its description.

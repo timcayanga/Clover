@@ -294,3 +294,16 @@ On older single-item registers, a long product code between the description and 
 Food terms and product spelling repairs are provisional vocabulary suggestions. Keep them editable. Never infer financial values from a brand or menu. A partial Mexican Grill logo needs independent slogan, menu and register context. An [unrelated receipt](https://www.fec.gov/files/legal/murs/7089/17044422539.pdf#page=135) documents the slogan. [Contemporary reporting](https://www.deseret.com/1997/7/18/19324220/move-over-elmo-nano-baby-has-come-to-town/) supports the toy vocabulary but does not verify a particular purchase or SKU.
 
 Keep the original blind score, reviewed transcription aliases and subsequent development scores separate. A corrected match after tuning cannot establish accuracy on unfamiliar photos.
+
+## First-scan acceptance
+
+Freeze reference fields, accepted aliases, image hashes and eligibility before opening results. Separate merchants and register layouts across development and evaluation where possible. Keep duplicate photos and recaptures in the same partition. Pin the manifest digest independently, record client and server revisions, and pass phone logs in capture order.
+
+```sh
+python3 web/scripts/receipt-first-scan-audit-test.py
+python3 web/scripts/receipt-first-scan-audit.py manifest.json "$PINNED_SHA256" first.ndjson later.ndjson
+```
+
+The manifest maps receipt IDs to sha256, merchant, date, currency, cents and items (label and integer cents pairs). A vertical bar separates preapproved label alternatives. Phone records carry n, evidence, firstAt, firstFields, block and reload. The audit keeps the first record even if a later retry succeeds. Missing or blocked receipts stay in the denominator. It checks normalized merchant, date, currency, total and every labeled charge including multiplicity. Category, separate quantity metadata and pixel rendering need additional checks. A pass requires 95% correct at both first display callback and readback within 10 seconds, with every receipt completing under 10 seconds. Report timing boundaries and missing evidence explicitly. A lab callback excludes physical capture and rendering.
+
+Count raw price occurrences before changing OCR. Matching numbers alone cannot establish which row they belong to. Compare optical boxes, reconstructed rows, selected preview and readback separately. Preserve the original scan, user edits and review for uncertain suggestions. Never fit a receipt ID, expected answer or digest into recognition. After inspecting any failure, move that set to development for future comparisons. Keep its original score and record disputed labels separately. Replays test regressions only.

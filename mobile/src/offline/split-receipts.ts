@@ -1,4 +1,4 @@
-import { printedUnits } from "../../../shared/receipt-product";
+import { printedUnits, printedCountLabel } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
   reconcilePrintedLabels, receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
@@ -453,6 +453,21 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       !p.currencyWarning && !p.invoiceSuggestion && !local &&
       (!p.total || cents(p.total) === cents(fields.total))) {
     fields.items = reconcilePrintedLabels(fields, printedText(p.receiptText) ?? "", printedText(row.devicePreview.receiptText) ?? "");
+  }
+  if (fields.items.length <= 100 && !edited.items && !edited.total && !edited.currency && !p.invoiceSuggestion) {
+    const optical = printedText(row.devicePreview?.receiptText) || source;
+    const original = row.devicePreview?.items ?? p.items;
+    const key = (label:string) => label.toLowerCase().replace(/\s*-\s*/g,"-").trim();
+    fields.items = fields.items.map(item => {
+      const unique = fields.items.filter(i => key(i.description) === key(item.description) &&
+        cents(i.amount) === cents(item.amount)).length === 1;
+      if (!unique) return item;
+      const matches = original.filter(i => key(i.description) === key(item.description) &&
+        cents(i.amount ?? "") === cents(item.amount));
+      if (matches.length !== 1) return item;
+      const description = printedCountLabel({...item, quantity:matches[0].quantity}, optical);
+      return description === item.description ? item : {...item,description};
+    });
   }
   return {
     ...row,
