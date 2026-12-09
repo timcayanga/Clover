@@ -1,4 +1,5 @@
 "use client";
+import {checkedSplit,explainSplit,guidedItems} from "../../shared/conversational-split";
 import { previewReceiptFile } from "@/lib/preview-receipt-client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -25,6 +26,7 @@ export type BillEntryContext = {
   currency?: string;
 };
 export function SplitBillEntry({
+  startSplit,
   currentUserName,
   groups = [],
   people = [],
@@ -32,6 +34,7 @@ export function SplitBillEntry({
   onClose,
   onSaved,
 }: {
+  startSplit?:{instructions:string;file?:File;workspaceId:string};
   currentUserName: string;
   groups?: SplitBillGroupSummary[];
   people?: SplitBillPersonSummary[];
@@ -39,7 +42,13 @@ export function SplitBillEntry({
   onClose: () => void;
   onSaved: (bill: SplitBillSerializedBill) => void;
 }) {
-  const [mode, setMode] = useState<"upload" | "manual">(() => supportsReceiptCapture() ? "upload" : "manual"),
+  const [payer, setPayer] = useState(currentUserName);
+  const [guided, setGuided] = useState(!!startSplit);
+  const [instructions, setInstructions] = useState(startSplit?.instructions ?? "");
+  const [applied, setApplied] = useState("");
+  const [mode, setMode] = useState<"upload" | "manual">(() =>
+      startSplit || supportsReceiptCapture() ? "upload" : "manual",
+    ),
     [title, setTitle] = useState(""),
     [amount, setAmount] = useState(""),
     [currency, setCurrency] = useState(context.currency || "PHP"),
@@ -84,7 +93,7 @@ export function SplitBillEntry({
   const key = useRef(crypto.randomUUID()),
     lock = useRef(false),
     alive = useRef(true);
-  const [workspaceId, setWorkspaceId] = useState(readSelectedWorkspaceId);
+  const [workspaceId, setWorkspaceId] = useState(()=>startSplit?.workspaceId||readSelectedWorkspaceId());
   const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     if (workspaceId) return;
@@ -159,7 +168,7 @@ export function SplitBillEntry({
       if (!(await requestAiConsent()))
         throw Error("You can add this bill manually without AI processing.");
       setProgress(0);
-      setBackground(true);
+      setBackground(!guided);setApplied("");
       setDetailStatus("idle");
       const version = ++refinementVersion.current;
       const url = "/api/split-bill-receipts/preview?progressive=1&scope=" + receiptScope(context.circleId,context.group?.id,context.person) +
@@ -169,8 +178,12 @@ export function SplitBillEntry({
       if (!r.ok) throw Error(p.error || "Unable to read receipt.");
       if (!alive.current) return;
       const v = p.preview as ReceiptPreviewResult;
-      const rows = (preview:ReceiptPreviewResult) => editableReceiptItems(preview).map((item,index) =>
-        ({...item, id:"receipt-"+index, participantIds:[] as string[]}));
+      const rows = (preview: ReceiptPreviewResult) =>
+        (guided ? guidedItems(preview) : editableReceiptItems(preview)).map((item, index) => ({
+          ...item,
+          id: "receipt-" + index,
+          participantIds: [] as string[],
+        }));
       const initialItems = rows(v);
       if (p.attemptId) key.current = p.attemptId;
       if (!p.draftId || activeDraft.current !== p.draftId) {
@@ -184,6 +197,7 @@ export function SplitBillEntry({
         setDate(v.billDate?.slice(0, 10) || "");
         setReceipt({
           sourceType: "receipt",
+          ...(guided?{creditEvidence:{discount:v.discount,discountParts:v.discountParts}}:{}),
           receiptStorageKey: p.receiptStorageKey,
           receiptFileName: file.name,
           receiptMimeType: file.type,
@@ -204,13 +218,34 @@ export function SplitBillEntry({
           return fetch(url + "&refine=" + p.draftId, {method:"POST"}).then(async response => {
             if (!response.ok) throw Error("Receipt details unavailable");
             const final = await response.json();
-            if (!alive.current || refinementVersion.current !== version || final.draftId !== p.draftId ||
-                final.preview.total !== v.total || final.preview.currency !== v.currency || final.preview.merchantName !== v.merchantName) return;
+            if (!alive.current || refinementVersion.current !== version) return;
+            if (
+              final.draftId !== p.draftId ||
+              final.preview.total !== v.total ||
+              final.preview.currency !== v.currency ||
+              final.preview.merchantName !== v.merchantName
+            )
+              throw Error("Receipt changed during review.");
             const refined = rows(final.preview);
             if (refined.length) setItems(current => current === originalRows.current ? refined : current);
             setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || "" : current);
             scopedSave.current = !interacted.current && Boolean((context.group || context.person) && final.reliableForScopedSplit && !final.preview.currencyWarning);
-            setReceipt(current => current && ({...current, receiptText:final.preview.receiptText, receiptConfidence:final.preview.confidence}));
+            setReceipt(
+              (current) =>
+                current && {
+                  ...current,
+                  ...(guided
+                    ? {
+                        creditEvidence: {
+                          discount: final.preview.discount,
+                          discountParts: final.preview.discountParts,
+                        },
+                      }
+                    : {}),
+                  receiptText: final.preview.receiptText,
+                  receiptConfidence: final.preview.confidence,
+                },
+            );
             setDetailStatus("idle");
           }).catch(() => {
             if (alive.current && refinementVersion.current === version) setDetailStatus("retry");
@@ -226,6 +261,65 @@ export function SplitBillEntry({
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);
+    }
+  };
+  const [instructionsVersion, setInstructionsVersion] = useState(0);
+  const [handoff, setHandoff] = useState<{ file?: File } | null>(null);
+  function guide(text: string, file?: File) {
+    setGuided(true);
+    setInstructions(text);
+    setApplied("");
+    setMode(file || (!items.length && !title) ? "upload" : "manual");
+    setHandoff({ file });
+    setInstructionsVersion((v) => v + 1);
+  }
+  const consumed = useRef<typeof handoff>(null);
+  useEffect(() => {
+    if (!handoff || consumed.current === handoff) return;
+    consumed.current = handoff;
+    if (handoff.file) void upload([handoff.file]);
+  }, [handoff]);
+  const started = useRef(false);
+  useEffect(() => {
+    if (startSplit?.file && !started.current) {
+      started.current = true;
+      void upload([startSplit.file]);
+    }
+  }, [startSplit]);
+  const splitPeople = () =>
+    Array.from(
+      new Set([
+        currentUserName,
+        ...names
+          .split(/[,\n]/)
+          .map((n) => n.trim())
+          .filter(Boolean),
+      ]),
+    ).map((name) => ({ id: name, name }));
+  const apply = () => {
+    try {
+      const plan = explainSplit(
+        instructions,
+        splitPeople(),
+        items,
+        amount,
+        !context.circleId && !groupId,
+        currentUserName,
+      );
+      setNames(
+        plan.people
+          .slice(1)
+          .map((p) => p.name)
+          .join(", "),
+      );
+      setMode("manual");
+      setInstructionsVersion((v) => v + 1);
+      setItems(plan.items);
+      setApplied(instructions);
+      setError("");
+      interacted.current = true;
+    } catch (e) {
+      setError((e as Error).message);
     }
   };
   const save = async () => {
@@ -266,6 +360,18 @@ export function SplitBillEntry({
       setError("Review line items so they match the total.");
       return;
     }
+    let reviewed = items;
+    if (guided)
+      try {
+        if (instructions.trim() && instructions !== applied)
+          throw Error("Apply your instructions or clear them to split manually.");
+        if (!all.includes(payer)) throw Error("Choose who paid.");
+        if (detailStatus === "reading") throw Error("Wait for the receipt to finish.");
+        reviewed = checkedSplit(splitPeople(), items, amount).items;
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      }
     const participants = all.map((name, index) => ({
       id: crypto.randomUUID(),
       name,
@@ -275,8 +381,8 @@ export function SplitBillEntry({
     setError("");
     try {
       const billItems = (
-        items.length
-          ? items
+        reviewed.length
+          ? reviewed
           : [{ id: "total", description: title, amount, participantIds: [] }]
       ).map((i) => ({
         id: crypto.randomUUID(),
@@ -304,9 +410,10 @@ export function SplitBillEntry({
         groupId: groupId || null,
         ...(context.circleId ? {circleId:context.circleId} : {}),
         ...receipt,
+        ...(guided?{guidedSplit:true}:{}),
         participants,
         items: billItems,
-        payments: [{ participantId: participants[0].id, amount }],
+        payments: [{ participantId: participants.find(p=>p.name===payer)!.id, amount }],
         expense: {
           workspaceId,
           accountId: accountId || null,
@@ -325,6 +432,7 @@ export function SplitBillEntry({
         window.dispatchEvent(new Event("clover:transactions-changed"));
         onSaved(p.bill);
         onClose();
+        if(guided)window.location.assign("/split-bill?bill="+encodeURIComponent(p.bill.id));
       }
     } catch (e) {
       if (alive.current)
@@ -335,7 +443,7 @@ export function SplitBillEntry({
     }
   };
   useEffect(() => {
-    if (scopedSave.current && receipt && !busy) {
+    if (!guided && scopedSave.current && receipt && !busy) {
       scopedSave.current = false;
       void save();
     }
@@ -381,8 +489,18 @@ export function SplitBillEntry({
             {mode === "upload" ? "Extracting receipt details…" : "Saving…"}
           </p>
         ) : null}
+          {!guided&&<button type="button" className="button button-secondary" disabled={busy} onClick={()=>guide(instructions)}>Split with Clover</button>}
+          {guided&&<div className="settings-field">
+            <label>How should we split this bill?
+              <textarea className="settings-input" rows={5} maxLength={4000} placeholder={"Split between me, Alex and Kai\nTea for Alex and Kai\nDiscount for Alex\nEverything else equally"} value={instructions} onChange={e=>setInstructions(e.target.value)}/>
+            </label>
+            <small>Use one instruction per line. For several of the same item, label it “3 × Pad Thai”. Check each share before saving.</small>
+            <button type="button" className="button button-primary" disabled={busy||detailStatus==="reading"||!items.length||!instructions.trim()} onClick={apply}>Apply split</button>
+            {applied&&applied===instructions&&<span role="status">Split applied. Review each person’s total below.</span>}
+          </div>}
           <AddEntryMethods
-            key={mode}
+            key={mode+instructionsVersion}
+            onSplit={guide}
             initialMethod={mode}
             kind="split"
             workspaceId={workspaceId || undefined}
@@ -475,7 +593,7 @@ export function SplitBillEntry({
               </datalist>
             </label>
             <details
-              open={Boolean(receipt)}
+              open={guided||Boolean(receipt)}
               onToggle={(e) => {
                 if (e.currentTarget.open) loadDetails();
               }}
@@ -567,15 +685,20 @@ export function SplitBillEntry({
                 ).map((name) => ({ id: name, name }))}
                 items={items}
                 currency={currency}
-                onChange={setItems}
+                hideInstructions onChange={setItems}
               />
             </details>
+            {guided&&<label className="settings-field">Paid by
+              <select className="settings-input" value={payer} onChange={e=>setPayer(e.target.value)}>
+                {splitPeople().map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>}
             <p className="muted">
-              You paid · split equally. Saved here and in Transactions.
+              {guided?"Save the bill to request payment.":"You paid · split equally. Saved here and in Transactions."}
             </p>
             <button
               className="button button-primary"
-              disabled={busy}
+              disabled={busy||(guided&&detailStatus==="reading")}
               onClick={() => void save()}
             >
               Save Bill

@@ -21,6 +21,7 @@ export async function createDirectBillExpense(
   expense: DirectBillExpense,
   items: { description: string; amount: string }[],
   minimumParticipants: 1 | 2 = 2,
+  validatedReceiptCredits = false,
 ) {
   const count = await tx.splitBillParticipant.count({
     where: { billId: bill.id },
@@ -28,7 +29,7 @@ export async function createDirectBillExpense(
   if (count < minimumParticipants) throw Error(minimumParticipants === 1 ? "Choose a Circle member." : "Add at least two people to the bill.");
   const itemTotal = items.reduce((sum, item) => {
     const amount = new Prisma.Decimal(item.amount);
-    if (!amount.isFinite() || amount.lte(0))
+    if (!amount.isFinite() || amount.isZero() || (amount.isNegative() && !validatedReceiptCredits))
       throw Error("Check each line item amount.");
     return sum.plus(amount);
   }, new Prisma.Decimal(0));

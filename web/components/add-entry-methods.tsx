@@ -65,7 +65,7 @@ export function AddEntryMethods({
   disabled = false,
   enabled = true,
   formContext,
-  onReviewForm,
+  onSplit,onReviewForm,
   initialMethod = "manual",
   onboarding = false,
   onAccountsSynced,
@@ -88,6 +88,7 @@ export function AddEntryMethods({
   disabled?: boolean;
   enabled?: boolean;
   formContext?: EntryFormContext;
+  onSplit?:(instructions:string,file?:File)=>void;
   onReviewForm?: (draft: AddFormDraft) => void;
 }) {
   const [tab, setTab] = useState<EntryMethod>(initialMethod),
@@ -185,7 +186,7 @@ export function AddEntryMethods({
           aria-labelledby={`${id}-ask`}
           hidden={tab !== "ask"}
         >
-          <AdviserChat minimal
+          <AdviserChat minimal onSplit={onSplit}
             formContext={formContext}
             onReviewForm={
               onReviewForm

@@ -107,7 +107,8 @@ const buildBillEditorDraft = (bill: SplitBillSerializedBill): SplitBillDraft => 
 const getBillEditorValidationError = (
   participants: BillEditorParticipant[],
   items: BillEditorItem[],
-  payments: BillEditorPayment[]
+  payments: BillEditorPayment[],
+  original: SplitBillSerializedBill
 ) => {
   if (participants.length === 0) {
     return "Add at least one person before saving.";
@@ -123,7 +124,16 @@ const getBillEditorValidationError = (
     const itemAmount = parseAmountValue(item.amount);
     const label = item.description.trim() || `Item ${index + 1}`;
 
-    if (itemAmount === null || itemAmount <= 0) {
+    const preservedCredit =
+      itemAmount !== null &&
+      itemAmount < 0 &&
+      original.items.some(
+        (saved) =>
+          saved.id === item.id &&
+          Number(saved.amount) === itemAmount &&
+          saved.description === item.description,
+      );
+    if (itemAmount === null || (itemAmount <= 0 && !preservedCredit)) {
       return `${label} needs an amount greater than zero.`;
     }
 
@@ -935,7 +945,7 @@ export function SplitBillWorkspace({
         amount: payment.amount,
         note: payment.note?.trim() || null,
       }));
-    const validationError = getBillEditorValidationError(participants, items, payments);
+    const validationError = getBillEditorValidationError(participants, items, payments,selectedBill);
 
     if (validationError) {
       setBillEditError(validationError);
@@ -1143,13 +1153,13 @@ export function SplitBillWorkspace({
     );
   };
 
-  const renderBillItemsTable = (bill: SplitBillSerializedBill, editable: boolean) => <SplitItemGrid
+  const renderBillItemsTable = (bill: SplitBillSerializedBill, editable: boolean) => <SplitItemGrid billTotal={bill.total} selfName={currentUserName}
     people={(editable ? billEditorParticipants : bill.participants).map(person=>({id:person.id??"",name:person.name,avatarUrl:/^(you|me)$/i.test(person.name)||person.name===currentUserName?user?.imageUrl:people.find(p=>p.name===person.name)?.avatarUrl}))}
     items={(editable ? billEditorItems : bill.items).map(i=>receiptGridLine(i,bill.items)).map(item=>({...item,participantIds:editable?item.participantIds:(item.participantIds.length?item.participantIds:bill.participants.map(p=>p.id))}))}
     onAddPerson={editable||selectedBill?.id===bill.id?()=>{setIsEditingBill(true);addBillEditorParticipant();}:undefined}
     currency={bill.currency}
     adjustment={Number(bill.total??0)-bill.items.reduce((sum,item)=>sum+Number(item.amount),0)}
-    onChange={editable || selectedBill?.id===bill.id ? next=>{setIsEditingBill(true);setSelectedBillDraft(current=>({...current??buildBillEditorDraft(bill),total:(Number(bill.total??0)+next.reduce((sum,item)=>sum+(Number(item.amount)||0),0)-bill.items.reduce((sum,item)=>sum+Number(item.amount),0)).toFixed(2),subtotal:next.reduce((sum,item)=>sum+(Number(item.amount)||0),0).toFixed(2),items:next.map(i=>receiptGridLine(i,bill.items,true)).map(item=>({...item,id:item.id??createSplitBillDraftId(),splitMethod:item.splitMethod??"equal",allocations:item.allocations??[]}))}));} : undefined}
+    onChange={editable || selectedBill?.id===bill.id ? next=>{setIsEditingBill(true);setSelectedBillDraft(current=>({...current??buildBillEditorDraft(bill),total:bill.rawPayload?.guidedSplit===true?(current?.total??bill.total??""):(Number(bill.total??0)+next.reduce((sum,item)=>sum+(Number(item.amount)||0),0)-bill.items.reduce((sum,item)=>sum+Number(item.amount),0)).toFixed(2),subtotal:next.reduce((sum,item)=>sum+(Number(item.amount)||0),0).toFixed(2),items:next.map(i=>receiptGridLine(i,bill.items,true)).map(item=>({...item,id:item.id??createSplitBillDraftId(),splitMethod:item.splitMethod??"equal",allocations:item.allocations??[]}))}));} : undefined}
   />;
 
   const renderParticipantAllocationSummary = (bill: SplitBillSerializedBill) => (

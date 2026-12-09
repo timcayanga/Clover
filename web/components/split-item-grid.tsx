@@ -7,7 +7,10 @@ import {
   type SplitPerson,
 } from "../../shared/split-bill-experience";
 import { formatSplitBillAmount } from "@/lib/split-bill";
+import { useState } from "react";
+import { previewInstructions } from "../../shared/conversational-split";
 export function SplitItemGrid({
+  billTotal, selfName, hideInstructions,
   people,
   items,
   currency,
@@ -17,6 +20,9 @@ export function SplitItemGrid({
   fixedItems = false,
   compactPeople = false,
 }: {
+  billTotal?: string | null;
+  selfName?: string;
+  hideInstructions?: boolean;
   fixedItems?: boolean;
   compactPeople?: boolean;
   adjustment?: number;
@@ -26,6 +32,19 @@ export function SplitItemGrid({
   currency: string;
   onChange?: (items: SplitItem[]) => void;
 }) {
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const enabled =
+    !hideInstructions && !!onChange && !!billTotal && !Math.round(adjustment * 100) && items.length > 0;
+  const { plan, error } =
+    enabled && prompt?.trim()
+      ? previewInstructions(prompt, people, items, billTotal!, selfName)
+      : { plan: null, error: "" };
+  const apply = () => {
+    if (plan) {
+      onChange?.(plan.items);
+      setPrompt(null);
+    }
+  };
   const totals = splitItemTotals(people, items, adjustment);
   const update = (index: number, patch: Partial<SplitItem>) =>
     onChange?.(
@@ -34,6 +53,15 @@ export function SplitItemGrid({
   const method = items[0]?.splitMethod ?? "equal";
   return (
     <div className="split-item-editor">
+      {enabled&&<div className="settings-field">
+        <button type="button" className="button button-secondary" onClick={()=>setPrompt(prompt===null?"":null)}>{prompt===null?"Split with Clover":"Close instructions"}</button>
+        {prompt!==null&&<>
+          <textarea aria-label="Split instructions" rows={4} maxLength={4000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={"Tea for Alex and Kai\nEverything else equally"}/>
+          {error&&<small>{error}</small>}
+          {plan&&<>{people.map(p=><div key={p.id}>{p.name} · {formatSplitBillAmount(plan.totals[p.id]/100,currency)}</div>)}
+            <button type="button" className="button button-primary" onClick={apply}>Apply split</button></>}
+        </>}
+      </div>}
       <div
         className="split-item-grid-scroll"
         role={compactPeople ? "region" : undefined}

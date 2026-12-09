@@ -1,3 +1,5 @@
+import {router} from "expo-router";
+import {checkedSplit,explainSplit,guidedItems} from "../../shared/conversational-split";
 import { readOriginalReceipt } from "./offline/split-receipt-transport";
 import { ReceiptSyncProgress } from "./pending-split-bills";
 import { isUploadPhoto } from "../../shared/native-upload";
@@ -79,6 +81,7 @@ type BillEntryProps = {
   onClose: () => void;
   onSaved: (bill: SavedBill, showCompletion?: boolean) => void;
   sourceTransaction?: Transaction | null;
+  startSplit?:{instructions:string};
   initialMethod?: "manual" | "upload";
   context?: { circleId?: string; group?: SplitGroup; person?: string; currency?: string };
 };
@@ -121,7 +124,7 @@ export function BillEditor(props: BillEntryProps) {
   return null;
 }
 
-export function HostedBillEditor({ sourceTransaction, context, initialMethod, onClose, onSaved, visible, setVisible, offset = 0 }: BillEntryProps & {
+export function HostedBillEditor({ startSplit,sourceTransaction, context, initialMethod, onClose, onSaved, visible, setVisible, offset = 0 }: BillEntryProps & {
   visible: boolean; offset?: number; setVisible: (value: boolean) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -136,6 +139,9 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       target.measureInWindow((_x,y)=>scroll.measureInWindow((_sx,sy)=>scroll.scrollTo({y:Math.max(0,scrollOffset.current+y-sy-12),animated:true})));
     } else scroll?.scrollTo({y:0,animated:true});
   };
+  const [guided, setGuided] = useState(!!startSplit);
+  const [instructions, setInstructions] = useState(startSplit?.instructions ?? "");
+  const [applied, setApplied] = useState("");
   const scopedSave = useRef(false);
   const [saved, setSaved] = useState(false);
   const [uploaded, setUploaded] = useState(0);
@@ -210,7 +216,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     fileName: string;
     mimeType: string;
     storageKey: string;
-    needsReview?: boolean;
+    discount?:string;discountParts?:string[];needsReview?: boolean;
     dateSource?: "upload";
     text: string;
     confidence: number;
@@ -277,7 +283,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       receiptRequest.current?.abort();
       const pickedAt = new Date();
       const uploadDate = [pickedAt.getFullYear(), String(pickedAt.getMonth()+1).padStart(2,"0"), String(pickedAt.getDate()).padStart(2,"0")].join("-");
-      if (standalone && Platform.OS !== "web" && isUploadPhoto(file.name,file.mimeType)) {
+      if (!guided && standalone && Platform.OS !== "web" && isUploadPhoto(file.name,file.mimeType)) {
         if (!session.receipts) throw Error("Device storage is still opening. Try again in a moment.");
         const selected = resolveSelectedFile(file);
         const problem = fileProblem(selected);
@@ -298,7 +304,8 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       setSaved(false);
       setUploaded(0);
       setReading(true);
-      setVisible(false);
+      setApplied("");
+      if (!guided) setVisible(false);
       if (!alive.current) return;
       setDetailStatus("idle");
       const version = ++refinementVersion.current;
@@ -315,7 +322,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           billDate: string | null;
           currency: string;
           total: string | null;
-          serviceCharge?: string | null;
+          discount?:string|null;discountParts?:string[];serviceCharge?: string | null;
           receiptText: string;
           confidence: number;
           currencyWarning?: string | null;
@@ -333,7 +340,13 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         (url, options) => session.request(url, {...options, signal}), file, fraction => {
           setUploaded(previous => Math.max(previous, Math.min(1, fraction)));
         }, {currency:session.data?.defaultCurrency || "PHP", show:preview => {
-          if (awaitingPreview && alive.current && !signal.aborted && version === refinementVersion.current)
+          if (
+            !guided &&
+            awaitingPreview &&
+            alive.current &&
+            !signal.aborted &&
+            version === refinementVersion.current
+          )
             setLocalBillPreview(manualAttempt, session.profileId, preview);
         }}).finally(() => {awaitingPreview = false;});
       const result = retry ? await (async () => {
@@ -350,7 +363,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       removeUploadCopy(file.uri);
       const p = result.preview;
       const same = Boolean(result.draftId && activeDraft.current === result.draftId);
-      const initialItems = editableReceiptItems(p);
+      const initialItems = guided?guidedItems(p):editableReceiptItems(p);
       const readyToSave = Boolean(!p.currencyWarning && p.merchantName && p.billDate && Number(p.total) > 0 && (initialItems.length || (!p.requiresReview && !p.items.length)));
       if (result.attemptId) attemptId.current = result.attemptId;
       if (!readyToSave) clearLocal();
@@ -361,12 +374,13 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       setReceipt({
         fileName: file.name,
         mimeType: file.mimeType ?? "application/octet-stream",
-        storageKey: result.receiptStorageKey,
+        ...(guided?{discount:p.discount||undefined,discountParts:p.discountParts?.length?p.discountParts:undefined}:{}),storageKey: result.receiptStorageKey,
         text: p.receiptText,
         confidence: p.confidence,
         dateSource:p.billDate ? undefined : "upload",
         needsReview:Boolean(p.requiresReview || !p.total || !initialItems.length || !p.billDate || p.currencyWarning),
         items: p.items.map((i) => ({
+          ...(guided?i:{}),
           description: i.description,
           amount: i.amount,
         })),
@@ -410,7 +424,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
             if (!alive.current || refinementVersion.current !== version) return;
             if (final.draftId !== result.draftId ||
                 final.preview.total !== p.total || final.preview.currency !== p.currency || final.preview.merchantName !== p.merchantName) throw Error("Receipt details changed. Retry the check.");
-            const rows = editableReceiptItems(final.preview);
+            const rows = guided?guidedItems(final.preview):editableReceiptItems(final.preview);
             if (rows.length) setReviewedItems(current => current === originalRows.current ? rows : current);
             setDate(current => current === originalDate.current ? final.preview.billDate?.slice(0,10) || uploadDate : current);
             const scopedReady = Boolean((circleId || context?.person || context?.group) &&
@@ -418,7 +432,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
               rows.length && !final.preview.currencyWarning &&
               (final.reliableForScopedSplit || (standalone && final.readyForReviewableBill)));
             scopedSave.current = !interacted.current && (mainReceipt || scopedReady);
-            setReceipt(current => current && ({...current, text:final.preview.receiptText, confidence:final.preview.confidence,
+            setReceipt(current => current && ({...current,...(guided?{discount:final.preview.discount||undefined,discountParts:final.preview.discountParts?.length?final.preview.discountParts:undefined}:{}), text:final.preview.receiptText, confidence:final.preview.confidence,
               dateSource:final.preview.billDate ? undefined : "upload",
               needsReview:Boolean(final.preview.requiresReview || !final.preview.billDate || final.preview.currencyWarning),
               items:final.preview.items}));
@@ -459,10 +473,26 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
   const [paidAmounts, setPaidAmounts] = useState<Record<string,string>>({});
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const pendingCamera=useRef(false);
   const [reviewVersion, setReviewVersion] = useState(0);
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  useEffect(() => {
+    if (guided && pendingCamera.current) {
+      pendingCamera.current = false;
+      void uploadReceipt("camera");
+    }
+  }, [guided, reviewVersion]);
+  function guide(text: string, camera = false) {
+    pendingCamera.current = camera;
+    setGuided(true);
+    setMoreDetails(true);
+    setInstructions(text);
+    setApplied("");
+    setEntryMode(camera || (!reviewedItems.length && !title) ? "upload" : "manual");
+    setReviewVersion((v) => v + 1);
+  }
   const participants = names
     .split("\n")
     .map((name) => ({ name: name.trim() }))
@@ -471,6 +501,35 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
   const suggestedPeople = mergePeople([], [...(options.people ?? []), ...(options.circlePeople ?? []), ...(options.groups ?? []).flatMap(group => group.members)].map(person => person.name), []).map(name => ({name}));
   function addNames(values: string[]) {
     setNames(current => mergePeople(current.split("\n"), values, suggestedPeople).join("\n"));
+  }
+  const splitPeople = participants.map((p) => ({ id: p.name, name: p.name }));
+  const splitRows = reviewedItems.map((i) => ({
+    ...i,
+    participantIds: i.participantIds ?? participants.map((p) => p.name),
+  }));
+  function applySplit() {
+    try {
+      const plan = explainSplit(
+        instructions,
+        splitPeople,
+        splitRows,
+        total,
+        !circleId && !groupId,
+        circleId ? recorder : user?.fullName || "You",
+      );
+      setNames(plan.people.map((p) => p.name).join("\n"));
+      setEntryMode("manual");
+      setReviewVersion((v) => v + 1);
+      setReviewedItems(plan.items);
+      setMoreDetails(true);
+      setApplied(instructions);
+      interacted.current = true;
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+      setErrorSection("items");
+      setMoreDetails(true);
+    }
   }
   const availableMembers = circleMembers.filter(m => !participants.some(p => p.name === m.name));
   const memberPicker = <ChoiceField label="Add Circle Member" initiallyOpen value="" options={availableMembers.map(m => ({value:m.name,label:m.name}))}
@@ -514,7 +573,13 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
       setError(issue[1]);
       return;
     }
-    if (
+    let verified=reviewedItems;
+    if(guided)try{
+      if(reading||detailStatus==="reading")throw Error("Wait for the receipt to finish.");
+      if(instructions.trim()&&instructions!==applied)throw Error("Apply your instructions or clear them to split manually.");
+      verified=checkedSplit(splitPeople,splitRows,total).items;
+    }catch(e){setError((e as Error).message);setErrorSection("items");setMoreDetails(true);return;}
+    if (!guided &&
       ((!standalone && receipt) || reviewedItems.length > 0) &&
       (!reviewedItems.length ||
         reviewedItems.some(
@@ -567,13 +632,13 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         billDate: date,
         currency,
         total,
-        participants,
+        ...(guided?{guidedSplit:true}:{}),participants,
         paidByIndex: multiplePayers || !total ? null : payer,
         ...(multiplePayers ? {contributions} : {}),
         ...(receipt ? { receipt:{...receipt,dateSource:date === originalDate.current ? receipt.dateSource : undefined} } : {}),
         ...(reviewedItems.length
           ? {
-              reviewedItems: reviewedItems.map((item) => ({
+              reviewedItems: verified.map((item) => ({
                 description: item.description,
                 amount: item.amount,
                 participantIndexes: (
@@ -623,6 +688,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         clearLocal();
         setSaved(true);
         onSaved(result.bill, Boolean(receipt && !visible));
+        if(guided)router.push({pathname:"/split-bills",params:{billId:result.bill.id}});
       }
     } catch (e) {
       clearLocal();
@@ -633,7 +699,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     }
   };
   useEffect(() => {
-    if (scopedSave.current && receipt && !reading && !busy) {
+    if (!guided && scopedSave.current && receipt && !reading && !busy) {
       scopedSave.current = false;
       void save();
     }
@@ -655,7 +721,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
     else setVisible(true);
   };
   const progressPercent = saved ? 100 : reading ? 5 + Math.round(uploaded * 70) : detailStatus === "reading" ? 85 : 95;
-  const showProgress = processing || busy || saved || scopedSave.current;
+  const showProgress = processing || busy || saved || (!guided&&scopedSave.current);
   const status = saved ? "Bill saved" : canStop ? "Taking longer than usual · Stop reading" : reading ? (uploaded < 1 ? "Uploading receipt" : "Extracting receipt details…")
     : detailStatus === "reading" ? "Checking receipt items…" : detailStatus === "retry" ? "Retry receipt check ›"
     : needsAction ? error + (retryFile.current ? " · Retry ›" : " · Review ›") : "Saving bill…";
@@ -692,8 +758,20 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
         {detailStatus === "retry" && <Pressable accessibilityRole="button" onPress={() => retryDetails.current()}>
           <Text>Retry line item check</Text>
         </Pressable>}
+        {guided&&reading&&<Body>{status}</Body>}
+        {sourceTransaction?null:!guided?<PlanAction title="Split with Clover" disabled={busy||reading} onPress={()=>guide(instructions)}/>:
+          <View style={{gap:8}}>
+            <Body>How should we split this bill?</Body>
+            {!receipt&&<Body>This option uploads the receipt to Clover. For offline capture, use regular Upload and split the bill afterward.</Body>}
+            <TextInput accessibilityLabel="Split instructions" multiline maxLength={4000} value={instructions} onChangeText={setInstructions}
+              style={{minHeight:110,padding:12,color:colors.ink,fontFamily:"Poppins-Regular",textAlignVertical:"top"}}
+              placeholder={"Split between me, Alex and Kai\nTea for Alex and Kai\nDiscount for Alex\nEverything else equally"}/>
+            <Body>Use one instruction per line. For several of the same item, label it “3 × Pad Thai”. Check each share before saving.</Body>
+            <PlanAction title="Apply split" tone="primary" disabled={busy||reading||detailStatus==="reading"||!reviewedItems.length||!instructions.trim()} onPress={applySplit}/>
+            {applied&&applied===instructions?<Body>Split applied. Review the totals below.</Body>:null}
+          </View>}
         <AddEntryMethods
-          key={reviewVersion}
+          key={reviewVersion} onSplit={sourceTransaction?undefined:guide}
           initialMethod={entryMode === "manual" ? "manual" : "upload"}
           kind="split"
           disabled={busy}
@@ -769,7 +847,7 @@ export function HostedBillEditor({ sourceTransaction, context, initialMethod, on
           {moreDetails ? (
             <>
               <View collapsable={false} ref={v=>{anchors.current.items=v;}}/>
-              <SplitItemGrid flat wholeItem={circleId ? {description:title, amount:total} : undefined} equalLabel={circleId ? "Equal" : "Equally"}
+              <SplitItemGrid hideInstructions flat wholeItem={circleId ? {description:title, amount:total} : undefined} equalLabel={circleId ? "Equal" : "Equally"}
                 people={participants.map((p) => ({
                   id: p.name,
                   name: p.name,

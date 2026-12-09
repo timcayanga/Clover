@@ -1284,7 +1284,7 @@ function Expense({
             </button>
           </header>
           <h4>Line Items & Custom Split</h4>
-          <SplitItemGrid
+          <SplitItemGrid billTotal={String(e.amount)}
             fixedItems
             compactPeople
             people={people}

@@ -1,3 +1,5 @@
+import {BillEditor} from "../../src/direct-bill-editor";
+import {asksForSplit,splitPrompt} from "../../../shared/conversational-split";
 import { askPagePrompts, type AskPageContext } from "../../../shared/ask-clover-page";
 import { useKeyboardOpen } from "../../src/navigation-bar";
 import { useAdaptiveLayout } from "../../src/adaptive";
@@ -59,6 +61,7 @@ export function AdviserConversation({ pageContext, embedded = false, onClose }: 
   const useLocal = local || !session.offlineStatus.online;
   const [messages, setMessages] = useState<Message[]>([]);
   const [cloudConversation, setCloudConversation] = useState(false);
+  const [split,setSplit]=useState<string|null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -141,6 +144,7 @@ export function AdviserConversation({ pageContext, embedded = false, onClose }: 
       return;
     }
     const version = generation.current;
+    if(asksForSplit(question)){setSplit(splitPrompt(question));return;}
     const next: Message[] = [
       ...messages,
       { role: "user", content: question },
@@ -250,7 +254,7 @@ export function AdviserConversation({ pageContext, embedded = false, onClose }: 
       onText={(text) =>
         setDraft((previous) => `${previous} ${text}`.trim().slice(0, 4000))
       }
-      onPhoto={() =>
+      onPhoto={() => asksForSplit(draft)?setSplit(splitPrompt(draft)):
         router.push({
           pathname: "/add-transaction",
           params: { entry: `upload-${Date.now()}` },
@@ -484,9 +488,11 @@ export function AdviserConversation({ pageContext, embedded = false, onClose }: 
               ))}
             </View>
           ) : null}
+          <Pressable accessibilityRole="button" disabled={busy} onPress={()=>setSplit(splitPrompt(draft))} style={{minHeight:44,justifyContent:"center",alignSelf:"flex-start"}}><Text style={{color:colors.ink,fontFamily:"Poppins-Medium"}}>Split a receipt</Text></Pressable>
           {composer}
         </View>
       </View></View>
+    {split!==null&&<BillEditor startSplit={{instructions:split}} initialMethod="upload" onClose={()=>setSplit(null)} onSaved={()=>setDraft("")}/>}
     </KeyboardAvoidingView>
   );
 }

@@ -6,11 +6,10 @@
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared the existing allocation grid source with frame 4285:5301. The full printed label stays in the same item field. No layout or style changes. Contract tests cover display and edits. Desktop and native visual parity remain unverified.",
-    "digest": "d39f7f599e58f0f244265d29ac31696777fc114264a9c9f2eaa33082a55b062d",
+    "check": "Compared the shared allocation layout with frame 4285:5301. Uses the same allocation controls for saved and pending bills. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "296cd59f90a813b4e54946183e5b25c3b891d72b784594400bc277e302de6cf9",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon",
-    "matchesDesign": true
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -227,5 +226,41 @@
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
     "matchesDesign": true,
     "check": "Compared source, navigation order and theme styles with the approved light and dark mockups. Native device visuals are held without a new binary."
+  },
+  "mobile/app/(tabs)/adviser.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Adds the receipt action beside the existing composer. Keyboard and safe-area checks passed. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "34ffdfa80dd9451a50e812e4d48e25fa9ec575dd028e25657c71c0a68261ac7b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/add-entry-methods.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Passes split instructions through the existing entry tabs. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "50b822001cbc5e64b4ef413d11165800107f5b8a161b4ccbb3130af518d68448",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/circle-detail-panels.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Enables instructions for a whole expense in the shared allocation grid. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "96ceac8011dad2f1b2b3a8a72156a4f1d0f5e254699745e21ff65688e1d6ae9c",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/direct-bill-editor.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Reuses the item grid and payer selector. Native editor harness checks scoped review before save. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "31ce3810ad27276a4cc0668ef5e462153e5db609eebb8c3da944c6030aec96e6",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/split-item-grid.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "8164182273b2f766789791e1b724e179871b9d4235cfac5a7b41f0396408c4b3",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/transaction-entry.tsx": {
+    "check": "Compared the shared allocation layout with frame 4285:5301. Routes split instructions and camera input from the embedded composer. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
+    "digest": "1959cdcac162be291bd16e39a327f60accea7c768cd1bfe43009dd882e8e3bef",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   }
 }
