@@ -90,6 +90,7 @@ export function receiptBoilerplate(name?: string | null) {
 // a visual fallback. Reject only when the receipt explains the label.
 export function receiptNonMerchantText(name: string | null, text: string) {
   if (!name) return false;
+  if (/^(?:di\s*ne[ -]?in|take[ -]?out|carry[ -]?out)(?:\s+table\s*[:#-]?\s*\d+)?$/i.test(name.trim())) return true;
   // Document headings are placeholders even when OCR repeats them verbatim.
   if (/^(?:(?:customer|sales|payment|tax|guest|duplicate|original|credit card)\s+)?receipt[.:# -]*$/i.test(name.trim())) return true;
   if (/^[a-z .'-]+, +[a-z]{2} +[\dO]{5}(?:-\d{4})?$/i.test(name.trim()) ||
@@ -189,6 +190,16 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
   if (kind === "Service Charge" || kind === "Tip") {
+    const printedRates = [...body.matchAll(/^[ \t]*((\d{1,2}(?:\.\d{1,2})?)%[ \t]+(?:gratuity|service charge))[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (printedRates.length === 1) {
+      const row = printedRates[0];
+      const cents = Math.round(Number(amount)*100);
+      const beforeTotal = body.slice(0,row.index);
+      if (Math.round(Number(row[3])*100)===cents && Math.round(base*Number(row[2])/100)===cents &&
+          !/^(?:grand +)?total(?: due)?\s*:?\s*[$£€₱]?\d/im.test(beforeTotal) &&
+          /^(?:grand +)?total(?: due)?\s*:?\s*[$£€₱]?\d/im.test(body.slice(row.index)) &&
+          !/suggested (?:tip|gratuity)/i.test(beforeTotal)) return row[1];
+    }
     // A charged gratuity appears before the subtotal. Suggested percentages
     // and blank tip lines below the payable are not additional charges.
     const gratuities=[...body.matchAll(/^(?:1 +)?(?:\d+(?:\.\d+)?% +)?Gratuity\.? *(?:Thanks? *)?\$?(\d+\.\d\d)\r?\nSub[ -]?Total *\$?(\d+\.\d\d)/gim)];

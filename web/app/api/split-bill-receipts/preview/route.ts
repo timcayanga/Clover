@@ -1,3 +1,7 @@
+import { pricedMenu } from "@/lib/receipt-priced-menu";
+import { pairedPostage } from "@/lib/receipt-postage";
+import { readReceiptOpticalEvidence as photoLines } from "@/lib/local-receipt-ocr-envelope";
+import { crossRegister, reconcilePhotoEvidence, retainOffsetMenu } from "@/lib/receipt-cross-register.server";
 import {printedContext} from "@/lib/receipt-printed-context";
 import { withTableDetail } from "@/lib/receipt-heading.server";
 import { needsStrongerPhotoRead, retainSaleEvidence, sidewaysTender, printedSummary, printedMenu, pairedMenuPrint, reviewInvoice, incompleteOrder, pairedRegisterExtensions, settledPrint, crossCheckFresh } from "@/lib/receipt-fresh-table";
@@ -56,7 +60,7 @@ import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
 import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
-import { needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
+import { hasUncertainPhotoDate, needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
 import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readReceiptOpticalEvidence, readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
@@ -181,16 +185,17 @@ const tryReceiptBackup = async (params: {
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
-    const denseRegister = !pdf && !!params.oriented &&
+    const tinyRegister = !pdf && !!params.oriented &&
       Math.max(params.oriented.width, params.oriented.height) < 400 &&
       /^CHECK NUMBER:/im.test(params.receiptText) && /^AMOUNT DUE /im.test(params.receiptText) &&
       (params.receiptText.match(/\d+\.\d\d/g)?.length ?? 0) >= 10;
+    const denseRegister = tinyRegister || (!pdf && (params.receiptText.match(/\d+[.,]\d\d/g)?.length ?? 0) >= 16);
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
-      preferStrongReceiptPhoto: !pdf && (denseRegister || needsStrongerPhotoRead(params.receiptText)),
+      preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
       denseRegister,
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
@@ -461,7 +466,9 @@ export async function POST(request: Request) {
             : null;
           const table = !devicePreview && preview ? printedMenu(preview, rawTable, false) ?? pairedMenuPrint(preview, rawTable, phone ?? deviceRead?.spelling) : null;
           const paired = partial ?? table ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
-          const agreed = dense ?? paired ?? register ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
+          const postage = offlineSync && !devicePreview && preview ? pairedPostage(preview,rawTable,otherText) : null;
+          const menu = offlineSync && !devicePreview && preview ? pricedMenu(preview,rawTable,otherText) : null;
+          const agreed = dense ?? paired ?? register ?? postage ?? menu ?? (offlineSync && !devicePreview && preview && !paymentAsMerchant(preview.merchantName)
             ? pairedSoldItems(preview, phone) ?? inclusiveRandBasket(preview)
               ?? pairedSeatCheck(preview, phone ?? deviceRead?.spelling)
               ?? pairedCounterMode(preview, phone ?? deviceRead?.spelling)
@@ -615,6 +622,15 @@ export async function POST(request: Request) {
             preview = { ...preview, merchantName: null, requiresReview: true, confidence: Math.min(35, preview.confidence) };
           }
           preview = printedContext(printedSummary(preview, initial.receiptText), initial.receiptText, secondText, corroboration);
+          if (corroboration && !devicePreview) {
+            const priorDate = preview.billDate;
+            preview = reconcilePhotoEvidence(preview, rawTable, otherText, corroboration);
+            if (phone) preview = retainOffsetMenu(preview, phone, photoLines(phone.receiptText), rawTable, corroboration);
+            preview = crossRegister(preview, rawTable, otherText, corroboration);
+            if (!priorDate && preview.billDate && (hasUncertainPhotoDate(initial.receiptText) || (witness && hasUncertainPhotoDate(witness)))) {
+              preview = { ...preview, billDate: null, requiresReview: true };
+            }
+          }
           const result = { ...draftMeta, preview, readyForReviewableBill:completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

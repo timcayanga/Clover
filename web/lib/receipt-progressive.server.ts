@@ -1,3 +1,4 @@
+import {supportedPhoneTable} from "./receipt-balanced-columns";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
@@ -145,6 +146,7 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
   )
     return null;
+  if (primary.opticalLines?.length && supportedPhoneTable(preview,text)) return {verified:preview,suggestion:null};
   // The hash-bound register transcript proves the arithmetic and tender.
   // Skip another read, but never skip review or infer a confirmed split.
   const card = primary.opticalLines?.length && preview.currency === "SGD" && !preview.currencyWarning

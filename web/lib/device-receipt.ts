@@ -1,3 +1,4 @@
+import {balancedColumns,cashColumn,countedMenu,offsetMenu,printedFields} from "./receipt-balanced-columns";
 import {printedContext} from "./receipt-printed-context";
 import { departments, sidewaysTender, contactHeading, inclusiveCash, printedMenu, reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
 import { stationMenu } from "./receipt-station-menu";
@@ -545,7 +546,19 @@ function printedServiceBreakdown(
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const result=readDeviceReceipt(evidence,currency);
   if(!result?.preview||result.reliable)return result;
-  return {...result,preview:printedContext(result.preview,result.preview.receiptText,undefined,undefined,true)};
+  const p=printedContext(result.preview,result.preview.receiptText,undefined,undefined,true);
+  const text=readLocalReceiptOcrText(p.receiptText);
+  if(!text||p.invoiceSuggestion||classifyUnsettledPurchaseDocument(text))return {...result,preview:p};
+  const fields=printedFields(p,text);
+  const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : fields;
+  const table=offsetMenu(corrected,readReceiptOpticalEvidence(p.receiptText)) ?? countedMenu(corrected,text) ?? cashColumn(corrected,text) ?? balancedColumns(corrected,text);
+  if(table && editableReceiptItems(corrected).length && corrected.total){
+    // Never replace a complete breakdown just because another table also balances.
+    const existing=editableReceiptItems(corrected);
+    const same=existing.length===table.items.length && existing.every((i,k)=>Number(i.amount)===Number(table.items[k].amount));
+    if(!same || !table.items.every((i,k)=>existing[k].description.trim().startsWith(i.description)))return {...result,preview:corrected};
+  }
+  return {...result,preview:table??corrected};
 }
 function readDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;

@@ -29,6 +29,8 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const before = line.slice(0, match.index);
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
+    // SVC is also an ISO code. A service charge is not a currency declaration.
+    if (/^SVC$/i.test(raw) && /^\s*(?:chg|charge|fee)\b/i.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
     // A quantity followed by "TRY 2 COMBO $10.39" is a product
     // description. Keep genuine TRY amounts next to prices and totals.

@@ -1524,7 +1524,13 @@ If absent, set both fields to null. Never infer USD from a bare amount.
 Start source_text with the exact merchant heading and printed shop postal code and town if visible, then date and totals. Omit personal details. Do not complete faded words by guessing.
 For each separately priced purchase in print order, including repeats, add-ons and printed zero prices:
 name = exact product spelling with wrapped text, size, variant and intrinsic numbers. Exclude SKU,
-quantity and price columns. Attach unpriced variants to their parent. Never count them separately.
+quantity and price columns. Keep the order quantity in qty even if the unit price repeats.
+Read short item codes literally. Never append the unit price to the name. Distinguish
+a product name from a postal destination, a tender type and a section heading.
+Keep meaningful modifiers such as sides with the correct parent across wrapped lines.
+Use the printed service charge or mandatory gratuity as service_charge, never tax.
+Check the order timestamp against the local date convention and ignore a later register close.
+Attach unpriced variants to their parent. Never count them separately.
 qty and unit = printed quantity and unit price or null. Do not infer by division.
 amount = extended price. Align columns carefully. Never duplicate unit and extended prices.
 Cross-check repeated brand words in products against the header. Inspect faint final characters
@@ -4159,7 +4165,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? "-register-v21" : "-itemized-v19") : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? "-register-v22" : "-itemized-v20") : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,
