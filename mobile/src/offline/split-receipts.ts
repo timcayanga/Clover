@@ -350,6 +350,17 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   const fixed = evidence || incomplete ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
   // A unique printed, unambiguous US-style date outranks upload-day defaults.
+  // OCR can put a return deadline on its own line, then repeat it in
+  // another view. Exclude that date before considering fallback dates.
+  const deadlines = new Set(
+    Array.from(
+      text.matchAll(
+        /\breturns?(?: with receipt)? (?:by|until|through|thru)\s*:?\s*(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)\b/gi,
+      ),
+      ([, m, d, y]) =>
+        y.padStart(4, "20") + "-" + m.padStart(2, "0") + "-" + d.padStart(2, "0"),
+    ),
+  );
   const purchaseText = text
     .split(/\r?\n/)
     .filter(
@@ -367,11 +378,13 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       ([, m, d, y]) => y.padStart(4, "20") + "-" + m.padStart(2, "0") + "-" + d,
     ).filter(
       (d) =>
-        Number.isFinite(Date.parse(d)) &&
+        !deadlines.has(d) && Number.isFinite(Date.parse(d)) &&
         new Date(d).toISOString().startsWith(d),
     ),
   );
-  const scanDate = plausibleScanDate(p.billDate, row.date);
+  const scanDate = deadlines.has(p.billDate?.slice(0, 10) ?? "")
+    ? undefined
+    : plausibleScanDate(p.billDate, row.date);
   const previous = plausibleScanDate(old.date, row.date) ?? row.date;
   const candidate = dates.size === 1 ? plausibleScanDate([...dates][0], row.date) : undefined;
   const printedDate =

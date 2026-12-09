@@ -91,6 +91,7 @@ export function receiptBoilerplate(name?: string | null) {
 export function receiptNonMerchantText(name: string | null, text: string) {
   if (!name) return false;
   if (/^(?:di\s*ne[ -]?in|take[ -]?out|carry[ -]?out)(?:\s+table\s*[:#-]?\s*\d+)?$/i.test(name.trim())) return true;
+  if (/\b(?:hear ab[o0]ut your vis[i1]t|take (?:our|a) (?:short )?survey|tell us about your visit)\b/i.test(name)) return true;
   // Document headings are placeholders even when OCR repeats them verbatim.
   if (/^(?:(?:customer|sales|payment|tax|guest|duplicate|original|credit card)\s+)?receipt[.:# -]*$/i.test(name.trim())) return true;
   if (/^[a-z .'-]+, +[a-z]{2} +[\dO]{5}(?:-\d{4})?$/i.test(name.trim()) ||

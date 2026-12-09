@@ -205,6 +205,10 @@ export function receiptLocationCandidates(text: string) {
   }
   if (/\bSDN\.? +BHD\b/i.test(header) && /\bGST\b/i.test(header))
     add("MYR", header.match(/\b\d{5}[ ,]+Kuala Lu(?:rn|m)pur\b/i));
+  // A Dubai landline corroborates a Jumeirah Lakes Towers cluster address.
+  // Neither the abbreviation nor a domestic calling prefix is unique alone.
+  if (/\b(?:Tel|Phone)[:. ]+(?:\+971[ -]?4|04)(?:[ -]?\d){7}\b/i.test(header))
+    add("AED", header.match(/\b(?:JLT|Jumeirah Lakes Towers) +Cluster +[A-Z]\b/i));
   add(
     "AED",
     header.match(

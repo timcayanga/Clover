@@ -617,6 +617,12 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     await queue.close();records.clear();
   }
   console.log("PASS December screenshot, fee evidence and uncertainty, scoped allocations after restart");
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,
+    receiptText:"RETURNS WITH RECEIPT THRU\n05/31/2016\nAPRIL 1, 2016\n05/31/2016",
+    billDate:"2016-04-01"},evidence:null})});
+  await queue.add(seed,async()=>"photo");await settle();
+  assert.equal(rows[0].fields.date,"2016-04-01");
+  await queue.close();records.clear();
   // Simulate the pre-upgrade screenshot row, then a weaker network read.
   await store.set("split-draft:scan",{...seed,edited:{},evidence:{primary:{text:"11/19/26"}},
     fields:{title:capture.merchantName,total:capture.total,items:screenshot,date:seed.date,currency:"USD"}});

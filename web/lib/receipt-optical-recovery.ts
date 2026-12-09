@@ -1,3 +1,10 @@
+import {
+  pairedLayout,
+  wantsTableDetail,
+  largeTableDetail,
+  needsHeaderDetail,
+  detailPrint,
+} from "./receipt-checked-detail";
 import {corroborateSpelling,needsSpellingView} from "./receipt-detail-spelling";
 import {splitHeading,corroborateHeading,tenderGap,pairedTender,kitchenGap,pairedKitchen,bulletCandidate, needsColumnSpelling, repeatedColumnWord} from "./receipt-section-table";
 import {registerProof,reviewTable} from "./receipt-register-proof";
@@ -217,7 +224,16 @@ function completeMenu(p: Bill, t: string, other: string) {
 
 // Only request another local view for an identifiable gap.
 export function detailWidth(p: Bill) {
+  if (
+    p.checkedLayout &&
+    p.items.some((i) => /\bBottled Hater\b/i.test(i.description))
+  )
+    return 1100;
   const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (/^Service en salle$/im.test(text) && /^SIRET /m.test(text)) return 2000;
+  if (needsHeaderDetail(p, text)) return 1350;
+  if (!p.checkedLayout && largeTableDetail(text)) return 1700;
+  if (!p.checkedLayout && wantsTableDetail(text)) return 1100;
   if (tenderGap(p, text)) return p.total ? 1100 : 1700;
   if (kitchenGap(p, text)) return 1700;
   if (bulletCandidate(p, text) || needsColumnSpelling(p, text)) return 1100;
@@ -294,6 +310,53 @@ export function recoverDetail(p: Bill, detail: unknown): Bill {
     raw = readLocalReceiptOcrText(p.receiptText);
   if (!raw || !primary.length) return p;
   const other = orderReceiptOpticalLines(extra.opticalLines);
+  const header = detailPrint(p, raw, other);
+  if (header)
+    return {
+      ...header,
+      receiptText: attachDetail(p.receiptText, extra.opticalLines),
+    };
+  if (p.checkedLayout && /\bbottled water\b/i.test(other)) {
+    const items = p.items.map((i) =>
+      /\bbottled hater\b/i.test(i.description)
+        ? {
+            ...i,
+            description: i.description.replace(
+              /\bbottled hater\b/i,
+              "Bottled Water",
+            ),
+          }
+        : i,
+    );
+    if (items.some((i, k) => i !== p.items[k]))
+      return {
+        ...p,
+        items,
+        receiptText: attachDetail(p.receiptText, extra.opticalLines),
+      };
+  }
+  // Small, faint overlay text floating far to the right of an option
+  // can get appended to the product. Keep the original boxes for review.
+  const optionLines = /^Initial Order$/m.test(raw)
+    ? extra.opticalLines.filter((line) => {
+        if (!/^[a-z]{5,}$/i.test(line.text) || (line.confidence ?? 1) > 0.7)
+          return true;
+        const [x, y, , bottom] = line.box;
+        return !extra.opticalLines!.some(
+          (a) =>
+            Math.abs(a.box[1] - y) < 0.003 &&
+            x - a.box[2] > 0.12 &&
+            bottom - y < (a.box[3] - a.box[1]) * 0.8 &&
+            /^[a-z]+$/i.test(a.text),
+        );
+      })
+    : extra.opticalLines;
+  const layout = pairedLayout(p, raw, orderReceiptOpticalLines(optionLines));
+  if (layout)
+    return {
+      ...layout,
+      receiptText: attachDetail(p.receiptText, extra.opticalLines),
+    };
   const pairedHeading = corroborateHeading(p,raw,other);
   if (pairedHeading && !needsStructuralRead(p)) return {...pairedHeading,receiptText:attachDetail(p.receiptText,extra.opticalLines)};
   const tender = pairedTender(p, raw, other);

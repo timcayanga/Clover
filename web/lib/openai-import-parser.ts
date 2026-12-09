@@ -1518,7 +1518,9 @@ when legible. Do not complete blurry text from familiar brands. Check spelling a
 repeated branding on the receipt. Omit slogans, cuisine taglines and store numbers. Keep articles and distinctive short words. Never substitute
 a city, postal address, staff name, survey, legal operator or branch number for an unreadable brand.
 When the logo is unreadable and no other printed name identifies the shop, return null for merchant_raw.
-Read the purchase date beside the sale time in YYYY-MM-DD. Ignore expiry and card dates.
+Read the purchase date beside the sale time in YYYY-MM-DD. Exclude return deadlines, survey dates, expiry and card dates.
+Cross-check the storefront spelling against a repeated footer or website. Preserve printed abbreviations.
+Before returning, compare each priced row to its horizontal extension and reconcile their sum against subtotal, tax, rounding and tender. Preserve real repeats. Never add balancing rows or change a printed price to force agreement.
 Use an ISO currency only for a printed currency code or unambiguous symbol. Quote that mark in currency_source_text.
 If absent, set both fields to null. Never infer USD from a bare amount.
 Start source_text with the exact merchant heading and printed shop postal code and town if visible, then date and totals. Omit personal details. Do not complete faded words by guessing.
@@ -4165,7 +4167,7 @@ const parseImportTextWithOpenAIFallbackImpl = async (params: {
       classificationVerdict,
       rows,
       model: selectedModel,
-      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? "-register-v22" : "-itemized-v20") : OPENAI_PROMPT_VERSION,
+      promptVersion: compactPhoto ? OPENAI_PROMPT_VERSION + (params.denseRegister ? "-register-v23" : "-itemized-v21") : OPENAI_PROMPT_VERSION,
       audit: {
         sourceFilename: params.fileName ?? null,
         confidence: metadata.confidence,

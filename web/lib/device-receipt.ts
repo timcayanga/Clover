@@ -1,3 +1,4 @@
+import {checkedLayout} from "./receipt-checked-layout";
 import { tradingHeading, sectionTable, countedInclusiveCash, merchantDomain } from "./receipt-section-table";
 import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
 import { joinBrokenWords, recoverDetail, reviewOpticalTable } from "./receipt-optical-recovery";
@@ -552,7 +553,7 @@ function printedServiceBreakdown(
 export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const result = parsePrimaryReceipt(evidence, currency);
   if (!result || result.reliable) return result;
-  const primary = tradingHeading(result.preview,readLocalReceiptOcrText(result.preview.receiptText)??"");
+  const primary = tradingHeading(checkedLayout(result.preview),readLocalReceiptOcrText(result.preview.receiptText)??"");
   const preview = evidence && typeof evidence === "object" && "detail" in evidence
     ? recoverDetail(primary, evidence.detail)
     : primary;

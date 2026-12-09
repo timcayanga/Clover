@@ -232,3 +232,12 @@ disputes against the original and record them separately from the frozen score.
 - Use a bounded extra local view for specific ambiguities. A minus-like mark needs explicit bullet evidence in the other view, repeated bullet prices and reconciled department counts and subtotals. Keep review required before splitting. Never infer missing purchases from a cash difference.
 - A matched merchant domain can correct a payment banner or a damaged name. Conflicting dates remain disputed. Preserve the independently read server date when the phone proposes a different invoice date.
 - Measure first editable fields and persisted readback separately. Preserve the original reference scores when correcting labels from the photographs. Record any quantity representation differences separately.
+
+## First photo read and reconciliation
+
+- Score the first editable fields separately from the saved bill. A corrected server response cannot earn a first-read pass. Count a held or timed-out receipt as incomplete. Keep the original score and separately document any disputed labels.
+- For unfamiliar item tables, keep repeated purchases, distinguish unit and extended prices, and check arithmetic in minor units. An inclusive tax recap, a tender and a return deadline are not additional purchases or sale dates.
+- The Android reader may request one bounded local view when a specific layout has missing evidence. Preserve both optical readings. Require independent price or settlement evidence before promoting a reconstructed table for editable review.
+- Rebuild the result server-side from image-hash-matched evidence. A checked layout can save an extra recognition call. It remains a suggestion and cannot authorize an automatic group split. Keep conflicting amounts, dates and currencies reviewable. Never silently change confirmed records.
+- A Dubai local telephone prefix together with a JLT cluster address is a location hint. An explicit payment currency takes precedence. See [DMCC](https://dmcc.ae/about) and the [UAE numbering plan](https://tdra.gov.ae/-/media/About/regulations-and-ruling/EN/National-Number-Plan-pdf.ashx).
+- Run the checked-layout regression with `web/node_modules/.bin/tsx web/scripts/receipt-checked-layout-regression.ts` from the repository root, plus the mobile upload checks. Use unseen images to measure generalization after tuning.

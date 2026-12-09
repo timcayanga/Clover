@@ -1,3 +1,4 @@
+import { corroborateCheckedPrint, retainCheckedReview, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
 import { trimMerchantAddress } from "@/lib/receipt-printed-context";
 import { corroboratedSummary } from "@/lib/receipt-register-proof";
@@ -170,7 +171,7 @@ const tryReceiptBackup = async (params: {
     ? !assessReceiptPreviewQuality(params.preview).issues.length ||
       ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
         canUseLocalReceiptPreview(params.receiptText, params.preview))
-    : !needsReceiptPhotoBackup(params.preview);
+    : !params.preview.checkedLayout && !needsReceiptPhotoBackup(params.preview);
   const route = decideImportParserRoute({
     importMode: "receipt", fileType: pdf ? "application/pdf" : params.file.type,
     imageImport: !pdf, allowPhotoBackup: !pdf,
@@ -438,14 +439,25 @@ export async function POST(request: Request) {
           }
           const rotated = deviceRead?.suggestion ? sidewaysTender(deviceRead.suggestion) : deviceRead?.spelling ? sidewaysTender(deviceRead.spelling) : null;
           const devicePreview = rotated ?? (paymentAsMerchant(deviceRead?.verified?.merchantName) || receiptNonMerchant(deviceRead?.verified) ? null : deviceRead?.verified ?? null);
-          if (!devicePreview && !prepare) prepareLocalReceiptOcr();
+          // deviceBillRead already checked the file hash, page completeness,
+          // purchase scope and rejection rules. A balanced but uncertain table needs
+          // independent visual evidence, not a second transcription of every row.
+          const candidate = deviceRead?.suggestion;
+          const direct = offlineSync && !devicePreview && candidate?.checkedLayout &&
+            candidate.total && candidate.requiresReview && hasCheckedBreakdown(candidate) &&
+            !candidate.invoiceSuggestion && !candidate.currencyWarning && !candidate.disputedSaleDate &&
+            (!candidate.merchantName || (!paymentAsMerchant(candidate.merchantName) && !receiptNonMerchant(candidate)))
+              ? candidate : null;
+          if (!devicePreview && !direct && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
           const oriented = !devicePreview
             ? await orientedReceiptImage(validationInput.bytes, deviceRead?.suggestion ?? deviceRead?.spelling).catch(() => undefined)
             : undefined;
+          // Never present the device read as a second witness to itself.
+          if (direct) deviceRead = null;
           let preview: ReceiptPreviewResult | null = devicePreview;
           let dense: ReceiptPreviewResult | null = null;
-          if (!preview) {
+          if (!preview && !direct) {
             try {
               const read = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented);
               preview = read.preview;
@@ -539,7 +551,7 @@ export async function POST(request: Request) {
             : null);
           if (offlineSync && !preview && deviceRead?.suggestion) preview = deviceRead.suggestion;
           if (agreed) backupRoute = "cross_checked";
-          const initial = agreed ?? preview ?? parseReceiptPhotoText("", currency);
+          const initial = direct ?? agreed ?? preview ?? parseReceiptPhotoText("", currency);
           // Only persist after local file validation and non-financial rejection.
           // Backup reads the same immutable bytes. Join both before publishing a draft.
           const recognitionStarted = performance.now();
@@ -690,6 +702,17 @@ export async function POST(request: Request) {
           if (offlineSync) preview = trimMerchantAddress(preview,rawTable);
           if (offlineSync && phone && !devicePreview && !hasUncertainPhotoDate(phone.receiptText))
             preview = reconcileInvoiceHeader(preview, phone, readLocalReceiptOcrText(phone.receiptText) ?? "");
+          if (
+            offlineSync &&
+            !devicePreview &&
+            !partial &&
+            corroboration &&
+            phone &&
+            !hasUncertainPhotoDate(phone.receiptText)
+          ) {
+            preview = corroborateCheckedPrint(preview, phone, corroboration);
+          }
+          if (direct) preview = retainCheckedReview(direct, preview, corroboration);
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };
@@ -700,7 +723,7 @@ export async function POST(request: Request) {
           if (prefix && draft) await storeReceiptDraft(prefix, draft);
           const timings = [
             `receipt_backup;dur=${backupMs.toFixed(1)};desc=${backupRoute}`,
-            "receipt_device;desc=" + (rotated ? "rotated_review" : devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
+            "receipt_device;desc=" + (direct ? "checked_visual" : rotated ? "rotated_review" : devicePreview ? "accepted" : preview.deviceItemEvidence ? "items_review" : initial === deviceRead?.suggestion ? "partial_review" : "server"),
             "receipt_result;desc=" + (devicePreview ? "device" : preview.backupParser ? "backup_review" : "clover"),
             `receipt_input;dur=${(ocrStarted - readStarted).toFixed(1)}`,
             `receipt_ocr;dur=${(Math.max(0, recognitionStarted - ocrStarted)).toFixed(1)}`,

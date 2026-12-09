@@ -1,3 +1,5 @@
+import { cashDecimalEvidence } from "./receipt-checked-visual.server";
+import { orderReceiptOpticalLines } from "./local-receipt-ocr-envelope";
 import {tenderTable,sameTenderAcrossViews} from "./receipt-register-proof";
 import {hasConflictingReceiptTotalReading} from "./local-receipt-ocr-envelope";
 import { sidewaysRegister, paidSurveyOrder, canadianTill } from "./receipt-optical-recovery";
@@ -151,13 +153,34 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     getClearLocalPhotoRejection({ text, fileName: "receipt.jpg", fileType: "image/jpeg" })
   )
     return null;
-  // Hash-bound OCR must independently reconstruct every product and the
-  // repeated tender before bypassing cloud OCR. Keep the result reviewable.
+  const detail =
+    "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
+  const cashText =
+    preview.checkedLayout === "reconciled" &&
+    detail?.complete &&
+    detail.opticalLines?.length &&
+    !hasConflictingReceiptTotalReading(detail.opticalLines)
+      ? (cashDecimalEvidence(
+          text,
+          orderReceiptOpticalLines(detail.opticalLines),
+          preview.total,
+        ) ?? text)
+      : text;
+  // Exact arithmetic does not resolve a damaged storefront heading.
+  const faintHeading =
+    preview.checkedLayout &&
+    primary.opticalLines?.some(
+      (line) =>
+        line.text.length >= 12 &&
+        line.text.trim() === preview.merchantName?.trim() &&
+        (line.confidence ?? 1) < 0.65,
+    );
+  // Only use a hash-matched, independently balanced reconstruction for editable review.
   // These markers are rebuilt by parseDeviceReceipt from hash-bound optical
   // evidence. Keep the reconstructed editable table instead of replacing it
   // with an independent read. Never authorize a group allocation from it.
   if (
-    preview.reviewedSectionEvidence &&
+    (preview.reviewedSectionEvidence || preview.checkedLayout === "reconciled") && !faintHeading &&
     primary.opticalLines?.length &&
     preview.requiresReview &&
     preview.itemAmountsNeedReview &&
@@ -170,7 +193,7 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     !preview.reviewOnlyItems?.length &&
     !preview.invoiceSuggestion &&
     preview.total &&
-    !hasConflictingCashSettlement(text) &&
+    !hasConflictingCashSettlement(cashText) &&
     editableReceiptItems(preview).reduce(
       (sum, i) => sum + Math.round(Number(i.amount) * 100),
       0,
@@ -187,7 +210,7 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
       JSON.stringify(sideways.items) === JSON.stringify(preview.items)) {
     return { verified: sideways, suggestion: null };
   }
-  const detail = "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
+
   if (primary.complete && primary.opticalLines?.length && detail?.complete && detail.opticalLines?.length &&
       preview.billDate && detail.opticalLines.some(line=>line.text.trim()===preview.billDate!.slice(0,10)) &&
       !detail.opticalLines.some(line=>/^\d{4}-\d{2}-\d{2}$/.test(line.text.trim()) && line.text.trim()!==preview.billDate!.slice(0,10)) &&
