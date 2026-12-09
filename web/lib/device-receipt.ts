@@ -1,3 +1,4 @@
+import { countedSale, printedInvoiceSuggestion } from "./receipt-counted-sale";
 import { exactCounterTax } from "./receipt-counter-tax";
 import { extendedCash, singlePack, alternatingFiscal, cashWithModifiers, inclusiveStockRows, registerReview, cleanMenuGlyphs } from "./receipt-register-review";
 import {balancedColumns,cashColumn,countedMenu,offsetMenu,printedFields} from "./receipt-balanced-columns";
@@ -550,9 +551,18 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if(!result?.preview||result.reliable)return result;
   const p=printedContext(result.preview,result.preview.receiptText,undefined,undefined,true);
   const text=readLocalReceiptOcrText(p.receiptText);
-  if(!text||p.invoiceSuggestion||classifyUnsettledPurchaseDocument(text))return {...result,preview:p};
+  if (!text || p.invoiceSuggestion) return { ...result, preview: p };
+  const invoice = printedInvoiceSuggestion(p, text);
+  if (invoice) return { ...result, reliable: false, preview: {
+    ...invoice, billDate: hasUncertainPhotoDate(p.receiptText) ? null : invoice.billDate,
+  }};
+  if (classifyUnsettledPurchaseDocument(text)) return { ...result, preview: p };
   const fields=printedFields(p,text);
   const corrected=hasUncertainPhotoDate(p.receiptText) ? {...fields,billDate:p.billDate} : fields;
+  const sale = countedSale(corrected, text);
+  if (sale) return { ...result, reliable: false, preview: {
+    ...sale, billDate: hasUncertainPhotoDate(p.receiptText) ? null : sale.billDate,
+  }};
   const table = exactCounterTax(corrected, text) ??
     extendedCash(corrected, text) ??
     singlePack(corrected, text) ??
