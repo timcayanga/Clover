@@ -1,3 +1,4 @@
+import { receiptEditDistance } from "./receipt-paired-header";
 import {
   editableReceiptItems,
   receiptNonMerchantText,
@@ -253,6 +254,181 @@ export function cashDecimalEvidence(
   return raw.replace(a[0], "CASH " + a[1] + "\nCHANGE 0." + a[2]);
 }
 
+// One bad optical price must not discard independent spelling evidence
+// elsewhere in the table. Keep every phone amount, position and modifier.
+function supportedDetails(
+  local: Bill,
+  selected: Bill,
+  v: Record<string, unknown>,
+): Bill {
+  const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  if (!Array.isArray(v.line_items) || v.line_items.length > 160)
+    return selected;
+  // Attach unpriced continuations only to the preceding visual row.
+  const rows: {
+    description: string;
+    amount: number;
+    confidence_score: number;
+  }[] = [];
+  for (const row of v.line_items) {
+    if (!row || typeof row.description !== "string" || !row.description.trim())
+      return selected;
+    if (row.amount === null) {
+      const prev = rows[rows.length - 1];
+      if (!prev) return selected;
+      prev.description += " " + row.description;
+      prev.confidence_score = Math.min(
+        prev.confidence_score,
+        Number(row.confidence_score),
+      );
+    } else rows.push({ ...row });
+  }
+  if (
+    local.checkedLayout !== "suggestion" ||
+    !local.merchantName ||
+    !hasCheckedBreakdown(local) ||
+    local.invoiceSuggestion ||
+    selected.invoiceSuggestion ||
+    local.currencyWarning ||
+    selected.currencyWarning ||
+    local.participants?.length ||
+    local.splitAllocations?.length ||
+    typeof v.merchant_raw !== "string" ||
+    key(v.merchant_raw) !== key(local.merchantName) ||
+    !(Number(v.confidence_score) >= 80 && Number(v.confidence_score) <= 100) ||
+    (v.currency && v.currency !== local.currency) ||
+    selected.currency !== local.currency ||
+    Number(selected.total) !== Number(local.total) ||
+    Number(v.total) !== Number(local.total) ||
+    local.items.length > 80 ||
+    selected.participants?.length ||
+    selected.splitAllocations?.length ||
+    local.items.some(
+      (i) =>
+        i.participantIds?.length ||
+        i.complimentary ||
+        i.description.length > 120,
+    ) ||
+    rows.length !== local.items.length ||
+    (selected.billDate && selected.billDate.slice(0, 10) !== v.transaction_date)
+  )
+    return selected;
+  const samePrice = (j: number) =>
+    typeof rows[j]?.amount === "number" &&
+    Math.round(rows[j].amount * 100) === amount(local.items[j].amount ?? "");
+  const agrees = local.items.every((_, j) => samePrice(j));
+  // A date conflict cannot invalidate spelling on a separately matched row.
+  // Only suggest the alternate day when the visual reader independently
+  // agrees with the entire printed basket. Keep the dispute flag for review.
+  const date = local.disputedSaleDate ? local.alternateOpticalDate : null;
+  const resolveDate =
+    !!date &&
+    date === v.transaction_date &&
+    Number(v.confidence_score) >= 85 &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date &&
+    agrees &&
+    Number(v.subtotal) === Number(local.subtotal) &&
+    Number(v.tax ?? 0) === Number(local.tax ?? 0) &&
+    Number(v.service_charge ?? 0) === Number(local.serviceCharge ?? 0);
+  if (
+    local.billDate &&
+    v.transaction_date &&
+    local.billDate.slice(0, 10) !== v.transaction_date
+  )
+    return selected;
+  if (
+    !local.billDate &&
+    !resolveDate &&
+    !agrees &&
+    !rows.every((_, j) => samePrice(j) || Number(rows[j].confidence_score) < 90)
+  )
+    return selected;
+  const items = local.items.map((item, j) => {
+    const r = rows[j],
+      label = r?.description;
+    if (
+      !samePrice(j) ||
+      !(
+        Number(r.confidence_score) >= 80 && Number(r.confidence_score) <= 100
+      ) ||
+      typeof label !== "string" ||
+      label.length > 120 ||
+      !label.trim() ||
+      item.description.length > 120 ||
+      /\b(?:total|tax|payment|cash|visa|mastercard|change)\b/i.test(label)
+    )
+      return item;
+    const a = key(item.description),
+      b = key(label);
+    if (
+      !a ||
+      !b ||
+      a === b ||
+      (item.description.match(/\d+/g) ?? []).join("|") !==
+        (label.match(/\d+/g) ?? []).join("|") ||
+      /\b(?:no|without|allergy|extra|minus)\b/i.test(
+        item.description + " " + label,
+      ) ||
+      label.trim().split(/\s+/).length <
+        item.description.trim().split(/\s+/).length ||
+      receiptEditDistance(a, b) >
+        Math.floor(
+          Math.max(a.length, b.length) *
+            (Number(r.confidence_score) >= 90 || agrees ? 0.34 : 0.2),
+        )
+    )
+      return item;
+    // A one-letter change in a short name is often a different product.
+    // Preserve it unless the optical text independently contains the replacement.
+    const words = item.description.toLowerCase().split(/\s+/);
+    const proposed = label.toLowerCase().split(/\s+/);
+    const raw = readLocalReceiptOcrText(local.receiptText)?.toLowerCase() ?? "";
+    if (
+      words.length === proposed.length &&
+      proposed.some(
+        (w, k) => w.length <= 4 && key(w) !== key(words[k]) && !raw.includes(w),
+      )
+    )
+      return item;
+    // Equal prices need unique text support, even if the two reads changed order.
+    if (
+      local.items.some(
+        (other, k) =>
+          k !== j &&
+          amount(other.amount ?? "") === amount(item.amount ?? "") &&
+          receiptEditDistance(key(other.description), b) <=
+            receiptEditDistance(a, b),
+      )
+    )
+      return item;
+    return { ...item, description: label.trim() };
+  });
+  if (!resolveDate && items.every((item, j) => item === local.items[j]))
+    return selected;
+  return {
+    ...local,
+    backupParser: selected.backupParser,
+    items,
+    billDate: resolveDate ? date : local.billDate,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(45, local.confidence),
+  };
+}
+
+export function hasCheckedQuantities(p: Bill) {
+  return (
+    p.checkedLayout === "suggestion" &&
+    p.requiresReview &&
+    p.items.length >= 8 &&
+    p.items.every(
+      (i) => Number.isSafeInteger(i.quantity) && Number(i.quantity) > 0,
+    ) &&
+    hasCheckedBreakdown(p)
+  );
+}
+
 // Choose an entire monetary breakdown. Never splice a visually read total
 // onto unrelated rows, and never downgrade a balanced table to a partial one.
 export function retainCheckedReview(
@@ -272,11 +448,14 @@ export function retainCheckedReview(
     !!aligned.invoiceSuggestion ||
     !!aligned.currencyWarning ||
     (hasCheckedBreakdown(local) && !hasCheckedBreakdown(aligned));
-  const selected = conflict
-    ? { ...local, backupParser: remote.backupParser }
-    : aligned;
+  const selected =
+    conflict || local.disputedSaleDate || hasCheckedQuantities(local)
+      ? { ...local, backupParser: remote.backupParser }
+      : aligned;
   return {
-    ...selected,
+    ...(visual && !conflict
+      ? supportedDetails(local, selected, visual)
+      : selected),
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(50, selected.confidence),

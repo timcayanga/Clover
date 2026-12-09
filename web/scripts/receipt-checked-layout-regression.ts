@@ -3,12 +3,13 @@ import { parseReceiptPhotoText } from "../lib/split-bill";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import {
   hasCheckedBreakdown,
+  hasCheckedQuantities,
   retainCheckedReview,
   cashDecimalEvidence,
   corroborateCheckedPrint,
 } from "../lib/receipt-checked-visual.server";
 import { checkedLayout } from "../lib/receipt-checked-layout";
-import { pairedLayout } from "../lib/receipt-checked-detail";
+import { detailPrint, pairedLayout } from "../lib/receipt-checked-detail";
 import { editableReceiptItems } from "../../shared/split-bill-experience";
 import { reconciledDeviceBill } from "../lib/receipt-progressive.server";
 const base = {
@@ -293,4 +294,184 @@ assert.ok(
 assert.ok(hasCheckedBreakdown(sale));
 assert.ok(!hasCheckedBreakdown({ ...sale, items: [] }));
 assert.ok(!hasCheckedBreakdown({ ...sale, total: "7.41" }));
+
+const seatBase = { ...base, currency: "GBP", billDate: null, tax: null };
+const primarySeat =
+  "Market Cafe\nLondon\nTel 1234 9876\nSeat 4\nTea 4.00\nTea 4.00\nSubtotal £8.00\n10% Discretionary Service E0-80\nTotal £8, 80";
+const detailSeat =
+  "Market Cafe\nLondon\n13/02/24\nTable 3\n(Seat 4)\n1 Tea £4.00\nOat milk\n1 Tea £4.00\nSubtotal £8.00\n10% Discretionary Service £0.80\nTotal £8.80";
+const seat = detailPrint(seatBase, primarySeat, detailSeat);
+assert.deepEqual(
+  seat?.items.map((i) => i.description),
+  ["Tea Oat milk", "Tea"],
+);
+assert.equal(seat?.serviceCharge, "0.80");
+assert.equal(seat?.requiresReview, true);
+assert.equal(seat?.billDate, "2024-02-13");
+for (const broken of [
+  detailSeat.replace("Tea £4", "Tea £5"),
+  detailSeat.replace("Oat milk", "Seat 5"),
+  detailSeat.replace("Oat milk", "Cash 2.00"),
+]) {
+  assert.equal(detailPrint(seatBase, primarySeat, broken)?.items.length, 0);
+}
+assert.equal(
+  detailPrint(seatBase, primarySeat, detailSeat.replace("10%", "20%")),
+  null,
+);
+assert.equal(
+  detailPrint(
+    seatBase,
+    primarySeat,
+    detailSeat.replace("Subtotal £8.00", "Subtotal £18.00"),
+  ),
+  null,
+);
+const survey =
+  "Cheesecake\nFactory\nwww.ccfsurvey.com\nServer 18:10 03/12/24\nDINING ROOM\nSoup\n5.00\nBread\n2.00\nSub Total: 7.00\nTax: 0.35\nSub Total: 7.35\n03/12 19:00 TOTAL: 7.35";
+const unnamed = { ...base, merchantName: null, billDate: null, tax: null };
+const conflict = detailPrint(unnamed, survey.replace("/24", "/21"), survey);
+assert.equal(conflict?.merchantName, "The Cheesecake Factory");
+assert.equal(conflict?.billDate, null);
+assert.equal(conflict?.disputedSaleDate, true);
+assert.equal(conflict?.alternateOpticalDate, "2024-03-12");
+assert.equal(
+  detailPrint(unnamed, survey.replace("Cheesecake", "Bakery"), survey)
+    ?.merchantName,
+  null,
+);
+assert.equal(
+  detailPrint(unnamed, survey, survey.replace(".com", ".example"))
+    ?.merchantName,
+  null,
+);
+const optical = {
+  merchant_raw: "Market Cafe",
+  transaction_date: "2024-02-13",
+  currency: "GBP",
+  total: 8.8,
+  subtotal: 8,
+  service_charge: 0.8,
+  confidence_score: 96,
+  line_items: [
+    { description: "Tea Oat milk", amount: 4, confidence_score: 96 },
+    { description: "Tea", amount: 4, confidence_score: 96 },
+  ],
+};
+const uncertain = {
+  ...seat!,
+  billDate: null,
+  disputedSaleDate: true,
+  alternateOpticalDate: "2024-02-13",
+};
+assert.equal(
+  retainCheckedReview(uncertain, uncertain, optical).billDate,
+  "2024-02-13",
+);
+assert.equal(
+  retainCheckedReview(uncertain, uncertain, optical).disputedSaleDate,
+  true,
+);
+for (const patch of [
+  { transaction_date: "2021-02-13" },
+  { merchant_raw: "Other" },
+  { subtotal: 7 },
+  { line_items: optical.line_items.slice(1) },
+]) {
+  assert.equal(
+    retainCheckedReview(uncertain, uncertain, { ...optical, ...patch })
+      .billDate,
+    null,
+  );
+}
+const noisy = {
+  ...seat!,
+  items: [
+    { description: "Tea Oat mlIk", amount: "4.00" },
+    { description: "Tea", amount: "4.00" },
+  ],
+};
+assert.equal(
+  retainCheckedReview(noisy, noisy, optical).items[0].description,
+  "Tea Oat mlIk",
+);
+const witnessed = {
+  ...noisy,
+  receiptText: encodeLocalReceiptOcr({ text: "Tea Oat milk" }),
+};
+const partial = retainCheckedReview(witnessed, witnessed, {
+  ...optical,
+  line_items: [optical.line_items[0], { ...optical.line_items[1], amount: 3 }],
+});
+assert.equal(partial.items[0].description, "Tea Oat milk");
+assert.equal(partial.items[1].amount, "4.00");
+assert.equal(partial.requiresReview, true);
+
+import { euroColumns, uniqueExtensions } from "../lib/receipt-euro-columns";
+const choice = (...options: number[]) => ({ description: "Tea", options });
+assert.equal(uniqueExtensions([choice(200, 300), choice(200, 300)], 500), null);
+assert.equal(uniqueExtensions([choice(200, 300), choice(300)], 550), null);
+assert.deepEqual(
+  uniqueExtensions([choice(200, 300), choice(300, 300)], 500)?.map(
+    (i) => i.amount,
+  ),
+  ["2.00", "3.00"],
+);
+const eur = { ...base, currency: "EUR", total: "8.00", requiresReview: true };
+const table =
+  "Descripcio Quant Preu Import\nTea 200 2,50 5,00\nCake 100 300 300\nChocolate\nBase Imp %IVA\nTotal: 8.00€\nIVA INC";
+const result = euroColumns(eur, table);
+assert.deepEqual(
+  result.items.map((i) => [i.description, i.amount]),
+  [
+    ["Tea", "5.00"],
+    ["Cake Chocolate", "3.00"],
+  ],
+);
+assert.ok(result.requiresReview);
+assert.equal(euroColumns(eur, table.replace("Cake", "Discount")), eur);
+assert.equal(euroColumns(eur, table.replace("300 300", "400 400")), eur);
+const addedVat = { ...eur, total: "10.50" };
+const added =
+  "UNIT. DESCRIPCIO PREU IMPORT\n2 Soup 3,00 6,00\n1 Salad 4,00 4,00\nBASE 10.00\nIVA 5% 0.50\nTOTAL EUROS 10.50";
+assert.equal(euroColumns(addedVat, added).tax, "0.50");
+assert.equal(euroColumns(addedVat, added.replace("5%", "8%")), addedVat);
+assert.equal(
+  euroColumns({ ...addedVat, requiresReview: false }, added).items.length,
+  0,
+);
+
+assert.equal(result.items[0].quantity, 2);
+assert.equal(euroColumns(eur, table.replace("8.00€", "9.00€")), eur);
+assert.equal(
+  retainCheckedReview(
+    uncertain,
+    { ...uncertain, billDate: "2021-02-13", disputedSaleDate: false },
+    { ...optical, transaction_date: "2021-02-13" },
+  ).billDate,
+  null,
+);
+const longTable = {
+  ...result,
+  total: "32.00",
+  subtotal: "32.00",
+  items: Array.from({ length: 4 }, () => result.items).flat(),
+};
+assert.ok(hasCheckedQuantities(longTable));
+assert.ok(!hasCheckedQuantities({ ...longTable, total: "33.00" }));
+assert.ok(
+  !hasCheckedQuantities({
+    ...longTable,
+    items: longTable.items.map((i) => ({ ...i, quantity: null })),
+  }),
+);
+assert.ok(!hasCheckedQuantities({ ...longTable, requiresReview: false }));
+const stripped = {
+  ...longTable,
+  items: longTable.items.map((i) => ({ ...i, quantity: null })),
+};
+assert.equal(
+  retainCheckedReview(longTable, stripped, { total: 32 }).items[0].quantity,
+  2,
+);
 console.log("Checked receipt layout regression passed");

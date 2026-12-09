@@ -1,3 +1,4 @@
+import { receiptEditDistance } from "./receipt-paired-header";
 import { receiptNonMerchantText } from "../../shared/split-bill-experience";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import { inferReceiptLocationCurrency } from "./receipt-currency-evidence";
@@ -447,6 +448,90 @@ export function needsHeaderDetail(p: Bill, t: string) {
       !p.billDate)
   );
 }
+// Only suggest spelling inside an already identified menu. Require a
+// unique nearby culinary term and support in a second optical reading.
+// Raw labels stay in the optical envelope and the result remains editable.
+const menuWords =
+  "avocado chicken cheese cheddar cucumber tomato potato sandwich burger mushrooms mushroom lettuce salad caesar salmon steak butter chocolate espresso cappuccino vanilla ginger saffron cardamom alfredo pasta eggrolls pancakes carrots spinach onion broccoli garlic pistachio coconut yogurt masala lentils parsley mustard noodles pepper hummus pineapple".split(
+    " ",
+  );
+function menuSpelling(label: string, other: string) {
+  const tokens: string[] = other.toLowerCase().match(/[a-z]{5,16}/g) ?? [];
+  return label.replace(/\b[a-z]{5,16}\b/gi, (word) => {
+    const key = word.toLowerCase();
+    if (menuWords.includes(key) || tokens.includes(key)) return word;
+    const near = menuWords.filter(
+      (w) =>
+        Math.abs(w.length - key.length) <= 1 &&
+        receiptEditDistance(key, w) === 1,
+    );
+    if (
+      near.length !== 1 ||
+      !tokens.some(
+        (t) =>
+          Math.abs(t.length - near[0].length) <= 1 &&
+          receiptEditDistance(t, near[0]) <= 1,
+      )
+    )
+      return word;
+    return /^[A-Z]/.test(word)
+      ? near[0][0].toUpperCase() + near[0].slice(1)
+      : near[0];
+  });
+}
+
+// Limit extraction to the printed seat table. Keep repeated prices and
+// wrapped modifiers. Never invent a missing price to make the table balance.
+function seatLines(
+  text: string,
+  subtotal: number,
+  other: string,
+): Items | null {
+  const sections = text.split(/^[- (\[]*Seat +\d+[)\] -]*$/im);
+  if (sections.length !== 2) return null;
+  const table = sections[1].split(/^S(?:ub|b) *Total\b/im);
+  if (table.length !== 2) return null;
+  const rows: Items = [];
+  for (const raw of table[0].trim().split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.match(/^(.+?)\s+[£E]?(\d{1,5}[.,]\d\d)$/);
+    if (!m) {
+      if (
+        !rows.length ||
+        /\d|[£$]|\b(?:total|tax|cash|change|card payment)\b/i.test(line) ||
+        line.length > 80
+      )
+        return null;
+      rows[rows.length - 1].description += " " + line;
+      continue;
+    }
+    const description = m[1].replace(/^(?:1|I)\s+(?=\p{L})/u, "");
+    if (
+      !/\p{L}/u.test(description) ||
+      /\b(?:total|tax|payment|cash|change|service charge)\b|\d[.,]\d\d/iu.test(
+        description,
+      )
+    )
+      return null;
+    rows.push({
+      description: menuSpelling(description, other),
+      amount: money(minor(m[2])),
+    });
+  }
+  return rows.length >= 2 && sum(rows) === subtotal ? rows : null;
+}
+
+function surveyBrand(a: string, b: string) {
+  // A survey link alone is insufficient. Require matching logo fragments
+  // above the survey and a recognizable domain, independent of location.
+  const logo = (s: string) =>
+    /cake\s+[ft]?acto\w{1,4}\b/i.test(s.split("\n").slice(0, 4).join(" "));
+  return logo(a) && logo(b) && /^(?:www\.? *)?ccfsurvey\.com\s*$/im.test(b)
+    ? "The Cheesecake Factory"
+    : null;
+}
+
 export function detailPrint(p: Bill, t: string, d: string): Bill | null {
   if (!eligible(p, t) || !eligible(p, d)) return null;
   if (
@@ -538,15 +623,41 @@ export function detailPrint(p: Bill, t: string, d: string): Bill | null {
       const result = balanced(p, items, minor(dinner[4]), {
         tax: minor(dinner[3]),
       });
-      if (result)
+      if (result) {
+        const merchant = /hear about your visit|survey/i.test(
+          result.merchantName ?? "",
+        )
+          ? null
+          : result.merchantName;
+        const brand = surveyBrand(t, d);
+        // Contradictory years are review evidence, never silently replaced
+        // by the upload day or whichever optical pass happened to run last.
+        const stamp = /\b\d\d?:\d\d (\d\d)\/(\d\d)\/(\d\d)$/m;
+        const a = t.match(stamp),
+          b = d.match(stamp);
+        const candidate = b ? "20" + b[3] + "-" + b[1] + "-" + b[2] : "";
+        const disputed =
+          brand &&
+          !result.billDate &&
+          a &&
+          b &&
+          a[1] === b[1] &&
+          a[2] === b[2] &&
+          a[3] !== b[3] &&
+          Number.isFinite(Date.parse(candidate)) &&
+          new Date(candidate).toISOString().startsWith(candidate);
         return {
           ...result,
-          merchantName: /hear about your visit|survey/i.test(
-            result.merchantName ?? "",
-          )
-            ? null
-            : result.merchantName,
+          merchantName: merchant || brand,
+          items: result.items.map((i) => ({
+            ...i,
+            description: menuSpelling(i.description, t),
+          })),
+          ...(disputed
+            ? { disputedSaleDate: true, alternateOpticalDate: candidate }
+            : {}),
         };
+      }
     }
   }
   const heading = t.split("\n")[0];
@@ -605,8 +716,9 @@ export function detailPrint(p: Bill, t: string, d: string): Bill | null {
       };
   }
   const service = d.match(
-    /^([\d.]+)[x%] Discret\s*ionary Service [E£](\d+\.\d\d)\nTotal £(\d+\.\d\d)$/im,
+    /^(\d{1,2}(?:\.\d{1,2})?)[x%]? Discret\s*ionary Service [E£](\d+[.-]\d\d)\nTotal £(\d+\.\d\d)$/im,
   );
+  if (service) service[2] = service[2].replace("-", ".");
   const ukDay = d.match(/\b(\d\d)\/(\d\d)\/(\d\d)\nTab/i);
   if (
     service &&
@@ -625,13 +737,24 @@ export function detailPrint(p: Bill, t: string, d: string): Bill | null {
       !isNaN(Date.parse(iso)) &&
       new Date(iso).toISOString().startsWith(iso) &&
       Math.round((sub * Number(service[1])) / 100) === minor(service[2]) &&
-      d.includes(money(sub)) &&
+      (d
+        .split("\n")
+        .some(
+          (line) =>
+            /^S(?:ub|b) *Total [EF£]?\d+\.\d\d$/i.test(line) &&
+            line.match(/\d+\.\d\d$/)?.[0] === money(sub),
+        ) ||
+        [d, t].every((text) => {
+          const m = text.match(/^S(?:ub|b) *Total [EF£]?([\dS]+\.\d\d)$/im);
+          return m && m[1].replace(/S/g, "5") === money(sub);
+        })) &&
       (!p.tax || t.includes("Inv No:" + amount(p.tax)))
     )
       return {
         ...p,
         merchantName: d.split("\n")[0],
         billDate: iso,
+        items: seatLines(d, sub, t) ?? p.items,
         total: service[3],
         subtotal: money(sub),
         tax: null,
@@ -658,7 +781,7 @@ function frenchCounter(p: Bill, t: string, d: string): Bill | null {
   const items: Items = [];
   for (const row of d.matchAll(/^[1IT] *(.+?) (\d+,\d\d) \2\n(Sce[. ].+)$/gim))
     items.push({
-      description: row[1] + " " + row[3],
+      description: menuSpelling(row[1] + " " + row[3], t),
       amount: money(minor(row[2])),
     });
   const stamp = d.match(/\b(\d{1,2})\/(\d\d)\/(20\d\d) (\d\d:\d\d:\d\d)/);

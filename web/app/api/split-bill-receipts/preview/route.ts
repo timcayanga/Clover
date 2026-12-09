@@ -1,4 +1,4 @@
-import { corroborateCheckedPrint, retainCheckedReview, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
+import { corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
 import { trimMerchantAddress } from "@/lib/receipt-printed-context";
 import { corroboratedSummary } from "@/lib/receipt-register-proof";
@@ -154,6 +154,7 @@ const tryReceiptBackup = async (params: {
   receiptText: string;
   preview: ReceiptPreviewResult;
   onUsage?: (usage: OpenAIImportModelUsage) => void;
+  checkedQuantities?: boolean;
   onVisual?: (v:Record<string,unknown>)=>void;
   onRoute?: (reason: string) => void;
   phone?: ReceiptPreviewResult | null;
@@ -199,14 +200,14 @@ const tryReceiptBackup = async (params: {
       Math.max(params.oriented.width, params.oriented.height) < 400 &&
       /^CHECK NUMBER:/im.test(params.receiptText) && /^AMOUNT DUE /im.test(params.receiptText) &&
       (params.receiptText.match(/\d+\.\d\d/g)?.length ?? 0) >= 10;
-    const denseRegister = tinyRegister || (!pdf && (params.receiptText.match(/\d+[.,]\d\d/g)?.length ?? 0) >= 16);
+    const denseRegister = params.checkedQuantities || tinyRegister || (!pdf && (params.receiptText.match(/\d+[.,]\d\d/g)?.length ?? 0) >= 16);
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
       text: params.receiptText,
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
       preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
-      denseRegister,
+      denseRegister, checkedQuantities: params.checkedQuantities,
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
       parsedRows: [],
@@ -445,7 +446,8 @@ export async function POST(request: Request) {
           const candidate = deviceRead?.suggestion;
           const direct = offlineSync && !devicePreview && candidate?.checkedLayout &&
             candidate.total && candidate.requiresReview && hasCheckedBreakdown(candidate) &&
-            !candidate.invoiceSuggestion && !candidate.currencyWarning && !candidate.disputedSaleDate &&
+            !candidate.invoiceSuggestion && !candidate.currencyWarning &&
+            (!candidate.disputedSaleDate || (!!candidate.alternateOpticalDate && !!candidate.merchantName && candidate.checkedLayout === "suggestion")) &&
             (!candidate.merchantName || (!paymentAsMerchant(candidate.merchantName) && !receiptNonMerchant(candidate)))
               ? candidate : null;
           if (!devicePreview && !direct && !prepare) prepareLocalReceiptOcr();
@@ -559,6 +561,7 @@ export async function POST(request: Request) {
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
+            checkedQuantities: !!direct && hasCheckedQuantities(direct),
             onVisual: v => { corroboration=v; }, preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give

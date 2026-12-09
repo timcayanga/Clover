@@ -241,3 +241,10 @@ disputes against the original and record them separately from the frozen score.
 - Rebuild the result server-side from image-hash-matched evidence. A checked layout can save an extra recognition call. It remains a suggestion and cannot authorize an automatic group split. Keep conflicting amounts, dates and currencies reviewable. Never silently change confirmed records.
 - A Dubai local telephone prefix together with a JLT cluster address is a location hint. An explicit payment currency takes precedence. See [DMCC](https://dmcc.ae/about) and the [UAE numbering plan](https://tdra.gov.ae/-/media/About/regulations-and-ruling/EN/National-Number-Plan-pdf.ashx).
 - Run the checked-layout regression with `web/node_modules/.bin/tsx web/scripts/receipt-checked-layout-regression.ts` from the repository root, plus the mobile upload checks. Use unseen images to measure generalization after tuning.
+
+### Faint restaurant tables and conflicting years
+
+- Keep the original optical readings. On narrow seat checks, try a smaller image in the existing local detail pass. Start below the seat heading, preserve repeated prices and wrapped modifiers, and check the subtotal and service charge separately.
+- For euro quantity tables, consider the printed extension and quantity times unit price. Suggest a breakdown only when exactly one sequence matches the printed payable. Verify separately added tax against the printed base and rate. Never add included VAT twice or create a balancing item.
+- A checked but uncertain table can go straight to the consent-gated visual reader. Keep phone prices. Use a visual spelling suggestion only with matching merchant, currency context, total, row price and compatible text. Keep ambiguity visible for review.
+- When two years disagree, preserve the disagreement. A matching visual date, merchant and complete monetary breakdown can supply an editable candidate. It cannot authorize an automatic split.
