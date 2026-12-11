@@ -1,5 +1,6 @@
+import { weightTableFromBlocks } from "./receipt-weight-columns";
 import { priceBeforeQuantityTable, inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
-import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
+import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
   taxiTerminalSale,
@@ -551,16 +552,16 @@ export function recoverWordRows(
   }
   if (documentState) {
     if (documentState !== "unverified_invoice") return p;
-    return (
-      approvedTaxiFare(
-        p,
-        words.map((row) => row.text.trim()),
-      ) ?? p
-    );
+    const rows = words.map(row => row.text.trim());
+    return approvedTaxiFare(p, rows) ?? terminalChargeSummary(p, rows) ?? p;
   }
   if (!p.checkedLayout) {
     const rows = words.map((row) => row.text.trim());
     const sale =
+      weightTableFromBlocks(p, originalBoxes, rows) ??
+      terminalChargeSummary(p, rows) ??
+      countedBalanceDue(p, rows) ??
+      recoverDamagedPriceColumns(p, rows) ??
       rateTableWithCharges(p, rows.join("\n"), true) ??
       wrappedExtendedTable(p, rows) ??
       priceBeforeQuantityTable(p, rows) ??

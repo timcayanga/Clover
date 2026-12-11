@@ -5,6 +5,34 @@ export function repeatedReceiptBrand(
   lines: string[],
 ): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  // A storefront logo can be unreadable while its spelling remains printed
+  // in the till address and the store's own domain. Only use the address
+  // attached to the till's default customer, never a named customer's address.
+  const receipt = lines.findIndex((line) => /^sales receipt$/i.test(line));
+  if (
+    receipt >= 0 &&
+    lines
+      .slice(receipt + 1, receipt + 5)
+      .some((line) => /^customer name:\s*default$/i.test(line))
+  ) {
+    const address = lines
+      .slice(receipt + 1, receipt + 7)
+      .join(" ")
+      .match(
+        /\baddress:\s*default,\s*([\p{L}][\p{L} &'-]{2,40}),\s*[\p{L} -]+,\s*[\p{L} -]+/iu,
+      );
+    if (address) {
+      const sites = lines.flatMap((line) => {
+        const host =
+          /^(?:www|[nm]w)\.\s*([a-z][a-z -]{1,45})\.com\s*\/?$/i.exec(
+            line.trim(),
+          );
+        return host ? [key(host[1])] : [];
+      });
+      if (sites.length === 1 && sites[0] === key(address[1]))
+        return address[1].trim();
+    }
+  }
   // The display name may include a branch and its telephone number in the
   // same OCR line. Require a street address below and a register transaction.
   const branch =

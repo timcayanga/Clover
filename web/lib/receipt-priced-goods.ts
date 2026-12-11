@@ -220,6 +220,24 @@ export function taxiTerminalSale(p: Bill, rows: string[]): Bill | null {
 // containing the barcode, quantity, list price and extension. A markdown
 // can make the extension smaller than the list price.
 export function skuVatSale(p: Bill, rows: string[]): Bill | null {
+  // ML Kit may put the rightmost column by itself on the following
+  // optical row. Join only a structural label or an incomplete SKU tuple
+  // to its expected next cell. The count and tender are checked below.
+  const needsCell = (label: string, cell: string) =>
+    (/^ite[mn] na[mn]e qty price$/i.test(label) && /^total$/i.test(cell)) ||
+    (/^total ite[mn]s[.: ]*$/i.test(label) && /^\d{1,3}$/.test(cell)) ||
+    (/^(?:total without VAT|sales VAT\s*\([^)]{1,8}\)|total a[mn][oc]unt)[.: ]*$/i.test(
+      label,
+    ) &&
+      /^(?:LE\s*)?\d+\.\d{2}$/i.test(cell)) ||
+    (/^\d{8,14}\s+\d{1,3}\s+\d+\.\d{2}$/.test(label) &&
+      /^\d+\.\d{2}$/.test(cell));
+  rows = rows.flatMap((row, i) => {
+    const previous = rows[i - 1] ?? "",
+      next = rows[i + 1] ?? "";
+    if (needsCell(previous, row)) return [];
+    return [needsCell(row, next) ? row + " " + next : row];
+  });
   const start = rows.findIndex((s) =>
     /^ite[mn] na[mn]e qty price total$/i.test(s),
   );
@@ -263,13 +281,14 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
       quantity: row[1] ? Number(row[1]) : null,
     });
   }
-  const net = /^tota[l!] wi\s*thout vat[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+  const net = /^tota[l!] wi\s*thout vat[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
     rows[end + 1] ?? "",
   );
-  const vat = /^sales [vu]at\s*\([^)]{1,8}\)[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
-    rows[end + 2] ?? "",
-  );
-  const pay = /^total a[mn]ount[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+  const vat =
+    /^sales [vu]at\s*\([^)]{1,8}\)[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
+      rows[end + 2] ?? "",
+    );
+  const pay = /^total a[mn][oc]unt[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
     rows[end + 3] ?? "",
   );
   if (
@@ -283,14 +302,13 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   let i = end + 4,
     paid = 0;
   for (; i < rows.length; i++) {
-    const tender = /^(?:cash|cards?)\s*\(EGP\s*\)\s*LE\s+(\d+\.\d{2})$/i.exec(
-      rows[i],
-    );
+    const tender =
+      /^(?:cash|cards?)\s*\(EGP\s*\)\s*(?:LE\s+)?(\d+\.\d{2})$/i.exec(rows[i]);
     if (!tender) break;
     paid += amount(tender[1]);
   }
   const change =
-    /^change back\s*\(cash\s*\(EGP\s*\)\)\s*LE\s+(\d+\.\d{2})$/i.exec(
+    /^change back\s*\(cash\s*\(EGP\s*\)\)\s*(?:LE\s+)?(\d+\.\d{2})$/i.exec(
       rows[i] ?? "",
     );
   if (paid - (change ? amount(change[1]) : 0) !== amount(pay[1])) return null;
@@ -301,7 +319,17 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     )
   )
     return null;
-  if (p.tax && amount(p.tax) !== amount(vat[1])) return null;
+  if (p.tax && amount(p.tax) !== amount(vat[1])) {
+    const registrations = rows
+      .slice(0, start)
+      .filter((line) => /^vat no[ .:#]+\d{8,14}$/i.test(line));
+    if (
+      registrations.length !== 1 ||
+      Number(registrations[0].match(/\d+$/)![0]) !== amount(p.tax) ||
+      amount(p.tax) <= amount(pay[1])
+    )
+      return null;
+  }
   const head = rows.slice(0, start);
   const dated = head.filter((line) =>
     /^date[.: ]+\d{1,2}-[a-z]{3}-\d{2}$/i.test(line),

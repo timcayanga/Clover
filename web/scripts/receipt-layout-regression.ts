@@ -1,5 +1,6 @@
+import { weightTableFromBlocks } from "../lib/receipt-weight-columns";
 import { recoverLabeledDate } from "../lib/receipt-date-evidence";
-import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
+import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
 import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
 import {
   barcodeExtensions,
@@ -1545,3 +1546,212 @@ for (const date of [
 }
 assert.equal(recoverLabeledDate("Date: 10O/06/2015", "Date: 10/06/2015"), null);
 assert.equal(recoverLabeledDate("Date: 02O/30/2015", "Date: 02/30/2015"), null);
+
+const countedTill = [
+  "BAKED PEARS £1.25",
+  "PEARS £1.25",
+  "2 BALANCE DUE £2.50",
+  "CASH £5.00",
+  "CHANGE £2.50",
+  "#004 12:01:30 29FEB2024",
+];
+const sterling = { ...p, currency: "GBP", billDate: null };
+const counted = countedBalanceDue(sterling, countedTill);
+assert.equal(counted?.items.length, 2);
+assert.equal(counted?.billDate, "2024-02-29T00:00:00.000Z");
+for (const [from, to] of [
+  ["2 BALANCE", "1 BALANCE"],
+  ["CHANGE £2.50", "CHANGE £2.51"],
+  ["PEARS £1.25", "TAX £1.25"],
+]) {
+  assert.equal(
+    countedBalanceDue(
+      sterling,
+      countedTill.map((row) => row.replace(from, to)),
+    ),
+    null,
+  );
+}
+assert.equal(
+  countedBalanceDue(
+    sterling,
+    countedTill.map((row) => row.replace("2024", "2023")),
+  )?.billDate,
+  null,
+);
+const cardBasket = [
+  ...weightedRegister.slice(0, 5),
+  "Tatal: 11.0)",
+  "Credit card (chip): 11.00 CAD",
+  "Total tendered: 11.0)",
+  "Change due: 0.00",
+  "Total items sold: 2",
+];
+assert.deepEqual(printedUnitExtensions(p, cardBasket)?.items, weightedItems);
+for (const [from, to] of [
+  ["chip): 11", "chip): 12"],
+  ["Tatal: 11", "Tatal: 12"],
+  ["sold: 2", "sold: 1"],
+  ["due: 0.00", "due: 0.01"],
+  ["0.250@8", "0.250@9"],
+]) {
+  assert.equal(
+    printedUnitExtensions(
+      p,
+      cardBasket.map((row) => row.replace(from, to)),
+    ),
+    null,
+  );
+}
+
+const damagedBasket = [
+  "Harbor",
+  "FOOD STORES",
+  "Description Price Qty Total",
+  "Tea LE1S.0 2 LE30.00",
+  "Pears LE18. LEI8.0",
+  "00",
+  "Net Amount LE48.00",
+  "Cash Tendered LE50.00",
+  "Change Cash LE2.00",
+];
+const egypt = {
+  ...p,
+  merchantName: "Harbor",
+  currency: "EGP",
+  currencyMentions: ["EGP"],
+};
+assert.deepEqual(
+  recoverDamagedPriceColumns(egypt, damagedBasket)?.items.map((x) => [
+    x.description,
+    x.amount,
+  ]),
+  [
+    ["Tea", "30.00"],
+    ["Pears", "18.00"],
+  ],
+);
+for (const [from, to] of [
+  ["LEI8.0", "LEI9.0"],
+  ["Change Cash LE2", "Change Cash LE3"],
+  ["LE48.00", "LE47.00"],
+  ["LE30.00", "LE3?.00"],
+]) {
+  assert.equal(
+    recoverDamagedPriceColumns(
+      egypt,
+      damagedBasket.map((row) => row.replace(from, to)),
+    ),
+    null,
+  );
+}
+assert.equal(
+  recoverDamagedPriceColumns(egypt, [
+    ...damagedBasket.slice(0, 5),
+    "Milk LE1.00",
+    ...damagedBasket.slice(5),
+  ]),
+  null,
+);
+assert.equal(
+  printedUnitExtensions(
+    p,
+    cardBasket.map((s) => s.replace("Qty/Weight", "QtyWeight")),
+  )?.total,
+  "11.00",
+);
+
+const terminalSlip = [
+  "Transaction Record",
+  "Harbor Cars",
+  "12 MAIN ST NW",
+  "HALIFAX NS",
+  "Purchase",
+  "Jun 14,2024 00:12:12",
+  "Auth# 123456",
+  "Amount $7.25",
+  "Tip $1.50",
+  "Total $8.75",
+  "Approved",
+];
+const terminalBase = { ...p, currencyMentions: [], billDate: null };
+assert.equal(
+  terminalChargeSummary(terminalBase, terminalSlip)?.billDate,
+  "2024-06-14T00:00:00.000Z",
+);
+assert.equal(
+  terminalChargeSummary(terminalBase, terminalSlip)?.items[0].amount,
+  "7.25",
+);
+for (const [from, to] of [
+  ["NS", "NY"],
+  ["Approved", "Declined"],
+  ["Amount $7.25", "Amount $8.75"],
+  ["Auth#", "ID:"],
+  ["Jun 14", "Feb 31"],
+]) {
+  assert.equal(
+    terminalChargeSummary(
+      terminalBase,
+      terminalSlip.map((row) => row.replace(from, to)),
+    ),
+    null,
+  );
+}
+
+const brokenColumns = vatSale.flatMap((s) => {
+  if (s.endsWith("Qty Price Total")) return ["Item Name Qty Price", "Total"];
+  if (/^123456789/.test(s)) return ["1234567890123 1 125.00", "100.00"];
+  if (s.startsWith("Total Items")) return ["Total Items.", "1"];
+  if (/^Total Without|^Sales VAT|^Total Amount/.test(s)) return s.split(" LE ");
+  return [s];
+});
+assert.equal(skuVatSale(p, brokenColumns)?.total, "100.00");
+assert.equal(
+  skuVatSale(
+    p,
+    brokenColumns.map((s) => (s === "90.00" ? "90.01" : s)),
+  ),
+  null,
+);
+
+const boxCell = (text: string, x: number, y: number, width = 0.12) => ({
+  text,
+  box: [x, y, x + width, y + 0.014] as [number, number, number, number],
+});
+const weightBlocks = [
+  boxCell("Description", 0.1, 0.4),
+  boxCell("Qty/Weight", 0.5, 0.41),
+  boxCell("Amount", 0.8, 0.42),
+  boxCell("Winter pears", 0.1, 0.44, 0.27),
+  boxCell("0.250@8.00 CAD", 0.5, 0.45),
+  boxCell("2.00 CAD", 0.8, 0.46),
+  boxCell("Tea", 0.1, 0.48),
+  boxCell("2.000@4.50 CAD", 0.5, 0.49),
+  boxCell("9.00 CAD", 0.8, 0.5),
+  boxCell("Total:", 0.5, 0.54),
+];
+assert.deepEqual(
+  weightTableFromBlocks(p, weightBlocks, weightedRegister)?.items.map(
+    (i) => i.description,
+  ),
+  ["Winter pears", "Tea"],
+);
+assert.equal(
+  weightTableFromBlocks(
+    p,
+    weightBlocks.filter((c) => c.text !== "2.00 CAD"),
+    weightedRegister,
+  ),
+  null,
+);
+assert.equal(
+  weightTableFromBlocks(
+    p,
+    weightBlocks.map((b) =>
+      b.text === "9.00 CAD" ? { ...b, text: "8.00 CAD" } : b,
+    ),
+    weightedRegister,
+  ),
+  null,
+);

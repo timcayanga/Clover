@@ -46,7 +46,7 @@ function printedStoreHeading(current: string | null, rows: string[]) {
 
 export function printedUnitExtensions(p: Bill, rows: string[]): Bill | null {
   const heading = rows.findIndex((s) =>
-    /^descr[iIl]pt[iIl]on\s+(?:(?:pr[iIl]ce\s+[qo]ty\s+tota[l!])|(?:qty[\\|/Il]we[iIl]ght\s+amount))$/i.test(
+    /^descr[iIl]pt[iIl]on\s+(?:(?:pr[iIl]ce\s+[qo]ty\s+tota[l!])|(?:qty[\\|/Il]?we[iIl]ght\s+amount))$/i.test(
       s,
     ),
   );
@@ -149,6 +149,49 @@ export function printedUnitExtensions(p: Bill, rows: string[]): Bill | null {
     (/^total:\s*(\d+[.,]\d{2})$/i.test(rawTotal)
       ? minor(rawTotal.split(":")[1].trim())
       : null);
+  // Some weight-based tills print the card settlement directly after the
+  // item table. A damaged final digit can be checked against the exact card
+  // debit, the item count and every quantity × unit price.
+  if (weighted && /^credit card\b/i.test(rows[i] ?? "")) {
+    const card = priceAt(
+      "credit card(?:\\s*\\([^()]{1,16}\\))?",
+      rows[i],
+      true,
+    );
+    const printed = /^t[oa]tal:\s*(\d+\.\d[\d)])$/i.exec(rawTotal);
+    const tender = /^total tendered:\s*(\d+\.\d[\d)])$/i.exec(
+      rows[i + 1] ?? "",
+    );
+    const change = /^(?:.{0,14}\s+)?change [dc]ue:\s*0\.0[0)]$/i.test(
+      rows[i + 2] ?? "",
+    );
+    const count = rows
+      .slice(i + 3)
+      .filter((row) => /^total items sold:\s*\d+$/i.test(row));
+    const agrees = (digits: string) =>
+      digits.endsWith(")")
+        ? money(pay).slice(0, -1) === digits.slice(0, -1)
+        : digits === money(pay);
+    if (
+      !printed ||
+      !tender ||
+      card !== pay ||
+      !change ||
+      count.length !== 1 ||
+      Number(count[0].split(":")[1]) !== items.length ||
+      !agrees(printed[1]) ||
+      !agrees(tender[1]) ||
+      rows
+        .slice(i + 3)
+        .some((row) =>
+          /^(?:credit card|cash|tendered|total tendered|amount paid)\b/i.test(
+            row,
+          ),
+        )
+    )
+      return null;
+    return balanced({ ...p, currency }, items, pay);
+  }
   if (total !== pay) return null;
   if (p.tax && Number(p.tax) !== 0 && tax !== Math.round(Number(p.tax) * 100)) {
     const vat = rows
@@ -171,7 +214,7 @@ export function printedUnitExtensions(p: Bill, rows: string[]): Bill | null {
   let tender: number, change: number;
   if (weighted) {
     const cash = priceAt("cash", rows[i++] ?? "", true);
-    const paid = /^total tendered:\s*(\d+[.,]\d{2})$/i.exec(rows[i++] ?? "");
+    const paid = /^tota[lt] tendered:\s*(\d+[.,]\d{2})$/i.exec(rows[i++] ?? "");
     const back = /^change due:\s*-?(\d+[.,]\d{2})$/i.exec(rows[i++] ?? "");
     if (cash === null || !paid || !back || cash !== minor(paid[1])) return null;
     tender = cash;
@@ -231,6 +274,65 @@ function saleDate(
     (!previous || previous.slice(0, 10) === date)
     ? iso
     : null;
+}
+
+// Some registers prefix the payable with a product count. Use it to
+// delimit item rows, then check cash less change independently.
+export function countedBalanceDue(p: Bill, rows: string[]): Bill | null {
+  const due = /^([1-9]\d?) balance due\s+£\s*(\d+\.\d{2})$/i;
+  const end = rows.findIndex(row => due.test(row));
+  if (end < 1 || p.currency !== "GBP" || p.currencyWarning ||
+      rows.filter(row => due.test(row)).length !== 1) return null;
+  const [, count, payable] = due.exec(rows[end])!;
+  if (end < Number(count)) return null;
+  const cash = /^cash\s+£\s*(\d+\.\d{2})$/i.exec(rows[end + 1] ?? "");
+  const change = /^change\s+£\s*(\d+\.\d{2})$/i.exec(rows[end + 2] ?? "");
+  if (!cash || !change || minor(cash[1]) - minor(change[1]) !== minor(payable)) return null;
+
+  const items: Bill["items"] = [];
+  for (const row of rows.slice(end - Number(count), end)) {
+    const match = /^([^£]+?)\s+£\s*(\d+\.\d{2})$/.exec(row);
+    if (!match || meta.test(match[1]) || !/\p{L}{2}/u.test(match[1])) return null;
+    items.push({description: match[1], amount: money(minor(match[2]))});
+  }
+  const result = balanced(p, items, minor(payable), {settled: true});
+  if (!result || p.billDate || p.disputedSaleDate) return result;
+  const stamps = rows.slice(end + 3).flatMap(row => {
+    const m = /^(?:[\w#-]+\s+)*([01]?\d|2[0-3]):[0-5]\d:[0-5]\d\s+(\d{1,2})([A-Z]{3})(20\d{2})$/i.exec(row);
+    return m ? [saleDate(null, m[2], m[3], m[4])] : [];
+  });
+  return stamps.length === 1 && stamps[0] ? {...result, billDate: stamps[0]} : result;
+}
+
+// An approved card slip may show only Amount, optional Tip and Total.
+// Preserve those roles exactly; neither the authorization nor the repeated
+// total is another purchase. Leave a slip without a register date in review.
+export function terminalChargeSummary(p: Bill, rows: string[]): Bill | null {
+  const text = rows.join("\n");
+  if (!["CAD","USD"].includes(p.currency) || p.currencyWarning ||
+      p.currencyMentions.some(code => code !== "CAD") ||
+      /\b(?:USD|DCC|cashback|refund|void|declined|unpaid|pre-?auth|adjustment|balance due)\b/i.test(text) ||
+      !rows.some(s => /^[- ]*transaction record$/i.test(s)) ||
+      !rows.some(s => /^auth\s*#\s*:?\s*\w+/i.test(s)) ||
+      !rows.some(s => /^approved$/i.test(s)) || !rows.some(s => /^purchase$/i.test(s))) return null;
+  const match = /^amount\s+\$\s*(\d+\.\d{2})\n(?:tip\s+\$\s*(\d+\.\d{2})\n)?total\s+\$\s*(\d+\.\d{2})$/im.exec(text);
+  if (!match || rows.filter(row => /\$\s*\d+\.\d{2}/.test(row)).length !== (match[2] ? 3 : 2)) return null;
+  const [,base,tip,paid] = match;
+  const heading = rows.findIndex(s => /^[- ]*transaction record$/i.test(s));
+  const merchant = rows[heading+1] ?? "";
+  const address = rows[heading+2] ?? "";
+  const city = rows[heading+3] ?? "";
+  if (!/^[\p{L}][\p{L} '&.-]{2,64}$/u.test(merchant) || meta.test(merchant) ||
+      !/^\d+[ -]+.+\b(?:ST|AVE|ROAD|RD|STREET)\b/i.test(address) ||
+      !/^[A-Z][A-Z .'-]+ (?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)$/.test(city) ||
+      (p.tip && Number(p.tip) !== Number(tip ?? 0))) return null;
+  const stamp = rows.filter(s => /^[a-z]{3} \d{1,2},\s*20\d{2} \d{2}:\d{2}:\d{2}$/i.test(s));
+  if (stamp.length !== 1) return null;
+  const [,month,day,year] = /^([a-z]{3}) (\d{1,2}),\s*(20\d{2}) /i.exec(stamp[0])!;
+  const date = saleDate(p.billDate,day,month,year);
+  if (!date) return null;
+  return balanced({...p, currency:"CAD", currencySource:"receipt_location", billDate:date, tip:null},
+    [{description:"Amount", amount:base}], minor(paid), {tip:tip ? minor(tip) : 0, merchant});
 }
 
 // A terminal can call the pre-tip charge “Total”. The charged value appears
@@ -537,4 +639,62 @@ export function printedMeterCharge(
     confidence: Math.min(p.confidence, 50),
     checkedLayout: "suggestion",
   };
+}
+
+// Currency prefixes delimit the two price columns even when the OCR engine
+// splits off the cents. Interpret confusable glyphs only inside numeric cells.
+export function recoverDamagedPriceColumns(p: Bill, rows: string[]): Bill | null {
+  const unit = units[p.currency];
+  if (!unit || p.currencyWarning || p.currencyMentions?.some(code => code !== p.currency)) return null;
+  const header = /^descr[il]pt[il]on pr[il]ce [oq]ty tota[l!]$/i;
+  const start = rows.findIndex(row => header.test(row));
+  if (start < 0 || rows.filter(row => header.test(row)).length !== 1) return null;
+  const numberCell = "([0-9ISOl]+[.,][0-9ISOl]{0,2})";
+  const prefix = unit + "\\s*";
+  const product = new RegExp("^(.+?)\\s+" + prefix + numberCell +
+    "(?:\\s+([1-9]\\d?))?\\s+" + prefix + "([0-9ISOl]+[.,][0-9ISOle?]{0,2})$", "i");
+  const normalized = (s: string) => s.toUpperCase().replace(/[IL]/g, "1").replace(/S/g, "5").replace(/O/g, "0").replace(",", ".");
+  const items: Bill["items"] = [];
+  let i = start + 1;
+  while (i < rows.length) {
+    const m = product.exec(rows[i]);
+    if (!m) break;
+    const name = m[1].trim();
+    if (!/\p{L}{2}/u.test(name) || meta.test(name)) return null;
+    const quantity = Number(m[3] || 1);
+    const price = minor(normalized(m[2]));
+    let gross = normalized(m[4]);
+    const following = rows[i + 1] ?? "";
+    if (/^\d{2}$/.test(following) && /[.,][0-9E?]?$/.test(gross)) {
+      const cents = gross.split(".")[1];
+      if (/^\d$/.test(cents) && !following.startsWith(cents)) return null;
+      gross = gross.split(".")[0] + "." + following;
+      i++;
+    }
+    if (!/^\d{1,7}\.\d{0,2}$/.test(gross) || !price || quantity * price !== minor(gross)) return null;
+    items.push({description: name, quantity, unitPrice: money(price), amount: money(minor(gross))});
+    i++;
+  }
+  if (items.length < 2) return null;
+  const tail = rows.slice(i);
+  if (tail.length < 3 || tail.some(row => /\b(?:refund|discount|split tender|cashback|service charge|gratuity)\b/i.test(row))) return null;
+  const tender = new RegExp("^cash\\b[^0-9]{0,32}\\s+" + prefix + "(\\d+[.,]\\d{2})$", "i");
+  const change = new RegExp("^change\\b[^0-9]{0,32}\\s+" + prefix + "(\\d+[.,]\\d{2})$", "i");
+  const matches = (pattern: RegExp) => tail.flatMap(row => {
+    const m = pattern.exec(row); return m ? [m[1]] : [];
+  });
+  const cashIndex = tail.findIndex(row => tender.test(row));
+  if (cashIndex < 1 || !change.test(tail[cashIndex + 1] ?? "") ||
+      tail.slice(0, cashIndex).some(row => !/^(?:sales\s*tax\b|salesTax\s|(?:t[oa][tl]al|n[eo]t) amount\b)/i.test(row))) return null;
+  const cash = matches(tender), back = matches(change);
+  const payable = matches(new RegExp("^(?:t[oa][tl]al|n[eo]t) amount\\s*:?\\s*" + prefix + numberCell + "$", "i"));
+  const pay = sum(items);
+  if (cash.length !== 1 || back.length !== 1 || !payable.length ||
+      payable.some(v => minor(normalized(v)) !== pay) || minor(cash[0]) - minor(back[0]) !== pay) return null;
+  const heading = rows[0]?.trim(), descriptor = rows[1]?.trim();
+  const merchant = heading && p.merchantName === heading &&
+    /^(?:FOOD|GROCERY|DEPARTMENT) STORES?$/i.test(descriptor) &&
+    !/(?:food|grocery|department) stores?$/i.test(heading)
+    ? heading + " " + descriptor : undefined;
+  return balanced(p, items, pay, {merchant});
 }
