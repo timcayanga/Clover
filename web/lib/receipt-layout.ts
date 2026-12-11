@@ -820,20 +820,18 @@ export function layoutSuggestion(input: Bill): Bill {
       .slice(label.length)
       .trim()
       .replace(/^[:=. ]+/, "");
-    const m = tail.match(
-      /^(?:[$£€₱]|RM|USD|CAD|EUR|GBP|PHP|E(?=\d))?\s*(\d{1,7})[.,] *(\d) *(\d)$/i,
-    );
+    const m = /^(?:([$£€₱]|[A-Z]{3}|RM|L\.?E\.?|E)\s*)?(\d{1,7})[.,] *(\d) *(\d)$/i.exec(tail);
     if (!m) return;
-    if (/^E/i.test(tail) && p.currency !== "EUR") return;
-    if (
-      (/^£/.test(tail) && p.currency !== "GBP") ||
-      (/^€/.test(tail) && p.currency !== "EUR") ||
-      (/^₱/.test(tail) && p.currency !== "PHP")
-    )
-      return;
-    const code = tail.match(/^[A-Z]{2,3}/)?.[0];
-    if (code && (code === "RM" ? "MYR" : code) !== p.currency) return;
-    return Number(m[1] + m[2] + m[3]);
+    const marker = m[1]?.toUpperCase();
+    const code: Record<string, string> = { "£": "GBP", "€": "EUR", "₱": "PHP", E: "EUR", RM: "MYR", LE: "EGP" };
+    // A standalone dollar sign can express several currencies. Preserve
+    // that existing behavior; explicit codes and local units must match.
+    if (marker && marker !== "$") {
+      const printedCurrency = marker.replace(/\./g, "");
+      if ((code[printedCurrency] ?? printedCurrency) !== p.currency) return;
+      if (printedCurrency === "LE" && !p.currencyMentions.includes("EGP") && p.currencySource !== "receipt_location") return;
+    }
+    return Number(m[2] + m[3] + m[4]);
   };
   for (const b of boxes) {
     const v = read(b.text.trim());

@@ -1755,3 +1755,9 @@ assert.equal(
   ),
   null,
 );
+const partialLocal = ticket(["Cafe", "Unknown", "Grand Total L.E. 24.30"]);
+const localPay = layoutSuggestion({...partialLocal,currency:"EGP",currencyMentions:["EGP"]});
+assert.equal(localPay.total,"24.30");
+assert.ok(localPay.itemAmountsNeedReview && localPay.requiresReview);
+assert.equal(layoutSuggestion({...partialLocal,currency:"USD"}).total,null);
+assert.equal(layoutSuggestion({...partialLocal,currency:"EGP",currencyMentions:[],currencySource:"user_default"}).total,null);
