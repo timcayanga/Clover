@@ -171,6 +171,12 @@ export function receiptLocationCandidates(text: string) {
     !matches.some((m) => m.currency === "INR")
   )
     matches.push({ currency: "INR", evidence: indianTax[0] });
+  // Pre-GST Indian bills identify the seller with an eleven-digit TIN.
+  // Require a city and PIN together in the header and a separate VAT charge.
+  const indianAddress = header.match(/\b(?:New Delhi|Mumbai|Kolkata|Chennai|Bengaluru|Bangalore|Hyderabad|Pune)[ ,:-]+[1-9]\d{5}\b/i);
+  if (indianAddress && /\bTIN\s+No\.?[ .:-]+\d{11}\b/i.test(header) &&
+      /^\*?VAT\b[^\n]*\d+[.,]\d{2}\s*$/im.test(source) && !matches.some(m=>m.currency==="INR"))
+    matches.push({currency:"INR",evidence:indianAddress[0]});
   const fiscal = source.match(/\bdocumento\s+fiscale\b/i);
   if (
     fiscal &&

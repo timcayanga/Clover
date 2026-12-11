@@ -1075,8 +1075,22 @@ export function excludeHeaderCharges(p: Bill): Bill {
   )
     return p;
   const t = readLocalReceiptOcrText(p.receiptText) ?? "";
+  // A six-digit postal or registration number can be read as a money
+  // amount by inserting a decimal point. Require the candidate's full
+  // label and undivided digits to appear together above the item table.
+  const boundary = t.search(/^(?:dish|item|qty|desc(?:ription)?|product)\b[^\n]{0,60}\b(?:price|rate|amount|total)\b/im);
+  const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const prefix = boundary >= 0 ? " " + words(t.slice(0, boundary)) + " " : "";
+  const body = boundary >= 0 ? " " + words(t.slice(boundary)) + " " : "";
   const items = p.items.filter((i) => {
     const s = i.description.trim();
+    if (prefix && i.amount && /^\d{4,9}\.\d{2}$/.test(i.amount)) {
+      const name = words(s);
+      const literal = i.amount.replace(".", "");
+      if (name.length >= 4 && prefix.includes(" " + name + " " + literal + " ") &&
+          !body.includes(" " + name + " ")) return false;
+    }
+
     if (
       /^(?:(?:GST|VAT|TIN) (?:REG )?(?:NO|NUMBER)|PAYMENT BY|QTY (?:ITEM|ITM)|[5S][0OU]BTOTAL)$/i.test(
         s,

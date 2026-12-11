@@ -1,3 +1,4 @@
+import { inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
 import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
@@ -518,13 +519,15 @@ export function recoverWordRows(
   words: Parameters<typeof features>[0],
 ): Bill {
   const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  const noCashRefundFooter = /\nno cash refund\s*$/i;
+  const hasPolicyFooter = noCashRefundFooter.test(text);
+  const transactionText = text
+    .replace(/^keep receipt for refund\/exchange,?$/gim, "")
+    .replace(noCashRefundFooter, "");
   if (
     !words.length ||
     !p.requiresReview ||
-    !eligible(
-      p,
-      text.replace(/^keep receipt for refund\/exchange,?$/gim, ""),
-    ) ||
+    !eligible(p, transactionText) ||
     p.currency === "MIXED" ||
     p.rounding ||
     /\b(?:declined|cancelled|unpaid|partial payment|void|refund issued)\b/i.test(
@@ -541,6 +544,10 @@ export function recoverWordRows(
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
   const documentState = classifyUnsettledPurchaseDocument(text);
+  if (hasPolicyFooter) {
+    if (documentState || p.checkedLayout) return p;
+    return quantityAmountTable(p, words.map(row => row.text.trim())) ?? p;
+  }
   if (documentState) {
     if (documentState !== "unverified_invoice") return p;
     return (
@@ -553,6 +560,13 @@ export function recoverWordRows(
   if (!p.checkedLayout) {
     const rows = words.map((row) => row.text.trim());
     const sale =
+      rateTableWithCharges(p, rows.join("\n"), true) ??
+      unitPriceAmountTable(p, rows) ??
+      wrappedServiceTable(p, rows) ??
+      taggedGrossBasket(p, rows) ??
+      restaurantRateTable(p, rows) ??
+      inclusivePriceTable(p, rows) ??
+      quantityAmountTable(p, rows) ??
       printedUnitExtensions(p, rows) ?? tippedCardSale(p, rows) ?? printedPumpSale(p, rows) ?? printedMeterCharge(p, rows) ??
       approvedTaxiFare(p, rows) ??
       taxiTerminalSale(p, rows) ??

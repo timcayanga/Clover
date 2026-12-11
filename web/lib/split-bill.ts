@@ -581,10 +581,10 @@ export const parseBillDateFromText = (text: string) => {
   text = normalizePrintedMonth(text);
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
-    /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
+    /\b(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})\b/,
     /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/,
     /\b([A-Za-z]{3,9})[ \t]+(\d{1,2}),?[ \t]+(\d{4})\b/,
-    /\b(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{2,4})\b/,
+    /\b(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{4}|\d{2})\b/,
   ];
 
   // Reading order matters: the purchase date near the receipt header must

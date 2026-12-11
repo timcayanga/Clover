@@ -1,6 +1,6 @@
 import {supportsDirectReview} from "@/lib/receipt-layout";
 import {recoverWitnessedBasket} from "@/lib/receipt-layout-visual";
-import { corroborateRegister, includedVatService, keepPrintedLabels } from "@/lib/receipt-register-visual.server";
+import { corroboratePrintedMerchant, corroborateRegister, includedVatService, keepPrintedLabels } from "@/lib/receipt-register-visual.server";
 import {contextualLabels} from "@/lib/receipt-context-repair";
 import { recoverWrappedVisual, recoverPrintedStore, recoverGrossExtensions, recoverCardExtensions, corroborateCheckedPrint, retainCheckedReview, hasCheckedQuantities, hasCheckedBreakdown } from "@/lib/receipt-checked-visual.server";
 import { reconcileInvoiceHeader } from "@/lib/receipt-section-table";
@@ -777,6 +777,7 @@ export async function POST(request: Request) {
               preview = recoverWitnessedBasket(preview, corroboration, initial.receiptText);
             }
           }
+          if (offlineSync) preview = corroboratePrintedMerchant(preview, phone ?? deviceRead?.spelling ?? direct, corroboration);
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

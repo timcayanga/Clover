@@ -207,15 +207,24 @@ export function keepPrintedLabels(p: Bill, local?: Bill | null): Bill {
     // letter and price. Preserve spacing visibly printed on its own line.
     const product = a.replace(/\s+\([^()]+\)$/, "");
     const remoteProduct = b.replace(/\s+\([^()]+\)$/, "");
-    const printedSpacing = equalOrder && a.length <= 120 && product.split(" ").length > remoteProduct.split(" ").length &&
-      product.replace(/ /g,"") === remoteProduct.replace(/ /g,"") &&
-      a.replace(/[^\p{L}\d]/gu,"") === b.replace(/[^\p{L}\d]/gu,"") &&
-      t.split("\n").some(line => {
+    const printedSpacing =
+      equalOrder &&
+      a.length <= 120 &&
+      product.split(" ").length > remoteProduct.split(" ").length &&
+      product.replace(/ /g, "") === remoteProduct.replace(/ /g, "") &&
+      a.replace(/[^\p{L}\d]/gu, "") === b.replace(/[^\p{L}\d]/gu, "") &&
+      t.split("\n").some((line) => {
         const printed = clean(line);
         if (printed === product) return true;
         if (!printed.startsWith(product + " ")) return false;
-        const price = printed.slice(product.length+1).match(/^([a-z]{3})?\s*(\d+\.\d{2})(?: [a-z])?$/);
-        return price && (!price[1] || price[1] === local.currency.toLowerCase()) && Number(price[2]) === Number(old.amount);
+        const price = printed
+          .slice(product.length + 1)
+          .match(/^([a-z]{3})?\s*(\d+\.\d{2})(?: [a-z])?$/);
+        return (
+          price &&
+          (!price[1] || price[1] === local.currency.toLowerCase()) &&
+          Number(price[2]) === Number(old.amount)
+        );
       });
     return printedSpacing || joined || mode || barcode || extension || lostCount
       ? {
@@ -367,4 +376,49 @@ export function corroborateRegister(
     itemAmountsNeedReview: true,
     confidence: Math.min(45, p.confidence),
   };
+}
+
+// Only reconcile the spelling on a new preview when the on-device heading
+// and independent visual read agree and the server differs by one glyph.
+export function corroboratePrintedMerchant(
+  p: Bill,
+  phone: Bill | null | undefined,
+  visual: Record<string, unknown> | null | undefined,
+) {
+  const name = phone?.merchantName?.trim();
+  if (
+    !phone ||
+    !name ||
+    !p.merchantName ||
+    !visual ||
+    !p.total ||
+    Number(p.total) !== visual.total ||
+    typeof visual.merchant_raw !== "string" ||
+    !/^[\p{L}][\p{L} &'.-]{10,89}$/u.test(name)
+  )
+    return p;
+  const normalize = (text: string) =>
+    text.toLowerCase().trim().replace(/\s+/g, " ");
+  const a = normalize(name),
+    b = normalize(p.merchantName);
+  if (
+    a !== normalize(visual.merchant_raw) ||
+    a.length !== b.length ||
+    [...a].filter((c, i) => c !== b[i]).length !== 1
+  )
+    return p;
+  const header = (readLocalReceiptOcrText(phone.receiptText) ?? "")
+    .split(/\r?\n/)
+    .slice(0, 3)
+    .map(normalize);
+  const witnessed =
+    header.includes(a) ||
+    header
+      .slice(1)
+      .some(
+        (value, i) =>
+          header[i] + " " + value === a ||
+          (value === "the" && value + " " + header[i] === a),
+      );
+  return witnessed ? { ...p, merchantName: name } : p;
 }

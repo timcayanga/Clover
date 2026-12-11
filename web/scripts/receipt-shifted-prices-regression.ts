@@ -4,6 +4,7 @@ import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
 import { recoverRegister, registerDetail } from "../lib/receipt-shifted-prices";
 import {
   keepPrintedLabels,
+  corroboratePrintedMerchant,
   includedVatService,
   corroborateRegister,
 } from "../lib/receipt-register-visual.server";
@@ -278,8 +279,46 @@ const fused = {
   items: [{ description: "Lake SpringWater (P .01)", amount: "10.00" }],
 };
 assert.deepEqual(keepPrintedLabels(fused, spaced).items, spaced.items);
-for (const line of ["Lake Spring Water USD12.00 V", "Lake Spring Water CAD10.00 V", "Lake Water USD10.00 V"]) {
-  assert.deepEqual(keepPrintedLabels(fused, {
-    ...spaced, receiptText: encodeLocalReceiptOcr({ text: line }),
-  }).items, fused.items);
+for (const line of [
+  "Lake Spring Water USD12.00 V",
+  "Lake Spring Water CAD10.00 V",
+  "Lake Water USD10.00 V",
+]) {
+  assert.deepEqual(
+    keepPrintedLabels(fused, {
+      ...spaced,
+      receiptText: encodeLocalReceiptOcr({ text: line }),
+    }).items,
+    fused.items,
+  );
 }
+
+const phoneHeading = {
+  ...oldTill,
+  merchantName: "The Garden Cafe",
+  receiptText: encodeLocalReceiptOcr({ text: "Garden Cafe\nThe\nStreet 9" }),
+};
+const badHeading = { ...phoneHeading, merchantName: "The Carden Cafe" };
+const witness = {
+  merchant_raw: "The Garden Cafe",
+  total: Number(oldTill.total),
+};
+assert.equal(
+  corroboratePrintedMerchant(badHeading, phoneHeading, witness).merchantName,
+  phoneHeading.merchantName,
+);
+assert.equal(
+  corroboratePrintedMerchant(badHeading, phoneHeading, {
+    ...witness,
+    total: 1000,
+  }),
+  badHeading,
+);
+assert.equal(
+  corroboratePrintedMerchant(
+    badHeading,
+    { ...phoneHeading, receiptText: "Unrelated" },
+    witness,
+  ),
+  badHeading,
+);
