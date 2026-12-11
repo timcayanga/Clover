@@ -1249,6 +1249,10 @@ const vatSale = [
   "Change back (Cash (EGP)) LE 10.00",
   "Congratulations! You have saved",
 ];
+const missingPrintedCount = vatSale.map(row => row.replace("Total Items 1", "Total Items:"));
+assert.equal(skuVatSale(p, missingPrintedCount), null);
+const corroboratedUnits = missingPrintedCount.map(row => row.replace("1 125.00 100.00", "1 100.00 100.00"));
+assert.equal(skuVatSale(p, corroboratedUnits)?.total, "100.00");
 const vatBill = skuVatSale(p, vatSale);
 assert.equal(vatBill?.billDate?.slice(0, 10), "2023-03-12");
 assert.equal(vatBill?.items[0].amount, "100.00");

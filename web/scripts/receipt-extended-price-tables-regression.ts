@@ -1,3 +1,5 @@
+import { wrappedExtendedTable } from "../lib/receipt-wrapped-table";
+import { barcodeExtensions } from "../lib/receipt-priced-goods";
 import { inferReceiptLocationCurrency } from "../lib/receipt-currency-evidence";
 import assert from "node:assert/strict";
 import {
@@ -5,6 +7,7 @@ import {
   parseReceiptPhotoText,
 } from "../lib/split-bill";
 import {
+  priceBeforeQuantityTable,
   inclusivePriceTable,
   quantityAmountTable,
   restaurantRateTable,
@@ -234,4 +237,130 @@ assert.equal(
     true,
   ),
   null,
+);
+
+const merchandise = [
+  "Product Quantity Price Subtotal",
+  "Jasmine 2 3.25 6.50",
+  "Green Tea",
+  "Roasted Peanuts 1 4.00 4.00",
+  "Amount 10.50",
+  "Total (AED) 10.50",
+];
+const basket = wrappedExtendedTable(base, merchandise);
+assert.deepEqual(
+  basket?.items.map((i) => [i.description, i.quantity, i.amount]),
+  [
+    ["Jasmine Green Tea", 2, "6.50"],
+    ["Roasted Peanuts", 1, "4.00"],
+  ],
+);
+for (const invalid of [
+  replace(merchandise, 1, "Jasmine 2 3.25 3.25"),
+  replace(merchandise, 2, "Tax 1.00"),
+  replace(merchandise, 4, "Amount 7.25"),
+  replace(merchandise, 5, "Total (USD) 10.50"),
+  [...merchandise, "Grand Total 12.50"],
+])
+  assert.equal(wrappedExtendedTable(base, invalid), null);
+const barcodeBasket = [
+  "1234567891234 2 x 3.00 V6",
+  "Oat Milk 1L 6.00",
+  "1234567890010 1 x 4.00 V6",
+  "Rice 500g 4.00",
+  "PARKING FREE COUPON_",
+  "( 50.00) Coup.",
+  "Total: 10.00",
+  "Items: 2",
+  "Offline Cards AED 10.00",
+];
+assert.deepEqual(
+  barcodeExtensions(base, barcodeBasket)?.items.map((i) => i.description),
+  ["Oat Milk 1L", "Rice 500g"],
+);
+for (const invalid of [
+  replace(barcodeBasket, 0, "1234567891234 2 x 4.00 V6"),
+  replace(barcodeBasket, 5, "( 50.00) Refund"),
+  replace(barcodeBasket, 8, "Offline Cards USD 10.00"),
+  replace(barcodeBasket, 8, "Offline Cards AED 9.00"),
+])
+  assert.equal(barcodeExtensions(base, invalid), null);
+
+const identified = parseReceiptPhotoText(
+  [
+    "Corner Store",
+    "Telephone: +201234567891",
+    "GST No: 001234567891*",
+    "Item Amount",
+    "Telephone Cable 14.00",
+    "USB Cable 6.00",
+    "Total USD 20.00",
+    "Card No = 002345",
+    "6018840059147765",
+  ].join("\n"),
+  "USD",
+);
+assert.deepEqual(
+  identified.items.map((i) => [i.description, i.amount]),
+  [
+    ["Telephone Cable", "14.00"],
+    ["USB Cable", "6.00"],
+  ],
+);
+
+const reversedColumns = [
+  "Description Price Qty Total",
+  "Spring Peas AED2.5 3 AED7.50",
+  "Total Amount AED7.50",
+  "Net Amount AED7.50",
+];
+assert.deepEqual(priceBeforeQuantityTable(base, reversedColumns)?.items, [
+  {
+    description: "Spring Peas",
+    quantity: 3,
+    unitPrice: "2.50",
+    amount: "7.50",
+  },
+]);
+for (const invalid of [
+  replace(reversedColumns, 1, "Spring Peas AED2.5 2 AED7.50"),
+  replace(reversedColumns, 1, "Spring Peas USD2.5 3 AED7.50"),
+  replace(reversedColumns, 3, "Net Amount AED6.50"),
+])
+  assert.equal(priceBeforeQuantityTable(base, invalid), null);
+
+const missingCount = replace(
+  replace(barcodeBasket, 7, "Items:"),
+  0,
+  "1234567891234 2 x 3,00 V6",
+);
+assert.deepEqual(
+  barcodeExtensions(base, missingCount)?.items[0].unitPrice,
+  "3.00",
+);
+assert.equal(
+  barcodeExtensions(base, replace(missingCount, 0, "1234567891234 2 V6")),
+  null,
+);
+assert.equal(
+  barcodeExtensions(base, replace(missingCount, 7, "Items: 1")),
+  null,
+);
+
+const registry = [
+  "Corner Store",
+  "Tax Card number : 447 - 599 - 798",
+  "Item Amount",
+  "Tea 10.00",
+];
+assert.equal(
+  parseReceiptPhotoText([...registry, "Total USD 10.00"].join("\n"), "USD").tax,
+  null,
+);
+assert.equal(
+  parseReceiptPhotoText(
+    [...registry, "TAX 0.80", "Total USD 10.80"].join("\n"),
+    "USD",
+  ).tax,
+  "0.80",
 );

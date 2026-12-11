@@ -9,37 +9,58 @@ export function barcodeExtensions(p: Bill, rows: string[]): Bill | null {
   const end = rows.findIndex((row) => /^total\s*:\s*\d+[.]\d{2}$/i.test(row));
   if (end < 2) return null;
   const total = amount(rows[end].match(/\d+[.]\d{2}$/)![0]);
-  const count = /^items\s*:\s*(\d+)$/i.exec(rows[end + 1] ?? "");
-  const tender =
+  const count = /^items\s*:\s*(\d*)$/i.exec(rows[end + 1] ?? "");
+  const exchange =
     /^1\s*[*x]\s*(\d+\.\d{2})\s+([A-Z]{3})\s+rate\s*=\s*1(?:\.0+)?$/i.exec(
       rows[end + 3] ?? "",
     );
+  const paid = rows[end + 2] ?? "";
+  const card =
+    /^(?:offline |online )?cards?\s+([A-Z]{3})\s+(\d+\.\d{2})$/i.exec(paid);
+  const matchedPayment = exchange
+    ? exchange[2] === p.currency && amount(exchange[1]) === total
+    : card?.[1] === p.currency && !/\brate\s*=/i.test(rows[end + 3] ?? "");
   if (
     !count ||
-    Number(count[1]) < 1 ||
+    count[1] === "0" ||
     Number(count[1]) > 100 ||
-    !tender ||
-    tender[2] !== p.currency ||
-    amount(tender[1]) !== total ||
-    amount(rows[end + 2]?.match(/\s(\d+\.\d{2})$/)?.[1] ?? "") !== total
+    !matchedPayment ||
+    amount(paid.match(/\s(\d+\.\d{2})$/)?.[1] ?? "") !== total
   )
     return null;
-  const start = end - Number(count[1]) * 2;
+  // A free-parking voucher is a separate entitlement issued by some tills.
+  // The basket still has to match both the money paid and the printed count.
+  const voucher =
+    /^parking free coupon[_ ]*$/i.test(rows[end - 2] ?? "") &&
+    /^\(\s*\d+\.\d{2}\s*\)\s+coup\.?$/i.test(rows[end - 1] ?? "");
+  const basketEnd = voucher ? end - 2 : end;
+  const skuPrefix = /^\d{8,14}\s+\d/;
+  // Some registers leave the item count blank. In that case require an
+  // unbroken run of barcode, unit price and extension pairs plus a card tender.
+  const start = count[1]
+    ? basketEnd - Number(count[1]) * 2
+    : rows.findIndex((row) => skuPrefix.test(row));
+  if (
+    !count[1] &&
+    (!card || basketEnd - start < 4 || (basketEnd - start) % 2 !== 0)
+  )
+    return null;
   if (
     start < 0 ||
     rows.slice(0, start).some((row) => /^\d{8,14}\s+\d+\b/.test(row))
   )
     return null;
   const items: Bill["items"] = [];
-  for (let i = start; i < end; i += 2) {
+  for (let i = start; i < basketEnd; i += 2) {
     const sku =
-      /^\d{8,14}\s+(\d{1,3})(?:\s*[x×]\s*(\d+\.\d{2}))?\s+V[0-9O]$/i.exec(
+      /^\d{8,14}\s+(\d{1,3})(?:\s*[x×]\s*(\d+[.,]\d{2}))?\s+V[0-9O]$/i.exec(
         rows[i],
       );
     const item = /^(.+?)\s+(\d+\.\d{2})$/.exec(rows[i + 1]);
     if (
       !sku ||
       !item ||
+      (!count[1] && !sku[2]) ||
       Number(sku[1]) < 1 ||
       !/\p{L}{2}/u.test(item[1]) ||
       meta.test(item[1]) ||
@@ -54,7 +75,7 @@ export function barcodeExtensions(p: Bill, rows: string[]): Bill | null {
       description,
       amount: item[2],
       quantity: Number(sku[1]),
-      unitPrice: sku[2] ?? null,
+      unitPrice: sku[2]?.replace(",", ".") ?? null,
     });
   }
   const candidate = balanced(p, items, total);
@@ -202,7 +223,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   const start = rows.findIndex((s) =>
     /^ite[mn] na[mn]e qty price total$/i.test(s),
   );
-  const end = rows.findIndex((s) => /^total ite[mn]s[. :]+\d+$/i.test(s));
+  const end = rows.findIndex((s) => /^total ite[mn]s[. :]+\d*$/i.test(s));
   if (
     !["EGP", "USD"].includes(p.currency) ||
     rows.some((s) => /\b(?:USD|EUR|GBP|CAD|FX conversion)\b/i.test(s)) ||
@@ -212,8 +233,14 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     !rows.some((s) => /^sales receipt$/i.test(s))
   )
     return null;
-  const count = Number(rows[end].match(/\d+$/)![0]);
-  if (count < 1 || end !== start + 1 + count * 2) return null;
+  const printedCount = rows[end].match(/\d+$/)?.[0];
+  const pairCount = (end - start - 1) / 2;
+  if (
+    !Number.isInteger(pairCount) ||
+    pairCount < 1 ||
+    (printedCount !== undefined && Number(printedCount) !== pairCount)
+  )
+    return null;
   const items: Bill["items"] = [];
   for (let i = start + 1; i < end; i += 2) {
     const name = rows[i],
@@ -225,6 +252,8 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
       !/\p{L}{2}/u.test(name) ||
       meta.test(name) ||
       (row[1] && Number(row[1]) < 1) ||
+      (!printedCount &&
+        Number(row[1] ?? 1) * amount(row[2]) !== amount(row[3])) ||
       Number(row[1] ?? 1) * amount(row[2]) < amount(row[3])
     )
       return null;
@@ -234,7 +263,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
       quantity: row[1] ? Number(row[1]) : null,
     });
   }
-  const net = /^tota[l!] without vat[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+  const net = /^tota[l!] wi\s*thout vat[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
     rows[end + 1] ?? "",
   );
   const vat = /^sales [vu]at\s*\([^)]{1,8}\)[ .:]+LE\s+(\d+\.\d{2})$/i.exec(

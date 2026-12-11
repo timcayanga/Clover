@@ -129,6 +129,10 @@ for (const bad of [
   egypt.replace("Cash: 11", "Cash: 12"),
 ])
   assert.equal(extendedCash(egp, bad), null);
+const changeSlip = egypt.replace("Cash: 11.00 L.E\nChange Due: 0.00", "Cash: 20.00 L.E\nTotal Tendered: 20.00\nChange Due: -9.00");
+assert.equal(extendedCash(egp, changeSlip)?.total, "11.00");
+assert.equal(extendedCash(egp, changeSlip.replace("-9.00", "-8.00")), null);
+assert.equal(extendedCash(egp, changeSlip.replace("Total Tendered: 20.00", "Total Tendered: 30.00")), null);
 const pack =
   "Description Qty U. price Total TAX\nTea (4 BTL\n2 x 3.00 6.00 SR\nTotal (Excluding GST): 5.00\nTOTAL: 6.00";
 assert.equal(

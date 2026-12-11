@@ -670,13 +670,25 @@ export function extendedCash(p: Bill, text: string): Bill | null {
     cash = minor(rows[end + 1]?.match(/^Cash: (\d+\.\d\d) L\.E$/i)?.[1]);
   const net = minor(text.match(/^Subtotal: (\d+\.\d\d)$/im)?.[1]),
     vat = minor(text.match(/^VAT: (\d+\.\d\d)$/im)?.[1]);
+  const changes = rows.filter((row) => /^change due:/i.test(row));
+  const change =
+    changes.length === 1
+      ? minor(changes[0].match(/^change due: -?(\d+\.\d{2})$/i)?.[1])
+      : null;
+  const tendered = rows.filter((row) => /^total tendered:/i.test(row));
   if (
     !pay ||
-    cash !== pay ||
+    cash === null ||
+    change === null ||
+    cash - change !== pay ||
+    (change > 0 && tendered.length !== 1) ||
+    tendered.some(
+      (row) =>
+        minor(row.match(/^total tendered: (\d+\.\d{2})$/i)?.[1]) !== cash,
+    ) ||
     !net ||
     vat == null ||
     net + vat !== pay ||
-    !/^Change Due: 0\.00$/im.test(text) ||
     (p.total && minor(p.total) !== pay) ||
     rows.some(
       (s) => /^(?:Discounts|Shipping):/i.test(s) && !s.endsWith(": 0.00"),
@@ -714,7 +726,7 @@ export function extendedCash(p: Bill, text: string): Bill | null {
     });
     sum += value;
   }
-  if (sum !== pay || items.length < 2) return null;
+  if (sum !== pay || !items.length) return null;
   // Match a business domain to a recurring product prefix and the printed
   // address. Never use the customer name or an email local part as the shop.
   const domain = text.match(/^www\.\s*([a-z -]+)\.com\s*$/im)?.[1];

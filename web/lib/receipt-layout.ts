@@ -1,4 +1,4 @@
-import { inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
+import { priceBeforeQuantityTable, inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
 import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
@@ -17,7 +17,8 @@ import {
   vatInclusiveMenu,
   weighedDepartmentSale,
 } from "./receipt-menu-columns";
-import { wrappedQuantityTable } from "./receipt-wrapped-table";
+import { extendedCash } from "./receipt-register-review";
+import { wrappedExtendedTable, wrappedQuantityTable } from "./receipt-wrapped-table";
 import {
   australianRegisterDate,
   suggestedUSPurchaseDate,
@@ -561,6 +562,9 @@ export function recoverWordRows(
     const rows = words.map((row) => row.text.trim());
     const sale =
       rateTableWithCharges(p, rows.join("\n"), true) ??
+      wrappedExtendedTable(p, rows) ??
+      priceBeforeQuantityTable(p, rows) ??
+      extendedCash(p, rows.join("\n")) ??
       unitPriceAmountTable(p, rows) ??
       wrappedServiceTable(p, rows) ??
       taggedGrossBasket(p, rows) ??

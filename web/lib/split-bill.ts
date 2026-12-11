@@ -665,8 +665,15 @@ const tableCheckLine = /^(?:tbl|table)\s*[:#]?\s*\d+(?:\/\d+)?\s+(?:chk|check)\s
 export const isReceiptPromotionOrHeading = (line: string) =>
   /^(?:visit\s+\S*(?:feedback|survey)\S*|please help us serve you better\b|get free\s+.+!$|suggested (?:gratuity|tips?)\b|quan(?:tity)? +descr(?:iption|ipt) +cost\b|give us feedback\b|see back of rece[i1l]pt\b)/i.test(line.trim());
 
+const receiptRegistrationField = /^(?:(?:tax|gst|vat)(?:\s+card)?(?:\s+reg(?:istration)?\.?)?|cr)\s+(?:no\.?|number|id)\s*[:=#]?\s*(?:\d|$)/i;
+
 const isReceiptAdministrativeLine = (line: string) =>
   isReceiptPromotionOrHeading(line) ||
+  // Register contact, tax registration and card identifiers may sit directly
+  // above the item table. A missing decimal in one must never create a price.
+  /^(?:tel(?:ephone)?|fax|phone)\s*[.:#]+\s*\+?[\d(]/i.test(line) ||
+  receiptRegistrationField.test(line) || /^card\s+(?:no\.?|number)\s*[:=#]+/i.test(line) ||
+  /^\d{12,19}[*#]?$/.test(line.trim()) ||
   postalAddressLine.test(line) ||
   tableCheckLine.test(line) ||
   /^(?:check\s*#\s*:?\s*\d+\s+guests?\s*:|your guest number is\b|(?:sales tax|sbtl w\/tax)\s*[:$]|(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\s+(?:happy hour|to\s+\w+day)\b)/i.test(line) ||
@@ -1408,6 +1415,9 @@ const extractReceiptItemFromLine = (line: string, pendingDescription?: string | 
         explicitQuantityMatch.groups.quantity === combinedText.split(/\s+/, 1)[0]) continue;
 
     const description = cleanReceiptDescription(explicitQuantityMatch.groups.description, true);
+    // Unmarked UPC/EAN codes occupy the same column as a quantity on some tills.
+    // A bare 8–14 digit code supplies no evidence for multiplying a unit price.
+    if (/^\d{8,14}$/.test(explicitQuantityMatch.groups.quantity ?? "")) continue;
     const quantity = Number(explicitQuantityMatch.groups.quantity ?? NaN);
     const unitPrice = explicitQuantityMatch.groups.unitPrice ?? null;
     const amount = explicitQuantityMatch.groups.amount ?? null;
@@ -3114,7 +3124,7 @@ const parseReceiptTextCore = (
     (line) => /\b(?:service\s*ch[a-z]{2,8}|servicecharge|charge)\b/i.test(line) && parseSummaryAmountFromLine(line) !== null
   );
   const taxLine = [...lines].reverse().find(
-    (line) => /^[+\-*•]?\s*(tax|vat|\d{2,3}\s*va[tr])\b/i.test(line) && !/\b(?:exempt|zero|sales|sale|vatable|ustable)\b/i.test(line)
+    (line) => /^[+\-*•]?\s*(tax|vat|\d{2,3}\s*va[tr])\b/i.test(line) && !receiptRegistrationField.test(line) && !/\b(?:exempt|zero|sales|sale|vatable|ustable)\b/i.test(line)
   );
   const tipLine = lines.find((line) => /^[+\-*•]?\s*tip\b/i.test(line));
   const discountLine = lines.find((line) => /^[+\-*•]?\s*discount\b/i.test(line));

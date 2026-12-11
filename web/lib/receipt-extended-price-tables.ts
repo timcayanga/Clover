@@ -411,3 +411,68 @@ export function unitPriceAmountTable(p: Bill, rows: string[]) {
   }
   return null;
 }
+
+// When unit price precedes quantity, treating the rightmost quantity as a
+// name suffix corrupts the basket. Both the gross and net footer must agree.
+export function priceBeforeQuantityTable(p: Bill, rows: string[]) {
+  const start = rows.findIndex((row) =>
+    /^description (?:unit )?price (?:quantity|[qoa]ty) total$/i.test(row),
+  );
+  if (start < 0) return null;
+  const items: Bill["items"] = [];
+  const denomination = (unit: string) =>
+    unit === p.currency ||
+    (unit === "LE" &&
+      p.currency === "EGP" &&
+      rows.some((row) => /\bEgypt\b/i.test(row)));
+  for (let index = start + 1; index < rows.length; index++) {
+    const row = rows[index];
+    const gross = /^total amount\s*:?\s+([A-Z]{2,3})\s*(\d+[.]\d{2})$/i.exec(
+      row,
+    );
+    if (gross) {
+      const net = /^net amount\s*:?\s+([A-Z]{2,3})\s*(\d+[.]\d{2})$/i.exec(
+        rows[index + 1] ?? "",
+      );
+      if (
+        !net ||
+        !denomination(gross[1]) ||
+        net[1] !== gross[1] ||
+        net[2] !== gross[2] ||
+        !items.length ||
+        sum(items) !== amount(gross[2]) ||
+        rows
+          .slice(index + 2)
+          .some((line) =>
+            /^(?:grand total|balance due|discount|refund)\b.*\d/i.test(line),
+          )
+      )
+        return null;
+      return balanced(p, items, amount(gross[2]));
+    }
+    const entry =
+      /^(.+?)\s+([A-Z]{2,3})\s*(\d+[.]\d{1,2})\s+([1-9]\d{0,2})\s+([A-Z]{2,3})\s*(\d+[.]\d{2})$/.exec(
+        row,
+      );
+    if (!entry) return null;
+    const [, description, unit, printedUnit, count, extensionUnit, extension] =
+      entry;
+    const unitPrice =
+      printedUnit.split(".")[1].length === 1 ? printedUnit + "0" : printedUnit;
+    if (
+      !denomination(unit) ||
+      extensionUnit !== unit ||
+      meta.test(description) ||
+      !/\p{L}/u.test(description) ||
+      Number(count) * amount(unitPrice) !== amount(extension)
+    )
+      return null;
+    items.push({
+      description,
+      quantity: Number(count),
+      unitPrice,
+      amount: extension,
+    });
+  }
+  return null;
+}

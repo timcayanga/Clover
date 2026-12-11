@@ -89,3 +89,76 @@ export function wrappedQuantityTable(p: Bill, lines: string[]): Bill | null {
     return null;
   return balanced({ ...p, tax: null, tip: null }, items, gross, { tax, tip });
 }
+
+// A register may print the extended price on the first line of a product
+// description and continue the name on subsequent rows. Column headings,
+// unit-price arithmetic, and two independent footer amounts bound the table.
+export function wrappedExtendedTable(p: Bill, rows: string[]): Bill | null {
+  const start = rows.findIndex((row) =>
+    /^(?:product|item|description) (?:qty\.?|quantity) (?:unit )?price (?:subtotal|amount|total)$/i.test(
+      row,
+    ),
+  );
+  if (start < 0) return null;
+  const items: Bill["items"] = [];
+  let continuations = 0;
+  for (let i = start + 1; i < rows.length; i++) {
+    const subtotal = /^(?:amount|subtotal)\s*:?\s+(\d{1,7}\.\d{2})$/i.exec(
+      rows[i],
+    );
+    if (subtotal) {
+      const total = /^total\s+\(?([A-Z]{3})\)?\s*:?\s+(\d{1,7}\.\d{2})$/i.exec(
+        rows[i + 1] ?? "",
+      );
+      if (
+        !total ||
+        total[1] !== p.currency ||
+        subtotal[1] !== total[2] ||
+        items.length < 2 ||
+        sum(items) !== amount(total[2]) ||
+        rows
+          .slice(i + 2)
+          .some((row) =>
+            /^(?:(?:grand|net)\s+)?(?:total|refund|balance due)\b.*\d/i.test(
+              row,
+            ),
+          )
+      )
+        return null;
+      return balanced(p, items, amount(total[2]));
+    }
+    const price = /^(.+?)\s+(\d{1,7}\.\d{2})\s+(\d{1,7}\.\d{2})$/.exec(rows[i]);
+    if (price) {
+      const count = /^(.+?)\s+(\d{1,3})$/.exec(price[1]);
+      const qty = count ? Number(count[2]) : 1,
+        name = count ? count[1] : price[1];
+      if (
+        !qty ||
+        !/\p{L}/u.test(name) ||
+        meta.test(name) ||
+        !amount(price[2]) ||
+        qty * amount(price[2]) !== amount(price[3])
+      )
+        return null;
+      items.push({
+        description: name,
+        quantity: qty,
+        unitPrice: price[2],
+        amount: price[3],
+      });
+      continuations = 0;
+    } else {
+      const previous = items.at(-1);
+      if (
+        !previous ||
+        continuations >= 3 ||
+        !/^[\p{L}][\p{L}\p{M} &,'’/()-]{0,60}$/u.test(rows[i]) ||
+        meta.test(rows[i])
+      )
+        return null;
+      previous.description += " " + rows[i];
+      continuations++;
+    }
+  }
+  return null;
+}
