@@ -98,7 +98,7 @@ export function hasOnlyAmbiguousNumericDates(text: string, matches = validNumeri
 }
 
 const purchaseDateLabel = /\b(?:purchase|transaction|sale|order)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)\b|\b(?:purchased|sold)\s+(?:on|at)\b/iu;
-const otherDateLabel = /\b(?:re\s*-?\s*printed|printed|expires|validity|promo expiry)(?=\s*[:：])|\b(?:(?:re\s*-?\s*print(?:ed)?|print(?:ed)?|payment|settlement|posting|posted|terminal(?: local)?|authorization|authorisation|processing|expiry|expiration|due|invoice)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)|(?:re\s*-?\s*printed|printed|paid|settled|posted|authorized|authorised)\s+(?:on|at)|returns?(?: with receipt)? (?:by|until|through|thru)|valid\s+(?:until|through|thru|to)|(?:offer|promo(?:tion)?|coupon|voucher)\s+expires|expires(?:\s+on)?|date\s+issued|date\s+of\s+birth)\b/iu;
+const otherDateLabel = /\b(?:re\s*-?\s*printed|printed|expires|validity|promo expiry)(?=\s*[:：])|\b(?:(?:re\s*-?\s*print(?:ed)?|print(?:ed)?|payment|settlement|posting|posted|terminal(?: local)?|authorization|authorisation|processing|expiry|expiration|due|invoice)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)|(?:re\s*-?\s*printed|printed|paid|settled|posted|authorized|authorised)\s+(?:on|at)|returns?(?: with receipt)? (?:by|until|through|thru)|(?:valid|good)\s+(?:until|through|thru|to)|(?:offer|promo(?:tion)?|coupon|voucher)\s+(?:expires|ends)|expires(?:\s+on)?|date\s+issued|date\s+of\s+birth)\b/iu;
 const ordinaryDateLabel = /\b(?:date(?:\s*(?:and|\/|&)\s*time)?)\s*[:：]/iu;
 const dateLabels = new RegExp(
   [purchaseDateLabel, otherDateLabel, ordinaryDateLabel].map(pattern => pattern.source).join("|"), "giu",

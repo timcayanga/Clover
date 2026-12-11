@@ -471,3 +471,102 @@ export function repeatedSkuSale(p: Bill, rows: string[]) {
     checked.items.length === p.items.length
   );
 }
+
+// Some tills append the tax class to each price and print a separate levy
+// for each class. Derive the class-to-rate association from the cents on
+// the receipt, including the marked-down price actually charged.
+export function classPricedRegister(p: Bill, lines: string[]): Bill | null {
+  if (
+    p.currency !== "USD" ||
+    p.discount ||
+    p.tip ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const start = lines.findIndex((line) =>
+    /^ST#\s*\d+.*\bTR#\s*\d+/i.test(line),
+  );
+  const end = lines.findIndex((line) => /^SUBTOTAL\s*\d+[.]\d{2}$/i.test(line));
+  if (start < 0 || end <= start + 1 || end - start > 120) return null;
+  const goods: Bill["items"] = [];
+  const bases = new Map<string, number>();
+  for (const line of lines.slice(start + 1, end)) {
+    const former = /^REDUCED TO CLEAR WAS (\d+\.\d{2})$/i.exec(line);
+    if (
+      former &&
+      goods.length &&
+      amount(former[1]) > amount(goods.at(-1)!.amount!)
+    )
+      continue;
+    const row =
+      /^(.+?)\s+([\dO]{8,14})\s+[A-Z]?\s*(\d+\.\d{2})\s+([A-Z])$/i.exec(line);
+    if (
+      !row ||
+      /O.*O/i.test(row[2]) ||
+      !/\p{L}{2}/u.test(row[1]) ||
+      meta.test(row[1])
+    )
+      return null;
+    goods.push({ description: row[1], amount: row[3] });
+    bases.set(row[4], (bases.get(row[4]) ?? 0) + amount(row[3]));
+  }
+  const subtotal = sum(goods);
+  if (subtotal !== amount(lines[end].replace(/^SUBTOTAL\s*/i, ""))) return null;
+  const levies: Bill["items"] = [];
+  const seen = new Set<string>();
+  for (let i = end + 1; i < lines.length; i++) {
+    // Register noise between the percent and amount is allowed only if it
+    // has no decimal point. Each amount must match one unique printed class.
+    const levy =
+      /^TAX\s+(\d+)\s+(\d+(?:\.\d+)?)\s*%(?:\d{1,4})?\s+(\d+\.\d{2})[oO]?$/i.exec(
+        lines[i],
+      );
+    if (!levy) break;
+    const rate = Number(levy[2]);
+    const matching = [...bases].filter(
+      ([, base]) => Math.round((base * rate) / 100) === amount(levy[3]),
+    );
+    if (
+      rate <= 0 ||
+      rate >= 100 ||
+      matching.length !== 1 ||
+      seen.has(matching[0][0]) ||
+      levies.some((item) => item.description.startsWith("Tax " + levy[1] + " "))
+    )
+      return null;
+    seen.add(matching[0][0]);
+    levies.push({
+      description: "Tax " + levy[1] + " (" + rate + "%)",
+      amount: levy[3],
+    });
+  }
+  if (levies.length < 2 || seen.size !== bases.size) return null;
+  const tax = sum(levies),
+    payable = subtotal + tax,
+    i = end + levies.length + 1;
+  const printed = /^TOTAL[.o]*\s+(\d+\.\d{2})$/i.exec(lines[i] ?? "");
+  const paid =
+    /^(?:debit|credit|cash|visa|mastercard) tend (\d+\.\d{2})$/i.exec(
+      lines[i + 1] ?? "",
+    );
+  const counts = lines
+    .slice(i + 3)
+    .filter((row) => /^#\s*items sold\b/i.test(row));
+  if (
+    !printed ||
+    amount(printed[1]) !== payable ||
+    !paid ||
+    amount(paid[1]) !== payable ||
+    !/^change due 0\.00$/i.test(lines[i + 2] ?? "") ||
+    counts.length !== 1 ||
+    Number(/^#\s*items sold\s+(\d+)\b/i.exec(counts[0])?.[1]) !==
+      goods.length ||
+    (p.tax && amount(p.tax) !== tax)
+  )
+    return null;
+  if (p.subtotal && amount(p.subtotal) !== subtotal && p.checkedLayout)
+    return null;
+  const bill = balanced({ ...p, tax: null }, [...goods, ...levies], payable);
+  return bill && { ...bill, subtotal: money(subtotal), tax: money(tax) };
+}

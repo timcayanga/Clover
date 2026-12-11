@@ -246,6 +246,13 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
   const primary = new Map<string, string>();
   const amounts = new Map<string, string>();
   const lines = body.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  // LE can be ordinary text on a French receipt. Require Egyptian context
+  // and the repeated unit alongside actual prices on distinct sale rows.
+  if (/\b(?:Egypt|Egyptian|Cairo)\b/i.test(body)) {
+    const priced = lines.filter(line => !secondaryAmount.test(line) &&
+      /(?:\bL\.?E\.?[ \t]*\d+[.,]\d{1,2}\b|\b\d+(?:[.,]\d{1,2})?[ \t]+L\.E\.?(?=\s|$))/u.test(line));
+    if (new Set(priced).size >= 2) amounts.set("EGP", "LE");
+  }
   for (const [index, line] of lines.entries()) {
     if (secondaryAmount.test(line)) continue;
     // An OCR-damaged OPEN timestamp (e.g. 3PEN) can look like Peruvian

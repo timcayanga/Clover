@@ -1,3 +1,10 @@
+import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
+import {
+  barcodeExtensions,
+  approvedTaxiFare,
+  taxiTerminalSale,
+  skuVatSale,
+} from "../lib/receipt-priced-goods";
 import {
   menuColumnBasket,
   registerBasket,
@@ -14,6 +21,7 @@ import {
   australianRegisterDate,
   weekdayPurchaseDate,
   suggestedUSPurchaseDate,
+  resolveReceiptPurchaseDateRoles,
 } from "../lib/receipt-date-evidence";
 import { wrappedQuantityTable } from "../lib/receipt-wrapped-table";
 import {
@@ -22,6 +30,7 @@ import {
 } from "../../shared/receipt-product";
 import {
   countedRestaurantTable,
+  classPricedRegister,
   upcRegister,
   repeatedSkuSale,
   countedTaxClassTable,
@@ -1116,3 +1125,206 @@ assert.equal(
   null,
 );
 console.log("Layout, reconciliation and routing assertions passed");
+
+const fareSlip = [
+  "TAX INVOICE",
+  "COAST CABS",
+  "TAXI NUMBER 42",
+  "PICK UP",
+  "DROP OFF",
+  "DATE/TIME",
+  "2025/03/30 18:47:50",
+  "FARE $20.00",
+  "TOTAL FARE",
+  "$20.00",
+  "INC GST",
+  "SERVICE FEE",
+  "$1.00",
+  "INC GST",
+  "TOTAL AUD",
+  "$21.00",
+  "APPROVED 00",
+];
+assert.equal(
+  approvedTaxiFare({ ...p, currency: "AUD" }, fareSlip)?.total,
+  "21.00",
+);
+for (const [from, to] of [
+  ["$21.00", "$22.00"],
+  ["APPROVED 00", "DECLINED 05"],
+  ["TOTAL AUD", "TOTAL USD"],
+]) {
+  assert.equal(
+    approvedTaxiFare(
+      { ...p, currency: "AUD" },
+      fareSlip.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+const terminal = [
+  "TRANSACTION RECORD",
+  "BAYSIDE TAXI",
+  "VANCOUVER BC",
+  "Interac",
+  "Amount $12.00",
+  "Tip $2.00",
+  "Total $ 14.00",
+  "Approved",
+];
+assert.equal(
+  taxiTerminalSale({ ...p, total: "12.00" }, terminal)?.total,
+  "14.00",
+);
+assert.equal(taxiTerminalSale(p, terminal.concat("USD")), null);
+assert.equal(
+  taxiTerminalSale(
+    p,
+    terminal.map((s) => s.replace("14.00", "13.00")),
+  ),
+  null,
+);
+
+const grocery = [
+  "Lake Market, Downtown",
+  "1234567890123 2 x 3.00 V0",
+  "Almonds lkg 6.00",
+  "2345678901234 1 x 4.00 V0",
+  "Pasta 4.00",
+  "Total: 10.00",
+  "Items: 2",
+  "Card 10.00",
+  "1 * 10.00 EGP Rate= 1.00000",
+  "Date Time Store POS Receipt",
+  "05.06.2023 21:18 12345",
+  "www.lakemarket.com",
+  "123452023060512345678",
+];
+const groceryBill = barcodeExtensions({ ...p, currency: "EGP" }, grocery);
+assert.equal(groceryBill?.merchantName, "Lake Market");
+assert.equal(groceryBill?.billDate?.slice(0, 10), "2023-06-05");
+assert.deepEqual(
+  groceryBill?.items.map((i) => [i.description, i.amount]),
+  [
+    ["Almonds 1kg", "6.00"],
+    ["Pasta", "4.00"],
+  ],
+);
+assert.equal(
+  barcodeExtensions(
+    { ...p, currency: "EGP" },
+    grocery.concat("123452023050612345678"),
+  )?.billDate,
+  null,
+);
+for (const [from, to] of [
+  ["Items: 2", "Items: 1"],
+  ["2 x 3.00", "2 x 4.00"],
+  ["Card 10.00", "Card 8.00"],
+]) {
+  assert.equal(
+    barcodeExtensions(
+      { ...p, currency: "EGP" },
+      grocery.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+
+const vatSale = [
+  "PINE STORE",
+  "SALES RECEIPT",
+  "Date. 12-Mar-23",
+  "Time. 19:45",
+  "Item Name Qty Price Total",
+  "Linen shirt",
+  "1234567890123 1 125.00 100.00",
+  "Total Items 1",
+  "Total Without VAT. LE 90.00",
+  "Sales VAT (11%). LE 10.00",
+  "Total Amount. LE 100.00",
+  "Cash (EGP) LE 110.00",
+  "Change back (Cash (EGP)) LE 10.00",
+  "Congratulations! You have saved",
+];
+const vatBill = skuVatSale(p, vatSale);
+assert.equal(vatBill?.billDate?.slice(0, 10), "2023-03-12");
+assert.equal(vatBill?.items[0].amount, "100.00");
+assert.equal(vatBill?.currency, "EGP");
+assert.notEqual(
+  inspectBankingScreenshot(vatSale.join("\n")).kind,
+  "screen_only",
+);
+assert.equal(
+  inspectBankingScreenshot("Congratulations! You have saved").kind,
+  "screen_only",
+);
+for (const [from, to] of [
+  ["Items 1", "Items 2"],
+  ["LE 90.00", "LE 99.00"],
+  ["LE 110.00", "LE 100.00"],
+]) {
+  assert.equal(
+    skuVatSale(
+      p,
+      vatSale.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+const classes = [
+  "ST# 7 TR# 995",
+  "SHIRT 123456789012 F4.00 X",
+  "REDUCED TO CLEAR WAS 5.00",
+  "BREAD O23456789012 F3.00 Y",
+  "SUBTOTAL7.00",
+  "TAX 1 5.0 % 0.20",
+  "TAX 2 2.0 % 0.06",
+  "TOTAL.o 7.26",
+  "DEBIT TEND 7.26",
+  "CHANGE DUE 0.00",
+  "# ITEMS SOLD 2",
+];
+assert.deepEqual(
+  classPricedRegister(p, classes)?.items.map((i) => i.amount),
+  ["4.00", "3.00", "0.20", "0.06"],
+);
+for (const [from, to] of [
+  ["5.0 %", "3.0 %"],
+  ["SOLD 2", "SOLD 3"],
+  ["3.00 Y", "3.00 X"],
+  ["DUE 0.00", "DUE 0.01"],
+]) {
+  assert.equal(
+    classPricedRegister(
+      p,
+      classes.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+
+assert.deepEqual(
+  resolveReceiptPurchaseDateRoles("Car wash code\nGood thru Tue 01/17/17"),
+  { date: null },
+);
+assert.deepEqual(
+  resolveReceiptPurchaseDateRoles(
+    "Purchase date: 2026-04-10\nVoucher good thru 2026-04-11",
+  ),
+  { date: "2026-04-10" },
+);
+
+const joinedFare = fareSlip.join("\n")
+  .replace(/\n\$/g, " $")
+  .replace("PICK UP", "PICK P")
+  .split("\n");
+assert.equal(approvedTaxiFare({ ...p, currency: "USD" }, joinedFare)?.currency, "AUD");
+assert.equal(approvedTaxiFare({ ...p, currency: "USD" }, [...joinedFare, "Currency conversion USD"]), null);
+assert.equal(approvedTaxiFare({ ...p, currency: "CAD" }, joinedFare), null);
+assert.equal(approvedTaxiFare({ ...p, currency: "USD" }, joinedFare.filter(s => s !== "INC GST")), null);
+
+const localPrices = "Cairo, Egypt\nWater 600 ml 2.000@5.00 L.E 10 L.E\nJuice 2.000@10.00 L.E 20 L.E\nTotal: 30.00";
+assert.equal(readPrintedReceiptCurrency(localPrices)?.currency, "EGP");
+assert.equal(readPrintedReceiptCurrency(localPrices.replace("Cairo, Egypt", "Paris")), null);
+assert.equal(readPrintedReceiptCurrency("Cairo, Egypt\nLE MONDE\nTotal: 30.00"), null);

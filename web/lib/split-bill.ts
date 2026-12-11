@@ -905,7 +905,11 @@ const parseAmountFromLine = (line: string) => {
       .reverse()
       .map((match) => match[0] ?? null)
       .find((token) => token !== null && (/(?:\.\d{1,2}|-\d{2})$/.test(token) || /^\d{3,}$/.test(token))) ?? null;
-  return parseReceiptAmountToken(amountToken);
+  // A payment reference or card identifier can occupy the price column
+  // when OCR merges rows. Receipts store money in integer minor units.
+  // Do not turn an unrepresentable identifier into a rounded item price.
+  const value = parseReceiptAmountToken(amountToken);
+  return value !== null && Number.isSafeInteger(Math.round(value * 100)) ? value : null;
 };
 
 const parseSummaryAmountFromLine = (line: string, options?: { keywordPattern?: RegExp; standaloneAmount?: boolean }) => {

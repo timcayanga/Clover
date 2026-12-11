@@ -1,4 +1,10 @@
 import {
+  approvedTaxiFare,
+  taxiTerminalSale,
+  skuVatSale,
+  barcodeExtensions,
+} from "./receipt-priced-goods";
+import {
   registerBasket,
   cardCounterBasket,
   wrappedSkuBasket,
@@ -16,6 +22,7 @@ import {
   weekdayPurchaseDate,
 } from "./receipt-date-evidence";
 import {
+  classPricedRegister,
   upcRegister,
   countedCashTable,
   countedTaxClassTable,
@@ -513,10 +520,15 @@ export function recoverWordRows(
   if (
     !words.length ||
     !p.requiresReview ||
-    !eligible(p, text) ||
+    !eligible(
+      p,
+      text.replace(/^keep receipt for refund\/exchange,?$/gim, ""),
+    ) ||
     p.currency === "MIXED" ||
     p.rounding ||
-    classifyUnsettledPurchaseDocument(text)
+    /\b(?:declined|cancelled|unpaid|partial payment|void|refund issued)\b/i.test(
+      text,
+    )
   )
     return p;
   // Geometry may reorder tokens, but cannot introduce a new printed price.
@@ -527,6 +539,25 @@ export function recoverWordRows(
       .sort()
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
+  const documentState = classifyUnsettledPurchaseDocument(text);
+  if (documentState) {
+    if (documentState !== "unverified_invoice") return p;
+    return (
+      approvedTaxiFare(
+        p,
+        words.map((row) => row.text.trim()),
+      ) ?? p
+    );
+  }
+  if (!p.checkedLayout) {
+    const rows = words.map((row) => row.text.trim());
+    const sale =
+      approvedTaxiFare(p, rows) ??
+      taxiTerminalSale(p, rows) ??
+      skuVatSale(p, rows) ??
+      barcodeExtensions(p, rows);
+    if (sale) return sale;
+  }
   if (p.currency === "USD" && !p.billDate && !p.disputedSaleDate) {
     const rows = words.map((row) => row.text.trim());
     const stamps = rows.filter((row) =>
@@ -610,6 +641,7 @@ export function recoverWordRows(
       wrappedSkuBasket(p, texts) ??
       registerBasket(p, texts) ??
       indentedMenuBasket(p, normalized) ??
+      classPricedRegister(p, texts) ??
       upcRegister(p, texts) ??
       countedTaxClassTable(p, texts) ??
       detachedTaxMenu(p, texts) ??

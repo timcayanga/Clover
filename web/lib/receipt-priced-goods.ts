@@ -1,0 +1,297 @@
+import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
+import type { ReceiptPreviewResult as Bill } from "./split-bill";
+import { amount, balanced, sum } from "./receipt-checked-layout";
+import { meta } from "./receipt-layout-features";
+
+// The exchange-rate row corroborates the currency and payable. A separate
+// barcode/quantity row must immediately precede each printed extension.
+export function barcodeExtensions(p: Bill, rows: string[]): Bill | null {
+  const end = rows.findIndex((row) => /^total\s*:\s*\d+[.]\d{2}$/i.test(row));
+  if (end < 2) return null;
+  const total = amount(rows[end].match(/\d+[.]\d{2}$/)![0]);
+  const count = /^items\s*:\s*(\d+)$/i.exec(rows[end + 1] ?? "");
+  const tender =
+    /^1\s*[*x]\s*(\d+\.\d{2})\s+([A-Z]{3})\s+rate\s*=\s*1(?:\.0+)?$/i.exec(
+      rows[end + 3] ?? "",
+    );
+  if (
+    !count ||
+    Number(count[1]) < 1 ||
+    Number(count[1]) > 100 ||
+    !tender ||
+    tender[2] !== p.currency ||
+    amount(tender[1]) !== total ||
+    amount(rows[end + 2]?.match(/\s(\d+\.\d{2})$/)?.[1] ?? "") !== total
+  )
+    return null;
+  const start = end - Number(count[1]) * 2;
+  if (
+    start < 0 ||
+    rows.slice(0, start).some((row) => /^\d{8,14}\s+\d+\b/.test(row))
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (let i = start; i < end; i += 2) {
+    const sku =
+      /^\d{8,14}\s+(\d{1,3})(?:\s*[x×]\s*(\d+\.\d{2}))?\s+V[0-9O]$/i.exec(
+        rows[i],
+      );
+    const item = /^(.+?)\s+(\d+\.\d{2})$/.exec(rows[i + 1]);
+    if (
+      !sku ||
+      !item ||
+      Number(sku[1]) < 1 ||
+      !/\p{L}{2}/u.test(item[1]) ||
+      meta.test(item[1]) ||
+      (sku[2]
+        ? Number(sku[1]) * amount(sku[2]) !== amount(item[2])
+        : Number(sku[1]) !== 1)
+    )
+      return null;
+    // In a product weight, the character before kg/g/ml must be a number.
+    const description = item[1].replace(/\b[lI](kg|ml)\b/g, "1$1");
+    items.push({
+      description,
+      amount: item[2],
+      quantity: Number(sku[1]),
+      unitPrice: sku[2] ?? null,
+    });
+  }
+  const candidate = balanced(p, items, total);
+  if (!candidate) return null;
+  const printedDomain = rows.flatMap((row) =>
+    [...row.matchAll(/\bwww\.([a-z0-9-]+)\.[a-z]{2,}\b/gi)].map((m) =>
+      m[1].toLowerCase(),
+    ),
+  );
+  const merchant = rows
+    .slice(0, 5)
+    .map((row) => row.split(/[,;]/)[0].trim())
+    .find(
+      (name) =>
+        /^[\p{L}][\p{L} &'.-]{2,55}$/u.test(name) &&
+        printedDomain.includes(name.toLowerCase().replace(/[^a-z0-9]/g, "")),
+    );
+  // The footer's register ID sometimes embeds the sale date. Two possible
+  // regional interpretations are safe to resolve only if exactly one occurs.
+  let billDate = p.billDate;
+  const dateHeader = rows.findIndex((row) =>
+    /^date time store p[o0]s receipt$/i.test(row),
+  );
+  const stamp =
+    dateHeader >= 0 &&
+    /^(\d{2})[.](\d{2})[.](20\d{2}) \d{2}:\d{2}\b/.exec(
+      rows[dateHeader + 1] ?? "",
+    );
+  if (!billDate && !p.disputedSaleDate && stamp) {
+    const ids = rows
+      .slice(dateHeader + 2)
+      .filter((row) => /^\d{18,40}$/.test(row));
+    const dates = [
+      ...new Set([
+        stamp[3] + stamp[2] + stamp[1],
+        stamp[3] + stamp[1] + stamp[2],
+      ]),
+    ].filter((date) => ids.some((id) => id.includes(date)));
+    if (dates.length === 1) {
+      const iso = dates[0].replace(
+        /^(....)(..)(..)$/,
+        "$1-$2-$3T00:00:00.000Z",
+      );
+      const d = new Date(iso);
+      if (Number.isFinite(d.getTime()) && d.toISOString() === iso)
+        billDate = iso;
+    }
+  }
+  return { ...candidate, merchantName: merchant ?? p.merchantName, billDate };
+}
+
+// A terminal slip can contain the fare, fee and tax-inclusive total. The
+// card ID, pick-up/drop-off fields and batch metadata are outside the basket.
+export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
+  if (
+    !rows.some((s) => /^taxi (?:nu+mber|no\.?|id)\b/i.test(s)) ||
+    !rows.some((row) => /^TAX INVOICE$/i.test(row)) ||
+    !rows.some((row) => /^DROP OFF(?:$|:)/i.test(row)) ||
+    !rows.some((s) => /^approved\s+0+$/i.test(s))
+  )
+    return null;
+  const start = rows.findIndex((s) => /^fare\s+\$\d+\.\d{2}$/i.test(s));
+  if (start < 0) return null;
+  const table = rows.slice(start).join("\n");
+  const matched =
+    /^fare\s+\$(\d+\.\d{2})\ntotal fare\s+\$(\d+\.\d{2})\ninc gst\nservice fee\s+\$(\d+\.\d{2})\ninc gst\ntotal ([A-Z]{3})\s+\$(\d+\.\d{2})\napproved 0+\b/i.exec(
+      table,
+    );
+  // A clearly labeled AUD payable can disambiguate a lone dollar sign.
+  // Keep competing printed currencies and existing review flags in review.
+  const printedAud = matched?.[4] === "AUD" && p.currency === "USD" && !p.currencyWarning &&
+    !rows.some(row => /\b(?:USD|NZD|CAD|SGD|HKD|EUR|GBP|DCC|conversion|exchange rate)\b|US\$/i.test(row));
+  if (!matched || matched[1] !== matched[2] || (!printedAud && p.currency !== matched[4]))
+    return null;
+  const result = balanced(
+    printedAud ? { ...p, currency: "AUD" } : p,
+    [
+      { description: "Fare", amount: matched[1] },
+      { description: "Service Fee", amount: matched[3] },
+    ],
+    amount(matched[5]),
+  );
+  if (!result) return null;
+  const heading =
+    rows[0]?.toUpperCase() === "TAX INVOICE" &&
+    /^[\p{L}][\p{L} &'.-]{2,50}$/u.test(rows[1] ?? "") &&
+    !meta.test(rows[1])
+      ? rows[1]
+      : p.merchantName;
+  return { ...result, merchantName: heading };
+}
+
+// Canadian Interac receipts can list the fare simply as "Amount". An
+// approved terminal slip, a taxi heading and a Canadian province identify
+// the context. Never turn a general card slip into itemized merchandise.
+export function taxiTerminalSale(p: Bill, rows: string[]): Bill | null {
+  const header = rows.slice(0, 7);
+  const merchant = header.find(
+    (s) => /^[\p{L}][\p{L} '&.-]{2,60}$/u.test(s) && /\btaxi\b/i.test(s),
+  );
+  if (
+    !merchant ||
+    !header.some((s) => /\b(?:ON|BC|AB|QC|MB|SK|NS|NB|NL|PE)\b/.test(s)) ||
+    !rows.some((s) => /\binterac\b/i.test(s)) ||
+    !rows.some((s) => /^(?:\d+ )?approved\b/i.test(s)) ||
+    !["CAD", "USD"].includes(p.currency) ||
+    rows.some((s) => /\b(?:USD|US DOLLARS|DCC)\b/i.test(s))
+  )
+    return null;
+  const at = rows.findIndex((s) => /^amount\s+\$\s*\d+\.\d{2}$/i.test(s));
+  if (at < 0) return null;
+  const match =
+    /^amount\s+\$\s*(\d+\.\d{2})\ntip\s+\$\s*(\d+\.\d{2})\n(?:surcharge\s+\$\s*(\d+\.\d{2})\n)?total\s+\$\s*(\d+\.\d{2})(?:\n|$)/i.exec(
+      rows.slice(at).join("\n"),
+    );
+  if (
+    !match ||
+    rows.filter((s) => /^total\s+\$/.test(s.toLowerCase())).length !== 1
+  )
+    return null;
+  const items = [{ description: "Amount", amount: match[1] }];
+  if (match[3]) items.push({ description: "Surcharge", amount: match[3] });
+  if (p.tip && amount(p.tip) !== amount(match[2])) return null;
+  const date = singlePrintedPurchaseDate(rows.join("\n"));
+  if (date && p.billDate && p.billDate.slice(0, 10) !== date.slice(0, 10))
+    return null;
+  return balanced(
+    {
+      ...p,
+      total: p.total === match[1] ? null : p.total,
+      currency: "CAD",
+      tip: null,
+      billDate: p.billDate ?? date,
+    },
+    items,
+    amount(match[4]),
+    { tip: amount(match[2]), merchant },
+  );
+}
+
+// Clothing and other SKU tills put the product description above a row
+// containing the barcode, quantity, list price and extension. A markdown
+// can make the extension smaller than the list price.
+export function skuVatSale(p: Bill, rows: string[]): Bill | null {
+  const start = rows.findIndex((s) =>
+    /^ite[mn] na[mn]e qty price total$/i.test(s),
+  );
+  const end = rows.findIndex((s) => /^total ite[mn]s[. :]+\d+$/i.test(s));
+  if (
+    !["EGP", "USD"].includes(p.currency) ||
+    rows.some((s) => /\b(?:USD|EUR|GBP|CAD|FX conversion)\b/i.test(s)) ||
+    start < 0 ||
+    end <= start ||
+    end - start > 201 ||
+    !rows.some((s) => /^sales receipt$/i.test(s))
+  )
+    return null;
+  const count = Number(rows[end].match(/\d+$/)![0]);
+  if (count < 1 || end !== start + 1 + count * 2) return null;
+  const items: Bill["items"] = [];
+  for (let i = start + 1; i < end; i += 2) {
+    const name = rows[i],
+      row = /^\d{8,14}\s+(?:(\d{1,3})\s+)?(\d+\.\d{2})\s+(\d+\.\d{2})$/.exec(
+        rows[i + 1],
+      );
+    if (
+      !row ||
+      !/\p{L}{2}/u.test(name) ||
+      meta.test(name) ||
+      (row[1] && Number(row[1]) < 1) ||
+      Number(row[1] ?? 1) * amount(row[2]) < amount(row[3])
+    )
+      return null;
+    items.push({
+      description: name,
+      amount: row[3],
+      quantity: row[1] ? Number(row[1]) : null,
+    });
+  }
+  const net = /^tota[l!] without vat[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+    rows[end + 1] ?? "",
+  );
+  const vat = /^sales [vu]at\s*\([^)]{1,8}\)[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+    rows[end + 2] ?? "",
+  );
+  const pay = /^total a[mn]ount[ .:]+LE\s+(\d+\.\d{2})$/i.exec(
+    rows[end + 3] ?? "",
+  );
+  if (
+    !net ||
+    !vat ||
+    !pay ||
+    amount(net[1]) + amount(vat[1]) !== amount(pay[1]) ||
+    sum(items) !== amount(pay[1])
+  )
+    return null;
+  let i = end + 4,
+    paid = 0;
+  for (; i < rows.length; i++) {
+    const tender = /^(?:cash|cards?)\s*\(EGP\s*\)\s*LE\s+(\d+\.\d{2})$/i.exec(
+      rows[i],
+    );
+    if (!tender) break;
+    paid += amount(tender[1]);
+  }
+  const change =
+    /^change back\s*\(cash\s*\(EGP\s*\)\)\s*LE\s+(\d+\.\d{2})$/i.exec(
+      rows[i] ?? "",
+    );
+  if (paid - (change ? amount(change[1]) : 0) !== amount(pay[1])) return null;
+  const footer = rows.slice(i + (change ? 1 : 0));
+  if (
+    footer.some((s) =>
+      /^(?:cash|card|change|total amount|refund|void|returned)\b/i.test(s),
+    )
+  )
+    return null;
+  if (p.tax && amount(p.tax) !== amount(vat[1])) return null;
+  const head = rows.slice(0, start);
+  const dated = head.filter((line) =>
+    /^date[.: ]+\d{1,2}-[a-z]{3}-\d{2}$/i.test(line),
+  );
+  const clock = /^ti[mn]e[ .:]+(?:[01]?\d|2[0-3]):[0-5]\d$/i;
+  const stamp =
+    dated.length === 1 && clock.test(head[head.indexOf(dated[0]) + 1] ?? "")
+      ? dated[0].replace(/^date[.: ]+/i, "").replace(/-(\d{2})$/, "-20$1")
+      : null;
+  const date = singlePrintedPurchaseDate(
+    stamp
+      ? head.map((line) => (line === dated[0] ? stamp : line)).join("\n")
+      : head.join("\n"),
+  );
+  if (date && p.billDate && p.billDate.slice(0, 10) !== date.slice(0, 10))
+    return null;
+  return balanced(
+    { ...p, tax: null, currency: "EGP", billDate: p.billDate ?? date },
+    items,
+    amount(pay[1]),
+  );
+}

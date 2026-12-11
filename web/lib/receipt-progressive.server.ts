@@ -1,3 +1,4 @@
+import { approvedTaxiFare, taxiTerminalSale, skuVatSale } from "./receipt-priced-goods";
 import { repeatedSkuSale } from "./receipt-counted-table";
 import { cashDecimalEvidence } from "./receipt-checked-visual.server";
 import { orderReceiptOpticalLines } from "./local-receipt-ocr-envelope";
@@ -148,6 +149,27 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   if (!primary?.complete || primary.pagesRead !== 1 || primary.totalPages !== 1) return null;
   const preview = parsed.preview;
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
+  // Preserve an independently reconciled terminal or itemized register
+  // preview. The original bytes must match, and the receipt must show the
+  // merchant, purchase date and payment. The bill remains editable.
+  if (preview.checkedLayout && preview.requiresReview && preview.itemAmountsNeedReview &&
+      !preview.disputedSaleDate && !preview.currencyWarning &&
+      primary.wordRows?.length && primary.opticalLines?.length && preview.billDate &&
+      !/\b(?:unpaid|declined|refund|partial|void|reversed|cancelled|outstanding)\b/i.test(text) &&
+      !hasConflictingReceiptTotalReading(primary.opticalLines)) {
+    const rows = primary.wordRows.map(row=>row.text.trim());
+    const fare = preview.currency === "AUD" ? approvedTaxiFare(preview,rows) : null;
+    const terminal = preview.currency === "CAD" ? taxiTerminalSale(preview,rows) : null;
+    const sku = preview.currency === "EGP" ? skuVatSale({...preview,billDate:null},rows) : null;
+    const checked = fare ?? terminal ?? sku;
+    const dateSeen = fare ? rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) :
+      sku ? sku.billDate === preview.billDate :
+      terminal && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
+    if (checked && dateSeen && rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase()) &&
+        JSON.stringify(checked.items) === JSON.stringify(preview.items) && checked.total === preview.total) {
+      return {verified:preview,suggestion:null};
+    }
+  }
   if (
     classifyUnsettledPurchaseDocument(text) ||
     /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(withoutExchangePolicy(text))) ||
