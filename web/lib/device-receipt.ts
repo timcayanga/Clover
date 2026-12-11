@@ -36,6 +36,7 @@ import { contradictsLocalizedTotal } from "./localized-photo-total";
 import { decimalReceiptSuggestion } from "./decimal-receipt";
 import { regionalSuggestion } from "./regional-receipt";
 import { deviceRegisterPreview, pairedRegisterText } from "../../shared/register-preview";
+import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
 import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
@@ -574,8 +575,16 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   const suggested = layoutSuggestion(recoverBalancedSequence(recovered));
   const primary = evidence && typeof evidence === "object" && "primary" in evidence
     ? normalizeDeviceTextEvidence(evidence.primary) : null;
-  const preview = primary?.complete && primary.wordRows?.length
+  let preview = primary?.complete && primary.wordRows?.length
     ? recoverWordRows(suggested, primary.wordRows) : suggested;
+  if (primary?.complete && primary.opticalLines?.length && preview.requiresReview &&
+      !preview.checkedLayout && (!preview.items.length || !preview.total)) {
+    const aligned = alignReceiptPriceRows(primary.opticalLines);
+    if (aligned.length) {
+      const candidate = recoverWordRows(preview, aligned);
+      if (candidate.checkedLayout && candidate.total && candidate.items.length) preview = candidate;
+    }
+  }
   if (primary?.complete && primary.source === "google_mlkit" && preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate &&
       evidence && typeof evidence === "object" && "dateView" in evidence) {
     const view = normalizeDeviceTextEvidence(evidence.dateView);

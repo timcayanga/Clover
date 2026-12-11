@@ -12,10 +12,14 @@ export function isReceiptCurrencyCode(value: string) {
 const marks: Record<string, string> = {
   "₱": "PHP", "PHP": "PHP", "US$": "USD", "HK$": "HKD", "S$": "SGD",
   "A$": "AUD", "NZ$": "NZD", "C$": "CAD", "NT$": "TWD",
-  "RUPIAH": "IDR", "PESO FILIPINO": "PHP", "€": "EUR", "£": "GBP", "฿": "THB", "₩": "KRW", "원": "KRW", "₫": "VND",
+  "E£": "EGP", "EG£": "EGP", "RUPIAH": "IDR", "PESO FILIPINO": "PHP", "€": "EUR", "£": "GBP", "฿": "THB", "₩": "KRW", "원": "KRW", "₫": "VND",
   "₹": "INR", "RP": "IDR", "RM": "MYR", "円": "JPY", "元": "CNY",
 };
-const token = /(?<![\p{L}])(?:(?:US|HK|NZ|NT|S|A|C)\$|(?:rupiah|peso filipino|[A-Z]{3}|Rp\.?|RM)(?![\p{L}])|[₱$€£฿₩원₫₹¥円元])/giu;
+export function qualifiedReceiptCurrencyMark(value: string) {
+  const mark = value.trim().normalize("NFKC").toUpperCase();
+  return /^(?:EG?£|[A-Z]{1,2}\$)$/.test(mark) ? marks[mark] ?? null : null;
+}
+const token = /(?<![\p{L}])(?:EG?£|(?:US|HK|NZ|NT|S|A|C)\$|(?:rupiah|peso filipino|[A-Z]{3}|Rp\.?|RM)(?![\p{L}])|[₱$€£฿₩원₫₹¥円元])/giu;
 const saleTotal = /^(?:bill\s+amount|grand\s+total|bill\s+total|total(?:\s+(?:amount|paid|due|bayar))?|amount\s+(?:due|paid|to\s+pay)|sale\s+amount|jumlah\s+bayar|合計|결제금액|합\s*계)(?=$|[\s:：=\d₱$€£฿₩₫₹¥])/iu;
 const declaredCurrency = /^\s*(?:(?:sale|transaction|purchase|receipt)\s+)?currency\s*[:：=]/iu;
 const secondaryAmount = /^(?:\W*\b(?:cash|change|tender(?:ed)?|card(?: payment)?|payment(?:\s+(?:amount|currency))?|refund|settlement|dcc|conversion|exchange rate|equivalent|converted|balance|promo(?:tion)?|coupon|voucher|rewards?)\b)|^(?:points?\s+(?:earned|balance)|(?:amount|total)\s+(?:in|converted))\b/iu;

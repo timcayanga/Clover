@@ -1,9 +1,14 @@
+import { normalizeCurrencyCode } from "../lib/split-bill";
+import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
+import { inclusivePriceTable } from "../lib/receipt-extended-price-tables";
+import { tripBreakdown } from "../lib/receipt-trip-breakdown";
 import { repeatedReceiptBrand } from "../../shared/receipt-printed-brand";
 import { weightTableFromBlocks } from "../lib/receipt-weight-columns";
 import { recoverLabeledDate } from "../lib/receipt-date-evidence";
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
 import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
 import {
+  taggedInventorySale,
   barcodeExtensions,
   approvedTaxiFare,
   taxiTerminalSale,
@@ -1768,3 +1773,189 @@ const branchReceipt = ["Harbor Store", "Sales Receipt", "Customer Name: Default"
 assert.equal(repeatedReceiptBrand("Harbor Store", branchReceipt), null);
 assert.equal(repeatedReceiptBrand("A place to shop", branchReceipt), "Harbor Group");
 assert.equal(repeatedReceiptBrand("A place to shop", branchReceipt.map(row => row.replace("Customer Name: Default", "Customer Name: Customer A"))), null);
+
+const trip = [
+  "City Rides",
+  "August 19, 2024",
+  "Total $15.00",
+  "Trip fare $10.00",
+  "Subtotal $10.00",
+  "Booking fee $2.50",
+  "Airport fee $2.50",
+  "Payments",
+  "Visa",
+  "$15.00",
+];
+const dated = { ...p, billDate: "2024-08-19T00:00:00Z" };
+assert.deepEqual(
+  tripBreakdown(dated, trip)?.items.map((i) => i.amount),
+  ["10.00", "2.50", "2.50"],
+);
+assert.equal(tripBreakdown(dated, trip.slice(0, -1)), null);
+assert.equal(
+  tripBreakdown(
+    dated,
+    trip.filter((r) => !r.startsWith("Airport")),
+  ),
+  null,
+);
+assert.equal(tripBreakdown({ ...dated, currency: "EGP" }, trip), null);
+assert.equal(
+  tripBreakdown(
+    dated,
+    trip.map((r) => r.replace("Subtotal $10", "Subtotal $12")),
+  ),
+  null,
+);
+const columns = [
+  "Small Shop",
+  "Description Price Qty Total",
+  "===== =====",
+  "Green Tea LE7.00 1 LE7.0o",
+  "Water 1.5 LE7.00 1 LE7.00",
+  "Total Amount LE14.00",
+  "Net Amnount LE14.00",
+  "Cash(Egypt) Tendered LE100.00",
+  "Change Cash(Egypt) LE86.00",
+];
+const egyptColumnInput = { ...p, currency: "EGP", currencyMentions: ["EGP"] };
+assert.deepEqual(
+  recoverDamagedPriceColumns(egyptColumnInput, columns)?.items.map(
+    (i) => i.description,
+  ),
+  ["Green Tea", "Water 1.5"],
+);
+assert.equal(
+  recoverDamagedPriceColumns(
+    egyptColumnInput,
+    columns.map((r) => r.replace("Amnount LE14", "Amnount LE12")),
+  ),
+  null,
+);
+
+const tiltedCoffee = [
+  "Qty Item Price",
+  "1 Coffee EGP 40.00",
+  "Almond Milk EGP 10.00",
+  "Full Cream 120",
+  "Subtotal EGP 43.86",
+  "VAT(14.0%) EGP 6.14",
+  "Total EGP 50,.00",
+  "Payment - Cash EGP 50.00",
+  "Products Count 1",
+];
+assert.deepEqual(
+  inclusivePriceTable(egyptColumnInput, tiltedCoffee)?.items.map(
+    (i) => i.description,
+  ),
+  ["Coffee", "Almond Milk Full Cream 120"],
+);
+assert.equal(
+  inclusivePriceTable(
+    egyptColumnInput,
+    tiltedCoffee.map((r) => r.replace("Cash EGP 50", "Cash EGP 49")),
+  ),
+  null,
+);
+assert.equal(
+  inclusivePriceTable(
+    egyptColumnInput,
+    tiltedCoffee.map((r) => r.replace("Count 1", "Count 2")),
+  ),
+  null,
+);
+
+const offsetBoxes = Array.from({ length: 5 }, (_, i) => {
+  const top = 0.1 + i * 0.1;
+  return [
+    {
+      text: "Product " + i,
+      box: [0.1, top, 0.25, top + 0.025] as [number, number, number, number],
+    },
+    {
+      text: i + ".50",
+      box: [0.7, top + 0.028, 0.8, top + 0.053] as [
+        number,
+        number,
+        number,
+        number,
+      ],
+    },
+  ];
+}).flat();
+const pairs = alignReceiptPriceRows(offsetBoxes);
+assert.deepEqual(
+  pairs.map((row) => row.text),
+  Array.from({ length: 5 }, (_, i) => "Product " + i + " " + i + ".50"),
+);
+assert.deepEqual(pairs[0].box, [0.1, 0.1, 0.8, offsetBoxes[1].box[3]]);
+assert.deepEqual(alignReceiptPriceRows(offsetBoxes.slice(0, 6)), []);
+assert.equal(tripBreakdown(dated, [...trip, "Mastercard", "$15.00"]), null);
+
+for (const [mark, code] of [
+  ["E£", "EGP"],
+  ["EG£", "EGP"],
+  ["HK$", "HKD"],
+  ["A$", "AUD"],
+  ["C$", "CAD"],
+]) {
+  assert.equal(normalizeCurrencyCode(mark), code);
+  assert.equal(
+    readPrintedReceiptCurrency("Total " + mark + " 32.00")?.currency,
+    code,
+  );
+}
+assert.equal(normalizeCurrencyCode("£"), "GBP");
+const rideSubject = "Your Sunday evening trip with City Rides";
+const rideEmail = [
+  "Mail",
+  rideSubject,
+  "CITY RIDES",
+  "Thanks for choosing City Rides, Alex",
+];
+assert.equal(repeatedReceiptBrand(rideSubject, rideEmail), "City Rides");
+assert.equal(repeatedReceiptBrand(rideSubject, rideEmail.slice(0, -1)), null);
+assert.equal(repeatedReceiptBrand("Regional Taxi", rideEmail), null);
+const detachedPriceColumn = vatSale.flatMap((row) => {
+  if (row === "Item Name Qty Price Total")
+    return ["Total (", "Item Name Qty Price"];
+  if (row.startsWith("123456789")) return ["1234567890123 125.00", "100.00"];
+  return [row.replace("Total Amount.", "Total Andunt.")];
+});
+assert.equal(skuVatSale(p, detachedPriceColumn)?.items[0]?.amount, "100.00");
+assert.equal(
+  skuVatSale(
+    p,
+    detachedPriceColumn.filter((row) => row !== "100.00"),
+  ),
+  null,
+);
+const inventoryReceipt = [
+  "City Shop",
+  "COTTON SHIRT",
+  "1234567 E£ 199.00",
+  "RFID : 00002677",
+  "Total ES 199. 00",
+  "1 Item(s)",
+  "Card E 199.00",
+  "RATE VAT AMT AMT EXCL",
+  "14% E£ 24.44 E£ 174.56",
+];
+const inventoryInput = { ...dated, currency: "EGP", currencyMentions: ["EGP"] };
+assert.deepEqual(taggedInventorySale(inventoryInput, inventoryReceipt)?.items, [
+  { description: "COTTON SHIRT", amount: "199.00" },
+]);
+for (const other of ["Card E 198.00", "2 Item(s)", "14% E£ 24.44 E£ 174.55"]) {
+  const index = other.startsWith("Card")
+    ? 6
+    : other.startsWith("2 Item")
+      ? 5
+      : 8;
+  assert.equal(
+    taggedInventorySale(
+      inventoryInput,
+      inventoryReceipt.map((r, i) => (i === index ? other : r)),
+    ),
+    null,
+  );
+}

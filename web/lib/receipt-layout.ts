@@ -1,3 +1,4 @@
+import { tripBreakdown } from "./receipt-trip-breakdown";
 import { weightTableFromBlocks } from "./receipt-weight-columns";
 import { priceBeforeQuantityTable, inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
@@ -5,6 +6,7 @@ import {
   approvedTaxiFare,
   taxiTerminalSale,
   skuVatSale,
+  taggedInventorySale,
   barcodeExtensions,
 } from "./receipt-priced-goods";
 import {
@@ -558,6 +560,8 @@ export function recoverWordRows(
   if (!p.checkedLayout) {
     const rows = words.map((row) => row.text.trim());
     const sale =
+      tripBreakdown(p, rows) ??
+      taggedInventorySale(p, rows) ??
       weightTableFromBlocks(p, originalBoxes, rows) ??
       terminalChargeSummary(p, rows) ??
       countedBalanceDue(p, rows) ??

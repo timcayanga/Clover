@@ -10,6 +10,7 @@ import { withoutExchangePolicy } from "./receipt-counted-sale";
 import {supportedPhoneTable} from "./receipt-balanced-columns";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { cashlessGstTable } from "./receipt-cashless-gst";
+import { tripBreakdown } from "./receipt-trip-breakdown";
 import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { corroboratesTaxTable, readGuestCheck } from "./receipt-tax-columns";
 import { corroboratedMenuSpelling } from "./receipt-word-wrap";
@@ -163,11 +164,16 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     const terminal = preview.currency === "CAD" ? taxiTerminalSale(preview,rows) : null;
     const sku = preview.currency === "EGP" ? skuVatSale({...preview,billDate:null},rows) : null;
     const card = preview.currency === "CAD" ? tippedCardSale({...preview,billDate:null},rows) : null;
-    const checked = fare ?? terminal ?? sku ?? card;
+    // Route the itemized ride locally only with an explicit currency code,
+    // settled tender, printed merchant and a single independently readable date.
+    const trip = rows.some(row => row.startsWith("Trip fare " + preview.currency + " ")) &&
+      !classifyUnsettledPurchaseDocument(text) ? tripBreakdown({...preview, merchantName:null}, rows) : null;
+    const checked = fare ?? terminal ?? sku ?? card ?? trip;
     const dateSeen = fare ? rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) :
       card ? card.billDate === preview.billDate && card.merchantName === preview.merchantName :
       sku ? sku.billDate === preview.billDate :
-      terminal && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
+      (terminal || (trip && trip.merchantName === preview.merchantName && trip.tip === preview.tip)) &&
+        singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
     if (checked && dateSeen && rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase()) &&
         JSON.stringify(checked.items) === JSON.stringify(preview.items) && checked.total === preview.total) {
       return {verified:preview,suggestion:null};

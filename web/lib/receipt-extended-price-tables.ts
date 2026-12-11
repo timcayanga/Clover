@@ -116,40 +116,47 @@ export function inclusivePriceTable(p: Bill, rows: string[]) {
   if (start < 0) return null;
   const items: Bill["items"] = [];
   let i = start + 1;
-  const pattern = /^(\d{1,3}) (.+?) ([A-Z]{3}) (\d{1,7}\.\d{2})$/;
+  let counted = 0;
+  const pattern = /^(?:(\d{1,3}) )?(.+?) ([A-Z]{3}) (\d{1,7}\.\d{2})$/;
   while (i < rows.length) {
     const m = pattern.exec(rows[i]);
-    if (!m) break;
+    if (!m || /^subtotal$/i.test(m[2])) break;
     if (
-      +m[1] !== 1 ||
+      (m[1] ? +m[1] !== 1 : counted === 0) ||
       m[3] !== p.currency ||
       !/\p{L}/u.test(m[2]) ||
       meta.test(m[2]) ||
       amount(m[4]) <= 0
     )
       return null;
-    items.push({ description: m[2], quantity: 1, amount: m[4] });
+    if (m[1]) counted++;
+    let description = m[2];
     i++;
+    // A priced modifier can wrap inside the name column. Never absorb
+    // another priced row, heading, payment or amount into the description.
+    if (!m[1] && /^[\p{L}][\p{L} -]{1,30} \d{1,3}$/u.test(rows[i] ?? "") &&
+        !meta.test(rows[i])) description += " " + rows[i++];
+    items.push({description, quantity: 1, amount: m[4]});
   }
   if (items.length < 2 || !/^[A-Z]{3}$/.test(p.currency)) return null;
   const printed = (label: string) => {
     const match = new RegExp(
       "^" + label + " " + p.currency + " (\\d{1,7}\\.\\d{2})$",
       "i",
-    ).exec(rows[i++] ?? "");
+    ).exec((rows[i++] ?? "").replace(/(\d),\.(\d{2})$/, "$1.$2"));
     return match ? amount(match[1]) : NaN;
   };
   const net = printed("Subtotal");
   const tax = printed("VAT(?:\\(\\d+(?:\\.\\d+)?%\\))?");
   const gross = printed("Total");
   const cash = printed("Payment - Cash");
-  const change = printed("Change");
+  const change = /^Change /i.test(rows[i] ?? "") ? printed("Change") : 0;
   if (
     sum(items) !== gross ||
     net + tax !== gross ||
     cash - change !== gross ||
     (p.tax && amount(p.tax) !== tax) ||
-    rows[i] !== "Products Count " + items.length
+    rows[i] !== "Products Count " + counted
   )
     return null;
   // The printed breakdown remains available in the OCR envelope.

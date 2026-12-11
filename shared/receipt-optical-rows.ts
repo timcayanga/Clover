@@ -4,10 +4,10 @@ export function orderReceiptOpticalLines(lines: OpticalTextLine[]): string {
   return groupReceiptOpticalLines(lines).map(row => row.map(line => line.text).join(" ")).join("\n");
 }
 
-export function groupReceiptOpticalLines(lines: OpticalTextLine[]): OpticalTextLine[][] {
+export function groupReceiptOpticalLines<T extends OpticalTextLine>(lines: T[]): T[][] {
   const center = ({ box }: OpticalTextLine) => (box[1] + box[3]) / 2;
   const sorted = [...lines].sort((a, b) => center(a) - center(b) || a.box[0] - b.box[0]);
-  const rows: OpticalTextLine[][] = [];
+  const rows: T[][] = [];
   for (const line of sorted) {
     const row = rows.at(-1);
     const first = row?.[0];

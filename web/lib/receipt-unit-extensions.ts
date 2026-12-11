@@ -28,7 +28,7 @@ function minor(s: string) {
 // spelling independently in the store's printed sign-off before repairing it.
 function printedStoreHeading(current: string | null, rows: string[]) {
   const logo = rows[0] ?? "";
-  if (current !== logo || !/^([A-Z])\1[A-Z]{3,28}$/.test(logo)) return;
+  if ((current && current !== logo) || !/^(?:([A-Z])\1|[0-9][A-Z])[A-Z]{3,28}$/.test(logo)) return;
   const footer = rows.findIndex((row) =>
     /^thank you for shopping(?: at)?$/i.test(row),
   );
@@ -656,6 +656,7 @@ export function recoverDamagedPriceColumns(p: Bill, rows: string[]): Bill | null
   const normalized = (s: string) => s.toUpperCase().replace(/[IL]/g, "1").replace(/S/g, "5").replace(/O/g, "0").replace(",", ".");
   const items: Bill["items"] = [];
   let i = start + 1;
+  if (/^[= ─-]{3,}$/.test(rows[i] ?? "")) i++;
   while (i < rows.length) {
     const m = product.exec(rows[i]);
     if (!m) break;
@@ -685,16 +686,16 @@ export function recoverDamagedPriceColumns(p: Bill, rows: string[]): Bill | null
   });
   const cashIndex = tail.findIndex(row => tender.test(row));
   if (cashIndex < 1 || !change.test(tail[cashIndex + 1] ?? "") ||
-      tail.slice(0, cashIndex).some(row => !/^(?:sales\s*tax\b|salesTax\s|(?:t[oa][tl]al|n[eo]t) amount\b)/i.test(row))) return null;
+      tail.slice(0, cashIndex).some(row => !/^(?:sales\s*tax\b|salesTax\s|(?:t[oa][tl]al|n[eo]t) am(?:ou|nou)nt\b)/i.test(row))) return null;
   const cash = matches(tender), back = matches(change);
-  const payable = matches(new RegExp("^(?:t[oa][tl]al|n[eo]t) amount\\s*:?\\s*" + prefix + numberCell + "$", "i"));
+  const payable = matches(new RegExp("^(?:t[oa][tl]al|n[eo]t) am(?:ou|nou)nt\\s*:?\\s*" + prefix + numberCell + "$", "i"));
   const pay = sum(items);
   if (cash.length !== 1 || back.length !== 1 || !payable.length ||
       payable.some(v => minor(normalized(v)) !== pay) || minor(cash[0]) - minor(back[0]) !== pay) return null;
   const heading = rows[0]?.trim(), descriptor = rows[1]?.trim();
-  const merchant = heading && p.merchantName === heading &&
+  const merchant = printedStoreHeading(p.merchantName, rows) ?? (heading && p.merchantName === heading &&
     /^(?:FOOD|GROCERY|DEPARTMENT) STORES?$/i.test(descriptor) &&
     !/(?:food|grocery|department) stores?$/i.test(heading)
-    ? heading + " " + descriptor : undefined;
+    ? heading + " " + descriptor : undefined);
   return balanced(p, items, pay, {merchant});
 }

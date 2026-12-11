@@ -230,7 +230,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
       label,
     ) &&
       /^(?:LE\s*)?\d+\.\d{2}$/i.test(cell)) ||
-    (/^\d{8,14}\s+\d{1,3}\s+\d+\.\d{2}$/.test(label) &&
+    (/^\d{8,14}\s+(?:\d{1,3}\s+)?\d+\.\d{2}$/.test(label) &&
       /^\d+\.\d{2}$/.test(cell));
   rows = rows.flatMap((row, i) => {
     const previous = rows[i - 1] ?? "",
@@ -238,8 +238,9 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     if (needsCell(previous, row)) return [];
     return [needsCell(row, next) ? row + " " + next : row];
   });
-  const start = rows.findIndex((s) =>
-    /^ite[mn] na[mn]e qty price total$/i.test(s),
+  const start = rows.findIndex((s, i) =>
+    /^ite[mn] na[mn]e qty price total$/i.test(s) ||
+    (/^ite[mn] na[mn]e qty price$/i.test(s) && /^total\s*[(]?$/i.test(rows[i-1] ?? "")),
   );
   const end = rows.findIndex((s) => /^total ite[mn]s[. :]+\d*$/i.test(s));
   if (
@@ -288,7 +289,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     /^sales [vu]at\s*\([^)]{1,8}\)[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
       rows[end + 2] ?? "",
     );
-  const pay = /^total a[mn][oc]unt[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
+  const pay = /^total a[mn][ocd]unt[ .:]+(?:LE\s+)?(\d+\.\d{2})$/i.exec(
     rows[end + 3] ?? "",
   );
   if (
@@ -351,4 +352,33 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     items,
     amount(pay[1]),
   );
+}
+
+// Some retailers print the product name above its SKU and extended price,
+// then an RFID identifier on a third line. The VAT summary describes the
+// same sale and must not become a second set of products.
+export function taggedInventorySale(p: Bill, rows: string[]): Bill | null {
+  if (p.currency !== "EGP" || p.currencyWarning || !p.billDate ||
+      p.currencyMentions?.some(code => code !== "EGP")) return null;
+  const index = rows.findIndex(row => /^\d{1,3} items?\(s\)$/i.test(row));
+  if (index < 4) return null;
+  const count = parseInt(rows[index], 10);
+  if (count < 1 || count > 60) return null;
+  const printed = /^total (?:EG?£|ES) (\d{1,7}\. ?\d{2})$/i.exec(rows[index-1]);
+  const tender = /^card (?:EG?£|E) (\d{1,7}\.\d{2})$/i.exec(rows[index+1] ?? "");
+  const tax = /^\d{1,2}% EG?£ (\d{1,7}\.\d{2}) EG?£ (\d{1,7}\.\d{2})$/.exec(rows[index+3] ?? "");
+  if (!printed || !tender || !tax || !/^rate vat amt amt excl$/i.test(rows[index+2] ?? "")) return null;
+  const pay = amount(tender[1]);
+  if (amount(printed[1].replace(" ","")) !== pay || amount(tax[1]) + amount(tax[2]) !== pay ||
+      (p.tax && amount(p.tax) !== amount(tax[1]))) return null;
+  const start = index - 1 - 3 * count;
+  if (start < 1 || rows.filter(row=>/^RFID\s*:/i.test(row)).length !== count) return null;
+  const items: Bill["items"] = [];
+  for (let i=start; i<index-1; i+=3) {
+    const name = rows[i], sku = /^\d{5,14} EG?£ (\d{1,7}\.\d{2})$/.exec(rows[i+1]);
+    if (!sku || !/^RFID\s*:\s*\d{4,20}$/i.test(rows[i+2]) ||
+        !/\p{L}{2}/u.test(name) || meta.test(name) || name.length > 120) return null;
+    items.push({description:name,amount:sku[1]});
+  }
+  return balanced({...p,tax:null},items,pay);
 }

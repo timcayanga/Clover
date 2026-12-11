@@ -5,7 +5,7 @@ import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-phot
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { hasConflictingCashSettlement, readServiceRecapTable } from "./receipt-item-table";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
-import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
+import { inferReceiptLocationCurrency, qualifiedReceiptCurrencyMark, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
 import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
@@ -419,6 +419,9 @@ export const normalizeCurrencyCode = (value?: string | null) => {
   if (!value) {
     return "PHP";
   }
+
+  const qualified = qualifiedReceiptCurrencyMark(value);
+  if (qualified) return qualified;
 
   if (value.includes("₱")) {
     return "PHP";

@@ -590,3 +590,57 @@ import {
   );
   assert.equal(tradingHeading(legal, "Welcome\nDining Co Sdn Bhd"), legal);
 }
+
+{
+  const bytes = Buffer.from("sample ride receipt");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const rows = [
+    "City Rides",
+    "19 August 2024",
+    "Total EGP 35.00",
+    "Trip fare EGP 30.00",
+    "Subtotal EGP 30.00",
+    "Airport fee EGP 5.00",
+    "Payments",
+    "Mastercard 1234",
+    "EGP 35.00",
+    "19/08/2024 13:54",
+  ];
+  function read(lines: string[]) {
+    const boxes = lines.map((text, i) => ({
+      text,
+      confidence: 0.98,
+      box: [0.1, 0.05 + i * 0.06, 0.8, 0.085 + i * 0.06],
+    }));
+    return deviceBillRead(
+      {
+        sha256,
+        primary: {
+          version: 1,
+          source: "google_mlkit",
+          pagesRead: 1,
+          totalPages: 1,
+          complete: true,
+          durationMs: 160,
+          text: lines.join("\n"),
+          opticalLines: boxes,
+          wordRows: boxes,
+        },
+      },
+      "USD",
+      bytes,
+    );
+  }
+  const verified = read(rows)?.verified;
+  assert.equal(verified?.total, "35.00");
+  assert.deepEqual(
+    verified?.items.map((item) => item.amount),
+    ["30.00", "5.00"],
+  );
+  assert.equal(verified?.requiresReview, true);
+  assert.ok(
+    !read(rows.map((row) => (row === "EGP 35.00" ? "EGP 34.00" : row)))
+      ?.verified,
+  );
+  assert.ok(!read([...rows, "Unpaid"])?.verified);
+}

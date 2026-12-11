@@ -5,6 +5,17 @@ export function repeatedReceiptBrand(
   lines: string[],
 ): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  // Email subjects describe the ride. Use the operator only when the same
+  // brand appears on the receipt and in its printed acknowledgement.
+  const subject = lines.slice(0, 6).find(row => key(row) === key(current ?? ""));
+  const ride = /^your (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday) (?:morning|afternoon|evening|night) trip with ([\p{L}][\p{L} '&.-]{1,42})$/iu.exec(subject ?? "");
+  if (ride) {
+    const operator = key(ride[1]);
+    if (lines.some(row => key(row) === operator) && lines.some(row => {
+      const thanks = /^thanks for choosing ([^,!]{2,44})(?:[,!]|$)/i.exec(row);
+      return thanks && key(thanks[1]) === operator;
+    })) return ride[1].trim();
+  }
   // A storefront logo can be unreadable while its spelling remains printed
   // in the till address and the store's own domain. Only use the address
   // attached to the till's default customer, never a named customer's address.
