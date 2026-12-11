@@ -520,3 +520,40 @@ export function weekdayPurchaseDate(text: string) {
   const dates=[...new Set([toIsoDate(year,a,b),toIsoDate(year,b,a)])].filter((iso): iso is string => !!iso && new Date(iso+"T12:00:00Z").getUTCDay()===weekday);
   return dates.length === 1 ? dates[0]+"T00:00:00.000Z" : null;
 }
+
+// Request a second local view only for a damaged, explicitly labeled date.
+// A replacement must be printed clearly on that view and share the other
+// components with the original. Both readings remain in the optical evidence.
+export function damagedDateStamp(text: string) {
+  if (otherDateLabel.test(text) || validNumericReceiptDates(text).length)
+    return null;
+  const dates = [
+    ...text.matchAll(/^date\s*:\s*([\dO]{1,3})\/(\d{1,2})\/(20\d{2})\b/gim),
+  ];
+  if (
+    dates.length !== 1 ||
+    !/O/i.test(dates[0][1]) ||
+    Number(dates[0][2]) <= 12
+  )
+    return null;
+  return dates[0];
+}
+export function recoverLabeledDate(primary: string, detail: string) {
+  const damaged = damagedDateStamp(primary);
+  if (!damaged || otherDateLabel.test(detail)) return null;
+  const stamps = [
+    ...detail.matchAll(/^date\s*:\s*(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/gim),
+  ];
+  if (stamps.length !== 1 || validNumericReceiptDates(detail).length !== 1)
+    return null;
+  const [, month, day, year] = stamps[0];
+  if (
+    day !== damaged[2] ||
+    year !== damaged[3] ||
+    ![damaged[1].replace(/O/gi, ""), damaged[1].replace(/O/gi, "0")].includes(
+      month,
+    )
+  )
+    return null;
+  return toIsoDate(Number(year), Number(month), Number(day));
+}

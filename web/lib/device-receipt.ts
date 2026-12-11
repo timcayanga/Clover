@@ -1,3 +1,4 @@
+import { recoverLabeledDate } from "./receipt-date-evidence";
 import {recoverWordRows, layoutSuggestion} from "./receipt-layout";
 import {recoverBalancedSequence} from "./receipt-balanced-sequence";
 import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
@@ -575,6 +576,12 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     ? normalizeDeviceTextEvidence(evidence.primary) : null;
   const preview = primary?.complete && primary.wordRows?.length
     ? recoverWordRows(suggested, primary.wordRows) : suggested;
+  if (primary?.complete && primary.source === "google_mlkit" && preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate &&
+      evidence && typeof evidence === "object" && "dateView" in evidence) {
+    const view = normalizeDeviceTextEvidence(evidence.dateView);
+    const date = view?.complete && view.source === primary.source ? recoverLabeledDate(primary.text, view.text) : null;
+    if (date) return {...result, reliable:false, preview:{...preview,billDate:date+"T00:00:00.000Z",requiresReview:true}};
+  }
   return preview === result.preview ? result : { ...result, preview };
 }
 

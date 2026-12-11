@@ -15,6 +15,8 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  checkedLayout?: "suggestion" | "reconciled";
+  subtotal?: string | null;
   deviceCardTable?: boolean;
   invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
   disputedSaleDate?: boolean;

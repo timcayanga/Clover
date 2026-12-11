@@ -1,3 +1,5 @@
+import { recoverLabeledDate } from "../lib/receipt-date-evidence";
+import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
 import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
 import {
   barcodeExtensions,
@@ -1328,3 +1330,214 @@ const localPrices = "Cairo, Egypt\nWater 600 ml 2.000@5.00 L.E 10 L.E\nJuice 2.0
 assert.equal(readPrintedReceiptCurrency(localPrices)?.currency, "EGP");
 assert.equal(readPrintedReceiptCurrency(localPrices.replace("Cairo, Egypt", "Paris")), null);
 assert.equal(readPrintedReceiptCurrency("Cairo, Egypt\nLE MONDE\nTotal: 30.00"), null);
+
+const weightedRegister = [
+  "Sales Receipt",
+  "CAD",
+  "Description Qty/Weight Amount",
+  "Pears 0.250@8.00 CAD 2.00 CAD",
+  "Tea 2.000@4.50 CAD 9.00 CAD",
+  "Total: 11.00",
+  "Cash 20.00 CAD",
+  "Total tendered: 20.00",
+  "Change due: -9.00",
+];
+const weightedItems = printedUnitExtensions(p, weightedRegister)?.items;
+assert.deepEqual(
+  weightedItems?.map((i) => [i.description, i.amount, i.quantity, i.unitPrice]),
+  [
+    ["Pears", "2.00", null, null],
+    ["Tea", "9.00", 2, "4.50"],
+  ],
+);
+for (const [from, to] of [
+  ["@8.00", "@9.00"],
+  ["-9.00", "-7.00"],
+  ["CAD", "CAD USD"],
+  ["0.250", "-0.250"],
+]) {
+  assert.equal(
+    printedUnitExtensions(
+      p,
+      weightedRegister.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+const cardSlip = [
+  "Lake Cabs",
+  "Ottawa, ON K1A 0A9",
+  "Total $8.00",
+  "Tip $1.00",
+  "Credit Card Sale $9.00",
+  "19-NOV-2024 02:40:00 PM",
+  "$9.00",
+  "Auth ID: 12345",
+  "Thank you for choosing Lake Cabs.",
+];
+const cardResult = tippedCardSale(p, cardSlip);
+assert.equal(cardResult?.total, "9.00");
+assert.equal(cardResult?.tip, "1.00");
+assert.equal(cardResult?.items[0]?.amount, "8.00");
+for (const extra of ["Total $12.00", "Tip $2.00", "RETURN", "USD"]) {
+  assert.equal(tippedCardSale(p, [...cardSlip, extra]), null);
+}
+assert.equal(
+  tippedCardSale(
+    p,
+    cardSlip.filter((s) => s !== "$9.00"),
+  ),
+  null,
+);
+
+const pumpSlip = [
+  "Lake Fuel",
+  "150 Main St",
+  "Honolulu, HI 96814",
+  "Jun 15 12:47:59 2011",
+  "Pump # 9",
+  "Regular Unleaded",
+  "Gallons 2.513",
+  "Price/g $ 3.939",
+  "Total $ 9.90",
+];
+assert.deepEqual(printedPumpSale(p, pumpSlip)?.items, [
+  { description: "Regular Unleaded", amount: "9.90" },
+]);
+for (const [from, to] of [
+  ["Total $ 9.90", "Total $ 9.91"],
+  ["Jun 15", "Jun 31"],
+  ["Gallons", "Litres"],
+]) {
+  assert.equal(
+    printedPumpSale(
+      p,
+      pumpSlip.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+assert.equal(printedPumpSale(p, [...pumpSlip, "Pre-authorization"]), null);
+
+const logoRegister = [
+  "HHARBOR",
+  "GROCERY 5TORES",
+  ...weightedRegister,
+  "Thank you for shopping",
+  "Harbor Market",
+];
+assert.equal(
+  printedUnitExtensions({ ...p, merchantName: "HHARBOR" }, logoRegister)
+    ?.merchantName,
+  "HARBOR GROCERY STORES",
+);
+assert.equal(
+  printedUnitExtensions({ ...p, merchantName: "HHARBOR" }, [
+    ...logoRegister.slice(0, -1),
+    "Anchor Market",
+  ])?.merchantName,
+  "HHARBOR",
+);
+const damagedCard = [
+  "PORT CARS",
+  "Ottawa, ON K1A 0A9",
+  "PORT CARS Ottawa",
+  "Total CA$S4.70",
+  "Tip CA$S.47",
+  "Credit Card Sale CAŞ60.17",
+  "19-NOV-2024 04:57:11P",
+  "CA$60.17| Method:",
+  "Auth ID: 12345",
+];
+const correctedCard = tippedCardSale({ ...p, tip: "0.47" }, damagedCard);
+assert.equal(correctedCard?.total, "60.17");
+assert.equal(correctedCard?.items[0]?.amount, "54.70");
+assert.equal(correctedCard?.tip, "5.47");
+for (const [from, to] of [
+  ["CA$60.17|", "CA$80.17|"],
+  ["CA$S4.70", "CA$S3.70"],
+  ["CARS Ottawa", "CARS Toronto"],
+]) {
+  assert.equal(
+    tippedCardSale(
+      p,
+      damagedCard.map((s) => s.replace(from, to)),
+    ),
+    null,
+  );
+}
+assert.equal(
+  printedUnitExtensions({ ...p, currencyMentions: ["EUR"] }, weightedRegister),
+  null,
+);
+const measuredText =
+  "Description Qty. Price Amount\nSpring Water\n(P: 01) 7.60 Php39.45 Php300.00 V\nTotal (Incl. VAT) Php300.00\nSubtotal (12% VAT) Php267.86\nVAT Amount Php32.14\nPayment Cash tendered Php300.00";
+const measuredPreview = {
+  ...p,
+  currency: "PHP",
+  total: "300.00",
+  subtotal: "267.86",
+  tax: "32.14",
+};
+const measuredBackup = {
+  currency: "PHP",
+  total: 300,
+  line_items: [
+    {
+      description: "Spring Water (P: 01)",
+      quantity: 7.6,
+      unit_price: 39.45,
+      amount: 300,
+      confidence_score: 95,
+    },
+  ],
+};
+assert.deepEqual(
+  printedMeterCharge(measuredPreview, measuredText.split("\n"), measuredBackup)
+    ?.items,
+  [{ description: "Spring Water (P: 01)", amount: "300.00" }],
+);
+for (const [from, to] of [
+  ["7.60", "7.50"],
+  ["Php39.45", "Php38.45"],
+  ["Water", "Syrup"],
+  ["tendered Php300", "tendered Php290"],
+]) {
+  assert.equal(
+    printedMeterCharge(
+      measuredPreview,
+      measuredText.replace(from, to).split("\n"),
+      measuredBackup,
+    ),
+    null,
+  );
+}
+
+assert.equal(
+  printedMeterCharge({ ...p, currency: "PHP" }, measuredText.split("\n"))
+    ?.total,
+  "300.00",
+);
+assert.equal(
+  printedMeterCharge(measuredPreview, [
+    ...measuredText.split("\n"),
+    "Payment Cash tendered Php298.00",
+  ]),
+  null,
+);
+
+const damagedStamp = "Date: 10O/16/2015";
+assert.equal(
+  recoverLabeledDate(damagedStamp, "Date: 10/16/2015"),
+  "2015-10-16",
+);
+for (const date of [
+  "Date: 10/16/2014",
+  "Date: 10/17/2015",
+  "Due Date: 10/16/2015",
+  "Date: 09/16/2015",
+]) {
+  assert.equal(recoverLabeledDate(damagedStamp, date), null);
+}
+assert.equal(recoverLabeledDate("Date: 10O/06/2015", "Date: 10/06/2015"), null);
+assert.equal(recoverLabeledDate("Date: 02O/30/2015", "Date: 02/30/2015"), null);

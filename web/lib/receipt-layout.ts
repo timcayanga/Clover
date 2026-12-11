@@ -1,3 +1,4 @@
+import { printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
   taxiTerminalSale,
@@ -552,6 +553,7 @@ export function recoverWordRows(
   if (!p.checkedLayout) {
     const rows = words.map((row) => row.text.trim());
     const sale =
+      printedUnitExtensions(p, rows) ?? tippedCardSale(p, rows) ?? printedPumpSale(p, rows) ?? printedMeterCharge(p, rows) ??
       approvedTaxiFare(p, rows) ??
       taxiTerminalSale(p, rows) ??
       skuVatSale(p, rows) ??

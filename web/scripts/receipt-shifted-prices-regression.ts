@@ -267,3 +267,19 @@ assert.equal(
   keepPrintedLabels(renamed, unrelated).items[0].description,
   "Blue Bell",
 );
+
+const spaced = {
+  ...sku,
+  items: [{ description: "Lake Spring Water (P:01)", amount: "10.00" }],
+  receiptText: encodeLocalReceiptOcr({ text: "Lake Spring Water USD10.00 V" }),
+};
+const fused = {
+  ...spaced,
+  items: [{ description: "Lake SpringWater (P .01)", amount: "10.00" }],
+};
+assert.deepEqual(keepPrintedLabels(fused, spaced).items, spaced.items);
+for (const line of ["Lake Spring Water USD12.00 V", "Lake Spring Water CAD10.00 V", "Lake Water USD10.00 V"]) {
+  assert.deepEqual(keepPrintedLabels(fused, {
+    ...spaced, receiptText: encodeLocalReceiptOcr({ text: line }),
+  }).items, fused.items);
+}

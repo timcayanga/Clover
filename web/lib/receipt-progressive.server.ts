@@ -1,3 +1,4 @@
+import { tippedCardSale } from "./receipt-unit-extensions";
 import { approvedTaxiFare, taxiTerminalSale, skuVatSale } from "./receipt-priced-goods";
 import { repeatedSkuSale } from "./receipt-counted-table";
 import { cashDecimalEvidence } from "./receipt-checked-visual.server";
@@ -161,8 +162,10 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     const fare = preview.currency === "AUD" ? approvedTaxiFare(preview,rows) : null;
     const terminal = preview.currency === "CAD" ? taxiTerminalSale(preview,rows) : null;
     const sku = preview.currency === "EGP" ? skuVatSale({...preview,billDate:null},rows) : null;
-    const checked = fare ?? terminal ?? sku;
+    const card = preview.currency === "CAD" ? tippedCardSale({...preview,billDate:null},rows) : null;
+    const checked = fare ?? terminal ?? sku ?? card;
     const dateSeen = fare ? rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) :
+      card ? card.billDate === preview.billDate && card.merchantName === preview.merchantName :
       sku ? sku.billDate === preview.billDate :
       terminal && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
     if (checked && dateSeen && rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase()) &&

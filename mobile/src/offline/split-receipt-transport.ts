@@ -116,7 +116,25 @@ export async function readOriginalReceipt(
         const counter = require("../../../web/lib/receipt-counter-summary");
         const register = require("../../../web/lib/receipt-shifted-prices");
         const registerWidth = register.registerDetailWidth(preview);
-        if (registerWidth) {
+        const dates = require("../../../web/lib/receipt-date-evidence") as typeof import("../../../web/lib/receipt-date-evidence");
+        const damaged = preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate
+          ? dates.damagedDateStamp(evidence.primary.text) : null;
+        const dateBox = damaged && evidence.primary.opticalLines?.find(row => row.text.includes(damaged[0]))?.box;
+        if (dateBox) {
+          const [left, top, , bottom] = dateBox;
+          const height = bottom - top;
+          const dateView = await boundedDetailRead(uri, 980, {
+            x: Math.max(0,left - height * 2), y: Math.max(0, top - height * 0.8),
+            bottom: Math.min(1,bottom + height * 0.8), quality:0.98,
+          });
+          if (dateView?.complete && dates.recoverLabeledDate(evidence.primary.text,dateView.text)) {
+            const next = parseDeviceReceipt({...evidence,dateView},currency)?.preview;
+            if (next?.billDate && next.total === preview.total) {
+              evidence.dateView = dateView;
+              preview = next;
+            }
+          }
+        } else if (registerWidth) {
           const detail = await boundedDetailRead(uri, registerWidth, undefined, register.registerAngle(preview), register.compactPrint(preview));
           if (detail?.complete) {
             const next = parseDeviceReceipt({ ...evidence, detail }, currency)?.preview;
@@ -321,9 +339,21 @@ export async function readOriginalReceipt(
       }
     }
     if (!preview) return { evidence };
+    // On a tipped terminal slip the only purchased charge can be labeled
+    // “Total”. The layout reader has reconciled that base with the tip and
+    // the separately printed card payment. Filter the goods against the base.
+    const hasVerifiedBase =
+      preview.checkedLayout &&
+      preview.items.length === 1 &&
+      preview.items[0].description === "Total" &&
+      preview.items[0].amount === preview.subtotal &&
+      Number(preview.tip) > 0 &&
+      Math.round(Number(preview.subtotal) * 100) +
+        Math.round(Number(preview.tip) * 100) ===
+        Math.round(Number(preview.total) * 100);
     const items = pendingReceiptLines(
       preview.items,
-      preview.total,
+      hasVerifiedBase ? preview.subtotal ?? null : preview.total,
       evidence.primary.text,
     );
     if (items === preview.items) return { evidence, preview };

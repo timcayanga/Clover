@@ -1,3 +1,4 @@
+import { printedMeterCharge } from "./receipt-unit-extensions";
 import {inclusiveCashProof} from "./receipt-register-proof";
 import { reconcileRepeatedUnitPrices } from "./receipt-column-corroboration";
 import { taxIncludedBasket, singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
@@ -1663,6 +1664,8 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
       (!local.total || local.total === p.total) && !p.reviewOnlyItems?.length) {
     const included = inclusiveCashProof(p, text, backup);
     if (included) return included;
+    const measured = printedMeterCharge(p, text.split(/\r?\n/), backup);
+    if (measured) return measured;
   }
   const printed = asText(backup.merchant_raw);
   // Only repair an incomplete basket. Preserve any already balanced interpretation.

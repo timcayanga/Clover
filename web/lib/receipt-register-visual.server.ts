@@ -203,7 +203,21 @@ export function keepPrintedLabels(p: Bill, local?: Bill | null): Bill {
         i.description.replace(/^BEQ\//, "BBQ/") &&
       /\$[A-Z][a-z]+&[A-Z][a-z]+/.test(old.description) &&
       t.includes(i.description.split(" ").at(-1)!);
-    return joined || mode || barcode || extension || lostCount
+    // A second read can fuse product words even when it agrees on every
+    // letter and price. Preserve spacing visibly printed on its own line.
+    const product = a.replace(/\s+\([^()]+\)$/, "");
+    const remoteProduct = b.replace(/\s+\([^()]+\)$/, "");
+    const printedSpacing = equalOrder && a.length <= 120 && product.split(" ").length > remoteProduct.split(" ").length &&
+      product.replace(/ /g,"") === remoteProduct.replace(/ /g,"") &&
+      a.replace(/[^\p{L}\d]/gu,"") === b.replace(/[^\p{L}\d]/gu,"") &&
+      t.split("\n").some(line => {
+        const printed = clean(line);
+        if (printed === product) return true;
+        if (!printed.startsWith(product + " ")) return false;
+        const price = printed.slice(product.length+1).match(/^([a-z]{3})?\s*(\d+\.\d{2})(?: [a-z])?$/);
+        return price && (!price[1] || price[1] === local.currency.toLowerCase()) && Number(price[2]) === Number(old.amount);
+      });
+    return printedSpacing || joined || mode || barcode || extension || lostCount
       ? {
           ...i,
           description: old.description,
