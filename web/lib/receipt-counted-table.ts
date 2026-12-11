@@ -1,3 +1,4 @@
+import { suggestedUSPurchaseDate } from "./receipt-date-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import { amount, balanced, sum } from "./receipt-checked-layout";
 import { meta } from "./receipt-layout-features";
@@ -287,5 +288,186 @@ export function countedTaxClassTable(p: Bill, lines: string[]): Bill | null {
     { ...p, tax: null },
     [...goods, { description: summary[3], amount: money(tax) }],
     total,
+  );
+}
+
+// A register can identify each row by UPC rather than printing a quantity.
+// Check the footer count, basket, tax and every tender against change. Keep
+// repeated purchases as distinct rows, even when their labels and UPCs match.
+export function upcRegister(p: Bill, lines: string[]): Bill | null {
+  if (
+    p.currency !== "USD" ||
+    p.tip ||
+    p.discount ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const register = lines.findIndex((s) => /\bST#\s*\d+.*\bTR#\s*\d+/i.test(s));
+  const subtotalRow = lines.findIndex((s) =>
+    /^subtotal\s+\d+\.\d{2}$/i.test(s),
+  );
+  const totalRow = lines.findIndex((s) => /^total\s+\d+\.\d{2}$/i.test(s));
+  const end = subtotalRow >= 0 ? subtotalRow : totalRow;
+  if (totalRow < 1 || end < 1) return null;
+  const product =
+    /^(.+?)\s+(\d{8,14})[A-Z]?\s+(?:[A-Z]\s+)?(\d+[.,]\d{2})(?:\s+[A-Z0])?$/i;
+  let start = register + 1;
+  if (register < 0) {
+    start = end;
+    while (start > 0 && product.test(lines[start - 1])) start--;
+    if (lines.slice(0, start).some((s) => /\s\d+[.,]\d{2}(?:\s|$)/.test(s)))
+      return null;
+  }
+  if (end <= start || end - start > 100) return null;
+  const goods: Bill["items"] = [];
+  for (const line of lines.slice(start, end)) {
+    const item = product.exec(line);
+    if (
+      !item ||
+      !/\p{L}{2}/u.test(item[1]) ||
+      (meta.test(item[1]) && !/^(?:utility bill|payment fee)$/i.test(item[1]))
+    )
+      return null;
+    goods.push({ description: item[1], amount: money(amount(item[3])) });
+  }
+  const net = sum(goods);
+  if (
+    subtotalRow >= 0 &&
+    amount(lines[subtotalRow].split(/\s+/).at(-1) ?? "") !== net
+  )
+    return null;
+  let i = subtotalRow >= 0 ? subtotalRow + 1 : totalRow,
+    tax = 0;
+  const taxRow = /^(tax\s+\d+)\s+\d+(?:\.\d+)?\s*%\s+(\d+\.\d{2})$/i.exec(
+    lines[i] ?? "",
+  );
+  if (taxRow) {
+    tax = amount(taxRow[2]);
+    i++;
+  }
+  if (p.tax && amount(p.tax) !== tax) return null;
+  if (
+    i !== totalRow ||
+    amount(lines[i++].split(/\s+/).at(-1) ?? "") !== net + tax
+  )
+    return null;
+  let paid = 0;
+  while (i < lines.length) {
+    const tender =
+      /^(?:shopping card|cash|debit|credit|visa|mastercard|amex) tend\s+(\d+\.\d{2})$/i.exec(
+        lines[i],
+      );
+    if (!tender) break;
+    paid += amount(tender[1]);
+    i++;
+  }
+  const change = /^change due\s+(\d+\.\d{2})$/i.exec(lines[i++] ?? "");
+  if (!change || paid - amount(change[1]) !== net + tax) return null;
+  const remainder = lines.slice(i);
+  const counts = remainder.filter((s) => /^#\s*ite[mn]s sold\s+\d+$/i.test(s));
+  if (
+    counts.length !== 1 ||
+    Number(counts[0].match(/\d+$/)?.[0]) !== goods.length ||
+    remainder.some(
+      (s) =>
+        /^(?:subtotal|total|balance due|change due)\s+\d+[.,]\d{2}/i.test(s) &&
+        !(
+          /^total /i.test(s) &&
+          amount(s.split(/\s+/).at(-1) ?? "") === net + tax
+        ),
+    )
+  )
+    return null;
+  return balanced(p, goods, net + tax, { tax });
+}
+
+// Multiple identical, separately printed SKU rows provide a spelling witness
+// within one capture. Use this route only for a reconciled single-product till.
+export function repeatedSkuSale(p: Bill, rows: string[]) {
+  const item = p.items[0];
+  if (
+    !item ||
+    p.items.length < 3 ||
+    p.items.length > 100 ||
+    !p.requiresReview ||
+    !p.itemAmountsNeedReview ||
+    p.disputedSaleDate ||
+    !p.merchantName ||
+    !p.billDate ||
+    p.currency !== "USD" ||
+    !p.total ||
+    p.reviewOnlyItems?.length ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    p.items.some(
+      (i) =>
+        i.participantIds?.length ||
+        i.complimentary ||
+        (i.quantity && i.quantity !== 1) ||
+        i.description !== item.description ||
+        i.amount !== item.amount,
+    )
+  )
+    return false;
+  const match = /^(.+\p{L}.*?)\s+(\d{8,14})$/u.exec(item.description);
+  if (!match || !rows.includes(p.merchantName)) return false;
+  const stamps = rows.filter((row) =>
+    /^\d{2}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/.test(row),
+  );
+  if (
+    stamps.length !== 2 ||
+    stamps[0] !== stamps[1] ||
+    suggestedUSPurchaseDate(rows.join("\n"), true) !== p.billDate
+  )
+    return false;
+  const start = rows.findIndex((row) => /^ST#\s*\d+.*\bTR#\s*\d+/i.test(row));
+  if (start < 0) return false;
+  const basket = rows.slice(start + 1, start + 1 + p.items.length);
+  const next = rows.slice(start + 1 + p.items.length);
+  const sameProduct = (row: string) =>
+    row.replace(/ [A-Z0-9]$/, "") === item.description + " " + item.amount;
+  if (
+    basket.length !== p.items.length ||
+    !basket.every(sameProduct) ||
+    !next[0]?.startsWith("SUBTOTAL ") ||
+    !next[1]?.startsWith("TAX ") ||
+    !next[2]?.startsWith("TOTAL ") ||
+    !next[3]?.endsWith(" TEND " + p.total) ||
+    !next.includes("CHANGE DUE 0.00") ||
+    !next.includes("# ITEMS SOLD " + p.items.length)
+  )
+    return false;
+  const rate = /^TAX \d+ (\d+(?:\.\d+)?) % (\d+\.\d{2})$/i.exec(next[1]);
+  if (
+    !rate ||
+    Math.round((amount(p.subtotal ?? "") * Number(rate[1])) / 100) !==
+      amount(rate[2])
+  )
+    return false;
+  // Payment reference and survey text may separate the tender and change.
+  // Preserve all other receipt rows for the ordinary count and money checks.
+  const change = next.indexOf("CHANGE DUE 0.00");
+  if (
+    next
+      .slice(4, change)
+      .some((line) =>
+        /\b(?:discount|subtotal|total|tend|change|refund|void|deposit|rounding)\b/i.test(
+          line,
+        ),
+      )
+  )
+    return false;
+  const checked = upcRegister(p, [
+    ...rows.slice(0, start + 1),
+    ...basket,
+    ...next.slice(0, 4),
+    ...next.slice(change),
+  ]);
+  return (
+    checked?.total === p.total &&
+    checked.tax === p.tax &&
+    checked.subtotal === p.subtotal &&
+    checked.items.length === p.items.length
   );
 }

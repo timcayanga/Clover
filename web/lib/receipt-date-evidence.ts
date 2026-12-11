@@ -507,3 +507,16 @@ export function australianRegisterDate(text: string) {
   if (dates.length!==1 || getExplicitEvidenceDates(text.replace(dates[0][0], "")).length || !/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[AP]M)?\s+\d{1,2}\/\d{1,2}\/20\d{2}$/im.test(text))return null;
   return toIsoDate(Number(dates[0][3]),Number(dates[0][2]),Number(dates[0][1]));
 }
+
+// A printed weekday can resolve a numeric month/day without guessing the
+// locale. Require a single dated sale timestamp and only one calendar match.
+export function weekdayPurchaseDate(text: string) {
+  const match = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(\d{1,2})\/(\d{1,2})\/(20\d{2})\s+(?:[01]?\d|2[0-3]):[0-5]\d(?:\s+[AP]M)?$/im.exec(text);
+  if (!match || validNumericReceiptDates(text).length !== 1 || otherDateLabel.test(text) ||
+      /\b(?:expir(?:y|es|ation)|valid until|reprint|due date|delivery date|reservation)\b/i.test(text)) return null;
+  const weekday = ["sun","mon","tue","wed","thu","fri","sat"].indexOf(match[1].toLowerCase());
+  const year=Number(match[4]),a=Number(match[2]),b=Number(match[3]);
+  if (getExplicitEvidenceDates(text.replace(match[0], " ")).length) return null;
+  const dates=[...new Set([toIsoDate(year,a,b),toIsoDate(year,b,a)])].filter((iso): iso is string => !!iso && new Date(iso+"T12:00:00Z").getUTCDay()===weekday);
+  return dates.length === 1 ? dates[0]+"T00:00:00.000Z" : null;
+}

@@ -29,6 +29,23 @@ export function readMerchantHeading(
     ordered.map((b) => b.text),
   );
   if (repeated) return repeated;
+  // A large storefront logo above a tagline and a phone number can be read
+  // as one merchant. Keep only the logo when the register corroborates it.
+  const [logo, tagline, contact] = ordered;
+  if (
+    logo &&
+    tagline &&
+    contact &&
+    plausible(logo.text) &&
+    (name === key(tagline.text) || name === key(logo.text + tagline.text)) &&
+    logo.box[3] - logo.box[1] > 1.6 * (tagline.box[3] - tagline.box[1]) &&
+    /^\(?\s*\d{3}\s*\)?[ .-]+\d{3}[ .-]+\d{4}$/.test(contact.text.trim()) &&
+    ordered
+      .slice(3, 10)
+      .some((row) => /\bST#\s*\d+.*\bOP#\s*\d+/i.test(row.text))
+  ) {
+    return logo.text.trim();
+  }
   // A merchant's printed web address can confirm a missing letter in its logo.
   // Restrict this to single-word headings and domains printed before the sale.
   const heading = rows[0]?.text.trim() ?? "";

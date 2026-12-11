@@ -1,5 +1,9 @@
 import {
   menuColumnBasket,
+  registerBasket,
+  wrappedSkuBasket,
+  numberedProductBasket,
+  cardCounterBasket,
   weighedDepartmentSale,
   vatInclusiveMenu,
   detachedTaxMenu,
@@ -8,6 +12,7 @@ import {
 import { readPrintedReceiptCurrency } from "../lib/receipt-currency-evidence";
 import {
   australianRegisterDate,
+  weekdayPurchaseDate,
   suggestedUSPurchaseDate,
 } from "../lib/receipt-date-evidence";
 import { wrappedQuantityTable } from "../lib/receipt-wrapped-table";
@@ -17,6 +22,8 @@ import {
 } from "../../shared/receipt-product";
 import {
   countedRestaurantTable,
+  upcRegister,
+  repeatedSkuSale,
   countedTaxClassTable,
   countedCashTable,
   countedServiceTable,
@@ -902,6 +909,209 @@ assert.equal(
       ...row,
       text: row.text.replace("$6,00", "$8,00"),
     })),
+  ),
+  null,
+);
+
+const kitchen = [
+  "Order Number: 1",
+  "Lunch plate 7.50",
+  "Juice 2.50",
+  "Sub Total USD$ 10.00",
+  "Tip: 1.50",
+  "Total USD$ 11.50",
+  "PURCHASE",
+  "APPROVED",
+  "Approval Code: 234",
+];
+assert.deepEqual(
+  registerBasket(p, kitchen)?.items.map((i) => i.amount),
+  ["7.50", "2.50"],
+);
+assert.equal(registerBasket(p, kitchen.slice(0, -1)), null);
+assert.equal(
+  registerBasket(
+    p,
+    kitchen.map((s) => s.replace("Tip: 1.50", "Tip: 1.80")),
+  ),
+  null,
+);
+const countedLunch = [
+  "Qty Size Item Price",
+  "1 Small Soup 5.00",
+  "Sub Total 5.00",
+  "sales tax (83) 0.40",
+  "Total (Eat In) 5.40",
+  "Credit Card 5.40",
+  "Change 0.00",
+];
+assert.deepEqual(
+  registerBasket(p, countedLunch)?.items.map((i) => i.description),
+  ["Small Soup", "sales tax (8%)"],
+);
+assert.equal(registerBasket(p, countedLunch.concat("Balance due 2.00")), null);
+assert.equal(
+  weekdayPurchaseDate("Fri 04/07/2017 2:47 PM"),
+  "2017-04-07T00:00:00.000Z",
+);
+assert.equal(
+  weekdayPurchaseDate("Tue 04/07/2017 2:47 PM"),
+  "2017-07-04T00:00:00.000Z",
+);
+assert.equal(weekdayPurchaseDate("Wed 04/07/2017 2:47 PM"), null);
+assert.equal(weekdayPurchaseDate("Expires\nFri 04/07/2017 2:47 PM"), null);
+const numbered = [
+  "Description Amount",
+  "Item No.: 123",
+  "Coffee beans",
+  "2 pcs @ 4.00 8.00",
+  "Item No.: 124",
+  "Tea 2.00",
+  "Total LE 10.00",
+  "Cash -20.00",
+  "Change 10.00",
+  "Number of Items: 3",
+];
+assert.deepEqual(
+  numberedProductBasket({ ...p, currency: "EGP" }, numbered)?.items.map((i) => [
+    i.description,
+    i.amount,
+    i.quantity,
+  ]),
+  [
+    ["Coffee beans", "8.00", 2],
+    ["Tea", "2.00", 1],
+  ],
+);
+for (const bad of [
+  numbered.map((s) => s.replace("4.00", "4.50")),
+  numbered.map((s) => s.replace("Items: 3", "Items: 2")),
+  numbered.concat("Balance due 1.00"),
+])
+  assert.equal(numberedProductBasket({ ...p, currency: "EGP" }, bad), null);
+assert.equal(numberedProductBasket(p, numbered), null);
+const wrappedSku = [
+  "SALE CASHIER K",
+  "000123456789 HAMMER <A> 5.00",
+  "CLAW HAMMER",
+  "0000-123-456 BOARD <A>",
+  "PINE BOARD",
+  "2@1.50 3.00",
+  "SUBTOTAL 8.00",
+  "SALES TAX 0.60",
+  "TOTAL $8.60",
+  "XXXX1234 VISA",
+  "USD$ 8.60",
+];
+assert.deepEqual(
+  wrappedSkuBasket(p, wrappedSku)?.items.map((i) => [i.description, i.amount]),
+  [
+    ["CLAW HAMMER", "5.00"],
+    ["PINE BOARD", "3.00"],
+  ],
+);
+assert.equal(
+  wrappedSkuBasket(
+    p,
+    wrappedSku.map((s) => s.replace("2@", "3@")),
+  ),
+  null,
+);
+assert.equal(wrappedSkuBasket(p, wrappedSku.concat("TOTAL 9.00")), null);
+const upcs = [
+  "ST# 12 OP# 34 TR# 56",
+  "OAT MILK 123456789012 F 2.50 N",
+  "OAT MILK 123456789012 F 2.50 N",
+  "SUBTOTAL 5.00",
+  "TOTAL 5.00",
+  "SHOPPING CARD TEND 3.00",
+  "CASH TEND 3.00",
+  "CHANGE DUE 1.00",
+  "# ITEMS SOLD 2",
+];
+assert.equal(upcRegister(p, upcs)?.items.length, 2);
+assert.equal(
+  upcRegister(
+    p,
+    upcs.map((s) => s.replace("SOLD 2", "SOLD 3")),
+  ),
+  null,
+);
+assert.equal(
+  upcRegister(
+    p,
+    upcs.map((s) => s.replace("DUE 1.00", "DUE 0.00")),
+  ),
+  null,
+);
+const repeatedItem = { description: "Black Tea 123456789012", amount: "3.00" };
+const repeatedTill = {
+  ...p,
+  items: Array.from({ length: 3 }, () => ({ ...repeatedItem })),
+  subtotal: "9.00",
+  total: "9.90",
+  tax: "0.90",
+  billDate: "2023-02-11T00:00:00.000Z",
+  itemAmountsNeedReview: true,
+};
+const repeatRows = [
+  "Corner Cafe",
+  "20 North Street",
+  "Boston MA 02108",
+  "ST# 12 OP# 34 TR# 56",
+  ...Array(3).fill("Black Tea 123456789012 3.00 T"),
+  "SUBTOTAL 9.00",
+  "TAX 1 10.000 % 0.90",
+  "TOTAL 9.90",
+  "VISA TEND 9.90",
+  "02/11/23 09:00:00",
+  "CHANGE DUE 0.00",
+  "# ITEMS SOLD 3",
+  "02/11/23 09:00:00",
+  "CUSTOMER COPY",
+];
+assert.equal(repeatedSkuSale(repeatedTill, repeatRows), true);
+for (const [original, changed] of [
+  ["SOLD 3", "SOLD 2"],
+  ["10.000 %", "1.000 %"],
+  ["Boston MA 02108", "Main Road"],
+  ["DUE 0.00", "DUE 1.00"],
+  ["VISA TEND 9.90", "VISA TEND 10.00"],
+])
+  assert.equal(
+    repeatedSkuSale(
+      repeatedTill,
+      repeatRows.map((row) => row.replace(original, changed)),
+    ),
+    false,
+  );
+assert.equal(
+  repeatedSkuSale(
+    repeatedTill,
+    repeatRows.map((row, i) => (i === 5 ? row.replace("Tea", "Te4") : row)),
+  ),
+  false,
+);
+const cafe = [
+  "57 Drawer: 2 Reg: 3",
+  "Drive Thru",
+  "Small Tea 4.00",
+  "No Ice",
+  "Subtotal $4.00",
+  "Tax 7.50% $0.30",
+  "Total $4.30",
+  "Change Due $0.00",
+  "Visa 4.30",
+];
+assert.deepEqual(
+  cardCounterBasket(p, cafe)?.items.map((i) => i.description),
+  ["Small Tea No Ice", "Tax 7.50%"],
+);
+assert.equal(cardCounterBasket(p, cafe.concat("Visa 4.30")), null);
+assert.equal(
+  cardCounterBasket(
+    p,
+    cafe.map((s) => s.replace("7.50%", "7.00%")),
   ),
   null,
 );

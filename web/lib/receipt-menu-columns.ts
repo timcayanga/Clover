@@ -405,3 +405,308 @@ export function indentedMenuBasket(
   if (!hasIndented || sum(items) !== net) return null;
   return balanced({ ...p, tax: null }, items, pay, { tax });
 }
+
+// Some registers delimit the basket with an order number or quantity header,
+// then repeat its value in the payment summary. Numeric address and approval
+// fields outside that section must never become products.
+export function registerBasket(p: Bill, lines: string[]): Bill | null {
+  const end = lines.findIndex((s) =>
+    /^sub[ -]?total\s*:?\s+(?:(?:USD\$|\$)\s*)?\d+\.\d{2}$/i.test(s),
+  );
+  if (end < 2 || p.serviceCharge || p.rounding || p.discount) return null;
+  const boundary = lines
+    .slice(0, end)
+    .map((s) =>
+      /^(?:order (?:no\.?|number)\s*:\s*\d+|qty\s+(?:size\s+)?(?:item|description)\s+(?:total|amount|price))$/i.test(
+        s,
+      ),
+    )
+    .lastIndexOf(true);
+  if (boundary < 0 || end - boundary > 81) return null;
+  const net = amount(lines[end].match(/\d+\.\d{2}$/)![0]);
+  const summary =
+    /^((?:sales )?tax(?: \(\d{1,2}(?:[.%]\d*)?\))?|tip):?\s+\$?(\d+\.\d{2})\n(?:take[- ]out )?total(?: \((?:eat in|take out)\))?\s*:?\s+(?:(USD\$|\$)\s*)?(\d+\.\d{2})$/i.exec(
+      lines.slice(end + 1, end + 3).join("\n"),
+    );
+  if (!summary || (summary[3] === "USD$" && p.currency !== "USD")) return null;
+  const pay = amount(summary[4]),
+    adjustment = amount(summary[2]);
+  if (net + adjustment !== pay) return null;
+  const footer = lines.slice(end + 3);
+  const cash =
+    /^cash tendered\s+\$?(\d+\.\d{2})\nchange\s+\$?(\d+\.\d{2})$/i.exec(
+      footer.slice(0, 2).join("\n"),
+    );
+  const approved =
+    footer.some((s) => /^approved$/i.test(s)) &&
+    footer.some((s) => /^purchase$/i.test(s)) &&
+    footer.some((s) => /^approval code\s*:\s*\w+$/i.test(s));
+  const card =
+    /^(?:credit|debit) card\s+\$?(\d+\.\d{2})\nchange\s+\$?0\.00$/i.exec(
+      footer.slice(0, 2).join("\n"),
+    );
+  if (
+    cash
+      ? amount(cash[1]) - amount(cash[2]) !== pay
+      : card
+        ? amount(card[1]) !== pay
+        : !approved
+  )
+    return null;
+  if (
+    footer
+      .slice(cash || card ? 2 : 0)
+      .some((s) =>
+        /\b(?:total|balance|tax|tip|change|cash|tender)\b.*\d[.,]\d{2}/i.test(
+          s,
+        ),
+      )
+  )
+    return null;
+  const items: Bill["items"] = [];
+  for (const line of lines.slice(boundary + 1, end)) {
+    const row = /^(.+?)\s+\$?(\d+\.\d{2})$/.exec(line);
+    if (
+      !row ||
+      !/\p{L}{2}/u.test(row[1]) ||
+      meta.test(row[1]) ||
+      /\d[.,]\d{2}/.test(row[1])
+    )
+      return null;
+    const counted =
+      /^qty\b/i.test(lines[boundary]) && /^(\d{1,3})\s+(.+)$/.exec(row[1]);
+    if (counted && Number(counted[1]) < 1) return null;
+    items.push({
+      description: counted ? counted[2] : row[1],
+      amount: money(amount(row[2])),
+    });
+  }
+  if (sum(items) !== net) return null;
+  const tip = summary[1].toLowerCase() === "tip" ? adjustment : 0,
+    tax = adjustment - tip;
+  if ((p.tip && amount(p.tip) !== tip) || (p.tax && amount(p.tax) !== tax))
+    return null;
+  const rate = /^(sales tax) \((\d{1,2})(%|3)\)$/i.exec(summary[1]);
+  if (rate && Math.round((net * Number(rate[2])) / 100) === tax) {
+    // A smudged percent sign can resemble a 3. The printed net and tax
+    // independently verify the percentage before we include it in the label.
+    return balanced(
+      { ...p, tip: null, tax: null },
+      [
+        ...items,
+        { description: rate[1] + " (" + rate[2] + "%)", amount: money(tax) },
+      ],
+      pay,
+    );
+  }
+  return balanced({ ...p, tip: null }, items, pay, { tip, tax });
+}
+
+// A numbered-product register may wrap a description before the quantity,
+// unit price and extended price. Item numbers start a block even when its
+// name has digits. Only the amount at the end of the block is chargeable.
+export function numberedProductBasket(p: Bill, lines: string[]): Bill | null {
+  if (p.tip || p.discount || p.rounding || p.serviceCharge || p.tax)
+    return null;
+  const start = lines.findIndex((s) => /^description\s+amount$/i.test(s));
+  const stop = lines.findIndex((s, i) => i > start && /^total\s/i.test(s));
+  if (start < 0 || stop <= start + 2 || stop - start > 240) return null;
+  const summary =
+    /^total\s+(LE|EGP|USD|PHP|MYR|SGD|CAD|AUD|GBP|EUR)\s+(\d+)[., ](\d\d)\ncash\s+(-?)(\d+)[.,](\d\d)\nchange\s+(\d+)[.,](\d\d)\nnumber of [il]tems:\s*(\d+)$/i.exec(
+      lines.slice(stop, stop + 4).join("\n"),
+    );
+  if (
+    !summary ||
+    (summary[1].toUpperCase() === "LE" ? "EGP" : summary[1].toUpperCase()) !==
+      p.currency
+  )
+    return null;
+  const pay = Number(summary[2] + summary[3]);
+  // Some tills use a minus sign for cash received. Only its magnitude is
+  // supported when the printed cash less change matches the payable exactly.
+  if (Number(summary[5] + summary[6]) - Number(summary[7] + summary[8]) !== pay)
+    return null;
+  const items: Bill["items"] = [];
+  let count = 0;
+  for (let i = start + 1; i < stop;) {
+    if (!/^item no\.?\s*:\s*\d+$/i.test(lines[i++])) return null;
+    let row = /^(.+?)\s+(\d+\.\d{2})(?:\s+[A-Z])?$/.exec(lines[i] ?? "");
+    let name: string,
+      qty = 1,
+      extension: number;
+    if (row) {
+      name = row[1];
+      extension = amount(row[2]);
+      i++;
+    } else {
+      name = lines[i++] ?? "";
+      const ext =
+        /^(\d{1,3})\s+(?:pcs?|ea)\s*@\s*(\d+\.\d{2})\s+(\d+\.\d{2})(?:\s+[A-Z])?$/i.exec(
+          lines[i++] ?? "",
+        );
+      if (!ext) return null;
+      qty = Number(ext[1]);
+      extension = amount(ext[3]);
+      if (qty < 1 || qty * amount(ext[2]) !== extension) return null;
+    }
+    if (!/\p{L}{2}/u.test(name) || meta.test(name) || /\d[.,]\d{2}/.test(name))
+      return null;
+    items.push({ description: name, quantity: qty, amount: money(extension) });
+    count += qty;
+  }
+  if (
+    count !== Number(summary[9]) ||
+    sum(items) !== pay ||
+    lines
+      .slice(stop + 4)
+      .some((s) => /\b(?:total|change|refund|balance)\b.*\d[.,]\d{2}/i.test(s))
+  )
+    return null;
+  return balanced(p, items, pay);
+}
+
+// Hardware and department stores print SKU, abbreviated product, a tax
+// class and either the price or a separate quantity × unit-price extension.
+export function wrappedSkuBasket(p: Bill, lines: string[]): Bill | null {
+  const start = lines.findIndex((v) => /^sale cashier\b/i.test(v));
+  const end = lines.findIndex((v) => /^subtotal\s+\d+\.\d{2}$/i.test(v));
+  if (
+    start < 0 ||
+    end <= start + 1 ||
+    end - start > 180 ||
+    p.tip ||
+    p.discount ||
+    p.serviceCharge ||
+    p.rounding
+  )
+    return null;
+  const summary =
+    /^subtotal (\d+\.\d{2})\nsales tax (\d+\.\d{2})\ntotal \$?(\d+\.\d{2})\n[x*]+\d{4}\s+(?:visa|discover|mastercard|amex)\nUSD\$\s+(\d+\.\d{2})$/i.exec(
+      lines.slice(end, end + 5).join("\n"),
+    );
+  if (!summary || p.currency !== "USD" || summary[3] !== summary[4])
+    return null;
+  const net = amount(summary[1]),
+    tax = amount(summary[2]),
+    pay = amount(summary[3]);
+  if (
+    net + tax !== pay ||
+    (p.tax && amount(p.tax) !== tax) ||
+    lines
+      .slice(end + 5)
+      .some((s) =>
+        /^(?:total|balance|sales tax|cash|change|refund)\b.*\d[.,]\d{2}/i.test(
+          s,
+        ),
+      )
+  )
+    return null;
+  const sku =
+    /^(?:\d{8,14}|\d{4}-\d{3}-\d{3})\s+(.+?)\s+<[A-Z]>(?:\s+(\d+\.\d{2}))?$/;
+  const items: Bill["items"] = [];
+  for (let i = start + 1; i < end;) {
+    const base = sku.exec(lines[i++]);
+    if (!base) return null;
+    const detail = lines[i++];
+    if (
+      !detail ||
+      sku.test(detail) ||
+      !/\p{L}{2}/u.test(detail) ||
+      /^\d+@/.test(detail) ||
+      meta.test(detail)
+    )
+      return null;
+    let extension = base[2],
+      qty = 1,
+      unit: string | undefined;
+    if (!extension) {
+      const multi = /^(\d{1,3})\s*@\s*(\d+\.\d{2})\s+(\d+\.\d{2})$/.exec(
+        lines[i++] ?? "",
+      );
+      if (!multi || Number(multi[1]) * amount(multi[2]) !== amount(multi[3]))
+        return null;
+      qty = Number(multi[1]);
+      unit = multi[2];
+      extension = multi[3];
+    }
+    if (qty < 1 || meta.test(base[1])) return null;
+    items.push({
+      description: detail,
+      quantity: qty,
+      unitPrice: unit ?? null,
+      amount: extension,
+    });
+  }
+  if (sum(items) !== net) return null;
+  return balanced(p, items, pay, { tax });
+}
+
+// The card payment can be printed either side of a till summary. Treat it
+// as corroboration. Retain unpriced preparation instructions with the drink.
+export function cardCounterBasket(p: Bill, lines: string[]): Bill | null {
+  if (p.tip || p.discount || p.serviceCharge || p.rounding) return null;
+  const till = lines.findIndex((s) => /\bDrawer:\s*\d+\s+Reg:\s*\d+$/i.test(s));
+  const end = lines.findIndex((s) => /^subtotal \$\d+\.\d{2}$/i.test(s));
+  if (till < 0 || end <= till + 2 || end - till > 100) return null;
+  const summary =
+    /^subtotal \$(\d+\.\d{2})\n(tax (\d+(?:\.\d+)?)%) \$(\d+\.\d{2})\ntotal \$(\d+\.\d{2})\nchange due \$0\.00$/i.exec(
+      lines.slice(end, end + 4).join("\n"),
+    );
+  if (!summary) return null;
+  const net = amount(summary[1]),
+    tax = amount(summary[4]),
+    pay = amount(summary[5]);
+  if (
+    Math.round((net * Number(summary[3])) / 100) !== tax ||
+    net + tax !== pay ||
+    (p.tax && amount(p.tax) !== tax)
+  )
+    return null;
+  const card = /^(?:visa|mastercard|amex|discover) (\d+\.\d{2})$/i;
+  const payments = lines
+    .slice(till + 1)
+    .map((s) => card.exec(s))
+    .filter((m) => m !== null);
+  if (payments.length !== 1 || amount(payments[0][1]) !== pay) return null;
+  const items: Bill["items"] = [];
+  for (const s of lines.slice(till + 1, end)) {
+    if (card.test(s) || /^X{5,}\d{0,4}$/i.test(s)) continue;
+    const priced = /^(.+?)\s+(\d+\.\d{2})$/.exec(s);
+    if (priced) {
+      if (
+        meta.test(priced[1]) ||
+        !/\p{L}{2}/u.test(priced[1]) ||
+        /\d[.,]\d{2}/.test(priced[1])
+      )
+        return null;
+      items.push({ description: priced[1], amount: priced[2] });
+      continue;
+    }
+    if (!items.length && /^(?:drive thru|[od]rder|dine in|take out)$/i.test(s))
+      continue;
+    if (
+      items.length &&
+      /^(?:decaf|no ice|extra hot|light ice|no whip|oat milk|soy milk)$/i.test(
+        s,
+      )
+    ) {
+      items[items.length - 1].description += " " + s;
+      continue;
+    }
+    return null;
+  }
+  if (
+    sum(items) !== net ||
+    lines
+      .slice(end + 4)
+      .some((s) =>
+        /^(?:total|balance due|refund|change due)\s+\$?\d+[.,]\d{2}/i.test(s),
+      )
+  )
+    return null;
+  return balanced(
+    { ...p, tax: null },
+    [...items, { description: summary[2], amount: money(tax) }],
+    pay,
+  );
+}

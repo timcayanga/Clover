@@ -1,4 +1,8 @@
 import {
+  registerBasket,
+  cardCounterBasket,
+  wrappedSkuBasket,
+  numberedProductBasket,
   detachedTaxMenu,
   indentedMenuBasket,
   menuColumnBasket,
@@ -9,8 +13,10 @@ import { wrappedQuantityTable } from "./receipt-wrapped-table";
 import {
   australianRegisterDate,
   suggestedUSPurchaseDate,
+  weekdayPurchaseDate,
 } from "./receipt-date-evidence";
 import {
+  upcRegister,
   countedCashTable,
   countedTaxClassTable,
   countedServiceTable,
@@ -521,6 +527,44 @@ export function recoverWordRows(
       .sort()
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
+  if (p.currency === "USD" && !p.billDate && !p.disputedSaleDate) {
+    const rows = words.map((row) => row.text.trim());
+    const stamps = rows.filter((row) =>
+      /^\d{2}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/.test(row),
+    );
+    if (
+      stamps.length === 2 &&
+      stamps[0] === stamps[1] &&
+      rows.some((row) => /^\**customer copy\**$/i.test(row)) &&
+      rows.some((row) => /^ST#\s*\d+.*\bTR#\s*\d+/i.test(row))
+    ) {
+      const date = suggestedUSPurchaseDate(rows.join("\n"), true);
+      if (date) p = { ...p, billDate: date };
+    }
+  }
+  if (p.checkedLayout === "suggestion") {
+    const textRows = words.map((r) => r.text.trim());
+    const enriched = cardCounterBasket(p, textRows);
+    // A second layout interpretation can expand a printed qualifier only
+    // when the item order, every price and the payable already agree.
+    if (
+      enriched &&
+      enriched.total === p.total &&
+      enriched.items.length === p.items.length + 1 &&
+      p.items.every(
+        (item, i) =>
+          item.amount === enriched.items[i].amount &&
+          (item.description === enriched.items[i].description ||
+            enriched.items[i].description.startsWith(item.description + " ")),
+      )
+    ) {
+      return {
+        ...enriched,
+        merchantName:
+          readMerchantHeading(p.merchantName, words) ?? p.merchantName,
+      };
+    }
+  }
   if (p.checkedLayout && !/^we\s?lcome to /i.test(p.merchantName ?? ""))
     return p;
   const heading = readMerchantHeading(p.merchantName, words);
@@ -543,13 +587,30 @@ export function recoverWordRows(
   }
   // Suggested tips can follow a finalized balance. Other adjustments require
   // their own accounting proof before this family of layouts can be used.
-  const adjusted =
-    /\b(?:discount|coupon|refund|return|void|deposit|cashback|credit note|rounding|split tender)\b|[-−]\s*[$£€₱]?\d+[.,]\d{2}|\d[.,]\d{2}\s*-\s*$/im.test(
-      text,
-    );
+  const adjustmentPattern =
+    /\b(?:discount|coupon|refund|return|void|deposit|cashback|credit note|rounding|split tender)\b|[-−]\s*[$£€₱]?\d+[.,]\d{2}|\d[.,]\d{2}\s*-\s*$/im;
+  const adjusted = adjustmentPattern.test(text);
+  // A signed cash tender is common on numbered registers. Restrict this
+  // exception to that exact tender row. Negatives anywhere else still block.
+  const numbered =
+    !adjustmentPattern.test(
+      texts.filter((line) => !/^cash\s+-\d+[.]\d{2}$/i.test(line)).join("\n"),
+    ) && numberedProductBasket(p, texts);
+  if (numbered) return numbered;
+  // Return-policy boilerplate can follow a finalized sale. Identify and
+  // reconcile the entire SKU basket and card payment before that policy.
+  const policy = texts.findIndex((s) => /^return policy definitions$/i.test(s));
+  if (policy > 0 && !excluded.test(texts.slice(0, policy).join("\n"))) {
+    const sku = wrappedSkuBasket(p, texts.slice(0, policy));
+    if (sku) return sku;
+  }
   const menu = adjusted
     ? null
-    : (indentedMenuBasket(p, normalized) ??
+    : (cardCounterBasket(p, texts) ??
+      wrappedSkuBasket(p, texts) ??
+      registerBasket(p, texts) ??
+      indentedMenuBasket(p, normalized) ??
+      upcRegister(p, texts) ??
       countedTaxClassTable(p, texts) ??
       detachedTaxMenu(p, texts) ??
       menuColumnBasket(p, texts) ??
@@ -557,7 +618,9 @@ export function recoverWordRows(
       weighedDepartmentSale(p, texts));
   if (menu) {
     if (!menu.billDate && menu.currency === "USD" && !menu.disputedSaleDate) {
-      const date = suggestedUSPurchaseDate(texts.join("\n"));
+      const stampText = texts.join("\n");
+      const date =
+        weekdayPurchaseDate(stampText) ?? suggestedUSPurchaseDate(stampText);
       if (date) return { ...menu, billDate: date };
     }
     return menu;

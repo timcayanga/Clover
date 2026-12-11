@@ -1396,6 +1396,13 @@ const extractReceiptItemFromLine = (line: string, pendingDescription?: string | 
       continue;
     }
 
+    // A bare leading UPC/EAN occupies the same column as a quantity on
+    // many registers. Multiplying the next printed price by that identifier
+    // can turn an ordinary purchase into a trillion-unit charge. Keep the
+    // original row for the ordinary description/price parser below.
+    if (/^\d{8,14}\s+/.test(combinedText) &&
+        explicitQuantityMatch.groups.quantity === combinedText.split(/\s+/, 1)[0]) continue;
+
     const description = cleanReceiptDescription(explicitQuantityMatch.groups.description, true);
     const quantity = Number(explicitQuantityMatch.groups.quantity ?? NaN);
     const unitPrice = explicitQuantityMatch.groups.unitPrice ?? null;

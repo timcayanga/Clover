@@ -1,3 +1,4 @@
+import { repeatedSkuSale } from "./receipt-counted-table";
 import { cashDecimalEvidence } from "./receipt-checked-visual.server";
 import { orderReceiptOpticalLines } from "./local-receipt-ocr-envelope";
 import {tenderTable,sameTenderAcrossViews} from "./receipt-register-proof";
@@ -199,6 +200,11 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
       0,
     ) === Math.round(Number(preview.total) * 100)
   ) {
+    return { verified: preview, suggestion: null };
+  }
+  if (primary.wordRows?.length && primary.opticalLines?.length &&
+      !preview.currencyWarning && !hasConflictingReceiptTotalReading(primary.opticalLines) &&
+      !hasConflictingCashSettlement(text) && repeatedSkuSale(preview, primary.wordRows.map(row => row.text.trim()))) {
     return { verified: preview, suggestion: null };
   }
   const till = primary.opticalLines?.length && canadianTill(preview,text);

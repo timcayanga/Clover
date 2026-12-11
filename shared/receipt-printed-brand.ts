@@ -5,6 +5,75 @@ export function repeatedReceiptBrand(
   lines: string[],
 ): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  // The display name may include a branch and its telephone number in the
+  // same OCR line. Require a street address below and a register transaction.
+  const branch =
+    /^([\p{L}][\p{L}\p{M} '&.-]{1,58}?)\s*#\s*\d{2,8}(?:-\d+)?\s+(?:phone|tel)\s*:?\s*\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}$/iu.exec(
+      lines[0] ?? "",
+    );
+  if (
+    branch &&
+    key(current ?? "") === key(lines[0]) &&
+    /^\d+\s+\p{L}/u.test(lines[1] ?? "") &&
+    lines
+      .slice(1, 12)
+      .some((line) =>
+        /\b(?:trans#|order number|check number)\s*:?\s*\d/i.test(line),
+      )
+  )
+    return branch[1].trim();
+  const first = (lines[0] ?? "").trim();
+  // Register receipts can start with a survey. Identify the storefront in
+  // the header immediately above the register and corroborate its logo.
+  const register = lines.findIndex((line) =>
+    /\bST#\s*\d+.*\bOP#\s*\d+/i.test(line),
+  );
+  if (register >= 1 && register < 32) {
+    const header = lines.slice(Math.max(0, register - 8), register);
+    for (const [index, line] of header.entries()) {
+      const logo = /^([\p{L}][\p{L} '&.-]{2,38}?)\s*[*✳]+$/u.exec(line.trim());
+      if (!logo) continue;
+      const brand = logo[1].trim();
+      const printedDomain = lines
+        .slice(0, register)
+        .some((row) =>
+          (row.match(/[a-z0-9-]+(?=\.(?:com|net|org)\b)/gi) ?? []).some(
+            (domain) => key(domain) === key(brand),
+          ),
+        );
+      const contact = header
+        .slice(index + 1)
+        .some((row) => /\(?\s*\d{3}\s*\)?[ .-]+\d{3}[ .-]+\d{4}/.test(row));
+      if (
+        printedDomain ||
+        key(current ?? "") === key(brand) ||
+        (contact &&
+          header
+            .slice(index + 1)
+            .some((row) => key(row) === key(current ?? "")))
+      )
+        return brand;
+    }
+  }
+  const shortBranch = /^([\p{L}][\p{L} '&.-]{1,55}?)\s+#\d{2,8}$/u.exec(first);
+  if (
+    shortBranch &&
+    lines.slice(1, 4).includes(current ?? "") &&
+    /^\d+\s+\p{L}/u.test(lines[1] ?? "") &&
+    /,\s*[A-Z]{2}\b/.test(current ?? "") &&
+    lines.slice(2, 9).some((s) => /^CHK\s+\d+$/i.test(s))
+  )
+    return shortBranch[1].trim();
+  // Manager and cashier names precede a store/operator/transaction number
+  // in retail headers. They are evidence for the store heading above them.
+  if (
+    current &&
+    /^(?:[MH]anager|cashier)\s+\p{L}/iu.test(current) &&
+    lines.slice(1, 5).includes(current) &&
+    /^[\p{L}][\p{L} &'-]{2,50}\s*[*✳]$/u.test(first) &&
+    lines.slice(2, 9).some((s) => /\bST#\s*\d+.*\bTR#\s*\d+/i.test(s))
+  )
+    return first.slice(0, -1).trim();
   // The store number and street anchor a trading name repeated on a
   // separately printed payment slip. Exclude branches with different numbers.
   const numbered = /^(.+?)\s+#\s*(\d{1,4})$/.exec(lines[0] ?? "");
