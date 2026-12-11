@@ -416,3 +416,47 @@ export function printedWrappedCount(
   }
   return matches===1?same[0].description!:label;
 }
+
+// Keep a longer local product name only when the printed price and following
+// inset lines spell it out and identify one occurrence in the basket.
+export function printedIndentedProduct(
+  label: string,
+  value: string,
+  local: readonly { description?: string; amount: string | null }[],
+  rows: readonly { text: string; box: readonly number[] }[],
+) {
+  const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const candidates = local.filter(
+    (i) =>
+      i.description &&
+      Number(i.amount) === Number(value) &&
+      key(i.description).startsWith(key(label) + " "),
+  );
+  if (!label || !(Number(value) > 0) || candidates.length !== 1) return label;
+  const headings = rows.flatMap((r, i) => {
+    const row = /^(.+?)\s+\$?(\d+\.\d{2})$/.exec(r.text.trim());
+    return row && key(row[1]) === key(label) && Number(row[2]) === Number(value)
+      ? [i]
+      : [];
+  });
+  if (headings.length !== 1) return label;
+  const i = headings[0],
+    base = rows[i],
+    expected = candidates[0].description!;
+  let description = label;
+  for (let j = i + 1; j < Math.min(i + 12, rows.length); j++) {
+    const r = rows[j],
+      height = r.box[3] - r.box[1];
+    if (
+      !/^[\p{L}][\p{L} '\u2019&-]{1,55}$/u.test(r.text) ||
+      height <= 0 ||
+      r.box[0] - base.box[0] < 0.012 ||
+      base.box[2] - r.box[2] < 0.025 ||
+      r.box[1] - rows[j - 1].box[3] > height * 1.35 ||
+      r.box[1] < rows[j - 1].box[3] - height * 0.3
+    )
+      break;
+    description += " " + r.text;
+  }
+  return key(description) === key(expected) ? expected : label;
+}

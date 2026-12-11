@@ -1,8 +1,23 @@
-import { australianRegisterDate } from "../lib/receipt-date-evidence";
+import {
+  menuColumnBasket,
+  weighedDepartmentSale,
+  vatInclusiveMenu,
+  detachedTaxMenu,
+  indentedMenuBasket,
+} from "../lib/receipt-menu-columns";
+import { readPrintedReceiptCurrency } from "../lib/receipt-currency-evidence";
+import {
+  australianRegisterDate,
+  suggestedUSPurchaseDate,
+} from "../lib/receipt-date-evidence";
 import { wrappedQuantityTable } from "../lib/receipt-wrapped-table";
-import { printedWrappedCount } from "../../shared/receipt-product";
+import {
+  printedWrappedCount,
+  printedIndentedProduct,
+} from "../../shared/receipt-product";
 import {
   countedRestaurantTable,
+  countedTaxClassTable,
   countedCashTable,
   countedServiceTable,
 } from "../lib/receipt-counted-table";
@@ -618,6 +633,275 @@ assert.equal(
 assert.equal(
   australianRegisterDate(
     "Melbourne VIC 3000\nABN:63089163682\n01:46 PM 12/04/2023\nSale 2023-05-03",
+  ),
+  null,
+);
+const drinkOptions = [
+  "Walk up",
+  "Latte $4.00",
+  "Hot, Large 160z, Oat",
+  "Tea $3.00",
+  "Iced, Small 8oz",
+  "Subtotal $7.00",
+  "Sales Tax $0.35",
+  "Tip $1.00",
+  "Total $8.35",
+  "Visa 1234 (Chip) $8.35",
+];
+const drink = menuColumnBasket({ ...p, tip: "1.00" }, drinkOptions);
+assert.deepEqual(
+  drink?.items.map((i) => i.description),
+  ["Latte, Hot, Large 16oz, Oat", "Tea, Iced, Small 8oz"],
+);
+assert.equal(
+  menuColumnBasket(
+    p,
+    drinkOptions.map((s) => s.replace("Total $8.35", "Total $8.55")),
+  ),
+  null,
+);
+assert.equal(
+  menuColumnBasket(p, ["Wine $12.00", "Walk up", ...drinkOptions]),
+  null,
+);
+const menu = [
+  "ITEM",
+  "QTY PRICE",
+  "Family Meal (2) 1 $5.00",
+  "Tea 2 $2.00",
+  "Subtotal $7.00",
+  "5% MA Meals Tax $0.35",
+  "Grand Total $7.35",
+  "Amount Due: $7.35",
+];
+assert.deepEqual(
+  menuColumnBasket(p, menu)?.items.map((i) => i.description),
+  ["Family Meal (2)", "Tea", "5% MA Meals Tax"],
+);
+assert.equal(menuColumnBasket(p, menu.slice(2)), null);
+const scale = [
+  "2.5x 02.40",
+  "DEPT#005 $6.00T1",
+  "SUBTOTAL $6.00",
+  "TOTAL-TAX $0.30",
+  "TOTAL $6.30",
+  "CHARGE $6.30",
+];
+assert.equal(
+  weighedDepartmentSale({ ...p, serviceCharge: "6.30" }, scale)?.items[0]
+    .description,
+  "2.5x @2.40",
+);
+assert.equal(
+  weighedDepartmentSale(
+    p,
+    scale.map((s) => s.replace("2.5x", "2.1x")),
+  ),
+  null,
+);
+const vatMenu = [
+  "1 Tea 4.00",
+  "1 Juice 5.00",
+  "Subtotal: 9.00",
+  "10% Service Charge 0.90",
+  "Total: £9.90",
+  "Sales-VAT VAT Rate VAT Amt Total",
+  "7.50 20% 1.50 9.00",
+  "VAT: 123 456 789",
+];
+assert.equal(
+  vatInclusiveMenu({ ...p, currency: "GBP", tax: "789.00" }, vatMenu)?.total,
+  "9.90",
+);
+assert.equal(
+  vatInclusiveMenu({ ...p, currency: "GBP", tax: "787.00" }, vatMenu),
+  null,
+);
+assert.equal(
+  vatInclusiveMenu(
+    { ...p, currency: "GBP" },
+    vatMenu.map((s) => s.replace("7.50", "7.00")),
+  ),
+  null,
+);
+const counterMenu = [
+  "1 Soup $B.99",
+  "Lime $0.00",
+  "1 Coffee $2.00",
+  "Subtotal $10.99",
+  "$0.60",
+  "Tax",
+  "$11.59",
+  "Total",
+];
+assert.equal(
+  detachedTaxMenu({ ...p, currency: "USD" }, counterMenu)?.items[0].amount,
+  "8.99",
+);
+assert.equal(
+  detachedTaxMenu(
+    { ...p, currency: "USD" },
+    counterMenu.map((s) => s.replace("10.99", "10.89")),
+  ),
+  null,
+);
+assert.equal(
+  detachedTaxMenu({ ...p, currency: "USD" }, [
+    counterMenu[0],
+    "Corn $1.00",
+    ...counterMenu.slice(1),
+  ]),
+  null,
+);
+for (const id of ["Order 77ABC98RP8FM", "r/77ABC98RP8FM"]) {
+  const mark = readPrintedReceiptCurrency("Tea $2.00\n" + id, "USD");
+  assert.equal(mark?.kind === "printed" && mark.currency, "USD");
+}
+const rupiah = readPrintedReceiptCurrency("Total Rp25000", "IDR");
+assert.equal(rupiah?.kind === "printed" && rupiah.currency, "IDR");
+const retail = [
+  "STORE",
+  "Coffee 5.00 TC",
+  "Tea 3.00 TC",
+  "Subtotal 8.00",
+  "8.00 TAX 7.5% 0.60",
+  "Total 8.60",
+  "Credit Card 8.60",
+  "0.00",
+  "Item Count 2",
+];
+assert.equal(
+  countedTaxClassTable({ ...p, currency: "USD" }, retail)?.items[2].description,
+  "TAX 7.5%",
+);
+assert.equal(
+  countedTaxClassTable(
+    { ...p, currency: "USD" },
+    retail.map((s) => s.replace("7.5%", "8.5%")),
+  ),
+  null,
+);
+assert.equal(
+  countedTaxClassTable(
+    { ...p, currency: "USD" },
+    retail.map((s) => s.replace("Count 2", "Count 1")),
+  ),
+  null,
+);
+const branch = [
+  "Arden's of Denver",
+  "Steak Grill",
+  "Seafood",
+  "120 Elm St",
+  "Denver, CO 80204",
+].map((text, i) => ({ text, box: [0.1, i * 0.04, 0.9, i * 0.04 + 0.03] }));
+assert.equal(
+  readMerchantHeading("Seafood Steak Grill", branch),
+  "Arden's of Denver",
+);
+assert.equal(
+  readMerchantHeading("Seafood Steak Grill", branch.slice(0, 4)),
+  "Seafood Steak Grill",
+);
+const retailBranch = [
+  "Market # 72",
+  "123 Main Street",
+  "Chicago IL 60616",
+  "12/1/26",
+  "Item",
+  "Total",
+  "Market #72",
+  "123 Main Street",
+].map((text, i) => ({ text, box: [0.1, i * 0.04, 0.9, i * 0.04 + 0.03] }));
+assert.equal(readMerchantHeading("Market # 72", retailBranch), "Market");
+assert.equal(
+  readMerchantHeading("Market # 72", retailBranch.slice(0, -1)),
+  "Market # 72",
+);
+assert.equal(
+  readMerchantHeading("Custom Merchant", retailBranch),
+  "Custom Merchant",
+);
+const comboRows = [
+  "Order Number: 105",
+  "Soup Combo 6.00",
+  "Roll",
+  "Small Tea",
+  "Sub Total: $6.00",
+  "Tax: $0.60",
+  "Total: $6.60",
+  "Change $0.40",
+  "Next Dollar $7.00",
+].map((text, i) => ({
+  text,
+  box: [
+    i === 2 || i === 3 ? 0.22 : 0.18,
+    i * 0.05,
+    i === 2 || i === 3 ? 0.4 : 0.75,
+    i * 0.05 + 0.03,
+  ],
+}));
+assert.equal(
+  indentedMenuBasket(p, comboRows)?.items[0].description,
+  "Soup Combo Roll Small Tea",
+);
+assert.equal(
+  indentedMenuBasket(
+    p,
+    comboRows.map((r, i) =>
+      i === 2 ? { ...r, box: [0.14, ...r.box.slice(1)] } : r,
+    ),
+  ),
+  null,
+);
+assert.equal(
+  indentedMenuBasket(
+    p,
+    comboRows.map((r) => ({
+      ...r,
+      text: r.text.replace("Next Dollar $7.00", "Next Dollar $8.00"),
+    })),
+  ),
+  null,
+);
+const saleDate =
+  "Springfield, IL\n217-555-0100\nCUSTOMER COPY\n3/7/2016 11:01:44 AM";
+assert.equal(suggestedUSPurchaseDate(saleDate), "2016-03-07T00:00:00.000Z");
+assert.equal(suggestedUSPurchaseDate(saleDate.replace(", IL", ", ON")), null);
+assert.equal(suggestedUSPurchaseDate(saleDate + "\nExpires 03/07/2017"), null);
+const localMeal = [
+  { description: "Soup Combo Roll Small Tea", amount: "6.00" },
+];
+assert.equal(
+  printedIndentedProduct("Soup Combo", "6.00", localMeal, comboRows),
+  "Soup Combo Roll Small Tea",
+);
+assert.equal(
+  printedIndentedProduct("Soup Combo", "5.00", localMeal, comboRows),
+  "Soup Combo",
+);
+assert.equal(
+  printedIndentedProduct("Soup Combo", "6.00", localMeal, [
+    ...comboRows,
+    ...comboRows,
+  ]),
+  "Soup Combo",
+);
+
+const faintRegister = comboRows.map((row) => ({
+  ...row,
+  text: row.text
+    .replace("Number:", "unber:")
+    .replace("Sub Total: $6.00", "Sub. Total: $6,00"),
+}));
+assert.equal(indentedMenuBasket(p, faintRegister)?.total, "6.60");
+assert.equal(
+  indentedMenuBasket(
+    p,
+    faintRegister.map((row) => ({
+      ...row,
+      text: row.text.replace("$6,00", "$8,00"),
+    })),
   ),
   null,
 );

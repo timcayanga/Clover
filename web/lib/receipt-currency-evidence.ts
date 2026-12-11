@@ -29,6 +29,11 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const before = line.slice(0, match.index);
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
+    // Order and authorization IDs can contain digit-delimited currency
+    // abbreviations (for example 8RP8). A mark embedded in a longer
+    // alphanumeric identifier does not describe a monetary amount.
+    if (/^\s*(?:(?:order|auth(?:orization)?|approval|reference|ref|invoice|ticket|transaction)\b|(?:https?:\/\/|r\/))/i.test(line) && /^[a-z]+\.?$/i.test(raw) && /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(after) &&
+        (/[a-z][a-z0-9]*$/i.test(before) || /^[a-z0-9]*[a-z]/i.test(after))) continue;
     // Masked account suffixes can end in three letters that resemble an ISO code.
     if (/[x*•]{2,}\d{0,6}$/i.test(before) && !/^\s*\d+[.,]\d{2}/.test(after)) continue;
     // SVC is also an ISO code. A service charge is not a currency declaration.

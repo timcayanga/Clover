@@ -1,3 +1,10 @@
+import {
+  detachedTaxMenu,
+  indentedMenuBasket,
+  menuColumnBasket,
+  vatInclusiveMenu,
+  weighedDepartmentSale,
+} from "./receipt-menu-columns";
 import { wrappedQuantityTable } from "./receipt-wrapped-table";
 import {
   australianRegisterDate,
@@ -5,6 +12,7 @@ import {
 } from "./receipt-date-evidence";
 import {
   countedCashTable,
+  countedTaxClassTable,
   countedServiceTable,
   countedRestaurantTable,
 } from "./receipt-counted-table";
@@ -499,7 +507,6 @@ export function recoverWordRows(
   if (
     !words.length ||
     !p.requiresReview ||
-    p.checkedLayout ||
     !eligible(p, text) ||
     p.currency === "MIXED" ||
     p.rounding ||
@@ -514,9 +521,12 @@ export function recoverWordRows(
       .sort()
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
+  if (p.checkedLayout && !/^we\s?lcome to /i.test(p.merchantName ?? ""))
+    return p;
   const heading = readMerchantHeading(p.merchantName, words);
   if (heading && heading !== p.merchantName)
     p = { ...p, merchantName: heading };
+  if (p.checkedLayout) return p;
   // A currency mark can be on either side of the amount. The printed
   // decimal separator may be separated from cents by a narrow space.
   const normalized = words.map((word) => ({
@@ -537,6 +547,21 @@ export function recoverWordRows(
     /\b(?:discount|coupon|refund|return|void|deposit|cashback|credit note|rounding|split tender)\b|[-−]\s*[$£€₱]?\d+[.,]\d{2}|\d[.,]\d{2}\s*-\s*$/im.test(
       text,
     );
+  const menu = adjusted
+    ? null
+    : (indentedMenuBasket(p, normalized) ??
+      countedTaxClassTable(p, texts) ??
+      detachedTaxMenu(p, texts) ??
+      menuColumnBasket(p, texts) ??
+      vatInclusiveMenu(p, texts) ??
+      weighedDepartmentSale(p, texts));
+  if (menu) {
+    if (!menu.billDate && menu.currency === "USD" && !menu.disputedSaleDate) {
+      const date = suggestedUSPurchaseDate(texts.join("\n"));
+      if (date) return { ...menu, billDate: date };
+    }
+    return menu;
+  }
   const wrapped = adjusted ? null : wrappedQuantityTable(p, texts);
   if (
     wrapped &&

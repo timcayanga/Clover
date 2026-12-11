@@ -13,6 +13,17 @@ ok = dict(n="a",firstAt=100,firstFields=first,
 
 
 class Audit(unittest.TestCase):
+    def test_optical_row_evidence(self):
+        rows = [{"text": "Steak $3.00"}, {"text": "Milk $3.00"}, {"text": "Tea $3.00"}]
+        read = dict(ok, evidence={"primary": {"wordRows": rows}})
+        result = audit({"a": ref}, [read])
+        self.assertEqual(result["optical_row_evidence"]["reference_items_with_label_and_price_together"], 2)
+        # An embedded substring or a matching amount on the next row is insufficient.
+        rows[:] = [{"text": "Milk $3.00"}, {"text":"Steak $3.00"}, {"text":"Tea"}, {"text":"$3.00"}]
+        result = audit({"a": ref}, [read])
+        self.assertEqual(result["optical_row_evidence"]["reference_items_with_label_and_price_together"], 1)
+        self.assertTrue(result["passed"])
+
     def test_frozen(self):
         self.assertTrue(audit({"a":ref},[ok])["passed"])
         held = dict(ok,reload=None,block="review")

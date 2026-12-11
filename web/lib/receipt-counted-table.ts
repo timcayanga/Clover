@@ -229,3 +229,63 @@ export function countedCashTable(p: Bill, lines: string[]): Bill | null {
     return null;
   return balanced(p, items, pay);
 }
+
+// Many card registers print the item count after payment. The tax row
+// repeats its taxable base, so a tax class at the end of each product can
+// be distinguished from the description without consulting a SKU list.
+export function countedTaxClassTable(p: Bill, lines: string[]): Bill | null {
+  if (
+    p.currency !== "USD" ||
+    p.discount ||
+    p.rounding ||
+    p.tip ||
+    p.serviceCharge
+  )
+    return null;
+  const end = lines.findIndex((s) => /^subtotal\s+\d+\.\d{2}$/i.test(s));
+  if (end < 1) return null;
+  const summary =
+    /^subtotal\s+(\d+\.\d{2})\n(\d+\.\d{2})\s+(tax (\d{1,2}(?:\.\d+)?)%)\s+(\d+\.\d{2})\ntotal\s+(\d+\.\d{2})\n(?:credit|debit) card\s+(\d+\.\d{2})\n(?:0\.00\n)?item count (\d{1,3})$/i.exec(
+      lines.slice(end, end + (lines[end + 4] === "0.00" ? 6 : 5)).join("\n"),
+    );
+  if (!summary) return null;
+  const net = amount(summary[1]),
+    tax = amount(summary[5]),
+    total = amount(summary[6]),
+    count = Number(summary[8]);
+  if (
+    count <= 0 ||
+    count > end ||
+    count > 80 ||
+    amount(summary[2]) !== net ||
+    Math.round((net * Number(summary[4])) / 100) !== tax ||
+    net + tax !== total ||
+    amount(summary[7]) !== total ||
+    (p.tax && amount(p.tax) !== tax)
+  )
+    return null;
+  const goods: Bill["items"] = [];
+  for (const line of lines.slice(end - count, end)) {
+    const row = /^(.+?)\s+(\d+\.\d{2})\s+(?:TC|T1|TAXABLE)$/i.exec(line);
+    if (!row || !/\p{L}{2}/u.test(row[1]) || meta.test(row[1])) return null;
+    goods.push({ description: row[1], amount: money(amount(row[2])) });
+  }
+  if (
+    sum(goods) !== net ||
+    lines.slice(0, end - count).some((l) => /\s\d+\.\d{2}(?:\s|$)/.test(l))
+  )
+    return null;
+  if (
+    lines
+      .slice(end + 5)
+      .some((l) =>
+        /^\s*(?:total|balance due|cash|refund|void)\b.*\d+[.,]\d{2}/i.test(l),
+      )
+  )
+    return null;
+  return balanced(
+    { ...p, tax: null },
+    [...goods, { description: summary[3], amount: money(tax) }],
+    total,
+  );
+}

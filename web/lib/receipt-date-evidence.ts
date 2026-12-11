@@ -265,7 +265,11 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
     /\b\d{1,6}[ \t]+[^\n]{1,55}\b(?:st|street|ave|avenue|rd|road|blvd|drive|dr|hwy|lane|ln)\b/i;
   const address = street.test(header);
   const phoneNumber = phone.test(header);
-  const strong = hasState && (phoneNumber || address);
+  // A register may omit the ZIP. Require a city and uppercase US state,
+  // the domestic phone on the following line, and a dated customer copy.
+  const statePhone = /^[A-Z][A-Za-z .'-]+, (?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\r?\n\(?[2-9]\d{2}\)?[ .-]+\d{3}[ .-]+\d{4}$/m;
+  const datedCopy = /^customer copy\r?\n\d{1,2}\/\d{1,2}\/20\d{2} [0-1]?\d:[0-5]\d(?::[0-5]\d)? [AP]M$/im;
+  const strong = (hasState && (phoneNumber || address)) || (statePhone.test(header) && datedCopy.test(header));
   // Weaker regional clues are usable only if a second reader agrees.
   const supported =
     corroborated &&

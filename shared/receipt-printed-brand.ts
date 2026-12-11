@@ -5,6 +5,28 @@ export function repeatedReceiptBrand(
   lines: string[],
 ): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  // The store number and street anchor a trading name repeated on a
+  // separately printed payment slip. Exclude branches with different numbers.
+  const numbered = /^(.+?)\s+#\s*(\d{1,4})$/.exec(lines[0] ?? "");
+  if (
+    numbered &&
+    /^[\p{L}\d][\p{L}\d '&.-]{2,65}$/u.test(numbered[1]) &&
+    (current === lines[0] ||
+      /\b(?:customer services?|for inquiries|thank you)\b/i.test(
+        current ?? "",
+      )) &&
+    /^\d+\s+\p{L}/u.test(lines[1] ?? "") &&
+    lines.slice(5).some((b, i) => {
+      const repeat = /^(.+?)\s*#\s*(\d{1,4})$/.exec(b);
+      return (
+        repeat &&
+        repeat[2] === numbered[2] &&
+        key(repeat[1]) === key(numbered[1]) &&
+        key(lines[i + 6] ?? "") === key(lines[1])
+      );
+    })
+  )
+    return numbered[1];
   if (
     !current ||
     !lines.slice(0, 3).some((s) => /\(\d{3}\)\s*\d{3}-\d{4}/.test(s))

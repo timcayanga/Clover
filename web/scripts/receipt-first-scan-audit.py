@@ -53,21 +53,45 @@ def differences(ref, fields):
     # alias would otherwise consume the sole match for a more specific row.
     got = [(label(name), cents(price)) for name, price in items]
     options = [{(label(alias), price) for alias in names.split("|")} for names, price in ref["items"]]
-    matched = {}
+    edges = [[j for j, item in enumerate(got) if item in allowed] for allowed in options]
+    if len(got) != len(options) or distinct_matches(edges) != len(options):
+        bad.append("lines")
+    return bad
+
+
+def distinct_matches(edges):
+    """Return the number of references supported by distinct observations."""
+    owners = {}
 
     def assign(i, visited):
-        for j, item in enumerate(got):
-            if j in visited or item not in options[i]:
+        for j in edges[i]:
+            if j in visited:
                 continue
             visited.add(j)
-            if j not in matched or assign(matched[j], visited):
-                matched[j] = i
+            if j not in owners or assign(owners[j], visited):
+                owners[j] = i
                 return True
         return False
 
-    if len(got) != len(options) or not all(assign(i, set()) for i in range(len(options))):
-        bad.append("lines")
-    return bad
+    return sum(assign(i, set()) for i in range(len(edges)))
+
+
+def optical_pairs(reference_items, rows):
+    """Diagnostic only. Co-location does not establish the role of a price."""
+    observations = []
+    for row in rows:
+        text = unicodedata.normalize("NFKC", row["text"]).casefold()
+        prices = {int(a + b) for a, b in re.findall(r"(?<!\d)(\d{1,7})[.,] *(\d\d)(?!\d)", text)}
+        # Keep token boundaries so that Tea cannot match Steak.
+        words = " " + " ".join(re.findall(r"[^\W_]+", text)) + " "
+        observations.append((words, prices))
+    edges = []
+    for names, price in reference_items:
+        aliases = [" ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", a).casefold()))
+                   for a in names.split("|")]
+        edges.append([j for j, (text, prices) in enumerate(observations)
+                      if price in prices and any(a and " " + a + " " in text for a in aliases)])
+    return distinct_matches(edges)
 
 
 def valid_time(value):
@@ -97,6 +121,7 @@ def audit(refs, attempts):
     routes = collections.Counter()
     lost = collections.Counter()
     stages = collections.defaultdict(list)
+    row_evidence = collections.Counter()
     for n, ref in refs.items():
         x = seen.get(n, {})
         f = x.get("firstFields")
@@ -107,6 +132,11 @@ def audit(refs, attempts):
         # elsewhere on a receipt can coincide with a missing item price.
         primary = (x.get("evidence") or {}).get("primary") or {}
         boxes = primary.get("opticalLines") or []
+        word_rows = primary.get("wordRows")
+        if word_rows:
+            row_evidence["images_with_word_rows"] += 1
+            row_evidence["reference_items"] += len(ref["items"])
+            row_evidence["reference_items_with_label_and_price_together"] += optical_pairs(ref["items"], word_rows)
         if boxes:
             counts["with_boxes"] += 1
             text = "\n".join(b["text"] for b in boxes)
@@ -162,7 +192,7 @@ def audit(refs, attempts):
                     p95_ms=ordered[math.ceil(.95*len(ordered))-1], maximum_ms=ordered[-1])
     if times:
         stages["readback"] = times
-    return dict(routes=routes, correct_fields_lost_on_save=lost,
+    return dict(routes=routes, correct_fields_lost_on_save=lost, optical_row_evidence=row_evidence,
                 timing={k:timing(v) for k,v in stages.items()}, images=len(refs), repeats_ignored=repeats, counts=counts, mismatches=failures,
                 completed_p95_ms=times[math.ceil(.95*len(times))-1] if times else None,
                 passed=counts["both_correct_under_10s"]*100 >= 95*len(refs) and counts["under_10s"] == len(refs))

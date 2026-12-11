@@ -26,12 +26,57 @@ export function readMerchantHeading(
   const ordered = [...boxes].sort((a, b) => a.box[1] - b.box[1]);
   const repeated = repeatedReceiptBrand(
     current,
-    ordered.slice(0, 12).map((b) => b.text),
+    ordered.map((b) => b.text),
   );
   if (repeated) return repeated;
   // A merchant's printed web address can confirm a missing letter in its logo.
   // Restrict this to single-word headings and domains printed before the sale.
   const heading = rows[0]?.text.trim() ?? "";
+  // Strip a greeting only when the current name contains it and the header
+  // is followed by a register identifier. Do not turn a loyalty invitation
+  // or survey into the name of a business.
+  const greeting = /^we\s?lcome to (.+)$/i.exec(heading);
+  if (
+    greeting &&
+    key(heading) === name &&
+    plausible(greeting[1]) &&
+    !/\b(?:rewards|loyalty|club|survey|offer|program|website)\b/i.test(
+      greeting[1],
+    ) &&
+    ordered
+      .slice(1, 12)
+      .some((b) =>
+        /\b(?:store|check|receipt|order)\s*(?:no\.?|number)?\s*[#:]\s*\d+/i.test(
+          b.text,
+        ),
+      )
+  )
+    return greeting[1];
+  // A possessive storefront name can end in the city, followed by several
+  // cuisine descriptors. Verify both the city on the address and that the
+  // current guess consists entirely of those descriptors before replacing it.
+  const city = /^[\p{L}][\p{L}’' .-]+['’]s of ([\p{L}][\p{L} .-]+)$/iu.exec(
+    heading,
+  );
+  if (
+    city &&
+    plausible(heading) &&
+    ordered.slice(1, 7).some((b) => {
+      const address = /^([\p{L} .-]+),\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?$/u.exec(
+        b.text,
+      );
+      return address && key(address[1]) === key(city[1]);
+    })
+  ) {
+    const words = keyWords(current ?? ""),
+      descriptors = ordered.slice(1, 3).flatMap((b) => keyWords(b.text));
+    if (
+      words.length &&
+      words.length === descriptors.length &&
+      words.slice().sort().join(" ") === descriptors.sort().join(" ")
+    )
+      return heading;
+  }
   if (/^[a-z]{3,30}$/i.test(heading) && plausible(heading)) {
     const domains = new Set<string>();
     for (const row of ordered.slice(0, 14)) {

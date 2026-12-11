@@ -1,6 +1,6 @@
 import { repeatedReceiptBrand } from "../../../shared/receipt-printed-brand";
 import {retainPrintedBundle} from "../../../shared/receipt-printed-bundle";
-import { printedUnits, printedCountLabel, printedWrappedCount } from "../../../shared/receipt-product";
+import { printedUnits, printedCountLabel, printedWrappedCount, printedIndentedProduct } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
   reconcilePrintedLabels, receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
@@ -479,10 +479,11 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       return description === item.description ? item : {...item,description};
     });
   }
+  const wordRows = row.evidence?.primary?.wordRows;
   if (row.devicePreview && !row.edited.items && !row.edited.total && !row.edited.currency &&
       fields.currency === row.devicePreview.currency && !p.invoiceSuggestion && !p.currencyWarning &&
-      row.evidence?.primary?.wordRows) {
-    const rows = row.evidence.primary.wordRows.map(r => r.text);
+      wordRows) {
+    const rows = wordRows.map(r => r.text);
     fields.items = retainPrintedBundle(fields.items, fields.total, rows);
     if (row.devicePreview.total && cents(row.devicePreview.total) === cents(fields.total)) {
       const local = row.devicePreview.items;
@@ -490,7 +491,8 @@ function merge(row: PendingBill, p: Preview): PendingBill {
         fields.title = row.devicePreview.merchantName;
       }
       fields.items = fields.items.map(item => {
-        const description = printedWrappedCount(item.description, item.amount, local, rows);
+        const wrapped = printedWrappedCount(item.description, item.amount, local, rows);
+        const description = printedIndentedProduct(wrapped, item.amount, local, wordRows);
         return description === item.description ? item : { ...item, description };
       });
     }
