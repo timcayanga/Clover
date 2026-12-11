@@ -175,12 +175,15 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
         line.confidence != null && line.confidence >= 0.8)
       ? catalogCashBasket(preview, rows) : null;
     const checked = fare ?? terminal ?? sku ?? card ?? trip ?? catalog;
-    const dateSeen = fare ? rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) :
+    const cashMeter = fare && rows.some(row => /^\**\s*cash receipt$/i.test(row)) && fare.merchantName === preview.merchantName &&
+      rows.some(row => row.toLowerCase().endsWith("you for using " + preview.merchantName?.toLowerCase()));
+    const dateSeen = fare ? (rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) ||
+      (cashMeter && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate)) :
       card ? card.billDate === preview.billDate && card.merchantName === preview.merchantName :
       sku ? sku.billDate === preview.billDate :
       (terminal || catalog || (trip && trip.merchantName === preview.merchantName && trip.tip === preview.tip)) &&
         singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
-    if (checked && dateSeen && rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase()) &&
+    if (checked && dateSeen && (cashMeter || rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase())) &&
         JSON.stringify(checked.items) === JSON.stringify(preview.items) && checked.total === preview.total) {
       return {verified:preview,suggestion:null};
     }

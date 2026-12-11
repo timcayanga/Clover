@@ -1,6 +1,6 @@
 import { tripBreakdown } from "./receipt-trip-breakdown";
 import { weightTableFromBlocks } from "./receipt-weight-columns";
-import { priceBeforeQuantityTable, inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
+import { priceAboveDescription, priceBeforeQuantityTable, inclusivePriceTable, quantityAmountTable, restaurantRateTable, taggedGrossBasket, wrappedServiceTable, unitPriceAmountTable, rateTableWithCharges } from "./receipt-extended-price-tables";
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
@@ -574,6 +574,7 @@ export function recoverWordRows(
       recoverDamagedPriceColumns(p, rows) ??
       rateTableWithCharges(p, rows.join("\n"), true) ??
       wrappedExtendedTable(p, rows) ??
+      priceAboveDescription(p, rows) ??
       priceBeforeQuantityTable(p, rows) ??
       extendedCash(p, rows.join("\n")) ??
       unitPriceAmountTable(p, rows) ??

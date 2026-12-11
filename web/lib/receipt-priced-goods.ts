@@ -130,6 +130,49 @@ export function barcodeExtensions(p: Bill, rows: string[]): Bill | null {
 // A terminal slip can contain the fare, fee and tax-inclusive total. The
 // card ID, pick-up/drop-off fields and batch metadata are outside the basket.
 export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
+  // Cash meters close with an inclusive fare and a separate total. The
+  // operator named in the greeting can differ from the terminal brand.
+  const invoice = rows.findIndex(row => /^tax\s*invoice$/i.test(row));
+  if (invoice >= 0 && /^\**\s*cash receipt$/i.test(rows[invoice + 1] ?? "")) {
+    const header = rows.slice(0, invoice);
+    const body = rows.slice(invoice + 2);
+    if (p.currency !== "AUD" || p.currencyWarning || p.currencyMentions?.some(c => c !== "AUD") ||
+        !body.some(row => /^ABN\s+\d{11}$/i.test(row)) ||
+        !body.some(row => /^taxi (?:no\.?|id)\s+\w+$/i.test(row)) ||
+        !body.some(row => /^pick up\b/i.test(row)) || !body.some(row => /^drop off\b/i.test(row)) ||
+        rows.some(row => /\b(?:USD|CAD|NZD|tip|fee|surcharge|discount|refund|void|declined|outstanding|estimate)\b/i.test(row))) return null;
+    const fare = /^(fare inc GST)\s+\$([0-9]{1,7}\.\d{2})$/i.exec(body.at(-2) ?? "");
+    const total = /^total\s+\$([0-9]{1,7})[. ](\d{2})$/i.exec(body.at(-1) ?? "");
+    if (!fare || !total || fare[2] !== total[1] + "." + total[2] ||
+        body.slice(0, -2).some(row => /\$|\b(?:fare|total)\b/i.test(row))) return null;
+    const operators = header.flatMap(row => {
+      const match = /\byou for using ([\p{L}][\p{L} '.&-]{1,40} (?:cabs?|taxi(?:s)?))$/iu.exec(row);
+      return match ? [match[1]] : [];
+    });
+    return balanced(p, [{description: fare[1], amount: fare[2]}], amount(fare[2]),
+      {merchant: operators.length === 1 ? operators[0] : undefined});
+  }
+  // A metered card ride can show tax on the service fee separately from
+  // the GST-inclusive fare. The card purchase repeats the exact payable.
+  const firstFare = rows.findIndex(row => /^fare inc gst\s+\$/i.test(row));
+  if (firstFare >= 0 && p.currency === "AUD" && !p.currencyWarning &&
+      !p.currencyMentions?.some(code => code !== "AUD") &&
+      rows.some(row => /^ABN\s+\d{11}$/i.test(row)) && rows.some(row => /^taxi no\s+\w+$/i.test(row)) &&
+      rows.some(row => /^pick up\b/i.test(row)) && rows.some(row => /^drop off\b/i.test(row))) {
+    const cardEnd = rows.findIndex((row, index) => index > firstFare && /^purchase AUD /i.test(row));
+    const charges = /^(fare inc gst)\s+\$\s*(\d+\.\d{2})\n(service fee)\s+\$\s*(\d+\.\d{2})\n((?:svc|service) fee GST)\s+\$?\s*(\d+\.\d{2})\ntotal\s+\$\s*(\d+\.\d{2})$/i.exec(
+      rows.slice(firstFare, firstFare + 4).join("\n"));
+    if (charges && cardEnd >= firstFare + 4 && /^approved 0+$/i.test(rows[cardEnd + 1] ?? "") &&
+        rows[cardEnd].split(/\s+/).at(-1) === charges[7] &&
+        rows.filter(row => /^(?:total |purchase |approved |fare inc gst |service fee |svc fee )/i.test(row)).length === 6 &&
+        !rows.some(row => /\b(?:refund|void|cancelled|declined|unpaid|partial|discount|tip|USD|CAD|NZD)\b/i.test(row))) {
+      return balanced(p, [
+        {description: charges[1], amount: charges[2]},
+        {description: charges[3], amount: charges[4]},
+        {description: charges[5], amount: charges[6]},
+      ], amount(charges[7]));
+    }
+  }
   if (
     !rows.some((s) => /^taxi (?:nu+mber|no\.?|id)\b/i.test(s)) ||
     !rows.some((row) => /^TAX INVOICE$/i.test(row)) ||
@@ -223,6 +266,12 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   // ML Kit may put the rightmost column by itself on the following
   // optical row. Join only a structural label or an incomplete SKU tuple
   // to its expected next cell. The count and tender are checked below.
+  // Normalize optical variants only in complete structural labels. Keep
+  // descriptions, amounts, dates, and the original OCR evidence untouched.
+  rows = rows.map(row => row
+    .replace(/^ite[mnu] na[mnrs]e(?= qty price(?: total)?$)/i, "Item Name")
+    .replace(/^total ite[mna]s(?=[. :]+(?:\d{1,3})?$)/i, "Total Items")
+    .replace(/^total a[mnu][ocd]unt(?=[. :]+(?:LE )?(?:\d+\.\d{2})?$)/i, "Total Amount"));
   const needsCell = (label: string, cell: string) =>
     (/^ite[mn] na[mn]e qty price$/i.test(label) && /^total$/i.test(cell)) ||
     (/^total ite[mn]s[.: ]*$/i.test(label) && /^\d{1,3}$/.test(cell)) ||
@@ -230,6 +279,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
       label,
     ) &&
       /^(?:LE\s*)?\d+\.\d{2}$/i.test(cell)) ||
+    (/^(?:cash|cards?)\s*\(EGP\)$/i.test(label) && /^LE\s+\d+\.\d{2}$/i.test(cell)) ||
     (/^\d{8,14}\s+(?:\d{1,3}\s+)?\d+\.\d{2}$/.test(label) &&
       /^\d+\.\d{2}$/.test(cell));
   rows = rows.flatMap((row, i) => {
@@ -335,7 +385,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   const dated = head.filter((line) =>
     /^date[.: ]+\d{1,2}-[a-z]{3}-\d{2}$/i.test(line),
   );
-  const clock = /^ti[mn]e[ .:]+(?:[01]?\d|2[0-3]):[0-5]\d$/i;
+  const clock = /^ti[mnb]e[ .:]+(?:[01]?\d|2[0-3]):[0-5]\d$/i;
   const stamp =
     dated.length === 1 && clock.test(head[head.indexOf(dated[0]) + 1] ?? "")
       ? dated[0].replace(/^date[.: ]+/i, "").replace(/-(\d{2})$/, "-20$1")
@@ -358,28 +408,37 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
 // then an RFID identifier on a third line. The VAT summary describes the
 // same sale and must not become a second set of products.
 export function taggedInventorySale(p: Bill, rows: string[]): Bill | null {
-  if (p.currency !== "EGP" || p.currencyWarning || !p.billDate ||
+  if (p.currency !== "EGP" || p.currencyWarning ||
       p.currencyMentions?.some(code => code !== "EGP")) return null;
-  const index = rows.findIndex(row => /^\d{1,3} items?\(s\)$/i.test(row));
+  const index = rows.findIndex(row => /^\d{1,3} items?\s*\(s\)$/i.test(row));
   if (index < 4) return null;
   const count = parseInt(rows[index], 10);
   if (count < 1 || count > 60) return null;
-  const printed = /^total (?:EG?£|ES) (\d{1,7}\. ?\d{2})$/i.exec(rows[index-1]);
+  const printed = /^tota[l1] (?:EG?£|ES) (\d{1,7}\. ?[0-9O]{2})$/i.exec(rows[index-1]);
   const tender = /^card (?:EG?£|E) (\d{1,7}\.\d{2})$/i.exec(rows[index+1] ?? "");
-  const tax = /^\d{1,2}% EG?£ (\d{1,7}\.\d{2}) EG?£ (\d{1,7}\.\d{2})$/.exec(rows[index+3] ?? "");
+  const tax = /^\d{1,2}% EG?£ (\d{1,7}\. ?\d{2}) EG?£ (\d{1,7}\. ?\d{2})$/.exec(rows[index+3] ?? "");
   if (!printed || !tender || !tax || !/^rate vat amt amt excl$/i.test(rows[index+2] ?? "")) return null;
   const pay = amount(tender[1]);
-  if (amount(printed[1].replace(" ","")) !== pay || amount(tax[1]) + amount(tax[2]) !== pay ||
-      (p.tax && amount(p.tax) !== amount(tax[1]))) return null;
-  const start = index - 1 - 3 * count;
-  if (start < 1 || rows.filter(row=>/^RFID\s*:/i.test(row)).length !== count) return null;
+  const vat = amount(tax[1].replace(" ", ""));
+  if (amount(printed[1].replace(" ", "").replace(/O/gi, "0")) !== pay ||
+      vat + amount(tax[2].replace(" ", "")) !== pay ||
+      (p.tax && amount(p.tax) !== vat)) return null;
+  if (rows.filter(row => /^RFID\s*:/i.test(row)).length !== count) return null;
   const items: Bill["items"] = [];
-  for (let i=start; i<index-1; i+=3) {
-    const name = rows[i], sku = /^\d{5,14} EG?£ (\d{1,7}\.\d{2})$/.exec(rows[i+1]);
-    if (!sku || !/^RFID\s*:\s*\d{4,20}$/i.test(rows[i+2]) ||
-        !/\p{L}{2}/u.test(name) || meta.test(name) || name.length > 120) return null;
-    items.push({description:name,amount:sku[1]});
+  let cursor = index - 2;
+  while (items.length < count) {
+    if (!/^RFID\s*:\s*\d{4,20}$/i.test(rows[cursor--] ?? "")) return null;
+    const sku = rows[cursor--] ?? "";
+    // Some optical rows put the price above the barcode. The RFID footer
+    // bounds each product, so equal prices and repeated SKUs stay separate.
+    const price = /^\d{5,14} EG?£ (\d{1,7}\.\d{2})$/.exec(sku) ??
+      (/^\d{5,14}$/.test(sku) ? /^EG?£ (\d{1,7}\.\d{2})$/.exec(rows[cursor--] ?? "") : null);
+    const name = rows[cursor--];
+    if (!price || !name || !/\p{L}{2}/u.test(name) || meta.test(name) || name.length > 120) return null;
+    items.push({description: name, amount: price[1]});
   }
+  if (cursor < 0) return null;
+  items.reverse();
   return balanced({...p,tax:null},items,pay);
 }
 

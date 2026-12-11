@@ -548,9 +548,18 @@ export function numberedProductBasket(p: Bill, lines: string[]): Bill | null {
       i++;
     } else {
       name = lines[i++] ?? "";
+      let extensionRow = lines[i++] ?? "";
+      // In a narrow quantity column the recognizer sometimes places the
+      // quantity alone immediately above or below the rest of this SKU.
+      const unitOnly = /^(?:pcs?|ea)\s*@\s*\d+\.\d{2}\s+\d+\.\d{2}(?:\s+[A-Z])?$/i;
+      if (/^\d{1,3}$/.test(extensionRow) && unitOnly.test(lines[i] ?? "")) {
+        extensionRow += " " + lines[i++];
+      } else if (unitOnly.test(extensionRow) && /^\d{1,3}$/.test(lines[i] ?? "")) {
+        extensionRow = lines[i++] + " " + extensionRow;
+      }
       const ext =
         /^(\d{1,3})\s+(?:pcs?|ea)\s*@\s*(\d+\.\d{2})\s+(\d+\.\d{2})(?:\s+[A-Z])?$/i.exec(
-          lines[i++] ?? "",
+          extensionRow,
         );
       if (!ext) return null;
       qty = Number(ext[1]);

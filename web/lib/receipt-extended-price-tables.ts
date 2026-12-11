@@ -483,3 +483,41 @@ export function priceBeforeQuantityTable(p: Bill, rows: string[]) {
   }
   return null;
 }
+
+// Some shops print the SKU, quantity and price before the description.
+// Keep wrapped descriptions together within their own priced SKU block.
+export function priceAboveDescription(p: Bill, rows: string[]) {
+  const start = rows.findIndex(row => /^item\s*#\s+qty\s+price$/i.test(row));
+  if (start < 1 || p.currencyWarning || p.discount || p.tip || p.serviceCharge) return null;
+  const end = rows.findIndex((row,i) => i > start && /^\d{1,3} unit\(s\) subtotal:/i.test(row));
+  if (end < start + 3 || end - start > 160) return null;
+  const subtotal = /^(\d{1,3}) unit\(s\) subtotal:\s*([\d]+\.\d{2})$/i.exec(rows[end]);
+  const printed = /^receipt total:\s*(\d+\.\d{2})$/i.exec(rows[end + 2] ?? "");
+  const vat = /^\d+[.]?\d*\s*[\d ]*% VAT:\s*(\d+\.\d{2})$/i.exec(rows[end + 1] ?? "");
+  if (!subtotal || !printed || !vat || subtotal[2] !== printed[1] ||
+      amount(vat[1]) > amount(printed[1]) || (p.tax && amount(p.tax) !== amount(vat[1])) ||
+      rows.slice(end + 3).some(row => /\b(?:total|refund|due|discount)\b.*\d/i.test(row))) return null;
+  const items: Bill["items"] = [];
+  const sku = /^\d{4,16}\s+([1-9]\d{0,2})\s+(\d{1,7}\.\d{2})$/;
+  let units = 0;
+  for (let i=start+1; i<end;) {
+    const entry=sku.exec(rows[i++]);
+    if (!entry) return null;
+    const parts: string[]=[];
+    while (i < end && !sku.test(rows[i])) {
+      const name=rows[i++];
+      if (parts.length >= 3 || !/\p{L}/u.test(name) || name.length > 90 || meta.test(name) || /\d[.,]\d{2}\b/.test(name)) return null;
+      parts.push(name);
+    }
+    if (!parts.length) return null;
+    const quantity=Number(entry[1]);
+    units+=quantity;
+    items.push({description:parts.join(" "),quantity,unitPrice:entry[2],amount:money(quantity * amount(entry[2]))});
+  }
+  if (units !== Number(subtotal[1])) return null;
+  const first=rows[0], address=rows[1];
+  const inBody=items.some(item => p.merchantName && item.description.toLowerCase().includes(p.merchantName.toLowerCase()));
+  const merchant = inBody && /^[\p{L}][\p{L} &'.-]{1,50}$/u.test(first) && !meta.test(first) &&
+    /^\d{1,5}\s+.*\b(?:street|st|road|rd|avenue|ave|lane)\b/i.test(address) ? first : undefined;
+  return balanced({...p,tax:null}, items, amount(printed[1]), {merchant});
+}

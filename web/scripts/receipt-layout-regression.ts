@@ -1,7 +1,7 @@
 import { excludeIdentifierItems } from "../lib/receipt-layout";
 import { normalizeCurrencyCode, parseBillDateFromText } from "../lib/split-bill";
 import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
-import { inclusivePriceTable } from "../lib/receipt-extended-price-tables";
+import { priceAboveDescription, inclusivePriceTable } from "../lib/receipt-extended-price-tables";
 import { tripBreakdown } from "../lib/receipt-trip-breakdown";
 import { repeatedReceiptBrand } from "../../shared/receipt-printed-brand";
 import { weightTableFromBlocks } from "../lib/receipt-weight-columns";
@@ -1291,6 +1291,13 @@ const missingPrintedCount = vatSale.map(row => row.replace("Total Items 1", "Tot
 assert.equal(skuVatSale(p, missingPrintedCount), null);
 const corroboratedUnits = missingPrintedCount.map(row => row.replace("1 125.00 100.00", "1 100.00 100.00"));
 assert.equal(skuVatSale(p, corroboratedUnits)?.total, "100.00");
+const wrappedTender = corroboratedUnits.flatMap(row => {
+  if (row.startsWith("Cash (EGP) ")) return ["Cash (EGP)", "LE 110.00"];
+  return [row.replace("Item Name", "Iten Nase").replace("Total Items", "Total Iteas").replace("Total Amount", "Total Auount")];
+});
+assert.deepEqual(skuVatSale(p, wrappedTender)?.items, skuVatSale(p, corroboratedUnits)?.items);
+assert.equal(skuVatSale(p, wrappedTender.map(row => row.replace("LE 110.00", "LE 109.00"))), null);
+assert.equal(skuVatSale(p, wrappedTender.map(row => row.replace("LE 110.00", "USD 110.00"))), null);
 const vatBill = skuVatSale(p, vatSale);
 assert.equal(vatBill?.billDate?.slice(0, 10), "2023-03-12");
 assert.equal(vatBill?.items[0].amount, "100.00");
@@ -2034,3 +2041,56 @@ assert.equal(excludeIdentifierItems(idExample, [{text: "Card No replacement 4738
 assert.deepEqual(excludeIdentifierItems({...dated, items: [
   {description: "DATE 10:54am TID", amount: "65902.13"}, {description: "FARE INC GST", amount: "170.00"},
 ]}, [{text: "TID P6590213"}]).items, [{description: "FARE INC GST", amount: "170.00"}]);
+
+for (const parts of [["2", "pcs @ 4.00 8.00"], ["pcs @ 4.00 8.00", "2"]]) {
+  assert.deepEqual(numberedProductBasket(egp, numbered.flatMap(r => r.startsWith("2 pcs") ? parts : [r]))?.items,
+    numberedProductBasket(egp, numbered)?.items);
+}
+assert.equal(numberedProductBasket(egp, numbered.flatMap(r => r.startsWith("2 pcs") ? ["pcs @ 4.00 8.00", "3"] : [r])), null);
+const splitInventory = inventoryReceipt.flatMap(r => r === "1234567 E£ 199.00" ? ["E£ 199.00", "1234567"] : [r])
+  .map(r => r.replace("Total ES 199. 00", "Tota1 ES 199. O0").replace("1 Item(s)", "1 Item (s)"));
+assert.deepEqual(taggedInventorySale({...inventoryInput, billDate:null}, splitInventory)?.items,
+  [{description:"COTTON SHIRT", amount:"199.00"}]);
+assert.equal(taggedInventorySale(inventoryInput, splitInventory.map(r=>r.replace("E£ 199.00","E£ 119.00"))),null);
+
+const cashMeter = ["Terminal", "Thank you for using Harbor Cabs", "TAXINVOICE", "** CASH RECEIPT",
+  "TAXI NO T123", "ABN 12345678901", "PICK UP Quay", "DROP OFF Station", "FARE INC GST $42.00", "TOTAL $42 00"];
+const ausMeter = {...dated, currency:"AUD", currencyMentions:["AUD"]};
+assert.equal(approvedTaxiFare(ausMeter, cashMeter)?.merchantName, "Harbor Cabs");
+assert.deepEqual(approvedTaxiFare(ausMeter, cashMeter)?.items, [{description:"FARE INC GST",amount:"42.00"}]);
+for (const bad of [cashMeter.slice(0,-1), [...cashMeter,"TOTAL $45.00"], cashMeter.map(s=>s.replace("42 00","40 00")),
+  cashMeter.map(s=>s.replace("PICK UP Quay","Surcharge $2.00"))]) assert.equal(approvedTaxiFare(ausMeter,bad),null);
+
+const cardMeter = ["TAX INVOICE","TAXI NO T1234","ABN 12345678901","PICK UP Plaza","DROP OFF Ferry",
+  "FARE INC GST $34.00","SERVICE FEE $2.00","SVC FEE GST 0.20","TOTAL $36.20",
+  "TID 1234567","PURCHASE AUD 36.20","APPROVED 0000"];
+assert.deepEqual(approvedTaxiFare(ausMeter, cardMeter)?.items.map(item=>item.amount), ["34.00","2.00","0.20"]);
+for(const bad of [cardMeter.map(s=>s.replace("36.20","63.20")), cardMeter.map(s=>s.replace("APPROVED","DECLINED")),
+  cardMeter.concat("PURCHASE AUD 36.20"), cardMeter.map(s=>s.replace("SVC FEE GST","TOTAL"))])
+  assert.equal(approvedTaxiFare(ausMeter,bad),null);
+
+const regionalRide = ["Harbor Transport Total AS16.50","December 5, 2024","Total A$16.50",
+  "Trip fare A$10.00","Subtotal A$10.00","Wait Time AS1.25","Harbor Toll","North A$5.25",
+  "Payments","Pay Apple Pay Visa 1234 A$16.50"];
+const rideAud = {...dated, currency:"AUD",currencyMentions:["AUD"],billDate:null};
+const regionalBill = tripBreakdown(rideAud, regionalRide);
+assert.deepEqual(regionalBill?.items.map(i => [i.description, i.amount]), [
+  ["Trip fare","10.00"],["Wait Time","1.25"],["Harbor Toll North","5.25"],
+]);
+assert.equal(regionalBill?.merchantName,"Harbor Transport");
+assert.equal(regionalBill?.billDate,"2024-12-05T00:00:00.000Z");
+for(const bad of [regionalRide.map(r=>r.replace("Visa 1234 A$16.50","Visa 1234 A$15.50")),
+  regionalRide.map(r=>r.replace("A$5.25","A$5.15")), regionalRide.map(r=>r.replace("Harbor Toll","Refund"))])
+  assert.equal(tripBreakdown(rideAud,bad),null);
+
+const regionalFee = regionalRide.map(row=>row.replace("Wait Time","Waiting Fee"));
+assert.equal(tripBreakdown({...rideAud,serviceCharge:"1.25"},regionalFee)?.total,"16.50");
+assert.equal(tripBreakdown({...rideAud,serviceCharge:"1.20"},regionalFee),null);
+
+const above = ["Harbor Apparel","12 Cedar Road","ITEM# QTY PRICE","123456 2 10.00","RIBBED",
+ "CREW SOCKS","234567 1 3.00","GIFT BAG","3 Unit(s) Subtotal: 23.00","20% VAT: 3.83","RECEIPT TOTAL: 23.00"];
+const apparel = priceAboveDescription({...dated,merchantName:"CREW SOCKS"}, above);
+assert.equal(apparel?.merchantName,"Harbor Apparel");
+assert.deepEqual(apparel?.items.map(row=>[row.description,row.amount]),[["RIBBED CREW SOCKS","20.00"],["GIFT BAG","3.00"]]);
+for (const bad of [above.map(row=>row.replace("3 Unit(s)","2 Unit(s)")),above.map(row=>row.replace("2 10.00","2 11.00")),
+  above.filter(row=>row!=="GIFT BAG"),above.concat("Refund 23.00")]) assert.equal(priceAboveDescription(dated,bad),null);
