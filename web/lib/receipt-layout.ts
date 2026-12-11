@@ -1,8 +1,19 @@
+import { wrappedQuantityTable } from "./receipt-wrapped-table";
+import {
+  australianRegisterDate,
+  suggestedUSPurchaseDate,
+} from "./receipt-date-evidence";
+import {
+  countedCashTable,
+  countedServiceTable,
+  countedRestaurantTable,
+} from "./receipt-counted-table";
 import { readMerchantHeading } from "./receipt-merchant-heading";
 import { readPrintedBundle } from "../../shared/receipt-printed-bundle";
 import {
   stackedSummary,
   separateExtensions,
+  quantityWithPercentCharges,
   inclusiveExtensions,
   explainedUnitPrices,
 } from "./receipt-word-table";
@@ -491,7 +502,6 @@ export function recoverWordRows(
     p.checkedLayout ||
     !eligible(p, text) ||
     p.currency === "MIXED" ||
-    p.tip ||
     p.rounding ||
     classifyUnsettledPurchaseDocument(text)
   )
@@ -504,6 +514,9 @@ export function recoverWordRows(
       .sort()
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
+  const heading = readMerchantHeading(p.merchantName, words);
+  if (heading && heading !== p.merchantName)
+    p = { ...p, merchantName: heading };
   // A currency mark can be on either side of the amount. The printed
   // decimal separator may be separated from cents by a narrow space.
   const normalized = words.map((word) => ({
@@ -514,7 +527,45 @@ export function recoverWordRows(
       .replace(/\s([.,]\d{2})$/, " 0$1"),
   }));
   const texts = normalized.map((row) => row.text.trim());
-  const extensions = separateExtensions(p, texts);
+  if (!p.billDate && p.currency === "AUD" && !p.disputedSaleDate) {
+    const stamp = australianRegisterDate(texts.join("\n"));
+    if (stamp) p = { ...p, billDate: stamp + "T00:00:00.000Z" };
+  }
+  // Suggested tips can follow a finalized balance. Other adjustments require
+  // their own accounting proof before this family of layouts can be used.
+  const adjusted =
+    /\b(?:discount|coupon|refund|return|void|deposit|cashback|credit note|rounding|split tender)\b|[-−]\s*[$£€₱]?\d+[.,]\d{2}|\d[.,]\d{2}\s*-\s*$/im.test(
+      text,
+    );
+  const wrapped = adjusted ? null : wrappedQuantityTable(p, texts);
+  if (
+    wrapped &&
+    !wrapped.billDate &&
+    wrapped.currency === "USD" &&
+    !wrapped.disputedSaleDate
+  ) {
+    const ordered =
+      /^ordered:\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s+\d{1,2}:\d{2}\s*[ap]m$/im.exec(
+        texts.join("\n"),
+      );
+    const due =
+      /^due:\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s+\d{1,2}:\d{2}\s*[ap]m$/im.exec(
+        texts.join("\n"),
+      );
+    if (ordered && due && ordered[1] === due[1]) {
+      const date = suggestedUSPurchaseDate(texts.join("\n"), true);
+      if (date) return { ...wrapped, billDate: date };
+    }
+  }
+  if (wrapped || p.tip) return wrapped ?? p;
+  const extensions =
+    separateExtensions(p, texts) ??
+    (adjusted
+      ? null
+      : (quantityWithPercentCharges(p, texts) ??
+        countedRestaurantTable(p, texts) ??
+        countedServiceTable(p, texts) ??
+        countedCashTable(p, texts)));
   if (extensions) return extensions;
   if (excluded.test(text)) return p;
   const inclusive =

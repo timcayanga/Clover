@@ -1,8 +1,17 @@
+import { australianRegisterDate } from "../lib/receipt-date-evidence";
+import { wrappedQuantityTable } from "../lib/receipt-wrapped-table";
+import { printedWrappedCount } from "../../shared/receipt-product";
+import {
+  countedRestaurantTable,
+  countedCashTable,
+  countedServiceTable,
+} from "../lib/receipt-counted-table";
 import {
   readPrintedBundle,
   retainPrintedBundle,
 } from "../../shared/receipt-printed-bundle";
 import {
+  quantityWithPercentCharges,
   stackedSummary,
   separateExtensions,
   inclusiveExtensions,
@@ -396,7 +405,6 @@ assert.equal(
   ),
   null,
 );
-console.log("Layout, reconciliation and routing assertions passed");
 
 const unitNotes = [
   "1 Tea $4.00",
@@ -414,3 +422,203 @@ assert.deepEqual(
 );
 assert.equal(explainedUnitPrices(p, unitNotes.slice(1)), null);
 assert.equal(explainedUnitPrices(p, [...unitNotes, "Refund $4.00"]), null);
+const croppedLogo = ["RCHARD", "19 Garden Lane", "www.orchard.cafe"].map(
+  (text, i) => ({ text, box: [0.1, i * 0.05, 0.8, 0.03 + i * 0.05] }),
+);
+assert.equal(readMerchantHeading("Garden Lane", croppedLogo), "ORCHARD");
+assert.equal(
+  readMerchantHeading(
+    "Garden Lane",
+    croppedLogo.map((b) => ({
+      ...b,
+      text: b.text.replace("orchard.cafe", "payments.com"),
+    })),
+  ),
+  "Garden Lane",
+);
+const countedLines = [
+  "Corner Bar",
+  "Table 4",
+  "House Draft 6.00",
+  "Pitcher",
+  "Fries 4.00",
+  "2 Items",
+  "Subtota l 10.00",
+  "Sales Tax 0.50",
+  "Labor Surcharge 1.00",
+  "Total 11.50",
+  "Balance Due 11.50",
+  "Suggested Tip 20% $2.00",
+];
+assert.deepEqual(
+  countedRestaurantTable(p, countedLines)?.items.map((i) => i.description),
+  ["House Draft Pitcher", "Fries", "Sales Tax", "Labor Surcharge"],
+);
+assert.equal(
+  countedRestaurantTable(
+    p,
+    countedLines.map((s) => s.replace("2 Items", "3 Items")),
+  ),
+  null,
+);
+assert.equal(countedRestaurantTable(p, [...countedLines, "Refund 1.00"]), null);
+assert.equal(
+  australianRegisterDate(
+    "Melbourne VIC 3000\nABN:63089163682\n01:46 PM 12/04/2023",
+  ),
+  "2023-04-12",
+);
+assert.equal(
+  australianRegisterDate(
+    "Melbourne VIC 3000\nABN:63089163683\n01:46 PM 12/04/2023",
+  ),
+  null,
+);
+assert.equal(
+  australianRegisterDate(
+    "Melbourne VIC 3000\nABN:63089163682\n01:46 PM 31/02/2023",
+  ),
+  null,
+);
+const cashRegister = [
+  "Corner Market",
+  "LOS ANGELES CA 90022",
+  "JUICE S1.25",
+  "TEA s1.75",
+  "ITENS 2.00",
+  "TOTAL S3.00",
+  "CASH S5.00",
+  "CHANGE S2.00",
+];
+assert.equal(
+  countedCashTable({ ...p, currency: "USD" }, cashRegister)?.total,
+  "3.00",
+);
+assert.equal(
+  countedCashTable(
+    { ...p, currency: "USD" },
+    cashRegister.map((l) => l.replace("CHANGE S2.00", "CHANGE S3.00")),
+  ),
+  null,
+);
+const countedService = [
+  "2 Tea @2.00 £4.00",
+  "Pie C5.00",
+  "3 Item(s) £9.00",
+  "Opt Sc: @ 10% £0.90",
+  "Amount Due E9.90",
+  "Rate Net Tax",
+  "£7.50 £1.50 £9.00",
+];
+assert.equal(
+  countedServiceTable({ ...p, currency: "GBP" }, countedService)?.items[1]
+    .amount,
+  "5.00",
+);
+assert.equal(
+  countedServiceTable(
+    { ...p, currency: "GBP" },
+    countedService.map((l) => l.replace("@2.00", "@4.00")),
+  ),
+  null,
+);
+const shop = [
+  "Past a Place",
+  "19 Garden Lane",
+  "Singapore 500125",
+  "Tel: 9876 1234",
+  "Fresh Pasta $4.00",
+].map((text, i) => ({ text, box: [0.1, i * 0.045, 0.9, i * 0.045 + 0.03] }));
+assert.equal(readMerchantHeading("19 Garden Lane", shop), "Pasta Place");
+assert.equal(
+  readMerchantHeading("Existing merchant", shop),
+  "Existing merchant",
+);
+const wrappedBasket = [
+  "Cafe",
+  "1 California",
+  "$7.00",
+  "Roll",
+  "2 Fried $16.00",
+  "Calamari",
+  "Subtotal $23.00",
+  "Tax $1.00",
+  "Tip $2.00",
+  "Total $26.00",
+  "Visa approved",
+];
+assert.deepEqual(
+  wrappedQuantityTable(p, wrappedBasket)?.items.map((i) => i.description),
+  ["California Roll", "2 Fried Calamari"],
+);
+assert.equal(
+  wrappedQuantityTable(
+    p,
+    wrappedBasket.map((l) => l.replace("$16.00", "$16.50")),
+  ),
+  null,
+);
+assert.equal(wrappedQuantityTable(p, [...wrappedBasket, "Refund $7.00"]), null);
+const multi = [
+  "Corner Grill",
+  "8 Plate SGD2.00 16.00",
+  "SUBTTL 16.00",
+  "10% SVC CHG 1.60",
+  "7% GST 1.23",
+  "TOTAL 18.83",
+  "MC 18.83",
+];
+assert.equal(
+  quantityWithPercentCharges({ ...p, currency: "SGD" }, multi)?.total,
+  "18.83",
+);
+assert.equal(
+  quantityWithPercentCharges(
+    { ...p, currency: "SGD" },
+    multi.map((l) => l.replace("7% GST", "8% GST")),
+  ),
+  null,
+);
+const countedGoods = [
+  { description: "2 Fried Calamari", amount: "16.00", quantity: 2 },
+];
+assert.equal(
+  printedWrappedCount("Fried Calamari", "16", countedGoods, wrappedBasket),
+  "2 Fried Calamari",
+);
+assert.equal(
+  printedWrappedCount("Fried Calamari", "15", countedGoods, wrappedBasket),
+  "Fried Calamari",
+);
+assert.equal(
+  printedWrappedCount("Fried Calamari", "16", countedGoods, [
+    ...wrappedBasket,
+    ...wrappedBasket,
+  ]),
+  "Fried Calamari",
+);
+
+assert.equal(countedRestaurantTable(p, countedLines)?.subtotal, "11.50");
+assert.equal(
+  countedRestaurantTable(p, [
+    "Previous purchase 8.50",
+    "Order 1",
+    ...countedLines,
+  ]),
+  null,
+);
+assert.equal(
+  countedServiceTable({ ...p, currency: "GBP" }, countedService)?.subtotal,
+  "9.90",
+);
+assert.equal(
+  quantityWithPercentCharges({ ...p, currency: "SGD" }, multi)?.subtotal,
+  "18.83",
+);
+assert.equal(
+  australianRegisterDate(
+    "Melbourne VIC 3000\nABN:63089163682\n01:46 PM 12/04/2023\nSale 2023-05-03",
+  ),
+  null,
+);
+console.log("Layout, reconciliation and routing assertions passed");

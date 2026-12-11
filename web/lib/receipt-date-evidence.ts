@@ -490,3 +490,16 @@ export function pairedBrokenDate(a: string, b: string) {
     ? x.date
     : null;
 }
+
+// A checkable Australian business number and local address establish the
+// day-first convention. Only accept one dated register timestamp per image.
+export function australianRegisterDate(text: string) {
+  const match=/^ABN\s*:?\s*((?:\d[ \t]*){11})$/im.exec(text);
+  if (!match || !/\b(?:NSW|VIC|QLD|TAS|WA|SA|NT|ACT)\b[ \t,\n]+\d{4}\b/.test(text))return null;
+  const digits=match[1].replace(/\s/g,"");
+  const weights=[10,1,3,5,7,9,11,13,15,17,19];
+  if (weights.reduce((sum,w,i)=>sum+w*(Number(digits[i])-(i===0?1:0)),0)%89!==0)return null;
+  const dates=[...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/g)];
+  if (dates.length!==1 || getExplicitEvidenceDates(text.replace(dates[0][0], "")).length || !/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[AP]M)?\s+\d{1,2}\/\d{1,2}\/20\d{2}$/im.test(text))return null;
+  return toIsoDate(Number(dates[0][3]),Number(dates[0][2]),Number(dates[0][1]));
+}

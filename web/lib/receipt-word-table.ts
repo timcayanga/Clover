@@ -193,7 +193,9 @@ export function inclusiveExtensions(p: Bill, lines: string[]): Bill | null {
     if (unit) extensions++;
     items.push({
       description: row[1],
-      ...(unit ? { quantity: Number(unit[1]), unitPrice: money(amount(unit[3])) } : {}),
+      ...(unit
+        ? { quantity: Number(unit[1]), unitPrice: money(amount(unit[3])) }
+        : {}),
       amount: money(amount(row[2])),
     });
   }
@@ -259,6 +261,80 @@ export function explainedUnitPrices(p: Bill, lines: string[]): Bill | null {
   return balanced(
     p,
     [...items, { description: label, amount: money(tax) }],
+    gross,
+  );
+}
+
+// Fixed-price restaurants can print a single SKU purchased many times.
+// Service is applied to net, then tax to net plus service. The two printed
+// percentages and final card charge independently check the extended amount.
+export function quantityWithPercentCharges(
+  p: Bill,
+  lines: string[],
+): Bill | null {
+  if (
+    !p.currency ||
+    p.currency === "MIXED" ||
+    p.discount ||
+    p.tip ||
+    p.rounding
+  )
+    return null;
+  const at = lines.findIndex((s) => /^(?:subttl|sub[ -]?total)\s+/i.test(s));
+  if (at < 1) return null;
+  const product =
+    /^([1-9]\d{0,2})\s+(.+?)\s+([A-Z]{3})(\d+[.]\d{2})\s+(\d+[.]\d{2})$/.exec(
+      lines[at - 1],
+    );
+  if (
+    !product ||
+    product[3] !== p.currency ||
+    meta.test(product[2]) ||
+    lines.slice(0, at - 1).some((l) => /\s\d+\.\d{2}$/.test(l))
+  )
+    return null;
+  const proof =
+    /^(?:subttl|sub[ -]?total)\s+(\d+\.\d{2})\n((\d{1,2}(?:\.\d+)?)%\s+(?:svc chg|service charge))\s+(\d+\.\d{2})\n((\d{1,2}(?:\.\d+)?)%\s+(?:gst|vat|tax))\s+(\d+\.\d{2})\ntotal\s+(\d+\.\d{2})\n(?:mc|mastercard|visa|card)\s+(\d+\.\d{2})$/i.exec(
+      lines.slice(at, at + 5).join("\n"),
+    );
+  if (!proof) return null;
+  const qty = Number(product[1]),
+    unit = amount(product[4]),
+    net = amount(proof[1]),
+    service = amount(proof[4]),
+    tax = amount(proof[7]),
+    gross = amount(proof[8]);
+  if (
+    net !== qty * unit ||
+    net !== amount(product[5]) ||
+    Math.round((net * Number(proof[3])) / 100) !== service ||
+    Math.round(((net + service) * Number(proof[6])) / 100) !== tax ||
+    net + service + tax !== gross ||
+    gross !== amount(proof[9]) ||
+    (p.serviceCharge && amount(p.serviceCharge) !== service) ||
+    (p.tax && amount(p.tax) !== tax)
+  )
+    return null;
+  if (
+    lines
+      .slice(at + 5)
+      .some((s) => /\b(?:refund|deposit|total|void|change|tender)\b/i.test(s))
+  )
+    return null;
+  // These charges are explicit bill items. The editor subtotal includes
+  // every item so sync can retain the printed names and amounts.
+  return balanced(
+    { ...p, tax: null, serviceCharge: null },
+    [
+      {
+        description: product[2] + " " + product[3] + product[4],
+        amount: money(net),
+        unitPrice: money(unit),
+        quantity: qty,
+      },
+      { description: proof[2], amount: money(service) },
+      { description: proof[5], amount: money(tax) },
+    ],
     gross,
   );
 }

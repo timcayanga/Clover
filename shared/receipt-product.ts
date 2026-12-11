@@ -389,3 +389,30 @@ export function printedCountLabel(
     ? q + " " + item.description
     : item.description;
 }
+
+// The item count may precede a wrapped name with its price on the middle
+// baseline. Keep a count only if the phone, remote amount and printed span agree.
+export function printedWrappedCount(
+  label: string, value: string, local: readonly {description:string; amount:string | null; quantity?:number | null}[], rows: readonly string[],
+) {
+  if (!label || /^\d+\s/.test(label) || rows.length>180 || local.length>100) return label;
+  const key=(s:string)=>s.trim().toLowerCase().replace(/\s+/g," ");
+  const same=local.filter(i=>i.description && Number(i.amount)===Number(value) &&
+    i.quantity && i.quantity>=2 && i.quantity<=99 && Number.isInteger(i.quantity) &&
+    key(i.description)===key(i.quantity+" "+label));
+  if(same.length!==1)return label;
+  const expected=key(same[0].description!);
+  let matches=0;
+  for(let i=0;i<rows.length;i++){
+    if(!rows[i].startsWith(same[0].quantity+" ") && rows[i]!==String(same[0].quantity))continue;
+    let text=rows[i];
+    for(let k=i+1;k<Math.min(rows.length,i+5);k++){
+      text+=" "+rows[k];
+      const prices=[...text.matchAll(/(?:^|\s)\$(\d+\.\d{2})(?=\s|$)/g)];
+      if(prices.length>1)break;
+      if(prices.length===1 && Number(prices[0][1])===Number(value) &&
+          key(text.replace(prices[0][0]," "))===expected)matches++;
+    }
+  }
+  return matches===1?same[0].description!:label;
+}
