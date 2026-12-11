@@ -38,7 +38,7 @@ import { decimalReceiptSuggestion } from "./decimal-receipt";
 import { regionalSuggestion } from "./regional-receipt";
 import { deviceRegisterPreview, pairedRegisterText } from "../../shared/register-preview";
 import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
-import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
+import { orderAndroidReceiptLines, orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
@@ -696,7 +696,8 @@ function readDeviceReceipt(evidence: unknown, currency: string) {
   if (paired) return {preview:paired, reliable:Boolean((paired.billDate || !primary.opticalLines?.some(line=>singleReceiptDate(line.text))) && !paired.itemAmountsNeedReview &&
     !paired.currencyWarning && editableReceiptItems(paired).length)};
   const lines = primary.opticalLines ?? [];
-  const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
+  const text = !lines.length ? primary.text : primary.source === "google_mlkit"
+    ? orderAndroidReceiptLines(lines, primary.wordRows) : orderReceiptOpticalLines(lines);
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
   const printed = reviewInvoice(original,text,currency) ??

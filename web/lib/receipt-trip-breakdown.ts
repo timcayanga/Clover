@@ -29,6 +29,16 @@ export function tripBreakdown(p: ReceiptPreviewResult, rows: string[]) {
       }
     }
   }
+  // A mobile ride statement can put the operator and printed trip date on
+  // one line. The nearby receipt greeting distinguishes it from a payment date.
+  const masthead = /^([\p{L}][\p{L} '&.-]{1,39}) ([a-z]{3,9} \d{1,2}, 20\d{2})$/iu.exec(rows[0] ?? "");
+  if (masthead && /^here.s your receipt for your ride/i.test(rows[1] ?? "")) {
+    const date = singlePrintedPurchaseDate(masthead[2]);
+    if (date && !p.disputedSaleDate && (!p.billDate || p.billDate === date)) {
+      p = {...p,billDate:date};
+      rows = [masthead[1], masthead[2], ...rows.slice(1).map(row => row.replace(/^trijp fare (?=[A-Z]{3} \d)/i,"Trip fare "))];
+    }
+  }
   const start = rows.findIndex((row) => /^trip fare\s/i.test(row));
   const end = rows.findIndex((row) => /^payments$/i.test(row));
   if (
@@ -69,12 +79,12 @@ export function tripBreakdown(p: ReceiptPreviewResult, rows: string[]) {
     return null;
 
   const payment = rows.slice(end + 1, end + 3);
-  const card = /^(?:(?:pay )?(?:apple|google) pay )?(?:visa|mastercard|amex|american express)(?:\s+[*•\d-]+)?$/i;
+  const method = /^(?:cash|(?:(?:pay )?(?:apple|google) pay )?(?:visa|mastercard|amex|american express)(?:\s+[*•\d-]+)?)$/i;
   const tender = read(payment[0] ?? "");
   if (
-    !(tender && card.test(tender.label) && tender.cents === pay) &&
+    !(tender && method.test(tender.label) && tender.cents === pay) &&
     !(
-      card.test(payment[0] ?? "") &&
+      method.test(payment[0] ?? "") &&
       read("Payment " + payment[1])?.cents === pay
     )
   )
@@ -84,8 +94,8 @@ export function tripBreakdown(p: ReceiptPreviewResult, rows: string[]) {
   const remainder = rows.slice(end + (tender ? 2 : 3));
   if (remainder.some((row, index) => {
     const pricedCard = read(row);
-    return (pricedCard && card.test(pricedCard.label)) ||
-      (card.test(row) && !!read("Payment " + (remainder[index + 1] ?? "")));
+    return (pricedCard && method.test(pricedCard.label)) ||
+      (method.test(row) && !!read("Payment " + (remainder[index + 1] ?? "")));
   })) return null;
   const items: ReceiptPreviewResult["items"] = [
     { description: fare[1], amount: (sub.cents / 100).toFixed(2) },

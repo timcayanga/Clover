@@ -189,10 +189,22 @@ export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
   }
   // A metered card ride can show tax on the service fee separately from
   // the GST-inclusive fare. The card purchase repeats the exact payable.
+  const logo = rows.slice(0, 2).join(" ");
+  const repeatedLogo = /^[\p{L}][\p{L} &'-]{2,40}$/u.test(logo) &&
+    rows[2]?.toLowerCase() === "thank you for using " + logo.toLowerCase() && invoice === 3;
+  // The terminal prints an independent PURCHASE AUD amount. Within its
+  // four-row fare table a faint dollar sign or decimal point may read as S
+  // or a space. Never apply these substitutions to IDs or unlabeled digits.
+  if (repeatedLogo && rows.some(row => /^purchase AUD \d+\.\d{2}$/i.test(row))) {
+    rows = rows.map(row => row.replace(
+      /^(fare inc gst|service fee(?: gst)?|svc fee gst|total) +[S$] *(\d{1,7})[. ](\d{2})$/i,
+      (_all, label, whole, cents) => label + " $" + whole + "." + cents,
+    ));
+  }
   const firstFare = rows.findIndex(row => /^fare inc gst\s+\$/i.test(row));
   if (firstFare >= 0 && p.currency === "AUD" && !p.currencyWarning &&
       !p.currencyMentions?.some(code => code !== "AUD") &&
-      rows.some(row => /^ABN\s+\d{11}$/i.test(row)) && rows.some(row => /^taxi no\s+\w+$/i.test(row)) &&
+      (repeatedLogo || rows.some(row => /^ABN\s+\d{11}$/i.test(row))) && rows.some(row => /^taxi no\s+\w+$/i.test(row)) &&
       rows.some(row => /^pick up\b/i.test(row)) && rows.some(row => /^drop off\b/i.test(row))) {
     const cardEnd = rows.findIndex((row, index) => index > firstFare && /^purchase AUD /i.test(row));
     const charges = /^(fare inc gst)\s+\$\s*(\d+\.\d{2})\n(service fee)\s+\$\s*(\d+\.\d{2})\n((?:svc|service) fee GST)\s+\$?\s*(\d+\.\d{2})\ntotal\s+\$\s*(\d+\.\d{2})$/i.exec(
@@ -207,7 +219,7 @@ export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
       const header = rows.slice(0, firstFare);
       // An initialism and a word can form a two-line logo above TAX INVOICE.
       // Replace only a title that is itself the mis-segmented document type.
-      const merchant = p.merchantName?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
+      const merchant = repeatedLogo ? logo : p.merchantName?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
         header[2]?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
         /^[A-Z]{2,4}$/.test(header[0]) && /^[\p{L}][\p{L}’-]{3,24}$/u.test(header[1]) &&
         !meta.test(header[0]) && !meta.test(header[1]) ? header[0] + " " + header[1] : undefined;
@@ -494,7 +506,7 @@ export function catalogCashBasket(p: Bill, rows: string[]): Bill | null {
   if (start < 0 || p.currency !== "EGP" || p.currencyWarning || p.currencyMentions?.some(c => c !== "EGP")) return null;
   const end = rows.findIndex((row, i) => i > start && /^total\s/i.test(row));
   if (end < start + 2 || end > start + 150) return null;
-  const summary = /^total\s+L\.?E\.?\s*(\d+\.\d{2})\nVAT\s+L\.?E\.?\s*(\d+\.\d{2})\nCASH Tendered\s+L\.?E\.?\s*(\d+\.\d{2})\nChange CASH\s+L\.?E\.?\s*(\d+\.\d{2})$/i.exec(rows.slice(end, end + 4).join("\n"));
+  const summary = /^total\s+L\.?E\.?\s*(\d+\.\d{2})\nVAT\s+L\.?E\.?\s*(\d+\.\d{2})\nCASH Tendered\s+L\.?E\.?\s*(\d+\.\d{2})\nChange (?:CASH|Due)\s+L\.?E\.?\s*(\d+\.\d{2})$/i.exec(rows.slice(end, end + 4).join("\n"));
   if (!summary) return null;
   const pay = amount(summary[1]), vat = amount(summary[2]);
   if (amount(summary[3]) - amount(summary[4]) !== pay || vat >= pay ||
@@ -503,10 +515,10 @@ export function catalogCashBasket(p: Bill, rows: string[]): Bill | null {
   const items: Bill["items"] = [];
   for (const row of rows.slice(start + 1, end)) {
     if (/^={3,}$/.test(row)) continue;
-    const product = /^\d{2,14}\s+(.+?)\s+L\.?E\.?\s*(\d{1,7}\.\d{2})$/i.exec(row);
+    const product = /^\d{2,14}\s+(.+?)\s+L\.?E\.?\s*(\d{1,7})[. ](\d{2})$/i.exec(row);
     if (product && /\p{L}{2}/u.test(product[1]) && !meta.test(product[1])) {
-      items.push({description: product[1], amount: product[2]});
-    } else if (items.length && /^\d{1,4}\s*(?:PCS?|ML|KG|G|L)$/i.test(row)) {
+      items.push({description: product[1], amount: product[2] + "." + product[3]});
+    } else if (items.length && /^(?:\d{1,4}\s*)?(?:PCS?|ML|KG|G|L|BOX)$|^[\p{L}][\p{L} -]{1,22}\/\d{1,4}$/iu.test(row)) {
       items[items.length - 1].description += " " + row;
     } else {
       return null;
@@ -514,4 +526,25 @@ export function catalogCashBasket(p: Bill, rows: string[]): Bill | null {
   }
   // Prices already include VAT when their sum equals the gross cash charge.
   return balanced({...p, tax: null}, items, pay);
+}
+
+// On a stored-value card issue slip, the balance and approval references
+// describe the purchased card. They are separate from the debit/card tender.
+export function issuedGiftCard(p: Bill, rows: string[]): Bill | null {
+  const at = rows.findIndex(row => /^gift card$/i.test(row));
+  if (at < 1 || p.currency !== "USD" || p.currencyWarning || p.tax || p.serviceCharge ||
+      p.discount || p.tip || p.rounding || rows.filter(row => /^gift card$/i.test(row)).length !== 1 ||
+      !rows.some(row => /^gift card issue\b/i.test(row))) return null;
+  const value = /^\$?(\d{1,6}\.\d{2})(?: [A-Z])?$/.exec(rows[at-1])?.[1];
+  if (!value || !/^card no[.:\s]+[\dX*•]{8,}(?:\s+<\w>)?$/i.test(rows[at+1] ?? "") ||
+      !/^auth\.? no[.:\s]+\d+$/i.test(rows[at+3] ?? "") ||
+      !/^redeemable for merchandise only$/i.test(rows[at+4] ?? "") ||
+      !/^sold:\s*1\s+returned:\s*0\s+deleted:\s*0$/i.test(rows[at+7] ?? "")) return null;
+  const proof = [/^balance:\s*\$?(\d+\.\d{2})$/i, /^subtotal\s+\$(\d+\.\d{2})$/i,
+    /^total\s+\$(\d+\.\d{2})$/i, /^(?:debit|visa|mastercard)\s+\$(\d+\.\d{2})$/i];
+  const positions = [at+2, at+5, at+6, at+8];
+  if (proof.some((label,i) => label.exec(rows[positions[i]] ?? "")?.[1] !== value) ||
+      rows.some((row,i) => !positions.includes(i) && i !== at-1 &&
+        (/\d+[.,]\d{2}\b/.test(row) || /\b(?:void|refund|declined|reload|unpaid|split tender)\b/i.test(row)))) return null;
+  return balanced(p, [{description:rows[at],amount:value}], amount(value));
 }

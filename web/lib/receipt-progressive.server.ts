@@ -180,7 +180,8 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     // Thermal receipts can split a storefront logo across the two lines
     // immediately above TAX INVOICE. A card purchase must independently
     // repeat the same payable and the printed date must be unambiguous.
-    const meterLogo = fare && rows[2]?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
+    const logoEnd = rows[2]?.toLowerCase() === "thank you for using " + preview.merchantName?.toLowerCase() ? 3 : 2;
+    const meterLogo = fare && rows[logoEnd]?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
       /^[A-Z]{2,4}$/.test(rows[0]) && /^[\p{L}][\p{L}’-]{3,24}$/u.test(rows[1]) &&
       (rows[0] + " " + rows[1]).toLowerCase() === preview.merchantName?.toLowerCase() &&
       rows.some(row => row.toUpperCase() === "PURCHASE AUD " + preview.total) &&

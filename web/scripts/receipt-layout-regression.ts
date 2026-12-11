@@ -14,6 +14,7 @@ import {
   taggedInventorySale,
   barcodeExtensions,
   approvedTaxiFare,
+  issuedGiftCard,
   taxiTerminalSale,
   skuVatSale,
 } from "../lib/receipt-priced-goods";
@@ -2123,3 +2124,64 @@ const invoiceTitle = {...ausMeter, billDate:null, merchantName:"TAXI NVOICE"};
 assert.equal(approvedTaxiFare(invoiceTitle, twoLineLogo)?.merchantName, "HC Harbor");
 assert.equal(approvedTaxiFare(invoiceTitle, twoLineLogo)?.billDate, "2024-07-24T00:00:00.000Z");
 assert.equal(approvedTaxiFare({...invoiceTitle,merchantName:"Harbor Transport"}, twoLineLogo)?.merchantName, "Harbor Transport");
+
+// A sideways camera photo can have tall optical boxes but correctly ordered
+// native word rows. Group the source boxes into logical purchase rows.
+import {orderAndroidReceiptLines, orderReceiptOpticalLines} from "../../shared/receipt-optical-rows";
+{
+  const upright = Array.from({length: 7}, (_, i) => [
+    {text: "Product " + i, box: [0.1, 0.1*i, 0.45, 0.1*i+0.03] as [number,number,number,number]},
+    {text: i + ".00", box: [0.8, 0.1*i, 0.92, 0.1*i+0.03] as [number,number,number,number]},
+  ]).flat();
+  const rows = upright.filter((_, i) => i % 2 === 0);
+  for (const clockwise of [true, false]) {
+    const turn = (row: typeof upright[number]) => {
+      const [l,t,r,b] = row.box;
+      const box: typeof row.box = clockwise ? [1-b,l,1-t,r] : [t,1-r,b,1-l];
+      return {...row,box};
+    };
+    const photo = upright.map(turn);
+    assert.equal(orderAndroidReceiptLines(photo, rows.map(turn)), orderReceiptOpticalLines(upright));
+    assert.equal(orderAndroidReceiptLines(photo, rows.slice(0,3).map(turn)), orderReceiptOpticalLines(photo));
+  }
+  assert.equal(orderAndroidReceiptLines(upright, rows), orderReceiptOpticalLines(upright));
+}
+
+const giftIssue = ["Store", "30.00 N", "Gift Card", "Card No.: 12345678XXXX", "Balance: 30.00",
+  "Auth No. : 009876", "Redeemable for Merchandise only", "Subtotal $30.00", "Total $30.00",
+  "Sold: 1 Returned: 0 Deleted: 0", "Debit $30.00", "Gift Card Issue 01"];
+assert.deepEqual(issuedGiftCard(p, giftIssue)?.items, [{description:"Gift Card",amount:"30.00"}]);
+for (const updated of [giftIssue.filter(row=>!row.startsWith("Gift Card Issue")), [...giftIssue, "Fee 3.00"],
+    giftIssue.map(row=>row.replace("Balance: 30.00","Balance: 35.00")), giftIssue.map(row=>row.replace("Sold: 1", "Sold: 2")),
+    giftIssue.map(row=>row.replace("Debit $30.00","Gift Card $30.00"))]) {
+  assert.equal(issuedGiftCard(p,updated),null);
+}
+
+const wrapCash = ["Local Market", "Item Description Amount", "345 Sparkling Water LE.12 50", "Edition/250",
+  "345 Sparkling Water LE.12.50", "Edition/250", "222 Green Tea L.E.5.00", "ml",
+  "Total LE.30.00", "VAT LE.1.50", "CASH Tendered LE.40.00", "Change Due L.E.10.00"];
+assert.deepEqual(catalogCashBasket(egp, wrapCash)?.items, [
+  {description:"Sparkling Water Edition/250",amount:"12.50"}, {description:"Sparkling Water Edition/250",amount:"12.50"},
+  {description:"Green Tea ml",amount:"5.00"},
+]);
+for (const rows of [wrapCash.map(row=>row.replace("12 50","12 55")), wrapCash.map(row=>row.replace("10.00","1.00")),
+    wrapCash.map(row=>row.replace("Edition/250","Reference No. 250"))]) assert.equal(catalogCashBasket(egp,rows),null);
+
+const cashRide=["Harbor Cars January 6, 2024","Here's your receipt for your ride,", "Total EGP 35.00",
+  "Trijp fare EGP 35.00","Subtotal EGP 35.00","Payments","Cash","EGP 35.00","1/6/24 9:42 PM"];
+const datedCashRide=tripBreakdown({...egp,billDate:null},cashRide);
+assert.deepEqual(datedCashRide?.items,[{description:"Trip fare",amount:"35.00"}]);
+assert.equal(datedCashRide?.billDate,"2024-01-06T00:00:00.000Z");
+assert.equal(datedCashRide?.merchantName,"Harbor Cars");
+for(const rows of [[...cashRide,"Cash","EGP 2.00"],cashRide.map(row=>row==="EGP 35.00"?"EGP 34.00":row),
+  cashRide.map(row=>row.replace("January 6","January 32"))]) assert.equal(tripBreakdown({...egp,billDate:null},rows),null);
+
+const repeatedMeter = ["HC","Harbor","THANK YOU FOR USING HC HARBOR","TAXINVOICE",
+  ...cardMeter.slice(1).filter(row=>!row.startsWith("ABN")).map(row=>row.replace("$34.00","S34 00").replace("$36.20","$36 20"))];
+const statedFare = approvedTaxiFare(ausMeter,repeatedMeter);
+assert.deepEqual(statedFare?.items.map(row=>row.amount),["34.00","2.00","0.20"]);
+assert.equal(statedFare?.merchantName,"HC Harbor");
+for (const rows of [repeatedMeter.map(row=>row.replace("USING HC HARBOR","USING OTHER CABS")),
+  repeatedMeter.map(row=>row.replace("S34 00","S34 09")),repeatedMeter.filter(row=>!row.startsWith("PURCHASE"))]) {
+  assert.equal(approvedTaxiFare(ausMeter,rows),null);
+}

@@ -4,6 +4,7 @@ import { priceAboveDescription, priceBeforeQuantityTable, inclusivePriceTable, q
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "./receipt-unit-extensions";
 import {
   approvedTaxiFare,
+  issuedGiftCard,
   taxiTerminalSale,
   skuVatSale,
   catalogCashBasket,
@@ -587,6 +588,7 @@ export function recoverWordRows(
       approvedTaxiFare(p, rows) ??
       taxiTerminalSale(p, rows) ??
       skuVatSale(p, rows) ??
+      issuedGiftCard(p, rows) ??
       barcodeExtensions(p, rows);
     if (sale) return sale;
   }
