@@ -116,7 +116,10 @@ export async function readOriginalReceipt(
         const counter = require("../../../web/lib/receipt-counter-summary");
         const register = require("../../../web/lib/receipt-shifted-prices");
         const registerWidth = register.registerDetailWidth(preview);
-        const dates = require("../../../web/lib/receipt-date-evidence") as typeof import("../../../web/lib/receipt-date-evidence");
+        const dates = require("../../../web/lib/receipt-date-evidence") as {
+          damagedDateStamp(text: string): RegExpMatchArray | null;
+          recoverLabeledDate(primary: string, detail: string): string | null;
+        };
         const damaged = preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate
           ? dates.damagedDateStamp(evidence.primary.text) : null;
         const dateBox = damaged && evidence.primary.opticalLines?.find(row => row.text.includes(damaged[0]))?.box;
