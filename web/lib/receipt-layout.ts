@@ -903,25 +903,36 @@ export function layoutSuggestion(input: Bill): Bill {
 // interprets its last two digits as cents. Require the identifier label and the
 // same uninterrupted printed digits before removing a provisional item.
 export function excludeIdentifierItems(preview: Bill, rows: {text: string}[]): Bill {
+  // Decimal insertion and dropping leading zeroes can turn a register ID
+  // into a plausible price. Require the complete label and matching digits.
   const identifier = /^(card (?:number|no)|terminal id|taxi no|tid|abn)[. #:]*(?:[A-Z])?(\d{4,20})[x*•]*$/i;
+  const terminal = /^(mid|stan|rrn|tvr|atc|auth(?: code)?)[. #:]*(?:[A-Z])?(\d{4,20})(?:\s+AUTH\s+\d{4,10})?$/i;
+  const paymentSlip = rows.some(row => /^\s*(?:purchase\s+)?approved(?:\s+\d+)?\s*$/i.test(row.text)) &&
+    rows.some(row => /^\s*(?:tid|terminal id)\b/i.test(row.text));
+  const normalizeDigits = (digits: string) => digits.replace(/^0+(?=\d)/, "");
   const ids = new Map<string, Set<string>>();
   for (const row of rows) {
-    const match = identifier.exec(row.text.trim());
+    const text = row.text.trim();
+    const match = identifier.exec(text) ?? (paymentSlip ? terminal.exec(text) : null);
     if (!match) continue;
     const label = match[1].toLowerCase();
     const printed = ids.get(label) ?? new Set<string>();
-    printed.add(match[2]);
+    printed.add(normalizeDigits(match[2]));
     ids.set(label, printed);
   }
   if (!ids.size) return preview;
-  const items = preview.items.filter(item => {
+  function retain(item: {description: string; amount: string | null}) {
     const label = item.description.trim().toLowerCase().replace(/[.:#]+$/, "").trim();
     // A time and the terminal label can be joined across the same row.
     const timed = /^date\s+\d{1,2}:\d{2}\s*(?:am|pm)?\s+(tid|terminal id)$/.exec(label);
     const printed = ids.get(timed?.[1] ?? label);
     if (!printed || !item.amount) return true;
-    const digits = item.amount.replace(/[.,]/g, "");
-    return !printed.has(digits) && !printed.has(item.amount.replace(/\.00$/, ""));
-  });
-  return items.length === preview.items.length ? preview : {...preview, items, itemAmountsNeedReview: true, requiresReview: true, confidence: Math.min(45, preview.confidence)};
+    return !printed.has(normalizeDigits(item.amount.replace(/[.,]/g, ""))) &&
+      !printed.has(normalizeDigits(item.amount.replace(/\.00$/, "")));
+  }
+  const items = preview.items.filter(retain);
+  const reviewOnlyItems = preview.reviewOnlyItems?.filter(retain);
+  if (items.length === preview.items.length && reviewOnlyItems?.length === preview.reviewOnlyItems?.length) return preview;
+  return {...preview, items, reviewOnlyItems, itemAmountsNeedReview: true,
+    requiresReview: true, confidence: Math.min(45, preview.confidence)};
 }

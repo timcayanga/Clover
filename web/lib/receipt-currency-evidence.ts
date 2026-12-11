@@ -271,6 +271,16 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
         /^CLOSE\b/i.test(lines[index+1]??"")) continue;
     // Currency units above a printed price column also survive OCR as a
     // separate line. Require a financial column heading adjacent to the unit.
+    // A till can declare the currency in the line-total column while
+    // printing bare numbers for every price. Ignore product and tender text.
+    const priceColumn = /^(?:item|desc(?:ription)?|sku)\b.{0,32}\b(?:qty|quantity)\b.{0,16}\bprice\s+(?:([A-Z]{2,3})\s*\(total\)|total\s*\(([A-Z]{2,3})\))$/i.exec(line);
+    if (priceColumn && lines.slice(index + 1).some(row =>
+      /^(?:sub\s*total|grand total)\s*:?\s*\d+[.,]\d{2}$/i.test(row))) {
+      const unit = priceColumn[1] ?? priceColumn[2];
+      if (unit === unit.toUpperCase()) {
+        for (const [currency, evidence] of currencyMarks(unit, true, region)) amounts.set(currency, evidence);
+      }
+    }
     const previousLine = lines[index - 1] ?? "";
     const amountTaxHeader = /^tax code\s*%?$/i.test(previousLine) ? lines[index - 2] ?? "" : previousLine;
     // Bare RM can also mean room. Require an item heading and a priced row.

@@ -127,9 +127,44 @@ export function barcodeExtensions(p: Bill, rows: string[]): Bill | null {
   return { ...candidate, merchantName: merchant ?? p.merchantName, billDate };
 }
 
+// Thermal card terminals may stagger the printed charge names and prices
+// by one visual row. Read both columns in order inside the fare table.
+// A separate approved card purchase must repeat the complete payable.
+function staggeredMeterCharges(p: Bill, rows: string[]): Bill | null {
+  const start = rows.findIndex(row => /^fare inc gst$/i.test(row));
+  if (start < 1 || p.currency !== "AUD" || p.currencyWarning ||
+      p.currencyMentions.some(code => code !== "AUD")) return null;
+  const end = rows.findIndex((row, i) => i > start && /^total\s+\$\s*\d+\.\d{2}$/i.test(row));
+  if (end < start + 3 || end > start + 7) return null;
+  const table = rows.slice(start, end).join(" ");
+  const priced = /\$\s*(\d{1,7}\.\d{2})(?![\d.])/g;
+  const prices = Array.from(table.matchAll(priced), match => match[1]);
+  const labels = table.replace(priced, " ").replace(/\s+/g, " ").trim();
+  if (prices.length !== 3 || !/^fare inc GST service fee (?:service|svc) fee GST$/i.test(labels) ||
+      amount(prices[0]) < amount(prices[1]) || amount(prices[1]) < amount(prices[2])) return null;
+  const payable = rows[end].split("$")[1].trim();
+  const footer = rows.slice(end + 1).join("\n");
+  if (!new RegExp("^AUD " + payable.replace(".", "\\.") + "\\npurchase\\napproved 0+$", "im").test(footer) ||
+      rows.filter(row => /^(?:total|purchase|approved)\b/i.test(row)).length !== 3 ||
+      !rows.some(row => /^taxi no\s+\w+$/i.test(row)) || !rows.some(row => /^drop off\b/i.test(row)) ||
+      rows.some(row => /\b(?:tip|discount|refund|void|declined|unpaid|partial|conversion|CAD|USD|NZD|SGD)\b/i.test(row))) return null;
+  // Use a greeting only when it repeats the full printed heading.
+  const head = rows.slice(0, start);
+  const thanks = head.findIndex(row => /^thank you for$/i.test(row));
+  const operator = /^using ([\p{L}][\p{L} .&'-]{1,45})$/iu.exec(head[thanks + 1] ?? "")?.[1];
+  const merchant = thanks > 0 && operator && head.slice(0, thanks).join(" ").toLowerCase() === operator.toLowerCase() ? operator : undefined;
+  return balanced(p, [
+    {description: "FARE INC GST", amount: prices[0]},
+    {description: "SERVICE FEE", amount: prices[1]},
+    {description: labels.replace(/^fare inc GST service fee /i, ""), amount: prices[2]},
+  ], amount(payable), {merchant});
+}
+
 // A terminal slip can contain the fare, fee and tax-inclusive total. The
 // card ID, pick-up/drop-off fields and batch metadata are outside the basket.
 export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
+  const staggered = staggeredMeterCharges(p, rows);
+  if (staggered) return staggered;
   // Cash meters close with an inclusive fare and a separate total. The
   // operator named in the greeting can differ from the terminal brand.
   const invoice = rows.findIndex(row => /^tax\s*invoice$/i.test(row));

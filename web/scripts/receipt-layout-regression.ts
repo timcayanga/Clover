@@ -2034,6 +2034,13 @@ const idExample = {
     {description: "Taxi No", amount: "7969.00"},
   ],
 };
+const terminalPreview = {...dated, items: [], reviewOnlyItems: [
+  {description: "TAXI NO", amount: "12.35"}, {description: "MID", amount: "47690.71"},
+  {description: "STAN", amount: "12.48"}, {description: "Trip fare", amount: "12.48"},
+]};
+const terminalRows = ["TAXI NO 001235", "MID 04769071", "STAN O01248 AUTH 706108", "TID P6599250", "APPROVED 0000"].map(text => ({text}));
+assert.deepEqual(excludeIdentifierItems(terminalPreview, terminalRows).reviewOnlyItems, terminalPreview.reviewOnlyItems.slice(-1));
+assert.equal(excludeIdentifierItems(terminalPreview, [{text:"MID 04769071"}]), terminalPreview);
 const filteredIds = excludeIdentifierItems(idExample, [{text: "Card No 473865**********"}, {text: "TAXI NO T7969"}]);
 assert.deepEqual(filteredIds.items, idExample.items.slice(1,3));
 assert.equal(excludeIdentifierItems(idExample, [{text: "Card No replacement 473865"}]), idExample);
@@ -2094,3 +2101,13 @@ assert.equal(apparel?.merchantName,"Harbor Apparel");
 assert.deepEqual(apparel?.items.map(row=>[row.description,row.amount]),[["RIBBED CREW SOCKS","20.00"],["GIFT BAG","3.00"]]);
 for (const bad of [above.map(row=>row.replace("3 Unit(s)","2 Unit(s)")),above.map(row=>row.replace("2 10.00","2 11.00")),
   above.filter(row=>row!=="GIFT BAG"),above.concat("Refund 23.00")]) assert.equal(priceAboveDescription(dated,bad),null);
+
+const staggeredMeter = ["SEABIRD", "CABS", "THANK YOU FOR", "USING SEABIRD CABS", "TAX INVOICE", "TAXI NO 0123", "DROP OFF CITY",
+  "FARE INC GST", "SERVICE FEE $30.00", "SERVICE FEE $2.00", "GST", "$0.20", "TOTAL $32.20", "AUD 32.20", "PURCHASE", "APPROVED 0000"];
+const staggeredPreview = {...p, currency: "AUD", currencyMentions:["AUD"]};
+const parked = approvedTaxiFare(staggeredPreview, staggeredMeter);
+assert.deepEqual(parked?.items.map(item => [item.description,item.amount]), [["FARE INC GST","30.00"],["SERVICE FEE","2.00"],["SERVICE FEE GST","0.20"]]);
+assert.equal(parked?.merchantName, "SEABIRD CABS");
+for (const [before, after] of [["AUD 32.20","AUD 31.20"],["$0.20","$0.10"],["GST","TIP"],["APPROVED 0000","DECLINED"]]) {
+  assert.equal(approvedTaxiFare(staggeredPreview, staggeredMeter.map(row => row === before ? after : row)), null);
+}
