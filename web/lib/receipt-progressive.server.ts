@@ -151,6 +151,18 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   if (!primary?.complete || primary.pagesRead !== 1 || primary.totalPages !== 1) return null;
   const preview = parsed.preview;
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
+  const sections = preview.sectionEvidence;
+  if (sections?.items?.length && sections.merchant && sections.date && sections.total &&
+      sections.currency === preview.currency && sections.merchant === preview.merchantName &&
+      sections.date === preview.billDate && sections.total === preview.total &&
+      !preview.disputedSaleDate && !preview.currencyWarning && primary.opticalLines?.length &&
+      !hasConflictingReceiptTotalReading(primary.opticalLines) &&
+      !classifyUnsettledPurchaseDocument(text) &&
+      sections.items.length===preview.items.length && sections.items.every((v,i)=>
+        v.description===preview.items[i].description && v.amount===preview.items[i].amount) &&
+      sections.items.reduce((n,v)=>n+Math.round(Number(v.amount)*100),0)===Math.round(Number(sections.total)*100)) {
+    return {verified:preview,suggestion:null};
+  }
   // Preserve an independently reconciled terminal or itemized register
   // preview. The original bytes must match, and the receipt must show the
   // merchant, purchase date and payment. The bill remains editable.

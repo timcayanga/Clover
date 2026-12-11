@@ -1,3 +1,4 @@
+import { readReceiptSections } from "./receipt-section-read";
 import { stackedLogoSuggestion } from "./receipt-merchant-heading";
 import { recoverLabeledDate } from "./receipt-date-evidence";
 import {recoverWordRows, layoutSuggestion, excludeIdentifierItems} from "./receipt-layout";
@@ -582,12 +583,13 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
       !preview.checkedLayout && (!preview.items.length || !preview.total)) {
     const aligned = alignReceiptPriceRows(primary.opticalLines);
     if (aligned.length) {
-      const candidate = recoverWordRows(preview, aligned);
-      if (candidate.checkedLayout && candidate.total && candidate.items.length) preview = candidate;
+      const recovered = recoverWordRows(preview, aligned);
+      const candidate = recovered.checkedLayout ? recovered : readReceiptSections(recovered, aligned);
+      if ((candidate.checkedLayout || candidate.sectionEvidence?.items) && candidate.total && candidate.items.length) preview = candidate;
     }
   }
   if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout) {
-    preview = excludeIdentifierItems(preview, primary.wordRows);
+    preview = readReceiptSections(excludeIdentifierItems(preview, primary.wordRows), primary.wordRows);
   }
   if (primary?.source === "google_mlkit" && preview.requiresReview && preview.checkedLayout && primary.opticalLines) {
     const merchant = stackedLogoSuggestion(preview.merchantName, primary.opticalLines);

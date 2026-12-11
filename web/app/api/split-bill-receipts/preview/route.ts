@@ -1,3 +1,5 @@
+import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
+import { receiptReviewFocus } from "@/lib/receipt-section-read";
 import {supportsDirectReview} from "@/lib/receipt-layout";
 import {recoverWitnessedBasket} from "@/lib/receipt-layout-visual";
 import { corroboratePrintedMerchant, corroborateRegister, includedVatService, keepPrintedLabels } from "@/lib/receipt-register-visual.server";
@@ -110,7 +112,7 @@ const sanitizeReceiptFileName = (value: string) =>
 
 const isReceiptPdf = (file: Pick<File, "name" | "type">) => isUploadPdf(file.name, file.type);
 
-async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>, singleOrder = false) {
+async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>, singleOrder = false, verifyYear = false) {
   const {data,width,height} = oriented ?? await getBoundedImportImagePreview(bytes);
   const {default:sharp} = await import("sharp");
   // Keep the original upload intact. On small scans, give the single
@@ -165,8 +167,8 @@ async function receiptPhotoPage(bytes: Uint8Array, evidence: string, oriented?: 
       /* Keep the intact page if enlargement fails. */
     }
   }
-  const stamps=optical.filter(l=>/\b\d\d?\/\d\d?\/\d{3}\b|\b[a-z]{3}\d\d?['’]\d[a-z]\b/i.test(l.text));
-  if(!ink&&edge<=960&&stamps.length===1){
+  const stamps=optical.filter(l=>(verifyYear && /^date\s*:\s*\d{1,2}\/\d{1,2}\/(?:19|20)\b/i.test(l.text)) || /\b\d\d?\/\d\d?\/\d{3}\b|\b[a-z]{3}\d\d?['’]\d[a-z]\b/i.test(l.text));
+  if(!ink&&(edge<=960 || verifyYear)&&stamps.length===1){
     try {
     const [x,y,right,bottom]=stamps[0].box;
     const left=Math.max(0,Math.floor((x-.04)*width)),top=Math.max(0,Math.floor((y-.018)*height));
@@ -213,11 +215,13 @@ const tryReceiptBackup = async (params: {
     !params.preview.invoiceSuggestion && !params.preview.discount &&
     Number(params.phone.total) === Number(params.preview.total) &&
     params.preview.items.some(i=>Number(i.amount)>Number(params.preview.total));
+  const verifyYear = !!params.phone?.sectionEvidence?.items && !params.phone.sectionEvidence.date &&
+    /^date\s*:\s*\d{1,2}\/\d{1,2}\/(?:19|20)\b/im.test(readLocalReceiptOcrText(params.phone.receiptText) ?? params.phone.receiptText);
   const reconciled = pdf
     ? !assessReceiptPreviewQuality(params.preview).issues.length ||
       ((params.preview.currency !== "MIXED" || !params.preview.currencyMentions.length) &&
         canUseLocalReceiptPreview(params.receiptText, params.preview))
-    : !impossibleCharge && !params.preview.checkedLayout && !needsReceiptPhotoBackup(params.preview);
+    : !verifyYear && !impossibleCharge && !params.preview.checkedLayout && !needsReceiptPhotoBackup(params.preview);
   const route = decideImportParserRoute({
     importMode: "receipt", fileType: pdf ? "application/pdf" : params.file.type,
     imageImport: !pdf, allowPhotoBackup: !pdf,
@@ -239,7 +243,7 @@ const tryReceiptBackup = async (params: {
       ? await import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
       : await receiptPhotoPage(bytes, params.preview.receiptText, params.oriented,
           Boolean(params.spelling?.billDate && params.spelling.merchantName &&
-            /^1 of 1 Ite/im.test(readLocalReceiptOcrText(params.spelling.receiptText) ?? "")));
+            /^1 of 1 Ite/im.test(readLocalReceiptOcrText(params.spelling.receiptText) ?? "")), verifyYear);
     if (pageImages.length === 0) {
       return keepLocal("no_image");
     }
@@ -254,6 +258,7 @@ const tryReceiptBackup = async (params: {
       fileName: params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
       preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
+      receiptReviewFocus: pdf ? undefined : receiptReviewFocus(params.phone ?? params.preview, readReceiptOpticalEvidence((params.phone ?? params.preview).receiptText)),
       denseRegister, checkedQuantities: params.checkedQuantities, registerDetail:pageImages.some(page=>"registerDetail" in page && page.registerDetail===true),
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
@@ -778,6 +783,7 @@ export async function POST(request: Request) {
             }
           }
           if (offlineSync) preview = corroboratePrintedMerchant(preview, phone ?? deviceRead?.spelling ?? direct, corroboration);
+          preview = preserveReceiptSections(preview, suggestion ?? deviceRead?.verified);
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

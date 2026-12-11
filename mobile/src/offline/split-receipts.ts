@@ -1,3 +1,4 @@
+import { preserveReceiptSections, type SectionEvidence } from "../../../shared/receipt-section-evidence";
 import { repeatedReceiptBrand } from "../../../shared/receipt-printed-brand";
 import {retainPrintedBundle} from "../../../shared/receipt-printed-bundle";
 import { printedUnits, printedCountLabel, printedWrappedCount, printedIndentedProduct } from "../../../shared/receipt-product";
@@ -15,6 +16,7 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  sectionEvidence?: SectionEvidence;
   checkedLayout?: "suggestion" | "reconciled";
   subtotal?: string | null;
   deviceCardTable?: boolean;
@@ -303,6 +305,7 @@ function plausibleScanDate(value: string | null, upload: string) {
 }
 
 function merge(row: PendingBill, p: Preview): PendingBill {
+  p = preserveReceiptSections(p, row.devicePreview);
   // A later scan can mistake an address or invoice number for a price.
   // Keep the local invoice and any edits unless the incoming table explains
   // the same face value. The queue still stores both original readings.

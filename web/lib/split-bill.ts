@@ -122,6 +122,7 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  sectionEvidence?: import("../../shared/receipt-section-evidence").SectionEvidence;
   // Recomputed from optical evidence. Only for resolving conflicting review suggestions.
   pairedItemLabels?: Array<{description:string; amount:string}>;
   checkedLayout?: "reconciled" | "suggestion";
