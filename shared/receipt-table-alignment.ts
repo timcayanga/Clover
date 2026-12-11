@@ -28,9 +28,12 @@ export function alignReceiptPriceRows(
       left,
       right,
     };
-    if (/^(?:[$£€₱]|[A-Z]{3} )?\s*\d{1,6}[.,]\d{2}$/.test(text))
+    // A signed cash value and a quantity extension are useful geometric
+    // anchors even though the tender itself is never a purchased item.
+    if (/^-?(?:[$£€₱]|[A-Z]{3} )?\s*\d{1,6}[.,]\d{2}$/.test(text))
       prices.push(cell);
-    else if (/\p{L}{3}/u.test(text) && !/\d[.,]\d{2}/.test(text) && left < 0.58)
+    else if (left < 0.58 && ((/\p{L}{3}/u.test(text) && !/\d[.,]\d{2}/.test(text)) ||
+        /^\d{1,3}\s+(?:pcs?|ea)\s*@\s*\d+[.,]\d{2}$/i.test(text)))
       labels.push(cell);
   }
   if (

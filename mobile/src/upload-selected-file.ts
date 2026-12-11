@@ -43,6 +43,9 @@ export async function readReceiptEvidence(uri:string, waitForSlot=false):Promise
     const primary = normalizeDeviceTextEvidence({...read,version:1,
       source:Platform.OS === "ios" ? "apple_vision" : "google_mlkit",durationMs:Date.now()-start});
     if (!primary) return;
+    if ("sha256" in read && typeof read.sha256 === "string" && /^[0-9a-f]{64}$/.test(read.sha256)) {
+      return {primary, sha256: read.sha256};
+    }
     const bytes = await new File(uri).bytes();
     const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256,bytes));
     return {primary,sha256:Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("")};

@@ -4,7 +4,7 @@ import { readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { joinReceiptColumnSettlement } from "./receipt-column-settlement";
 import { splitReceiptPromotionalFooter } from "./receipt-promotional-footer";
 
-export type UnsettledPurchaseDocument = "provisional_fuel_slip" | "unpaid_receipt" | "purchase_order" | "quote" | "unpaid_invoice" | "unverified_invoice";
+export type UnsettledPurchaseDocument = "card_authorization_hold" | "provisional_fuel_slip" | "unpaid_receipt" | "purchase_order" | "quote" | "unpaid_invoice" | "unverified_invoice";
 
 export const purchaseInvoiceHeading = /^(?:(?:tax|sales|commercial|service|billing|unpaid|overdue)\s+)?invoice(?:\s+(?:no\.?|number|#)\s*[:#]?\s*[\w/-]+|\s*[:#]\s*[\w/-]+)?\s*$/im;
 const quoteHeading = /^(?:pro[ -]?forma invoice|(?:sales\s+|price\s+)?quot(?:e|ation)|(?:cost|price) estimate)(?:\s*(?:[:#]|no\.?\s+|number\s+)\s*[\w/-]+)?\s*$/im;
@@ -60,10 +60,18 @@ function matchedRegisterTender(text: string) {
   return !!cash && !otherPayment(cash) && cents(cash[3]) > 0 && cents(cash[1]) === cents(cash[2]) + cents(cash[3]);
 }
 
+export function isCardAuthorizationHold(source: string) {
+  return /^[ \t]*pre[- ]?authori[sz]ation[ \t]*$/im.test(source) &&
+    /^(?:auth(?:ori[sz]ation)? code|pin verified|cardholder copy|customer copy)\b/im.test(source) &&
+    !statementHeading.test(source) &&
+    !/^(?:sale|purchase|amount paid|payment received|capture(?:d)?|completion)\b/im.test(source);
+}
+
 export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurchaseDocument | null {
   if (!statementHeading.test(source) &&
       /\b(?:prepay chit|pre[- ]?authori[sz]ation)\b/i.test(source) &&
       /\bthis is not (?:a receipt|the final fiscal receipt)\b/i.test(source)) return "provisional_fuel_slip";
+  if (isCardAuthorizationHold(source)) return "card_authorization_hold";
   // Delivery acceptance confirms the goods only. An invoice number prefixed
   // with "cash" cannot establish tender on a supplier adjustment note.
   if (/tax invoice\s*\/\s*adjustment note/i.test(source) && /received above goods/i.test(source) &&
@@ -176,6 +184,7 @@ export function classifyUnsettledPurchaseDocument(source: string): UnsettledPurc
 }
 
 export const unsettledPurchaseDocumentMessage: Record<UnsettledPurchaseDocument, string> = {
+  card_authorization_hold: "This slip shows a card hold. Upload the final receipt to record the purchase.",
   provisional_fuel_slip: "Fuel prepayment slip saved. Upload the final receipt to record the purchase.",
   unpaid_receipt: "This receipt shows an outstanding payment. Upload the payment confirmation to record the expense.",
   purchase_order: "Purchase order saved. Upload the receipt or payment confirmation to record the expense.",

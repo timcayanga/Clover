@@ -406,6 +406,22 @@ export function tippedCardSale(p: Bill, rows: string[]): Bill | null {
         candidates.push(name);
     }
   }
+  // Some terminals print the merchant only once above its street address.
+  // Require a complete transaction block to pair that header with this sale.
+  const transaction = head.findIndex(s => /^transaction\s+#?\d+$/i.test(s));
+  const items: Bill["items"] = [];
+  if (transaction >= 0 && transaction < head.length - 1) {
+    for (const row of head.slice(transaction + 1)) {
+      const item = /^(.+?)\s+(?:CA)?\$(\d+\.\d{2})$/.exec(row);
+      if (!item || !/\p{L}{2}/u.test(item[1]) || meta.test(item[1])) return null;
+      items.push({description: item[1], amount: item[2]});
+    }
+    if (!items.length || sum(items) !== minor(base)) return null;
+    if (transaction > 2 && /^[\p{L}][\p{L} .&'-]{2,64}$/u.test(head[0]) &&
+        !meta.test(head[0]) && /^\d+ .+\b(?:street|avenue|road|st|ave|rd)\b/i.test(head[1]) &&
+        /, (?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT) [A-Z]\d[A-Z] ?\d[A-Z]\d$/.test(head[2]))
+      candidates.push(head[0]);
+  }
   const merchant = candidates
     .map((s) => s.replace(/\.$/, "").trim())
     .filter((s) => /^[\p{L}][\p{L} .&'-]{2,64}$/u.test(s))
@@ -419,13 +435,15 @@ export function tippedCardSale(p: Bill, rows: string[]): Bill | null {
       ),
     )
     .filter(Boolean);
-  if (stamp.length !== 1) return null;
+  // The card terminal may timestamp both the purchase and authorization.
+  if (!stamp.length || new Set(stamp.map(m => m!.slice(1).join("-").toLowerCase())).size !== 1)
+    return null;
   const [, d, m, y] = stamp[0]!;
   const iso = saleDate(p.billDate, d, m, y);
   if (!iso) return null;
   return balanced(
     { ...p, total: null, tip: null, billDate: iso, currency: "CAD" },
-    [{ description: "Total", amount: base }],
+    items.length ? items : [{ description: "Total", amount: base }],
     minor(paid),
     { tip: minor(tip), merchant },
   );

@@ -511,28 +511,36 @@ export function numberedProductBasket(p: Bill, lines: string[]): Bill | null {
   const start = lines.findIndex((s) => /^description\s+amount$/i.test(s));
   const stop = lines.findIndex((s, i) => i > start && /^total\s/i.test(s));
   if (start < 0 || stop <= start + 2 || stop - start > 240) return null;
-  const summary =
-    /^total\s+(LE|EGP|USD|PHP|MYR|SGD|CAD|AUD|GBP|EUR)\s+(\d+)[., ](\d\d)\ncash\s+(-?)(\d+)[.,](\d\d)\nchange\s+(\d+)[.,](\d\d)\nnumber of [il]tems:\s*(\d+)$/i.exec(
-      lines.slice(stop, stop + 4).join("\n"),
-    );
-  if (
-    !summary ||
-    (summary[1].toUpperCase() === "LE" ? "EGP" : summary[1].toUpperCase()) !==
-      p.currency
-  )
-    return null;
-  const pay = Number(summary[2] + summary[3]);
-  // Some tills use a minus sign for cash received. Only its magnitude is
-  // supported when the printed cash less change matches the payable exactly.
-  if (Number(summary[5] + summary[6]) - Number(summary[7] + summary[8]) !== pay)
-    return null;
+  const totalRow = /^total\s+(LE|EGP|USD|PHP|MYR|SGD|CAD|AUD|GBP|EUR)\s+(\d+[., ]\d{2})$/i.exec(lines[stop]);
+  const cash = /^cash\s+-?(\d+[.,]\d{2})$/i.exec(lines[stop + 1] ?? "");
+  if (!totalRow || !cash) return null;
+  const currency = totalRow[1].toUpperCase();
+  const saleCurrency = currency === "LE" ? "EGP" : currency;
+  if (saleCurrency !== p.currency) {
+    // Distinguish the account default from a competing printed currency.
+    // LE on the total needs independent Egyptian context above the table.
+    if (saleCurrency !== "EGP" || p.currencyWarning || p.currencyMentions?.length ||
+        !lines.slice(0, start).some(row => /\b(?:Egypt|Misr|Cairo)\b|مصر/i.test(row)) ||
+        lines.some(row => /(?:[$€£₱]|\b(?:USD|CAD|AUD|GBP|EUR|PHP|SAR|AED)\b)/i.test(row))) return null;
+    p = { ...p, currency: saleCurrency, currencyMentions: [saleCurrency] };
+  }
+  const pay = amount(totalRow[2].replace(" ", "."));
+  const change = /^change\s+(\d+[.,]\d{2})$/i.exec(lines[stop + 2] ?? "");
+  const countAt = stop + (change ? 3 : 2);
+  const printedCount = /^number of [il]tems:\s*(\d*)$/i.exec(lines[countAt] ?? "");
+  // Without a change row, only exact cash and an explicit quantity certify
+  // the sale. A missing count is tolerable when cash less change, every SKU
+  // block and the printed total independently agree.
+  if (!printedCount || (!change && !printedCount[1]) ||
+      amount(cash[1]) - (change ? amount(change[1]) : 0) !== pay) return null;
   const items: Bill["items"] = [];
   let count = 0;
   for (let i = start + 1; i < stop;) {
-    if (!/^item no\.?\s*:\s*\d+$/i.test(lines[i++])) return null;
-    let row = /^(.+?)\s+(\d+\.\d{2})(?:\s+[A-Z])?$/.exec(lines[i] ?? "");
+    if (!/^item no(?:\.?\s*:|\.)\s*\d+$/i.test(lines[i++])) return null;
+    const row = /^(.+?)\s+(\d+\.\d{2})(?:\s+[A-Z])?$/.exec(lines[i] ?? "");
     let name: string,
       qty = 1,
+      unitPrice: string | undefined,
       extension: number;
     if (row) {
       name = row[1];
@@ -546,19 +554,20 @@ export function numberedProductBasket(p: Bill, lines: string[]): Bill | null {
         );
       if (!ext) return null;
       qty = Number(ext[1]);
+      unitPrice = ext[2];
       extension = amount(ext[3]);
       if (qty < 1 || qty * amount(ext[2]) !== extension) return null;
     }
     if (!/\p{L}{2}/u.test(name) || meta.test(name) || /\d[.,]\d{2}/.test(name))
       return null;
-    items.push({ description: name, quantity: qty, amount: money(extension) });
+    items.push({ description: name, quantity: qty, ...(unitPrice ? { unitPrice } : {}), amount: money(extension) });
     count += qty;
   }
   if (
-    count !== Number(summary[9]) ||
+    (!!printedCount[1] && count !== Number(printedCount[1])) ||
     sum(items) !== pay ||
     lines
-      .slice(stop + 4)
+      .slice(countAt + 1)
       .some((s) => /\b(?:total|change|refund|balance)\b.*\d[.,]\d{2}/i.test(s))
   )
     return null;

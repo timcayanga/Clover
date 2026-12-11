@@ -1,5 +1,6 @@
+import { stackedLogoSuggestion } from "./receipt-merchant-heading";
 import { recoverLabeledDate } from "./receipt-date-evidence";
-import {recoverWordRows, layoutSuggestion} from "./receipt-layout";
+import {recoverWordRows, layoutSuggestion, excludeIdentifierItems} from "./receipt-layout";
 import {recoverBalancedSequence} from "./receipt-balanced-sequence";
 import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
 import {secondaryPrint,beverageView} from './receipt-secondary-print';
@@ -584,6 +585,13 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
       const candidate = recoverWordRows(preview, aligned);
       if (candidate.checkedLayout && candidate.total && candidate.items.length) preview = candidate;
     }
+  }
+  if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout) {
+    preview = excludeIdentifierItems(preview, primary.wordRows);
+  }
+  if (primary?.source === "google_mlkit" && preview.requiresReview && preview.checkedLayout && primary.opticalLines) {
+    const merchant = stackedLogoSuggestion(preview.merchantName, primary.opticalLines);
+    if (merchant) preview = { ...preview, merchantName: merchant };
   }
   if (primary?.complete && primary.source === "google_mlkit" && preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate &&
       evidence && typeof evidence === "object" && "dateView" in evidence) {

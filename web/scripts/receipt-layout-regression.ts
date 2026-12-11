@@ -1,13 +1,16 @@
-import { normalizeCurrencyCode } from "../lib/split-bill";
+import { excludeIdentifierItems } from "../lib/receipt-layout";
+import { normalizeCurrencyCode, parseBillDateFromText } from "../lib/split-bill";
 import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
 import { inclusivePriceTable } from "../lib/receipt-extended-price-tables";
 import { tripBreakdown } from "../lib/receipt-trip-breakdown";
 import { repeatedReceiptBrand } from "../../shared/receipt-printed-brand";
 import { weightTableFromBlocks } from "../lib/receipt-weight-columns";
-import { recoverLabeledDate } from "../lib/receipt-date-evidence";
+import { stackedLogoSuggestion } from "../lib/receipt-merchant-heading";
+import { singlePrintedPurchaseDate, recoverLabeledDate } from "../lib/receipt-date-evidence";
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
 import { inspectBankingScreenshot } from "../lib/banking-screenshot-evidence";
 import {
+  catalogCashBasket,
   taggedInventorySale,
   barcodeExtensions,
   approvedTaxiFare,
@@ -1008,6 +1011,34 @@ for (const bad of [
 ])
   assert.equal(numberedProductBasket({ ...p, currency: "EGP" }, bad), null);
 assert.equal(numberedProductBasket(p, numbered), null);
+const exactCash = numbered.filter(row => !row.startsWith("Change")).map(row =>
+  row.replace("Cash -20.00", "Cash -10.00").replace("No.:", "No."));
+const egp = { ...p, currency: "EGP" };
+assert.equal(numberedProductBasket(egp, exactCash)?.items[0].unitPrice, "4.00");
+assert.equal(numberedProductBasket(egp, numbered.map(row => row.replace("Items: 3", "Items:")))?.total, "10.00");
+for (const bad of [
+  exactCash.map(row => row.replace("Items: 3", "Items:")),
+  exactCash.map(row => row.replace("Cash -10.00", "Cash -20.00")),
+  exactCash.map(row => row.replace("No. 123", "123")),
+]) assert.equal(numberedProductBasket(egp, bad), null);
+const numberedInEgypt = ["Shop in Cairo", ...numbered];
+assert.equal(numberedProductBasket({...p, currency: "USD", currencyMentions: []}, numberedInEgypt)?.currency, "EGP");
+assert.equal(numberedProductBasket({...p, currency: "USD", currencyMentions: ["USD"]}, numberedInEgypt), null);
+assert.equal(numberedProductBasket({...p, currency: "USD", currencyMentions: []}, [...numberedInEgypt, "Paid USD 10.00"]), null);
+const cashCatalog = [
+  "Item Description Amount", "======", "1080 Tea L.E.20.00", "250ML",
+  "1012 Coffee L.E.30.00", "======", "Total L.E.50.00", "VAT L.E.5.00",
+  "CASH Tendered LE.100.00", "Change CASH LE.50.00",
+];
+assert.deepEqual(catalogCashBasket(egp, cashCatalog)?.items, [
+  {description: "Tea 250ML", amount: "20.00"}, {description: "Coffee", amount: "30.00"}
+]);
+for (const bad of [
+  cashCatalog.map(row => row.replace("LE.100.00", "LE.90.00")),
+  cashCatalog.map(row => row.replace("20.00", "25.00")),
+  cashCatalog.map(row => row.replace("250ML", "Unpriced cake")),
+  [...cashCatalog, "Refund 3.00"],
+]) assert.equal(catalogCashBasket(egp, bad), null);
 const wrappedSku = [
   "SALE CASHIER K",
   "000123456789 HAMMER <A> 5.00",
@@ -1401,6 +1432,20 @@ assert.equal(
   null,
 );
 
+const itemizedCard = [
+  "Lakeside Shop", "10 Cedar Road", "Ottawa, ON K1A 0A9",
+  "19-Nov.-2024 02:39:00 PM", "Transaction 123456", "Coffee $5.00", "Tea $3.00",
+  ...cardSlip.slice(2, 8),
+];
+assert.deepEqual(tippedCardSale(p, itemizedCard)?.items.map(i => [i.description, i.amount]),
+  [["Coffee", "5.00"], ["Tea", "3.00"]]);
+for (const bad of [
+  itemizedCard.map(row => row.replace("Tea $3.00", "Tea $8.00")),
+  itemizedCard.map(row => row.replace("Tea $3.00", "Payment $3.00")),
+  itemizedCard.map(row => row.replace("19-NOV-2024", "20-NOV-2024")),
+]) assert.equal(tippedCardSale(p, bad), null);
+assert.match(String(parseBillDateFromText("19-Nov.-2024 02:39:00 PM")), /2024-11-19/);
+assert.equal(parseBillDateFromText("Expiry 19-Nov.-2024"), null);
 const pumpSlip = [
   "Lake Fuel",
   "150 Main St",
@@ -1959,3 +2004,33 @@ for (const other of ["Card E 198.00", "2 Item(s)", "14% E£ 24.44 E£ 174.55"]) 
     null,
   );
 }
+
+const stackedHeading = [
+  {text: "Faded", box: [0.3, 0.10, 0.70, 0.14], confidence: 0.22},
+  {text: "Harbor Books", box: [0.31, 0.15, 0.69, 0.19], confidence: 0.97},
+  {text: "12 Bridge Street", box: [0.2, 0.21, 0.8, 0.23], confidence: 0.92},
+  {text: "Sales Receipt", box: [0.3, 0.30, 0.7, 0.34], confidence: 0.90},
+];
+assert.equal(stackedLogoSuggestion("Faded", stackedHeading), "Harbor Books");
+assert.equal(stackedLogoSuggestion("Faded", [{...stackedHeading[0], confidence: 0.91}, ...stackedHeading.slice(1)]), null);
+for (const change of [{confidence: 0.45}, {text: "Best Quality"}]) {
+  assert.equal(stackedLogoSuggestion("Faded", [stackedHeading[0], {...stackedHeading[1], ...change}, ...stackedHeading.slice(2)]), null);
+}
+assert.equal(singlePrintedPurchaseDate("Date 17-Oct.-2023"), "2023-10-17T00:00:00.000Z");
+assert.equal(singlePrintedPurchaseDate("SKU 755-17-Oct.-2023-B"), null);
+
+const idExample = {
+  ...dated, items: [
+    {description: "Card No", amount: "4738.65"},
+    {description: "Card No", amount: "21.00"},
+    {description: "Card Holder", amount: "16.00"},
+    {description: "Taxi No", amount: "7969.00"},
+  ],
+};
+const filteredIds = excludeIdentifierItems(idExample, [{text: "Card No 473865**********"}, {text: "TAXI NO T7969"}]);
+assert.deepEqual(filteredIds.items, idExample.items.slice(1,3));
+assert.equal(excludeIdentifierItems(idExample, [{text: "Card No replacement 473865"}]), idExample);
+
+assert.deepEqual(excludeIdentifierItems({...dated, items: [
+  {description: "DATE 10:54am TID", amount: "65902.13"}, {description: "FARE INC GST", amount: "170.00"},
+]}, [{text: "TID P6590213"}]).items, [{description: "FARE INC GST", amount: "170.00"}]);

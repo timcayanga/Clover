@@ -4,7 +4,7 @@ import { containsPrintedAmount } from "./printed-payable";
 import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { hasConflictingCashSettlement, readServiceRecapTable } from "./receipt-item-table";
-import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
+import { classifyUnsettledPurchaseDocument, isCardAuthorizationHold } from "./purchase-document-payment";
 import { inferReceiptLocationCurrency, qualifiedReceiptCurrencyMark, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
 import { detectMultipleReceipts } from "./receipt-image-region";
@@ -2955,6 +2955,14 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
         currencyWarning: printed ? "Mixed currencies detected: " + printed.currencies.join(", ")
           : "Confirm the currency against the receipt.", requiresReview: true };
     }
+  }
+  if (isCardAuthorizationHold(optical)) {
+    // Authorization and card identifiers can look like prices. Retain the
+    // original slip as evidence without creating any payable purchase rows.
+    return { ...parsed, items: [], subtotal: null, total: null, tip: null,
+      serviceCharge: null, tax: null, discount: null, rounding: null,
+      splitAllocations: [], requiresReview: true, itemAmountsNeedReview: true,
+      confidence: Math.min(parsed.confidence, 40) };
   }
   if (optical && parsed.merchantName && parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
     const seller = cleanSettlementSeller(parsed.merchantName, optical);

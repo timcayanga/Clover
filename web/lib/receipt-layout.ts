@@ -6,6 +6,7 @@ import {
   approvedTaxiFare,
   taxiTerminalSale,
   skuVatSale,
+  catalogCashBasket,
   taggedInventorySale,
   barcodeExtensions,
 } from "./receipt-priced-goods";
@@ -543,7 +544,11 @@ export function recoverWordRows(
   const originalBoxes = readReceiptOpticalEvidence(p.receiptText);
   const tokens = (boxes: typeof words) =>
     boxes
-      .flatMap((box) => box.text.normalize("NFC").trim().split(/\s+/))
+      // Word and line recognizers sometimes disagree on the decorative
+      // border around a standalone thank-you footer. Keep signs in all
+      // monetary, product and identifier rows significant.
+      .flatMap((box) => box.text.normalize("NFC").trim()
+        .replace(/^-*\s*(thanks? you)\s*-*$/i, "$1").split(/\s+/))
       .sort()
       .join("\n");
   if (tokens(words) !== tokens(originalBoxes)) return p;
@@ -561,6 +566,7 @@ export function recoverWordRows(
     const rows = words.map((row) => row.text.trim());
     const sale =
       tripBreakdown(p, rows) ??
+      catalogCashBasket(p, rows) ??
       taggedInventorySale(p, rows) ??
       weightTableFromBlocks(p, originalBoxes, rows) ??
       terminalChargeSummary(p, rows) ??
@@ -890,4 +896,31 @@ export function layoutSuggestion(input: Bill): Bill {
     itemAmountsNeedReview: true,
     confidence: Math.min(40, p.confidence),
   };
+}
+
+// A long identifier can acquire a decimal point when the generic amount reader
+// interprets its last two digits as cents. Require the identifier label and the
+// same uninterrupted printed digits before removing a provisional item.
+export function excludeIdentifierItems(preview: Bill, rows: {text: string}[]): Bill {
+  const identifier = /^(card (?:number|no)|terminal id|taxi no|tid|abn)[. #:]*(?:[A-Z])?(\d{4,20})[x*•]*$/i;
+  const ids = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const match = identifier.exec(row.text.trim());
+    if (!match) continue;
+    const label = match[1].toLowerCase();
+    const printed = ids.get(label) ?? new Set<string>();
+    printed.add(match[2]);
+    ids.set(label, printed);
+  }
+  if (!ids.size) return preview;
+  const items = preview.items.filter(item => {
+    const label = item.description.trim().toLowerCase().replace(/[.:#]+$/, "").trim();
+    // A time and the terminal label can be joined across the same row.
+    const timed = /^date\s+\d{1,2}:\d{2}\s*(?:am|pm)?\s+(tid|terminal id)$/.exec(label);
+    const printed = ids.get(timed?.[1] ?? label);
+    if (!printed || !item.amount) return true;
+    const digits = item.amount.replace(/[.,]/g, "");
+    return !printed.has(digits) && !printed.has(item.amount.replace(/\.00$/, ""));
+  });
+  return items.length === preview.items.length ? preview : {...preview, items, itemAmountsNeedReview: true, requiresReview: true, confidence: Math.min(45, preview.confidence)};
 }

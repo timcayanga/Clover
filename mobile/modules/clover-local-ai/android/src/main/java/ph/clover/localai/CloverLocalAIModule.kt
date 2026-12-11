@@ -18,6 +18,7 @@ import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -60,8 +61,8 @@ class CloverLocalAIModule : Module() {
       val file=File(parsed.path ?: error("Invalid file."))
       val pdf = file.extension.lowercase() == "pdf"
       require(!(fast || receipt) || !pdf) { "Choose a local photo." }
-      val maximum = if (pdf) 25L*1024*1024 else 10L*1024*1024
-      require(file.length() in 1..maximum) { "Choose a photo up to 10 MB or a PDF up to 25 MB." }
+      val maximum = if (pdf || receipt) 25L * 1024 * 1024 else 10L * 1024 * 1024
+      require(file.length() in 1..maximum) { if (receipt) "Choose a receipt photo up to 25 MB." else "Choose a photo up to 10 MB or a PDF up to 25 MB." }
       check(ocrSlot.tryLock()) { "Clover is already reading a file. Try again in a moment." }
       try {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -141,7 +142,28 @@ class CloverLocalAIModule : Module() {
               result.text
             } finally { if(oriented!==bitmap) oriented.recycle();bitmap.recycle() }
           }
-          mapOf("text" to text.take(40000),"opticalLines" to opticalLines,"wordRows" to wordRows,"pagesRead" to pagesRead,"totalPages" to total,"complete" to (fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000))
+          buildMap<String, Any> {
+            put("text", text.take(40000))
+            put("opticalLines", opticalLines)
+            put("wordRows", wordRows)
+            put("pagesRead", pagesRead)
+            put("totalPages", total)
+            put("complete", fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000)
+            if (receipt) {
+              // Bind the evidence to the original without copying a camera photo
+              // into the JavaScript heap merely to hash it.
+              val digest = MessageDigest.getInstance("SHA-256")
+              file.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                var count = stream.read(buffer)
+                while (count != -1) {
+                  digest.update(buffer, 0, count)
+                  count = stream.read(buffer)
+                }
+              }
+              put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
+            }
+          }
         } finally {
           recognizer.close()
         }

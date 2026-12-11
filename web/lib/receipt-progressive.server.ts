@@ -1,5 +1,5 @@
 import { tippedCardSale } from "./receipt-unit-extensions";
-import { approvedTaxiFare, taxiTerminalSale, skuVatSale } from "./receipt-priced-goods";
+import { approvedTaxiFare, taxiTerminalSale, skuVatSale, catalogCashBasket } from "./receipt-priced-goods";
 import { repeatedSkuSale } from "./receipt-counted-table";
 import { cashDecimalEvidence } from "./receipt-checked-visual.server";
 import { orderReceiptOpticalLines } from "./local-receipt-ocr-envelope";
@@ -168,11 +168,17 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     // settled tender, printed merchant and a single independently readable date.
     const trip = rows.some(row => row.startsWith("Trip fare " + preview.currency + " ")) &&
       !classifyUnsettledPurchaseDocument(text) ? tripBreakdown({...preview, merchantName:null}, rows) : null;
-    const checked = fare ?? terminal ?? sku ?? card ?? trip;
+    // Only skip the online reader for a complete cash sale with an optical
+    // merchant heading, an unambiguous printed date and an exact basket.
+    const catalog = preview.currency === "EGP" && !classifyUnsettledPurchaseDocument(text) &&
+      primary.opticalLines.some(line => line.text === preview.merchantName && line.box[1] < 0.3 &&
+        line.confidence != null && line.confidence >= 0.8)
+      ? catalogCashBasket(preview, rows) : null;
+    const checked = fare ?? terminal ?? sku ?? card ?? trip ?? catalog;
     const dateSeen = fare ? rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) :
       card ? card.billDate === preview.billDate && card.merchantName === preview.merchantName :
       sku ? sku.billDate === preview.billDate :
-      (terminal || (trip && trip.merchantName === preview.merchantName && trip.tip === preview.tip)) &&
+      (terminal || catalog || (trip && trip.merchantName === preview.merchantName && trip.tip === preview.tip)) &&
         singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
     if (checked && dateSeen && rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase()) &&
         JSON.stringify(checked.items) === JSON.stringify(preview.items) && checked.total === preview.total) {

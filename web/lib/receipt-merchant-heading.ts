@@ -180,3 +180,26 @@ export function readMerchantHeading(
   }
   return current;
 }
+
+// On a stacked storefront logo the Latin recognizer may emit a very
+// uncertain name above a clearly read second rendering. Use it only as
+// an editable suggestion, when both occupy the same logo and the address
+// below is visibly smaller. Ordinary heading/tagline layouts stay untouched.
+export function stackedLogoSuggestion(current: string | null, boxes: (Box & {confidence?: number})[]) {
+  if (!current) return null;
+  const header = boxes.filter(line => line.box[1] < 0.45).sort((a, b) => a.box[1] - b.box[1]);
+  const [first, second, address] = header;
+  if (!address || key(first.text) !== key(current) ||
+      !(first.confidence != null && first.confidence < 0.4 && second.confidence != null && second.confidence >= 0.8) ||
+      !plausible(second.text) || !/^\p{Lu}[\p{L}’'-]+(?: \p{Lu}[\p{L}’'-]+){1,3}$/u.test(second.text) ||
+      /\b(?:since|store|special|best|fresh|quality|branch|location|center|centre|city|road|street)\b/i.test(second.text)) return null;
+  const height = first.box[3] - first.box[1], otherHeight = second.box[3] - second.box[1];
+  const width = first.box[2] - first.box[0], otherWidth = second.box[2] - second.box[0];
+  if (!(height > 0 && width > 0 && otherHeight >= 0.8 * height && otherHeight < 1.6 * height &&
+        otherWidth >= 0.7 * width && otherWidth < 1.4 * width &&
+        Math.abs(second.box[0] + second.box[2] - first.box[0] - first.box[2]) < 0.25 * width &&
+        second.box[1] >= first.box[3] && second.box[1] - first.box[3] < height &&
+        address.box[3] - address.box[1] < 0.55 * otherHeight &&
+        header.slice(2).some(line => /^sales receipt$/i.test(line.text)))) return null;
+  return second.text.trim();
+}

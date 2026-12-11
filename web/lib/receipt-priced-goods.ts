@@ -382,3 +382,32 @@ export function taggedInventorySale(p: Bill, rows: string[]): Bill | null {
   }
   return balanced({...p,tax:null},items,pay);
 }
+
+// SKU registers sometimes put the pack size on the next line. A priced SKU
+// starts a product. Only an explicit size/quantity suffix can continue it.
+export function catalogCashBasket(p: Bill, rows: string[]): Bill | null {
+  const start = rows.findIndex(row => /^item description amount$/i.test(row));
+  if (start < 0 || p.currency !== "EGP" || p.currencyWarning || p.currencyMentions?.some(c => c !== "EGP")) return null;
+  const end = rows.findIndex((row, i) => i > start && /^total\s/i.test(row));
+  if (end < start + 2 || end > start + 150) return null;
+  const summary = /^total\s+L\.?E\.?\s*(\d+\.\d{2})\nVAT\s+L\.?E\.?\s*(\d+\.\d{2})\nCASH Tendered\s+L\.?E\.?\s*(\d+\.\d{2})\nChange CASH\s+L\.?E\.?\s*(\d+\.\d{2})$/i.exec(rows.slice(end, end + 4).join("\n"));
+  if (!summary) return null;
+  const pay = amount(summary[1]), vat = amount(summary[2]);
+  if (amount(summary[3]) - amount(summary[4]) !== pay || vat >= pay ||
+      (p.tax && amount(p.tax) !== vat) || rows.slice(end + 4).some(row =>
+        /\b(?:total|change|cash|refund|balance)\b.*\d[.,]\d{2}/i.test(row))) return null;
+  const items: Bill["items"] = [];
+  for (const row of rows.slice(start + 1, end)) {
+    if (/^={3,}$/.test(row)) continue;
+    const product = /^\d{2,14}\s+(.+?)\s+L\.?E\.?\s*(\d{1,7}\.\d{2})$/i.exec(row);
+    if (product && /\p{L}{2}/u.test(product[1]) && !meta.test(product[1])) {
+      items.push({description: product[1], amount: product[2]});
+    } else if (items.length && /^\d{1,4}\s*(?:PCS?|ML|KG|G|L)$/i.test(row)) {
+      items[items.length - 1].description += " " + row;
+    } else {
+      return null;
+    }
+  }
+  // Prices already include VAT when their sum equals the gross cash charge.
+  return balanced({...p, tax: null}, items, pay);
+}
