@@ -2111,3 +2111,15 @@ assert.equal(parked?.merchantName, "SEABIRD CABS");
 for (const [before, after] of [["AUD 32.20","AUD 31.20"],["$0.20","$0.10"],["GST","TIP"],["APPROVED 0000","DECLINED"]]) {
   assert.equal(approvedTaxiFare(staggeredPreview, staggeredMeter.map(row => row === before ? after : row)), null);
 }
+
+assert.equal(singlePrintedPurchaseDate("DATE/TIME 24/07,24 09:23"), "2024-07-24T00:00:00.000Z");
+assert.equal(singlePrintedPurchaseDate("DATE/TIME 04/07,24 09:23"), null);
+assert.equal(singlePrintedPurchaseDate("DATE/TIME 31/02,24 09:23"), null);
+assert.equal(singlePrintedPurchaseDate("Expiry Date 24/07,24 09:23"), null);
+assert.equal(singlePrintedPurchaseDate("DATE/TIME 24/07,24 09:23\n2024-07-26"), null);
+
+const twoLineLogo = ["HC", "Harbor", ...cardMeter.slice(0, 1), "DATE/TIME 24/07,24 09:23", ...cardMeter.slice(1)];
+const invoiceTitle = {...ausMeter, billDate:null, merchantName:"TAXI NVOICE"};
+assert.equal(approvedTaxiFare(invoiceTitle, twoLineLogo)?.merchantName, "HC Harbor");
+assert.equal(approvedTaxiFare(invoiceTitle, twoLineLogo)?.billDate, "2024-07-24T00:00:00.000Z");
+assert.equal(approvedTaxiFare({...invoiceTitle,merchantName:"Harbor Transport"}, twoLineLogo)?.merchantName, "Harbor Transport");

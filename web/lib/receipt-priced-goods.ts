@@ -201,11 +201,21 @@ export function approvedTaxiFare(p: Bill, rows: string[]): Bill | null {
         rows[cardEnd].split(/\s+/).at(-1) === charges[7] &&
         rows.filter(row => /^(?:total |purchase |approved |fare inc gst |service fee |svc fee )/i.test(row)).length === 6 &&
         !rows.some(row => /\b(?:refund|void|cancelled|declined|unpaid|partial|discount|tip|USD|CAD|NZD)\b/i.test(row))) {
-      return balanced(p, [
+      // The standalone document heading is not an "invoice date" label.
+      const datedRows = rows.filter(row => !/^tax invoice$/i.test(row));
+      const date = !p.billDate && !p.disputedSaleDate ? singlePrintedPurchaseDate(datedRows.join("\n")) : null;
+      const header = rows.slice(0, firstFare);
+      // An initialism and a word can form a two-line logo above TAX INVOICE.
+      // Replace only a title that is itself the mis-segmented document type.
+      const merchant = p.merchantName?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
+        header[2]?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
+        /^[A-Z]{2,4}$/.test(header[0]) && /^[\p{L}][\p{L}’-]{3,24}$/u.test(header[1]) &&
+        !meta.test(header[0]) && !meta.test(header[1]) ? header[0] + " " + header[1] : undefined;
+      return balanced({...p, billDate: p.billDate ?? date}, [
         {description: charges[1], amount: charges[2]},
         {description: charges[3], amount: charges[4]},
         {description: charges[5], amount: charges[6]},
-      ], amount(charges[7]));
+      ], amount(charges[7]), {merchant});
     }
   }
   if (

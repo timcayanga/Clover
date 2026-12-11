@@ -327,7 +327,14 @@ export function singlePrintedPurchaseDate(text: string) {
     .replace(/\b([a-z]{3,9} *\d{1,2})[°’'] *(\d{2})(?=\s+\d{1,2}:\d{2})/gi, "$1'$2")
     .replace(/\b([a-z]{3,9} \d{1,2}),(?=20\d\d\b)/gi, "$1, ")
     .replace(/\b(\d{1,2})-([a-z]{3,9})-(20\d{2})(?=\b)/gi, "$1 $2 $3");
-  const dates = getExplicitEvidenceDates(normalized);
+  // OCR may read the second slash on a register timestamp as a comma.
+  // Only the labeled clock line is eligible. Both possible dates still go
+  // through calendar validation and the existing ambiguity checks.
+  const timestampText = normalized.replace(
+    /^(date\s*\/\s*time\s*:?\s*)(\d{1,2}\/\d{1,2}),(20\d{2}|\d{2})(?=[ \t]+(?:[01]?\d|2[0-3]):[0-5]\d[ \t]*$)/gim,
+    "$1$2/$3",
+  );
+  const dates = getExplicitEvidenceDates(timestampText);
   const clocks = normalized.matchAll(
     /\b(?:(\d{1,2})[ -]?([a-z]{3,9})[ -]|([a-z]{3,9})[ ]?(\d{1,2})['’/])(\d{2})(?=\s+(?:[01]?\d|2[0-3]):[0-5]\d)/gi,
   );

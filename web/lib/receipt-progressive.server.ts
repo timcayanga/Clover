@@ -177,13 +177,21 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     const checked = fare ?? terminal ?? sku ?? card ?? trip ?? catalog;
     const cashMeter = fare && rows.some(row => /^\**\s*cash receipt$/i.test(row)) && fare.merchantName === preview.merchantName &&
       rows.some(row => row.toLowerCase().endsWith("you for using " + preview.merchantName?.toLowerCase()));
+    // Thermal receipts can split a storefront logo across the two lines
+    // immediately above TAX INVOICE. A card purchase must independently
+    // repeat the same payable and the printed date must be unambiguous.
+    const meterLogo = fare && rows[2]?.replace(/\s/g, "").toLowerCase() === "taxinvoice" &&
+      /^[A-Z]{2,4}$/.test(rows[0]) && /^[\p{L}][\p{L}’-]{3,24}$/u.test(rows[1]) &&
+      (rows[0] + " " + rows[1]).toLowerCase() === preview.merchantName?.toLowerCase() &&
+      rows.some(row => row.toUpperCase() === "PURCHASE AUD " + preview.total) &&
+      rows.some(row => /^date\s*\/\s*time\b/i.test(row));
     const dateSeen = fare ? (rows.some(row=>row.startsWith(preview.billDate!.slice(0,10).replace(/-/g,"/")+" ")) ||
-      (cashMeter && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate)) :
+      ((cashMeter || meterLogo) && singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate)) :
       card ? card.billDate === preview.billDate && card.merchantName === preview.merchantName :
       sku ? sku.billDate === preview.billDate :
       (terminal || catalog || (trip && trip.merchantName === preview.merchantName && trip.tip === preview.tip)) &&
         singlePrintedPurchaseDate(rows.join("\n")) === preview.billDate;
-    if (checked && dateSeen && (cashMeter || rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase())) &&
+    if (checked && dateSeen && (cashMeter || meterLogo || rows.some(row=>row.toLowerCase() === preview.merchantName?.toLowerCase())) &&
         JSON.stringify(checked.items) === JSON.stringify(preview.items) && checked.total === preview.total) {
       return {verified:preview,suggestion:null};
     }
