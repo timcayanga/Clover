@@ -1,3 +1,4 @@
+import { repeatedReceiptBrand } from "../../shared/receipt-printed-brand";
 import { weightTableFromBlocks } from "../lib/receipt-weight-columns";
 import { recoverLabeledDate } from "../lib/receipt-date-evidence";
 import { terminalChargeSummary, recoverDamagedPriceColumns, countedBalanceDue, printedMeterCharge, printedPumpSale, printedUnitExtensions, tippedCardSale } from "../lib/receipt-unit-extensions";
@@ -1761,3 +1762,9 @@ assert.equal(localPay.total,"24.30");
 assert.ok(localPay.itemAmountsNeedReview && localPay.requiresReview);
 assert.equal(layoutSuggestion({...partialLocal,currency:"USD"}).total,null);
 assert.equal(layoutSuggestion({...partialLocal,currency:"EGP",currencyMentions:[],currencySource:"user_default"}).total,null);
+
+const branchReceipt = ["Harbor Store", "Sales Receipt", "Customer Name: Default",
+  "Address: Default, Harbor Group, Boston, USA", "www.harbor-group.com"];
+assert.equal(repeatedReceiptBrand("Harbor Store", branchReceipt), null);
+assert.equal(repeatedReceiptBrand("A place to shop", branchReceipt), "Harbor Group");
+assert.equal(repeatedReceiptBrand("A place to shop", branchReceipt.map(row => row.replace("Customer Name: Default", "Customer Name: Customer A"))), null);

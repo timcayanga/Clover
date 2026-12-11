@@ -11,6 +11,7 @@ export function repeatedReceiptBrand(
   const receipt = lines.findIndex((line) => /^sales receipt$/i.test(line));
   if (
     receipt >= 0 &&
+    key(current ?? "") !== key(lines[0] ?? "") &&
     lines
       .slice(receipt + 1, receipt + 5)
       .some((line) => /^customer name:\s*default$/i.test(line))
