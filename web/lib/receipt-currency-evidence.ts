@@ -177,6 +177,8 @@ export function receiptLocationCandidates(text: string) {
     matches.push({ currency: "EUR", evidence: fiscal[0] });
   const malaysia =
     header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i) ??
+    (/\bSdn\.?\s+Bhd\.?\b/i.test(header) && /\bGST ID No\.? *:/i.test(header)
+      ? header.match(/\b(?:Selangor|Kuala Lumpur|Penang|Johor Bahru|Kuching)\b/i) : null) ??
     (/\bTel\.? *:? *\+?60(?:[ -]*\d){8,10}\b/i.test(header)
       ? header.match(
           /\b\d{5}[ ,]+(?:Langkaw[it1]|Selangor|Penang|Johor Bahru|Malacca|Kuching)\b/i,

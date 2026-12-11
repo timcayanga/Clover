@@ -8,6 +8,7 @@ export type LocalCapability = {
 export type ExtractedText = {
   text: string;
   opticalLines?: OpticalTextLine[];
+  wordRows?: OpticalTextLine[];
   pagesRead: number;
   totalPages: number;
   complete: boolean;
@@ -19,6 +20,7 @@ export const CloverLocalAI = requireOptionalNativeModule<{
   generate(prompt: string): Promise<string>;
   download(): Promise<void>;
   readSplitReceipt?(uri: string): Promise<{ primary: ExtractedText; witness: ExtractedText; sha256: string }>;
+  readReceiptPhoto?(uri: string): Promise<ExtractedText>;
   extractPhotoTextFast?(uri: string): Promise<ExtractedText>;
   extractText(uri: string): Promise<ExtractedText>;
 }>("CloverLocalAI");

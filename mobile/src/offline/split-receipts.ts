@@ -1,3 +1,4 @@
+import {retainPrintedBundle} from "../../../shared/receipt-printed-bundle";
 import { printedUnits, printedCountLabel } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
@@ -476,6 +477,11 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       const description = printedCountLabel({...item, quantity:matches[0].quantity}, optical);
       return description === item.description ? item : {...item,description};
     });
+  }
+  if (row.devicePreview && !row.edited.items && !row.edited.total && !row.edited.currency &&
+      fields.currency === row.devicePreview.currency && !p.invoiceSuggestion && !p.currencyWarning &&
+      row.evidence?.primary?.wordRows) {
+    fields.items = retainPrintedBundle(fields.items, fields.total, row.evidence.primary.wordRows.map(r=>r.text));
   }
   return {
     ...row,

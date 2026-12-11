@@ -78,7 +78,7 @@ export function balanced(
     return null;
   if (p.tax && Number(p.tax) > 0 && amount(p.tax) !== tax) {
     const id = readLocalReceiptOcrText(p.receiptText)?.match(
-      /^VAT(?: Number|:| No\.?) *(\d{8,})$/im,
+      /^VAT(?: Number| No\.?)? *:? *(\d{8,})$/im,
     );
     if (!id || Number(id[1]) !== amount(p.tax) || Number(p.tax) <= pay / 100)
       return null;

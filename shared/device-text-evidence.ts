@@ -92,6 +92,7 @@ export type DeviceTextEvidence = {
   complete: boolean;
   durationMs: number;
   opticalLines?: OpticalTextLine[];
+  wordRows?: OpticalTextLine[];
 };
 
 export const DEVICE_TEXT_MAX_CHARACTERS = 40_000;
@@ -110,10 +111,13 @@ export function normalizeDeviceTextEvidence(value: unknown): DeviceTextEvidence 
   const text = item.text.replace(/\u0000/g, "").trim();
   if (!text) return null;
   const opticalLines = item.totalPages === 1 ? normalizeOpticalTextLines(item.opticalLines, item.source === "apple_vision") : [];
+  const wordRows = item.totalPages === 1 && item.source === "google_mlkit"
+    ? normalizeOpticalTextLines(item.wordRows) : [];
   return {
     version: 1,
     source: item.source as DeviceTextEvidence["source"],
     text,
+    ...(wordRows.length ? { wordRows } : {}),
     ...(opticalLines.length ? { opticalLines } : {}),
     pagesRead: Number(item.pagesRead),
     totalPages: Number(item.totalPages),

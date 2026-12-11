@@ -38,7 +38,8 @@ export async function readReceiptEvidence(uri:string, waitForSlot=false):Promise
       if (primary) return {primary,witness:witness ?? undefined,sha256:reads.sha256};
       return;
     }
-    const read = await ai.extractText(uri);
+    const read = Platform.OS === "android" && ai.readReceiptPhoto && !/\.pdf$/i.test(uri)
+      ? await ai.readReceiptPhoto(uri) : await ai.extractText(uri);
     const primary = normalizeDeviceTextEvidence({...read,version:1,
       source:Platform.OS === "ios" ? "apple_vision" : "google_mlkit",durationMs:Date.now()-start});
     if (!primary) return;

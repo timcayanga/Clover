@@ -1,7 +1,22 @@
+import {
+  readPrintedBundle,
+  retainPrintedBundle,
+} from "../../shared/receipt-printed-bundle";
+import {
+  stackedSummary,
+  separateExtensions,
+  inclusiveExtensions,
+  explainedUnitPrices,
+} from "../lib/receipt-word-table";
+import { readMerchantHeading } from "../lib/receipt-merchant-heading";
 import assert from "node:assert/strict";
 import { parseReceiptPhotoText } from "../lib/split-bill";
 import { encodeLocalReceiptOcr } from "../lib/local-receipt-ocr-envelope";
-import { layoutSuggestion, supportsDirectReview } from "../lib/receipt-layout";
+import {
+  recoverWordRows,
+  layoutSuggestion,
+  supportsDirectReview,
+} from "../lib/receipt-layout";
 import { recoverWitnessedBasket } from "../lib/receipt-layout-visual";
 import { linkedRows } from "../lib/receipt-layout-features";
 import { layoutWeights } from "../lib/receipt-layout-weights";
@@ -30,6 +45,27 @@ const p = {
   total: null,
   receiptText: encodeLocalReceiptOcr({ text: lines.join("\n"), opticalLines }),
 };
+const normalizedRows = opticalLines.map((row) => ({
+  ...row,
+  box: row.box as [number, number, number, number],
+}));
+const wordResult = recoverWordRows(p, normalizedRows);
+assert.equal(wordResult.total, "8.50");
+assert.deepEqual(
+  wordResult.items.map((i) => i.description),
+  ["Tea", "Tea", "Toast"],
+);
+assert.equal(
+  recoverWordRows({ ...p, total: "9.00" }, normalizedRows).total,
+  "9.00",
+);
+assert.equal(
+  recoverWordRows(p, [
+    ...normalizedRows,
+    { ...normalizedRows[7], text: "Total 9.00" },
+  ]),
+  p,
+);
 const q = layoutSuggestion(p);
 assert.equal(q.total, "8.50");
 assert.equal(q.billDate?.slice(0, 10), "2017-07-15");
@@ -235,4 +271,146 @@ assert.equal(
   "Corner Coffee Shop",
 );
 
+const cashLines = [
+  "Qty Item Total",
+  "2 Meal 16.00",
+  "2 Iced Tea",
+  "1 Soup 3.00",
+  "TakeOut Total (incl GST) 19.00",
+  "Total Rounded 19.00",
+  "Cash Tendered 20.00",
+  "Change 1.00",
+];
+const printedBundle = readPrintedBundle(cashLines);
+assert.deepEqual(
+  printedBundle?.items.map((i) => i.fullName),
+  ["2 Meal 2 Iced Tea", "1 Soup"],
+);
+const whole = [
+  { description: "2 Meal", amount: "16.00" },
+  { description: "Soup", amount: "3.00" },
+];
+assert.equal(
+  retainPrintedBundle(whole, "19.00", cashLines)[0].description,
+  "2 Meal 2 Iced Tea",
+);
+assert.equal(
+  retainPrintedBundle(whole, "19.00", [
+    ...cashLines.slice(0, -1),
+    "Change 0.50",
+  ]),
+  whole,
+);
+assert.equal(retainPrintedBundle(whole, "20.00", cashLines), whole);
+const stacked = [
+  "Cafe",
+  "Soup 6.00",
+  "Tea 2.00",
+  "SUB TOTAL:",
+  "8.00",
+  "Tax and City Surcharge:",
+  "0.75",
+  "TOTAL:",
+  "$8.75",
+];
+assert.equal(
+  stackedSummary({ ...p, total: "0.75", tax: "8.00" }, stacked)?.total,
+  "8.75",
+);
+assert.equal(stackedSummary({ ...p, total: "14.00" }, stacked), null);
+assert.equal(stackedSummary(p, [...stacked, "Balance due 2.00"]), null);
+const extensions = [
+  "Item Price Discount Qty Subtotal",
+  "Green Tea",
+  "Iced",
+  "2.00 0.00 2 4.00",
+  "Muffin",
+  "3.00 0.00 1 3.00",
+  "Subtotal 7.00",
+  "Discount -0.00",
+  "Total 7.00",
+  "Cash 10.00",
+  "Change 3.00",
+];
+assert.deepEqual(
+  separateExtensions(p, extensions)?.items.map((i) => i.description),
+  ["Green Tea Iced", "Muffin"],
+);
+assert.equal(
+  separateExtensions(
+    p,
+    extensions.map((s) => s.replace("2.00 0.00", "2.00 1.00")),
+  ),
+  null,
+);
+const headingBoxes = ["Orchard", "Cafe", "19 Garden Lane"].map((text, i) => ({
+  text,
+  box: [0.1, i * 0.04, 0.5, i * 0.04 + 0.03],
+}));
+assert.equal(readMerchantHeading("Cafe", headingBoxes), "Orchard Cafe");
+assert.equal(readMerchantHeading("Owner title", headingBoxes), "Owner title");
+const inclusiveSale = [
+  "Corner Stand",
+  "2x Lunch (5.00) 10.00",
+  "10 Piece Snack 8.00",
+  "SubTotal: $ 16.00",
+  "GST: $ 2.00",
+  "Total: $ 18.00",
+  "CARD $ 18.00",
+];
+assert.deepEqual(
+  inclusiveExtensions(p, inclusiveSale)?.items.map((i) => [
+    i.description,
+    i.amount,
+  ]),
+  [
+    ["2x Lunch (5.00)", "10.00"],
+    ["10 Piece Snack", "8.00"],
+  ],
+);
+assert.equal(
+  inclusiveExtensions(
+    p,
+    inclusiveSale.map((s) => s.replace("(5.00)", "(6.00)")),
+  ),
+  null,
+);
+assert.equal(
+  inclusiveExtensions(
+    p,
+    inclusiveSale.map((s) => s.replace("CARD $ 18.00", "CARD $ 20.00")),
+  ),
+  null,
+);
+const tenderMenu = inclusiveSale.map((s) =>
+  s.replace("Lunch", "Double Tender Burger"),
+);
+assert.equal(
+  inclusiveExtensions(p, tenderMenu)?.items[0].description,
+  "2x Double Tender Burger (5.00)",
+);
+assert.equal(
+  inclusiveExtensions(
+    p,
+    inclusiveSale.map((s) => s.replace("Lunch", "Tender Cash")),
+  ),
+  null,
+);
 console.log("Layout, reconciliation and routing assertions passed");
+
+const unitNotes = [
+  "1 Tea $4.00",
+  "2 cups @ $2.00/cup",
+  "1 Pie $6.00",
+  "1 slice @ $6.00/slice",
+  "Subtotal $10.00",
+  "Sales & Use Tax $1.00",
+  "Total $11.00",
+  "Credit Card Auth $11.00",
+];
+assert.deepEqual(
+  explainedUnitPrices(p, unitNotes)?.items.map((i) => i.amount),
+  ["4.00", "6.00", "1.00"],
+);
+assert.equal(explainedUnitPrices(p, unitNotes.slice(1)), null);
+assert.equal(explainedUnitPrices(p, [...unitNotes, "Refund $4.00"]), null);

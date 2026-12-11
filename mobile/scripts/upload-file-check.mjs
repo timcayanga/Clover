@@ -376,6 +376,7 @@ console.log('PASS iOS and Android binary receipt transfer using bounded file ran
 
 const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/split-receipts.ts', {
   '../../../shared/native-upload': limits,
+  '../../../shared/receipt-printed-bundle': load('../../shared/receipt-printed-bundle.ts', {}),
   '../../../shared/receipt-product': load('../../shared/receipt-product.ts', {}),
   '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
 });

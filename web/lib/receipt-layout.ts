@@ -1,3 +1,11 @@
+import { readMerchantHeading } from "./receipt-merchant-heading";
+import { readPrintedBundle } from "../../shared/receipt-printed-bundle";
+import {
+  stackedSummary,
+  separateExtensions,
+  inclusiveExtensions,
+  explainedUnitPrices,
+} from "./receipt-word-table";
 import {
   groupedSale,
   grossSettlement,
@@ -34,7 +42,12 @@ const fee = /^service (?:charge|fee)(?:\s+\d+(?:\.\d+)?%)?$/i;
 
 // A rank is a preference among readings, never permission to save.
 // Only complete baskets ending at a printed total can compete.
-function basket(p: Bill, rows: ReturnType<typeof features>, pay: number) {
+function basket(
+  p: Bill,
+  rows: ReturnType<typeof features>,
+  pay: number,
+  tenderEvidence = false,
+) {
   if (rows.some((r) => /^(?:[$£€₱]|RM)?\s*\d+[.,]\d\d$/.test(r.text))) return;
   const priced = rows.filter((r) => r.price);
   const end = priced.findIndex((r) => total.test(r.label) && r.price === pay);
@@ -78,11 +91,12 @@ function basket(p: Bill, rows: ReturnType<typeof features>, pay: number) {
     quality += rank;
     items.push({ description: r.label, amount: money(r.price) });
   }
-  if (!subtotal && items.length < 2) return;
+  if (!subtotal && items.length < 2 && !tenderEvidence) return;
   if (
     !items.length ||
     items.length > 100 ||
-    quality / items.length < 0.19 ||
+    (quality / items.length < 0.19 &&
+      !(tenderEvidence && (taxes > 0 || subtotal > 0))) ||
     (subtotal && subtotal !== sum(items))
   )
     return;
@@ -92,7 +106,7 @@ function basket(p: Bill, rows: ReturnType<typeof features>, pay: number) {
       .some(
         (r) =>
           !(
-            /^(?:btw laag|btw hoog|cash|change|paid|payment|visa|mastercard|credit|debit|card|tender)\b/i.test(
+            /^(?:btw laag|btw hoog|cash|change|paid|payment|visa|mastercard|credit(?:card)?|debit(?:card)?|card|tender)\b/i.test(
               r.label,
             ) || total.test(r.label)
           ),
@@ -456,7 +470,7 @@ export function supportsDirectReview(p: Bill) {
     available.splice(i, 1);
   }
   return available.every((r) =>
-    /^(cash|change|paid|payment|visa|mastercard|credit|debit|card|tender)\b/i.test(
+    /^(cash|change|paid|payment|visa|mastercard|credit(?:card)?|debit(?:card)?|card|tender)\b/i.test(
       r.label,
     ),
   );
@@ -464,8 +478,119 @@ export function supportsDirectReview(p: Bill) {
 
 // A legible printed payable remains useful even when the basket is incomplete.
 // Keep it editable, never use it as proof of the missing item allocations.
+/** Geometric rows come from the same recognition pass as the raw lines.
+ * Accept them only when the printed payable and every charge reconcile. */
+export function recoverWordRows(
+  p: Bill,
+  words: Parameters<typeof features>[0],
+): Bill {
+  const text = readLocalReceiptOcrText(p.receiptText) ?? "";
+  if (
+    !words.length ||
+    !p.requiresReview ||
+    p.checkedLayout ||
+    !eligible(p, text) ||
+    p.currency === "MIXED" ||
+    p.tip ||
+    p.rounding ||
+    classifyUnsettledPurchaseDocument(text)
+  )
+    return p;
+  // Geometry may reorder tokens, but cannot introduce a new printed price.
+  const originalBoxes = readReceiptOpticalEvidence(p.receiptText);
+  const tokens = (boxes: typeof words) =>
+    boxes
+      .flatMap((box) => box.text.normalize("NFC").trim().split(/\s+/))
+      .sort()
+      .join("\n");
+  if (tokens(words) !== tokens(originalBoxes)) return p;
+  // A currency mark can be on either side of the amount. The printed
+  // decimal separator may be separated from cents by a narrow space.
+  const normalized = words.map((word) => ({
+    ...word,
+    text: word.text
+      .replace(/(\d[.,])\s+(\d{2})(?=\s*(?:[$£€₱]|$))/g, "$1$2")
+      .replace(/(\d[.,]\d{2})\s*[$£€₱]$/, "$1")
+      .replace(/\s([.,]\d{2})$/, " 0$1"),
+  }));
+  const texts = normalized.map((row) => row.text.trim());
+  const extensions = separateExtensions(p, texts);
+  if (extensions) return extensions;
+  if (excluded.test(text)) return p;
+  const inclusive =
+    inclusiveExtensions(p, texts) ?? explainedUnitPrices(p, texts);
+  if (inclusive) return inclusive;
+  const bundle =
+    !p.tax && !p.serviceCharge && !p.discount ? readPrintedBundle(texts) : null;
+  const stacked =
+    stackedSummary(p, texts) ??
+    (bundle &&
+      balanced(
+        p,
+        bundle.items.map((item) => ({
+          description: item.fullName,
+          amount: money(item.cents),
+        })),
+        bundle.total,
+      ));
+  if (stacked) return stacked;
+  const rows = features(normalized);
+  const totals = new Set(
+    rows
+      .filter((row) => total.test(row.label) && row.price)
+      .map((row) => row.price),
+  );
+  if (totals.size !== 1) return p;
+  const pay = [...totals][0];
+  if (p.total && Math.round(Number(p.total) * 100) !== pay) return p;
+  const original = features(originalBoxes);
+  if (
+    original.some(
+      (row) => total.test(row.label) && row.price && row.price !== pay,
+    )
+  )
+    return p;
+  const payIndex = rows.findIndex(
+    (row) => total.test(row.label) && row.price === pay,
+  );
+  const tender = rows
+    .slice(payIndex + 1)
+    .filter(
+      (row) =>
+        row.price &&
+        /^(?:credit(?:card)?|debit(?:card)?|mastercard|visa|paid|tender|card)\b/i.test(
+          row.label,
+        ),
+    );
+  const tenderEvidence = tender.length === 1 && tender[0].price === pay;
+  const previous = editableReceiptItems(p);
+  if (previous.length) {
+    // Replace tentative rows only when they fail arithmetic and a second
+    // printed amount independently anchors the candidate table.
+    const priorSum = previous.reduce(
+      (v, i) => v + Math.round(Number(i.amount) * 100),
+      0,
+    );
+    if (
+      priorSum === pay ||
+      (!tenderEvidence &&
+        !rows.some((row) => sub.test(row.label) && row.price > 0))
+    )
+      return p;
+  }
+  return basket(p, rows, pay, tenderEvidence) ?? p;
+}
+
 export function layoutSuggestion(input: Bill): Bill {
-  const p = reconstruct(input);
+  let p = reconstruct(input);
+  if (p.requiresReview && !p.invoiceSuggestion) {
+    const merchant = readMerchantHeading(
+      p.merchantName,
+      readReceiptOpticalEvidence(p.receiptText),
+    );
+    if (merchant && merchant !== p.merchantName)
+      p = { ...p, merchantName: merchant };
+  }
   if (
     p.total ||
     !p.requiresReview ||

@@ -49,16 +49,17 @@ class CloverLocalAIModule : Module() {
       check(model.checkStatus()==FeatureStatus.AVAILABLE) { "The on-device model is unavailable." }
       model.generateContent(generateContentRequest(TextPart(prompt)) { temperature=0.2f; maxOutputTokens=512 }).candidates.firstOrNull()?.text ?: error("No on-device response was generated.")
     }
+    AsyncFunction("readReceiptPhoto") Coroutine { uri: String -> extractText(uri, fast = false, receipt = true) }
     AsyncFunction("extractText") Coroutine { uri: String -> extractText(uri, fast = false) }
     AsyncFunction("extractPhotoTextFast") Coroutine { uri: String -> extractText(uri, fast = true) }
   }
 
-  private suspend fun extractText(uri: String, fast: Boolean): Map<String, Any> = withContext(Dispatchers.IO) {
+  private suspend fun extractText(uri: String, fast: Boolean, receipt: Boolean = false): Map<String, Any> = withContext(Dispatchers.IO) {
       val parsed=Uri.parse(uri)
       require(parsed.scheme=="file") { "Choose a local file." }
       val file=File(parsed.path ?: error("Invalid file."))
       val pdf = file.extension.lowercase() == "pdf"
-      require(!fast || !pdf) { "Choose a local photo." }
+      require(!(fast || receipt) || !pdf) { "Choose a local photo." }
       val maximum = if (pdf) 25L*1024*1024 else 10L*1024*1024
       require(file.length() in 1..maximum) { "Choose a photo up to 10 MB or a PDF up to 25 MB." }
       check(ocrSlot.tryLock()) { "Clover is already reading a file. Try again in a moment." }
@@ -67,6 +68,7 @@ class CloverLocalAIModule : Module() {
         try {
           var pagesRead=1;var total=1
           var fullResolutionRead = !fast
+          var wordRows = emptyList<Map<String, Any>>()
           var opticalLines = emptyList<Map<String, Any>>()
           val text=if(file.extension.lowercase()=="pdf") {
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -110,11 +112,20 @@ class CloverLocalAIModule : Module() {
                 ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
               }
               if(!matrix.isIdentity) oriented=Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,matrix,true)
-              val result = recognizer.process(InputImage.fromBitmap(oriented,0)).await()
+              // Enlarge small receipt print before the single recognition pass.
+              // Normalized boxes still refer to the original oriented image.
+              val shortEdge = minOf(oriented.width, oriented.height)
+              val scale = if (receipt && shortEdge in 1..699)
+                minOf(2.5, 840.0 / shortEdge, 2300.0 / maxOf(oriented.width, oriented.height)) else 1.0
+              val input = if (scale > 1.05) Bitmap.createScaledBitmap(oriented,
+                (oriented.width * scale).toInt(), (oriented.height * scale).toInt(), true) else oriented
+              val result = try { recognizer.process(InputImage.fromBitmap(input,0)).await() }
+                finally { if (input !== oriented) input.recycle() }
               val lines = result.textBlocks.flatMap { it.lines }
               if (lines.size <= 300 && result.text.length <= 40000) {
-                val width = oriented.width.toDouble()
-                val height = oriented.height.toDouble()
+                val width = if (scale > 1.05) (oriented.width * scale).toInt().toDouble() else oriented.width.toDouble()
+                val height = if (scale > 1.05) (oriented.height * scale).toInt().toDouble() else oriented.height.toDouble()
+                if (receipt) wordRows = receiptWordRows(lines, width, height)
                 opticalLines = lines.mapNotNull { line ->
                   val box = line.boundingBox ?: return@mapNotNull null
                   val coordinates = listOf(box.left / width, box.top / height, box.right / width, box.bottom / height)
@@ -130,7 +141,7 @@ class CloverLocalAIModule : Module() {
               result.text
             } finally { if(oriented!==bitmap) oriented.recycle();bitmap.recycle() }
           }
-          mapOf("text" to text.take(40000),"opticalLines" to opticalLines,"pagesRead" to pagesRead,"totalPages" to total,"complete" to (fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000))
+          mapOf("text" to text.take(40000),"opticalLines" to opticalLines,"wordRows" to wordRows,"pagesRead" to pagesRead,"totalPages" to total,"complete" to (fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000))
         } finally {
           recognizer.close()
         }
