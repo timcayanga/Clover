@@ -326,6 +326,7 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   // Normalize optical variants only in complete structural labels. Keep
   // descriptions, amounts, dates, and the original OCR evidence untouched.
   rows = rows.map(row => row
+    .replace(/^total (ite[mna]s)[.*: ]+(\d{1,3})$/i, "Total $1 $2")
     .replace(/^ite[mnu] na[mnrs]e(?= qty price(?: total)?$)/i, "Item Name")
     .replace(/^total ite[mna]s(?=[. :]+(?:\d{1,3})?$)/i, "Total Items")
     .replace(/^total a[mnu][ocd]unt(?=[. :]+(?:LE )?(?:\d+\.\d{2})?$)/i, "Total Amount"));
@@ -356,7 +357,8 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
     start < 0 ||
     end <= start ||
     end - start > 201 ||
-    !rows.some((s) => /^sales receipt$/i.test(s))
+    !rows.some((s, i) => /^sales receipt$/i.test(s) ||
+      (/^sale[sb]$/i.test(s) && /^receipt$/i.test(rows[i + 1] ?? "")))
   )
     return null;
   const printedCount = rows[end].match(/\d+$/)?.[0];

@@ -1299,6 +1299,11 @@ const wrappedTender = corroboratedUnits.flatMap(row => {
 assert.deepEqual(skuVatSale(p, wrappedTender)?.items, skuVatSale(p, corroboratedUnits)?.items);
 assert.equal(skuVatSale(p, wrappedTender.map(row => row.replace("LE 110.00", "LE 109.00"))), null);
 assert.equal(skuVatSale(p, wrappedTender.map(row => row.replace("LE 110.00", "USD 110.00"))), null);
+const splitHeading = corroboratedUnits.flatMap(row =>
+  /^sales receipt$/i.test(row) ? ["SALEB", "RECEIPT"] : [row.replace("Total Items:", "Total Items.***. 1")],
+);
+assert.equal(skuVatSale(p, splitHeading)?.total, "100.00");
+assert.equal(skuVatSale(p, splitHeading.map(row => row.replace("Items.***. 1", "Items.***. 3"))), null);
 const vatBill = skuVatSale(p, vatSale);
 assert.equal(vatBill?.billDate?.slice(0, 10), "2023-03-12");
 assert.equal(vatBill?.items[0].amount, "100.00");
@@ -1885,6 +1890,21 @@ assert.equal(
   ),
   null,
 );
+
+const stampedBasket = [
+  "XCEDAR", "FOOD 5TORÉS", "Date: 23/712023 Time: 9:17:39 A",
+  ...columns.slice(1).map(line => line.replace("Qty", "aty").replace("LE7.0o", "LE7.00*")),
+  "Thank you for shopping", "Cedar Market"
+];
+const unfilled = {...egyptColumnInput, merchantName: "XCEDAR", billDate: null};
+const stamped = recoverDamagedPriceColumns(unfilled, stampedBasket);
+assert.equal(stamped?.merchantName, "CEDAR FOOD STORES");
+assert.equal(stamped?.billDate, "2023-07-23T00:00:00.000Z");
+assert.equal(stamped?.items.length, 2);
+assert.equal(recoverDamagedPriceColumns(unfilled, [...stampedBasket, "Date: 22/07/2023"])?.billDate, null);
+assert.equal(recoverDamagedPriceColumns(unfilled, stampedBasket.map(row => row.replace("23/712023", "31/212023")))?.billDate, null);
+assert.equal(recoverDamagedPriceColumns(unfilled, stampedBasket.map(row => row.replace("Cedar Market", "Other Store")))?.merchantName, "XCEDAR");
+assert.equal(recoverDamagedPriceColumns(unfilled, stampedBasket.map(row => row.replace("LE86.00", "LE87.00"))), null);
 
 const tiltedCoffee = [
   "Qty Item Price",

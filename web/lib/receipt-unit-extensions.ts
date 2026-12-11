@@ -1,3 +1,4 @@
+import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import { balanced, sum } from "./receipt-checked-layout";
 import { meta } from "./receipt-layout-features";
@@ -28,7 +29,7 @@ function minor(s: string) {
 // spelling independently in the store's printed sign-off before repairing it.
 function printedStoreHeading(current: string | null, rows: string[]) {
   const logo = rows[0] ?? "";
-  if ((current && current !== logo) || !/^(?:([A-Z])\1|[0-9][A-Z])[A-Z]{3,28}$/.test(logo)) return;
+  if ((current && current !== logo) || !/^[A-Z0-9][A-Z]{4,29}$/.test(logo)) return;
   const footer = rows.findIndex((row) =>
     /^thank you for shopping(?: at)?$/i.test(row),
   );
@@ -664,13 +665,13 @@ export function printedMeterCharge(
 export function recoverDamagedPriceColumns(p: Bill, rows: string[]): Bill | null {
   const unit = units[p.currency];
   if (!unit || p.currencyWarning || p.currencyMentions?.some(code => code !== p.currency)) return null;
-  const header = /^descr[il]pt[il]on pr[il]ce [oq]ty tota[l!]$/i;
+  const header = /^descr[il]pt[il]on pr[il]ce [aoq]ty tota[l!]$/i;
   const start = rows.findIndex(row => header.test(row));
   if (start < 0 || rows.filter(row => header.test(row)).length !== 1) return null;
   const numberCell = "([0-9ISOl]+[.,][0-9ISOl]{0,2})";
   const prefix = unit + "\\s*";
   const product = new RegExp("^(.+?)\\s+" + prefix + numberCell +
-    "(?:\\s+([1-9]\\d?))?\\s+" + prefix + "([0-9ISOl]+[.,][0-9ISOle?]{0,2})$", "i");
+    "(?:\\s+([1-9]\\d?))?\\s+" + prefix + "([0-9ISOl]+[.,][0-9ISOle?]{0,2})\\*?$", "i");
   const normalized = (s: string) => s.toUpperCase().replace(/[IL]/g, "1").replace(/S/g, "5").replace(/O/g, "0").replace(",", ".");
   const items: Bill["items"] = [];
   let i = start + 1;
@@ -715,5 +716,16 @@ export function recoverDamagedPriceColumns(p: Bill, rows: string[]): Bill | null
     /^(?:FOOD|GROCERY|DEPARTMENT) STORES?$/i.test(descriptor) &&
     !/(?:food|grocery|department) stores?$/i.test(heading)
     ? heading + " " + descriptor : undefined);
-  return balanced(p, items, pay, {merchant});
+  const result = balanced(p, items, pay, {merchant});
+  if (!result || result.billDate || result.disputedSaleDate) return result;
+  // On a labeled register timestamp a faint second slash can become "1".
+  // Only repair an unambiguously day-first date and validate the whole receipt.
+  const original = rows.join("\n");
+  const repaired = original.replace(
+    /^(date[ \t]*:[ \t]*)(1[3-9]|2\d|3[01])\/(0?[1-9]|1[0-2])1(20\d\d)(?=[ \t]+time[ \t]*:[ \t]*(?:[01]?\d|2[0-3]):[0-5]\d\b)/gim,
+    "$1$2/$3/$4",
+  );
+  if (repaired === original) return result;
+  const date = singlePrintedPurchaseDate(repaired);
+  return date ? {...result, billDate: date} : result;
 }
