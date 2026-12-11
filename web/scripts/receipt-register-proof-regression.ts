@@ -643,4 +643,20 @@ import {
       ?.verified,
   );
   assert.ok(!read([...rows, "Unpaid"])?.verified);
+  const datedRide = [
+    "City Rides August 19, 2024", "Here's your receipt for your ride,",
+    ...rows.slice(2).map(row => row.replace("Trip fare", "Trijp fare"))
+  ];
+  assert.equal(read(datedRide)?.verified?.total, "35.00");
+  assert.ok(!read(datedRide.map(row => row.replace("19/08/2024", "20/08/2024")))?.verified);
+  const register = [
+    "XCEDAR", "FOOD 5TORÉS", "Sales Receipt", "Date: 23/712023 Time: 9:17:39 A",
+    "Description Price aty Total", "Green Tea LE7.00 1 LE7.00*", "Spring Water LE7.00 1 LE7.00",
+    "Total Amount LE14.00", "Net Amount LE14.00", "Cash(Egypt) Tendered LE100.00",
+    "Change Cash(Egypt) LE86.00", "Thank you for shopping", "Cedar Market"
+  ];
+  assert.equal(read(register)?.verified?.total, "14.00");
+  assert.ok(!read(register.map(row => row.replace("Cedar Market", "Other Market")))?.verified);
+  assert.ok(!read(register.map(row => row.replace("LE86.00", "LE85.00")))?.verified);
+
 }

@@ -1,4 +1,4 @@
-import { tippedCardSale } from "./receipt-unit-extensions";
+import { recoverDamagedPriceColumns, tippedCardSale } from "./receipt-unit-extensions";
 import { approvedTaxiFare, taxiTerminalSale, skuVatSale, catalogCashBasket } from "./receipt-priced-goods";
 import { repeatedSkuSale } from "./receipt-counted-table";
 import { cashDecimalEvidence } from "./receipt-checked-visual.server";
@@ -174,6 +174,34 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
       primary.opticalLines.some(line => line.text === preview.merchantName && line.box[1] < 0.3 &&
         line.confidence != null && line.confidence >= 0.8)
       ? catalogCashBasket(preview, rows) : null;
+    // Skip a second read only when the register itself supplies the brand,
+    // date, item extensions and the cash settlement. Start with empty header
+    // fields so the check cannot echo the proposed merchant or date.
+    if (preview.currency === "EGP" && !classifyUnsettledPurchaseDocument(text) &&
+        rows.some(row => /^thank you for shopping(?: at)?$/i.test(row))) {
+      const basket = recoverDamagedPriceColumns({...preview, merchantName: null, billDate: null}, rows);
+      if (basket?.merchantName && basket.merchantName === preview.merchantName &&
+          (basket.billDate ?? singlePrintedPurchaseDate(rows.join("\n"))) === preview.billDate &&
+          basket.total === preview.total && JSON.stringify(basket.items) === JSON.stringify(preview.items)) {
+        return { verified: preview, suggestion: null };
+      }
+    }
+    // Ride statements distinguish the service date in the heading from the
+    // payment timestamp. Require both to agree before skipping online reading.
+    if (/^here.s your receipt for your ride/i.test(rows[1] ?? "") &&
+        !classifyUnsettledPurchaseDocument(text)) {
+      const ride = tripBreakdown({...preview, merchantName: null, billDate: null}, rows);
+      const stamps = rows.flatMap(row => [...row.matchAll(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/g)]);
+      if (ride?.merchantName && ride.merchantName === preview.merchantName && ride.billDate === preview.billDate &&
+          stamps.length === 1 && rows.some(row => /^(?:trip|trijp) fare /i.test(row) && row.includes(" " + preview.currency + " "))) {
+        const [year, month, day] = preview.billDate.slice(0,10).split("-").map(Number);
+        const [a, b, y] = stamps[0].slice(1).map(Number);
+        if ((y < 100 ? 2000 + y : y) === year && ((a === month && b === day) || (a === day && b === month)) &&
+            ride.total === preview.total && ride.tip === preview.tip && JSON.stringify(ride.items) === JSON.stringify(preview.items)) {
+          return {verified: preview, suggestion: null};
+        }
+      }
+    }
     const checked = fare ?? terminal ?? sku ?? card ?? trip ?? catalog;
     const cashMeter = fare && rows.some(row => /^\**\s*cash receipt$/i.test(row)) && fare.merchantName === preview.merchantName &&
       rows.some(row => row.toLowerCase().endsWith("you for using " + preview.merchantName?.toLowerCase()));
