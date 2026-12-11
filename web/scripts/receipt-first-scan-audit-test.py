@@ -24,6 +24,14 @@ class Audit(unittest.TestCase):
         self.assertEqual(result["optical_row_evidence"]["reference_items_with_label_and_price_together"], 1)
         self.assertTrue(result["passed"])
 
+    def test_running_phone_bundle(self):
+        expected = "f"*64
+        stamped = dict(ok, parserSha256=expected)
+        self.assertTrue(audit({"a":ref},[stamped],expected)["passed"])
+        for bad in [ok, dict(stamped, parserSha256="a"*64)]:
+            with self.assertRaisesRegex(ValueError, "parser bundle"):
+                audit({"a":ref},[bad,stamped],expected)
+
     def test_frozen(self):
         self.assertTrue(audit({"a":ref},[ok])["passed"])
         held = dict(ok,reload=None,block="review")

@@ -98,13 +98,17 @@ def valid_time(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def audit(refs, attempts):
+def audit(refs, attempts, parser_sha256=None):
+    if parser_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", parser_sha256):
+        raise ValueError("Expected a SHA-256 for the bundled parser")
     seen = {}
     repeats = 0
     hashes = [r["sha256"] for r in refs.values()]
     if not refs or len(set(hashes)) != len(hashes):
         raise ValueError("Expected unique reference images")
     for x in attempts:
+        if parser_sha256 is not None and x.get("parserSha256") != parser_sha256:
+            raise ValueError("Phone result came from an unknown or unexpected parser bundle")
         n = x["n"]
         if n not in refs:
             raise ValueError("Unexpected receipt outside the frozen manifest")
@@ -203,6 +207,7 @@ if __name__ == "__main__":
     parser.add_argument("manifest", type=Path)
     parser.add_argument("sha256")
     parser.add_argument("logs", nargs="+", type=Path)
+    parser.add_argument("--parser-sha256", help="Require the running phone bundle to report this parser source digest")
     args = parser.parse_args()
     data = args.manifest.read_bytes()
     if hashlib.sha256(data).hexdigest() != args.sha256:
@@ -212,6 +217,6 @@ if __name__ == "__main__":
             with path.open() as stream:
                 for line in stream:
                     yield json.loads(line)
-    result = audit(json.loads(data), records())
-    print(json.dumps(dict(manifest_sha256=args.sha256, **result), indent=2))
+    result = audit(json.loads(data), records(), args.parser_sha256)
+    print(json.dumps(dict(manifest_sha256=args.sha256, parser_sha256=args.parser_sha256, **result), indent=2))
     raise SystemExit(0 if result["passed"] else 1)
