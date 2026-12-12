@@ -1,5 +1,6 @@
 import {
   phReceiptSections,
+  hasIdentifierOnlyLabel,
   pricedSectionItems,
   reconcileSectionSuggestions,
 } from "../../shared/ph-receipt-sections";
@@ -259,7 +260,7 @@ export async function experimentPhSections(
         suggestions.items,
         anchors,
       );
-      if (pair) {
+      if (pair && !hasIdentifierOnlyLabel(pair.items, rows.map(row => row.text))) {
         p.total = pair.total;
         p.items = pair.items;
         p.itemAmountsNeedReview = true;
@@ -282,7 +283,7 @@ export async function experimentPhSections(
           lines,
           Math.round(Number(proof.total) * 100),
         );
-        if (items) {
+        if (items && !hasIdentifierOnlyLabel(items, rows.map(row => row.text))) {
           p.items = items;
           routes.items = "backup_suggestion";
         }

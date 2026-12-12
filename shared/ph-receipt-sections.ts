@@ -195,6 +195,74 @@ export function phReceiptSections(input: OpticalTextLine[]) {
   };
 }
 
+// Recover an editable basket from the printed invoice body. Native OCR often
+// returns separate label and price boxes, but its word rows retain their pairing.
+export function paidPesoInvoice(rows: OpticalTextLine[]) {
+  if (!rows.length) return null;
+  const lines = [...rows].sort((a, b) => a.box[1] - b.box[1]).map(r => r.text.trim());
+  const text = lines.join("\n");
+  if (!/VAT registered TIN/i.test(text) || /\b(?:refund|void|unpaid|declined|discount|balance due)\b/i.test(text))
+    return null;
+  const invoice = lines.findIndex(line => /^\**\s*sales invoice\s*\**$/i.test(line));
+  const end = lines.findIndex(line => /^sale total\s/i.test(line));
+  if (invoice < 1 || end <= invoice + 1) return null;
+  const sale = /^sale total\s+P(\d+(?:,\d{3})*\.\d{2})$/i.exec(lines[end]);
+  if (!sale) return null;
+  const total = value(sale[1]);
+  const summary = lines.slice(end + 1, end + 7);
+  // Accept I for 1 only in a corroborating monetary cell. Never repair a
+  // product name or derive the payable from the tender.
+  const readSummary = (line: string) => {
+    const m = / P([I1-9]\d{0,2}(?:[,.]\d{3})+|\d+)\.(\d{2})$/i.exec(line);
+    return m ? Number(m[1].replace(/^I/i, "1").replace(/[,.]/g, "") + m[2]) : null;
+  };
+  const invoices = summary.filter(s => /^total invoice\s/i.test(s));
+  const tenders = summary.filter(s => /^(?:cash|credit card|debit card|other CCs|paymaya|gcash|visa|mastercard)\s+P/i.test(s));
+  if (invoices.length !== 1 || readSummary(invoices[0]) !== total ||
+      !Number.isSafeInteger(total) || total <= 0) return null;
+  const paid = tenders.length === 1 && readSummary(tenders[0]) === total;
+  const body = lines.slice(invoice + 1, end);
+  let items = pricedSectionItems(body, total);
+  if (!items && body.length === 2) {
+    const pump = /^(\d+\.\d{3})L\s*[x×]\s*(\d+\.\d{3})P\/L\s+VAT\s+P([\d,]+\.\d{2})$/i.exec(body[1]);
+    const code = /^\d{1,3}\s*-\s*[A-Z][A-Z0-9 -]{1,25}$/i.test(body[0]);
+    if (code && pump) {
+      const unit = Number(pump[2]), quantity = Number(pump[1]);
+      // A dispenser prints litres to .001 L. Allow that rounding only when
+      // it is backed by the invoice total and the VAT breakdown.
+      const net = summary.map(s => /^VATable sales P([\d,]+\.\d{2})$/i.exec(s)).find(Boolean);
+      const vat = summary.map(s => /^VAT amount P([\d,]+\.\d{2})$/i.exec(s)).find(Boolean);
+      const validPrice = /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(pump[3]);
+      const digits = pump[3].replace(/,/g, "");
+      const payableDigits = cents(total);
+      const missingDigit = !validPrice && [...payableDigits].some((ch, i) =>
+        ch !== "." && payableDigits.slice(0, i) + payableDigits.slice(i + 1) === digits);
+      if (((validPrice && value(pump[3]) === total) || missingDigit) && ((validPrice && paid) || (net && vat && value(net[1]) + value(vat[1]) === total)) &&
+          Math.abs(quantity * unit * 100 - total) <= 0.5 + unit * 0.05)
+        items = [{description: body[0], amount: cents(total)}];
+    }
+  }
+  if (!items || !items.length) return null;
+  const proof = phReceiptSections(rows);
+  if (!proof?.currency || !proof.date || (proof.total && proof.total !== cents(total))) return null;
+  return {total: cents(total), items, date: proof.date, currency: proof.currency, paid};
+}
+
+// SKU/department rows commonly sit immediately below a long description.
+// A nearby price cannot make an identifier suffix into a purchased item.
+export function hasIdentifierOnlyLabel(items: MoneyLine[], printed: string[]) {
+  const key = (s: string) => s.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const suffixes = new Set<string>();
+  const pricedNames = new Set<string>();
+  for (const row of printed) {
+    const sku = /^\s*\d{8,14}\s+([\p{L}]{2,8}(?:\s+[\p{L}]{2,8})?)\s*$/u.exec(row);
+    if (sku) suffixes.add(key(sku[1]));
+    const priced = /^(.+?)\s+(?:PHP|₱|P)?\s*[\d,]+\.\d{2}\s*[VNE]?$/i.exec(row);
+    if (priced) pricedNames.add(key(priced[1]));
+  }
+  return items.some(({description}) => suffixes.has(key(description)) && !pricedNames.has(key(description)));
+}
+
 // A visual reader may resolve two uncertain regions together. Keep the two
 // observations separate and accept only an exact match in integer centavos.
 export function reconcileSectionSuggestions(
@@ -243,4 +311,74 @@ export function reconcileSectionSuggestions(
   if (!independentlyRead) return null;
   const items = pricedSectionItems(itemLines.map(normalizeWhole), total);
   return items ? { total: cents(total), items } : null;
+}
+
+// Some tills print the software provider's legal name and VAT number below
+// the sale. Replace that footer name only when the store heading is followed
+// by a distinct operator attribution and the document identifies a peso sale.
+export function pesoStoreHeading(rows: OpticalTextLine[], merchant: string | null) {
+  if (!merchant || rows.length < 6) return null;
+  const lines = rows.map(row => row.text.trim());
+  const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  if (!lines.some(s => /\btotal\s+(?:php|₱)\s*\d/i.test(s))) return null;
+  const footer = lines.findIndex(s => /^(?:posprovider|posvendor|softwaresupplier)$/.test(key(s)));
+  if (footer < 3 || !lines.slice(footer + 1, footer + 3).some(s => key(s) === key(merchant))) return null;
+  const [heading, operator] = lines;
+  if (!/^(?:op(?:erate)?d|owned(?: and operated)?)\s+by\s*:/i.test(operator) ||
+      !/^\p{L}[\p{L} &'’.-]{2,65}$/u.test(heading) || /receipt|invoice|customer|copy|reprint/i.test(heading)) return null;
+  return heading;
+}
+
+// Thermal transit tickets print route, bus and driver references next to
+// fares. Only passenger rows between the route and labelled total are charges.
+export function pesoTransitFare(text: string[], defaultCurrency: string) {
+  if (text.length < 7 || text.length > 40 || !text.some(s => /^bus\s*:/i.test(s)) ||
+      text.some(s => /\b(?:void|refund|unpaid|cancelled|sample|estimate)\b/i.test(s))) return null;
+  const [merchant, stamp] = text;
+  if (!/^[\p{L}][\p{L} '&.-]{2,60}$/u.test(merchant) || /receipt|ticket|terminal|driver/i.test(merchant)) return null;
+  const date = /^[A-Z]?\d{6,}\s+(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(20\d{2})\s+\d{1,2}:\d{2}\b/i.exec(stamp);
+  if (!date) return null;
+  const first = Number(date[1]), second = Number(date[2]);
+  if (first <= 12 && second <= 12 && first !== second) return null;
+  const day = Math.max(first, second), month = Math.min(first, second), year = Number(date[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (year > new Date().getUTCFullYear() || parsed.getUTCDate() !== day || parsed.getUTCMonth() + 1 !== month) return null;
+  const totalRow = text.findIndex(s => /^total\s/i.test(s));
+  if (totalRow < 4 || !/^payment mode\s*:\s*(?:cash|card|gcash|maya)$/i.test(text[totalRow + 1] ?? "")) return null;
+  const total = /^total\s+(PHP|₱|P)\s*(\d+(?:,\d{3})*\.\d{2})$/i.exec(text[totalRow]);
+  if (!total || (total[1].toUpperCase() === "P" && defaultCurrency !== "PHP")) return null;
+  const route = text.findIndex((s,i) => i > 1 && i < totalRow && /\p{L}\s+-\s+\p{L}/u.test(s));
+  if (route < 0 || route + 1 === totalRow) return null;
+  const items: MoneyLine[] = [];
+  for (const line of text.slice(route + 1, totalRow)) {
+    const m = /^(adult|child|senior|student|regular|pwd)\s*:\s*(\d{1,3})\s*[x×]\s*(\d+(?:,\d{3})*\.\d{2})\s*=\s*(?:₱|P(?:HP)?)?\s*=?\s*(\d+(?:,\d{3})*\.\d{2})$/i.exec(line);
+    if (!m || Number(m[2]) < 1 || Number(m[2]) * value(m[3]) !== value(m[4])) return null;
+    items.push({description:m[1],amount:cents(value(m[4]))});
+  }
+  const sum = items.reduce((n, item) => n + value(item.amount), 0);
+  if (sum <= 0 || !Number.isSafeInteger(sum) || sum !== value(total[2])) return null;
+  return {merchant, date:parsed.toISOString(), currency:"PHP", total:cents(sum), items};
+}
+
+export function pesoRetailSummary(rows: OpticalTextLine[]) {
+  const text = rows.map(r => r.text.trim());
+  if (!/VAT\s*reg(?:istered)?\.?\s*TIN/i.test(text.join("\n")) ||
+      text.some(s => /\b(?:refund|void|unpaid|declined|balance due)\b/i.test(s))) return null;
+  // Till printers can put the entire amount in its own narrow column.
+  const joined = text.join("\n");
+  const totals = [...joined.matchAll(/^total[ \t]+(?:PHP|₱|P)[ \t]*:?[ \t]*(?:\n[ \t]*)?(\d+(?:,\d{3})*\.\d{2})[ \t]*$/gim)];
+  const paid = [...joined.matchAll(/^(?:maya|gcash|rbank|debit card|credit card)[ \t]*:?[ \t]*(?:\n[ \t]*)?(?:PHP|₱|P)?[ \t]*(\d+(?:,\d{3})*\.\d{2})[ \t]*$/gim)];
+  if (totals.length !== 1 || paid.length !== 1 || totals[0].index! >= paid[0].index!) return null;
+  const gross = value(totals[0][1]);
+  if (!Number.isSafeInteger(gross) || gross <= 0 || value(paid[0][1]) !== gross) return null;
+  const before = joined.slice(0, totals[0].index).trimEnd().split("\n");
+  const reversed: MoneyLine[] = [];
+  for (let i = before.length - 1; i >= 1 && /^\d{8,14}$/.test(before[i]); i -= 2) {
+    const item = /^(.+?\p{L}.*?)\s+(\d+(?:,\d{3})*\.\d{2})\s+[VNE]$/iu.exec(before[i-1]);
+    if (!item || fee.test(item[1])) break;
+    reversed.push({description:item[1],amount:cents(value(item[2]))});
+  }
+  const items = reversed.length > 1 && reversed.every(i => Number(i.amount) > 0) &&
+    reversed.reduce((n, i) => n + value(i.amount), 0) === gross ? reversed.reverse() : null;
+  return {total:cents(gross), items};
 }

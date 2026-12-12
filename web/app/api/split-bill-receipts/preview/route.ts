@@ -1,3 +1,4 @@
+import {pesoTransitFare} from "../../../../../shared/ph-receipt-sections";
 import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedReceiptResult } from "@/lib/receipt-field-route";
 import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
 import { receiptReviewFocus } from "@/lib/receipt-section-read";
@@ -811,11 +812,24 @@ export async function POST(request: Request) {
             }
           }
           if (offlineSync) preview = corroboratePrintedMerchant(preview, phone ?? deviceRead?.spelling ?? direct, corroboration);
-          preview = preserveReceiptSections(preview, suggestion ?? deviceRead?.verified);
+          preview = preserveReceiptSections(preview, suggestion ?? deviceRead?.verified ??
+            (!preview.total || preview.total === deviceRead?.fieldEvidence?.total ? deviceRead?.fieldEvidence : undefined));
           // Later whole-receipt heuristics cannot modify fields excluded from
           // a scoped read, even when the provider declined or failed.
           if (fieldScoped)
             preview = recognition.value;
+          // Use the same fare/price arithmetic when only online OCR could
+          // resolve the printed currency glyph. Preserve conflicting fields for review.
+          if (!devicePreview && !preview.total && !preview.invoiceSuggestion && !preview.disputedSaleDate &&
+              !preview.currencyWarning && !preview.participants.length && !preview.splitAllocations.length) {
+            const raw = readLocalReceiptOcrText(preview.receiptText);
+            const fare = raw && !classifyUnsettledPurchaseDocument(raw) &&
+              pesoTransitFare(raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean), currency);
+            if (fare && (!preview.billDate || preview.billDate === fare.date) && preview.currency === fare.currency) {
+              preview = {...preview, total:fare.total, items:fare.items, merchantName:fare.merchant, billDate:fare.date,
+                requiresReview:true, itemAmountsNeedReview:true, sectionEvidence:fare};
+            }
+          }
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

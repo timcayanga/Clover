@@ -1,3 +1,4 @@
+import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { readReceiptSections } from "./receipt-section-read";
 import { stackedLogoSuggestion } from "./receipt-merchant-heading";
@@ -591,6 +592,48 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   }
   if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout) {
     preview = readReceiptSections(excludeIdentifierItems(preview, primary.wordRows), primary.wordRows, primary.opticalLines);
+  }
+  if (primary?.complete && primary.pagesRead === 1 && primary.totalPages === 1 && primary.wordRows &&
+      !preview.disputedSaleDate && !preview.currencyWarning && !preview.invoiceSuggestion &&
+      !preview.participants.length && !preview.splitAllocations.length && !classifyUnsettledPurchaseDocument(primary.text)) {
+    const fare = pesoTransitFare(primary.wordRows.map(r => r.text.trim()), currency);
+    if (fare && (!preview.total || preview.total === fare.total) && (!preview.billDate || preview.billDate === fare.date)) {
+      return {...result, reliable:false, preview:{...preview, merchantName:fare.merchant, billDate:fare.date,
+        items:fare.items, total:fare.total, currency:fare.currency, checkedLayout:"reconciled" as const,
+        requiresReview:true, itemAmountsNeedReview:true, sectionEvidence:fare}};
+    }
+  }
+  if (primary?.complete && primary.wordRows && preview.requiresReview) {
+    const heading = pesoStoreHeading(primary.wordRows, preview.merchantName);
+    if (heading) preview = {...preview, merchantName: heading};
+  }
+  if (primary?.complete && primary.wordRows && currency === "PHP" && preview.currency === "PHP" &&
+      preview.requiresReview && !preview.currencyWarning && !preview.invoiceSuggestion && !preview.total &&
+      !preview.participants.length && !preview.splitAllocations.length) {
+    const document = classifyUnsettledPurchaseDocument(primary.text);
+    const retail = (!document || document === "unverified_invoice") ? pesoRetailSummary(primary.wordRows) : null;
+    if (retail && document === "unverified_invoice" && retail.items) {
+      // An invoice can contain readable goods and a payable even when Clover
+      // cannot verify settlement. Keep that evidence in the invoice review flow.
+      const invoiceSuggestion = {currency:"PHP", total:retail.total, items:retail.items};
+      return {...result, reliable:false, preview:{...preview, ...invoiceSuggestion, invoiceSuggestion,
+        requiresReview:true, itemAmountsNeedReview:true}};
+    }
+    if (retail && !document) preview = {...preview, total:retail.total, items:retail.items ?? preview.items,
+      requiresReview:true, itemAmountsNeedReview:true,
+      sectionEvidence:{currency:"PHP", total:retail.total, ...(retail.items ? {items:retail.items} : {})}};
+  }
+  if (primary?.complete && primary.wordRows?.length && preview.requiresReview && !preview.currencyWarning &&
+      !preview.total && !preview.invoiceSuggestion && !preview.participants.length && !preview.splitAllocations.length &&
+      !classifyUnsettledPurchaseDocument(primary.text)) {
+    const invoice = paidPesoInvoice(primary.wordRows);
+    if (invoice && (!preview.billDate || preview.billDate.slice(0, 10) === invoice.date)) {
+      preview = {...preview, total: invoice.total, items: invoice.items, currency: invoice.currency,
+        currencySource: "receipt_location", billDate: preview.disputedSaleDate ? preview.billDate : invoice.date + "T00:00:00.000Z",
+        requiresReview: true, itemAmountsNeedReview: true,
+        sectionEvidence: {currency: invoice.currency, total: invoice.total, items: invoice.items},
+        ...(invoice.paid ? {checkedLayout: "reconciled" as const} : {})};
+    }
   }
   if (primary?.source === "google_mlkit" && preview.requiresReview && preview.checkedLayout && primary.opticalLines) {
     const merchant = stackedLogoSuggestion(preview.merchantName, primary.opticalLines);
