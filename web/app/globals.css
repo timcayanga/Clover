@@ -67584,17 +67584,20 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
 
 
 /* Add-entry fields follow the Accounts and Transactions controls. */
-.entry-field {
+:is(.entry-field, .recurring-create--mobile .recurring-create__row) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
   gap: 8px;
   min-width: 0;
 }
-.entry-field__label {
+.entry-field__label,
+.recurring-create--mobile .recurring-create__row > span {
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
 }
-.entry-field > :is(input, select),
+:is(.entry-field, .recurring-create--mobile .recurring-create__row) > :is(input, select),
 .entry-field > :is(.currency-selector, .transaction-category-picker) > button {
   box-sizing: border-box;
   width: 100%;
@@ -67614,16 +67617,16 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   text-align: left;
 }
 /* WebKit's native select appearance can override the shared field height. */
-.entry-field > select {
+:is(.entry-field, .recurring-create--mobile .recurring-create__row) > select {
   -webkit-appearance: none;
   appearance: none;
   height: 48px;
   padding-inline-end: 36px;
 }
-.entry-field:has(> select) {
+:is(.entry-field, .recurring-create--mobile .recurring-create__row):has(> select) {
   position: relative;
 }
-.entry-field:has(> select)::after {
+:is(.entry-field, .recurring-create--mobile .recurring-create__row):has(> select)::after {
   content: "";
   position: absolute;
   inset-inline-end: 18px;
@@ -67636,6 +67639,19 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   pointer-events: none;
 }
 .entry-field .currency-selector__chevron { margin-inline-start: auto; }
+.recurring-create--mobile .add-entry-methods,
+.recurring-create--mobile .add-entry-methods > [role="tabpanel"],
+.recurring-create--mobile form,
+.recurring-create--mobile .recurring-create__details {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.recurring-create--mobile .recurring-create__amount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  min-width: 0;
+}
+
 .entry-field .accounts-brand-mark { width: 24px; height: 24px; flex: 0 0 24px; }
 .budget-editor-fields {
   display: grid;

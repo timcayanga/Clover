@@ -1011,7 +1011,19 @@ export function SplitBillWorkspace({
   };
 
 
-  useEffect(()=>{if(!selectedGroup&&!selectedPerson)return;const route=(e:Event)=>{const event=e as CustomEvent;if(event.detail?.group||event.detail?.person)return;event.stopImmediatePropagation();window.dispatchEvent(new CustomEvent("clover:open-split-bill-add",{detail:{group:selectedGroup??undefined,person:selectedPerson?.name}}));};window.addEventListener("clover:open-split-bill-add",route,true);return()=>window.removeEventListener("clover:open-split-bill-add",route,true);},[selectedGroup,selectedPerson]);
+  useEffect(() => {
+    if (!selectedGroup && !selectedPerson) return;
+    const route = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.group || detail?.person) return;
+      event.stopImmediatePropagation();
+      window.dispatchEvent(new CustomEvent("clover:open-split-bill-add", {
+        detail: { ...detail, group: selectedGroup ?? undefined, person: selectedPerson?.name },
+      }));
+    };
+    window.addEventListener("clover:open-split-bill-add", route, true);
+    return () => window.removeEventListener("clover:open-split-bill-add", route, true);
+  }, [selectedGroup, selectedPerson]);
   const openContextBill=()=>window.dispatchEvent(new CustomEvent("clover:open-split-bill-add",{detail:{group:selectedGroup??undefined,person:selectedPerson?.name}}));
   const renderDetailToolbar=()=> <div className="split-entry-toolbar"><input type="search" aria-label="Search bills in this section" placeholder="Search bills" value={detailSearch} onChange={e=>setDetailSearch(e.target.value)}/><button className="button button-primary" onClick={openContextBill}>Add Bill</button></div>;
   const renderDetailTabs = () => {

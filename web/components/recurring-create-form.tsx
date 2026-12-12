@@ -1,8 +1,10 @@
 "use client";
 import { MobileSheetHandle } from "@/components/mobile-sheet-handle";
+import { EntryField } from "@/components/entry-field";
+import { useCloverChrome } from "@/components/clover-shell";
 import { AddEntryMethods } from "@/components/add-entry-methods";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CurrencySelector } from "@/components/currency-selector";
 import { InterfaceIcon } from "@/components/interface-icon";
 import { commitmentRecurrenceOptions, type FinancialCommitmentSummary } from "@/lib/commitments";
@@ -38,6 +40,17 @@ export function RecurringCreateForm({workspaceId,initialKind,accounts,categoryOp
   const [reminder,setReminder]=useState("3"); const [reference,setReference]=useState(""); const [monthEnd,setMonthEnd]=useState(false);
   const [saving,setSaving]=useState(false); const [error,setError]=useState("");
   const card=useRef<HTMLElement>(null);
+  const { setMobileOverlayChrome } = useCloverChrome();
+  useLayoutEffect(() => {
+    if (!creationPage) return;
+    setMobileOverlayChrome({
+      title: "Add Recurring",
+      onBack: () => {
+        if (!saving) onClose();
+      },
+    });
+    return () => setMobileOverlayChrome(null);
+  }, [creationPage, onClose, saving, setMobileOverlayChrome]);
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null;
     card.current?.querySelector<HTMLElement>("button")?.focus();
@@ -54,7 +67,10 @@ export function RecurringCreateForm({workspaceId,initialKind,accounts,categoryOp
   const labels=copy[kind]; const cadence=kind==="receivable"&&!repayments?"once":recurrence;
   const money=(value:number)=>formatCurrencyAmount(value,currency);
   const remaining=Math.max(0,Number(total)-Number(made));
-  const field=(label:string,value:string,set:(value:string)=>void,type="text",required=false)=> <label className="settings-field"><span>{label}</span><input className="settings-input" type={type} value={value} onChange={e=>set(e.target.value)} required={required} min={type==="number"?0:undefined} step={type==="number"?"any":undefined}/></label>;
+  const field = (label: string, value: string, set: (value: string) => void, type = "text", required = false) => {
+    const input = <input className="settings-input" type={type} value={value} onChange={event => set(event.target.value)} required={required} min={type === "number" ? 0 : undefined} step={type === "number" ? "any" : undefined} />;
+    return creationPage ? <EntryField label={label}>{input}</EntryField> : <label className="settings-field"><span>{label}</span>{input}</label>;
+  };
   const changeKind=(next:Kind)=>{setKind(next);setError("");setPaymentAmount("");setTotal("");setMade("0");setEnds("none");setRepayments(false);setVariable(false);setMonthEnd(false);setRecurrence("monthly");setAccountId("");setCounterparty("");};
   let summary=amount?`${money(Number(amount))} ${cadence==="once"?"expected":commitmentRecurrenceOptions.find(o=>o.value===cadence)?.label.toLowerCase()}`:"Add an amount to see your schedule";
   if(kind==="reminder"&&total) summary=`${remaining} payments left · ${money(remaining*Number(amount))}`;
@@ -75,9 +91,9 @@ export function RecurringCreateForm({workspaceId,initialKind,accounts,categoryOp
       onSaved(result.commitment);onClose();
     }catch(err){setError(err instanceof Error?err.message:"Unable to save recurring item");}finally{setSaving(false);}
   };
-  return <div className="recurring-add-modal" role="presentation" onClick={()=>{if(!saving)onClose();}}><section ref={card} className="panel recurring-add-modal__card recurring-create" role={creationPage?"region":"dialog"} aria-modal={creationPage?undefined:true} aria-label="Add recurring" onClick={e=>e.stopPropagation()}>
+  return <div className="recurring-add-modal" role="presentation" onClick={()=>{if(!saving)onClose();}}><section ref={card} className={`panel recurring-add-modal__card recurring-create${creationPage ? " recurring-create--mobile" : ""}`} role={creationPage?"region":"dialog"} aria-modal={creationPage?undefined:true} aria-label="Add recurring" onClick={e=>e.stopPropagation()}>
     <MobileSheetHandle onClose={onClose} disabled={saving} />
-    <header><h2>Add recurring</h2><button type="button" className="recurring-modal-close" aria-label="Close add recurring" disabled={saving} onClick={onClose}><InterfaceIcon name="close" size={20}/></button></header>
+    {!creationPage ? <header><h2>Add recurring</h2><button type="button" className="recurring-modal-close" aria-label="Close add recurring" disabled={saving} onClick={onClose}><InterfaceIcon name="close" size={20}/></button></header> : null}
     <AddEntryMethods kind="recurring" workspaceId={workspaceId} accounts={accounts} disabled={saving} formContext={{kind:"recurring",fields:{kind,title,amount,currency,dueDate,recurrence,counterparty,accountId,notes}}} onReviewForm={({fields:f})=>{if(f.title!==undefined)setTitle(f.title);if(f.amount!==undefined)setAmount(f.amount);if(f.currency!==undefined)setCurrency(f.currency);if(f.dueDate!==undefined)setDueDate(f.dueDate);if(f.recurrence&&commitmentRecurrenceOptions.some(o=>o.value===f.recurrence))setRecurrence(f.recurrence);if(f.kind&&types.some(([k])=>k===f.kind))setKind(f.kind as Kind);if(f.counterparty!==undefined)setCounterparty(f.counterparty);if(f.accountId&&accounts.some(a=>a.id===f.accountId))setAccountId(f.accountId);if(f.notes!==undefined)setNotes(f.notes);}}>
     <form onSubmit={submit}>
       <label className="recurring-create__row"><span>Recurring Type</span><select aria-label="Recurring Type" disabled={saving} value={kind} onChange={event=>changeKind(event.target.value as Kind)}>{types.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>

@@ -116,7 +116,7 @@
 .budget-editor .budget-editor__actions { flex-wrap: wrap; gap: 8px; }
 .budget-history__activity-item > div { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
-  .content--circles > :is(.topbar,.shell-compact-bar) { grid-template-columns: 40px minmax(0,1fr) 40px !important; gap: 8px !important; }
+
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) :is(.topbar__title-wrap,.shell-compact-bar__copy) { grid-column: 2 !important; min-width: 0 !important; width: 100% !important; max-width: none !important; text-align: center !important; justify-self: center !important; }
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) .topbar__title-row { justify-content: center !important; width: 100%; min-width: 0; }
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) :is(.topbar-actions,.shell-compact-bar__actions) { grid-column: 3 !important; }
@@ -132,3 +132,32 @@
 
 /* Preserve the Circle primary treatment when the card is hovered. */
 .circles-page .collection-create-card:hover { background:var(--brand-gradient); color:#fff; filter:brightness(.97); }
+
+@media (max-width: 1100px) {
+  .content.content--circles > :is(.topbar, .shell-compact-bar) {
+    grid-template-columns: 92px minmax(0, 1fr) 92px !important;
+    align-items: center;
+  }
+  .content.content--circles > :is(.topbar, .shell-compact-bar) :is(.topbar-actions, .shell-compact-bar__actions) {
+    justify-content: flex-end;
+    gap: 4px !important;
+  }
+  .content.content--circles > :is(.topbar, .shell-compact-bar) .circles-topbar-action {
+    display: inline-flex !important;
+  }
+  .content.content.content--circles.content--has-back > :is(.topbar, .shell-compact-bar) {
+    grid-template-columns: 44px minmax(0, 1fr) max-content !important;
+  }
+  .content.content.content--circles.content--has-back > :is(.topbar, .shell-compact-bar) .topbar__title-row h1 {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+  .content.content--circles .circle-header-currency-tools .currency-selector__button {
+    width: auto !important;
+    min-width: 56px !important;
+    padding-inline: 4px !important;
+  }
+}

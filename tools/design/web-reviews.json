@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "108f25b636d91ece1fd92f66bb085140a0dde1602ec05b1e6a2b830a615be5e7",
-    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
-    "ownerRequest": "Reports doesn't look right. header is wrong, no category icons, subtabs are not shortened to just icons. Reports Overview page looks absolutely wrong Goals header looks wrong, icons in the wrong places",
-    "check": "Compared the Figma Reports Overview, Spending, Goals directory and Budget editor with current native source. Chromium and WebKit verified one header Filter and mascot, compact icon tabs, the Overview hierarchy, Goals actions and seven equal-height entry controls at 320, 390, 768, 1024 and 1440 CSS px in light and dark. WebKit's native select appearance is disabled only inside the shared entry field to preserve its height."
+    "digest": "e3fcdaf62fa21446b31c3750f2fb0e06bae4ca96eca3da76a3317746673c0dee",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Figma Add Recurring frame and the current native source preview. Mobile WebKit and Chromium exercise aligned stacked controls and the flagged currency pill inside the amount row. Existing theme and Reports rules are retained. The compact amount row constrains intrinsic field widths so WebKit keeps every control and the currency flag inside the sheet."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -138,16 +138,16 @@
     "check": "Uses the approved shared merchant row mark in the existing 32px Circles transaction picker slot, including the category fallback."
   },
   "web/components/split-bill-entry.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Adds instructions and payer selection in the existing modal. Chromium checked the four editor contexts with simulated preview. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "57fd7d38a5842a027e644ea8a132a3b8707fd43916616029922609cdf1f0ba9d",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "digest": "8ca2c3bedfe5f746e1f6577634d610c44dab8add703655093136b17f188d1efc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Native source preview provides separate Manual and Upload entry choices in the Bills empty state. Web explicit entry modes activate those same tabs. Receipt-guided and context-driven entry keep their existing defaults."
   },
   "web/components/split-bill-workspace.tsx": {
-    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
-    "digest": "f1fecc6daab10b6fdaa4d4fd621b2fb9bd47b60a56eb474523c7261fe15da769",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+    "digest": "2328edfbff12317cb418cfae3bf5b913773a4472fa1c24b4453dfec46847cd31",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "The contextual Add event retains the selected group or person and forwards an explicit entry method. Group, payment link and Split Bill detail regressions cover surrounding behavior. Live payment dispatch was outside this visual audit."
   },
   "web/components/split-item-grid.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
@@ -198,10 +198,10 @@
     "check": "Accounts Overview reference and empty branches reviewed. Empty and currency-specific empty branches keep artwork and the add action. Loading and retry copy is handled separately."
   },
   "web/app/collection-layouts.css": {
-    "digest": "9e00af660553b1483843b9439169c01f0691bc88c7d85e935afbbfda09d2aa1c",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
-    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
-    "check": "Compared the Budget add frame with compact web. Retired the previous field and header layout overrides. Chromium verified the entry form at 320, 390, 768, 1024 and 1440 CSS px in light and dark."
+    "digest": "54052a3edc24eda3f333af26865311771bbd245e385aeaf344aabcaef1cb44ea",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the responsive Circles directory and the current native PlanHeader source. Mobile web exposes Add Circle again and reserves separate space for the Circle title and trailing tools. Long-title and currency-menu checks use a populated synthetic Circle at phone widths."
   },
   "web/app/goals/page.tsx": {
     "digest": "1396477566e308797819abbc1c6d753a3c0f574dd4781d5b8ef098c5cab7a261",
@@ -216,10 +216,10 @@
     "check": "Compared the portfolio surface with the Plan Ahead reference. The no-assets branch keeps its headline and add action. Investment and logo regression suites passed."
   },
   "web/app/mobile-refinement.css": {
-    "digest": "f5d7e9b9a8532db4ed1006154b50434f2b3d226c46f51e38c3692c3cfa187a1a",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
-    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
-    "check": "Removed the obsolete inline Budget field overrides. Compact entry alignment was checked in Chromium light and dark. The existing Goal sheet styles retain their behavior."
+    "digest": "7f3c324cf8b31448ef62f5f91e0dc67c56e10a1f39ab18d04b93f4b11e19bfd8",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check."
   },
   "web/app/review/page.tsx": {
     "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
@@ -282,15 +282,33 @@
     "check": "Compared Overview and Spending reference frames with the native workspace. Verified the four tabs, Spending category marks, filter and saved report access, and the compact Overview summary and charts in Chromium and WebKit. Report arithmetic, export and detail/API fixtures passed."
   },
   "web/components/split-bill-home.tsx": {
-    "digest": "b62066be72393519bd5ca977fd27ba6423726568f4c03419f3b8f469b1e3d5af",
+    "digest": "851b046139d03527dda6981ea65d021d5aa9ed16dcdf2ee9c63a9331ffad2c90",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
-    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "Reviewed the Bills directory and native source. Empty Bills keeps its title, mascot and actions. Rendered participant rows and split-bill details/payment regressions passed."
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the responsive Bills frame and the empty Bills state from the native source preview. The title and mascot remain above two labeled entry actions. Chromium and WebKit exercise both opening paths using fictional data."
   },
   "web/components/transaction-category-picker.tsx": {
     "digest": "369e2d3ab7651b6eefd32540825e98ff19a0e2ffe508ac90ab52890c099058ec",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
     "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
     "check": "Compared the existing Transactions category picker with the Budget add reference. Chromium checked category artwork, account choices with currency, account-driven currency changes, and the savings-target branch. Existing transaction category behavior uses the same component."
+  },
+  "web/components/recurring-create-form.tsx": {
+    "digest": "edfc6e7787d91240747dc035ce800fd222243483425339370d7d9bd0a5a40dec",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Add Recurring mobile frame with the manual and upload paths in the source preview. The mobile page reuses the shared entry form field and has one heading and a guarded Back action. Recurring ledger regressions check saved values and data handling."
+  },
+  "web/components/recurring-page-client.tsx": {
+    "digest": "a6da50cffcae973f292a1173b814d2325bfa42198c941f6487c45f2ac32a2789",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Mobile creation replaces product subtabs with the Add Recurring title and returns to the selected debt subtab on Back. The browser fixture checked both Chromium and WebKit. Desktop keeps its dialog title and section navigation."
+  },
+  "web/components/split-bill-page-actions.tsx": {
+    "digest": "2bf2787000b4766484d6dae36b857d2996f4c572ec2b4ed49722d8b064157476",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Verified explicit Manual and Upload tabs through the existing entry sheet in Chromium and WebKit. Header Add retains its device-based initial choice. Context clears when an entry closes."
   }
 }

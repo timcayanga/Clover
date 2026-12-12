@@ -27,6 +27,7 @@ export type BillEntryContext = {
 };
 export function SplitBillEntry({
   startSplit,
+  initialMethod,
   currentUserName,
   groups = [],
   people = [],
@@ -35,6 +36,7 @@ export function SplitBillEntry({
   onSaved,
 }: {
   startSplit?:{instructions:string;file?:File;workspaceId:string};
+  initialMethod?: "manual" | "upload";
   currentUserName: string;
   groups?: SplitBillGroupSummary[];
   people?: SplitBillPersonSummary[];
@@ -47,7 +49,7 @@ export function SplitBillEntry({
   const [instructions, setInstructions] = useState(startSplit?.instructions ?? "");
   const [applied, setApplied] = useState("");
   const [mode, setMode] = useState<"upload" | "manual">(() =>
-      startSplit || supportsReceiptCapture() ? "upload" : "manual",
+      initialMethod ?? (startSplit || supportsReceiptCapture() ? "upload" : "manual"),
     ),
     [title, setTitle] = useState(""),
     [amount, setAmount] = useState(""),

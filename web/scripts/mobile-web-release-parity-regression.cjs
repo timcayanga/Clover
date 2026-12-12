@@ -11,11 +11,11 @@ const root = path.resolve(__dirname, '..');
 const hooks = { useRef: current => ({ current }), useState: v => [typeof v === 'function' ? v() : v, () => {}], useMemo: fn => fn() };
 const empty = () => null;
 const Calendar = () => React.createElement('section', { className: 'recurring-calendar' }, 'Payment calendar');
-function load(file, dependencies) {
+function load(file, dependencies, globals = {}) {
   const exports = {};
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  vm.runInNewContext(code, { exports, Date, Intl, require: name => {
+  vm.runInNewContext(code, { exports, Date, Intl, ...globals, require: name => {
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return jsx;
     assert(name in dependencies, `Declare the rendered fixture dependency: ${name}`);
@@ -53,6 +53,7 @@ const html = renderToStaticMarkup(recurring);
 assert(html.indexOf('Payment calendar') < html.indexOf('Due this month'));
 assert(html.indexOf('Due this month') < html.indexOf('Review suggestions'));
 
+const entryModes = [];
 const { SplitBillHome } = load('components/split-bill-home.tsx', {
   ...shared,
   './split-person-search': load('components/split-person-search.tsx', {}),
@@ -64,12 +65,26 @@ const { SplitBillHome } = load('components/split-bill-home.tsx', {
   '@/lib/use-exchange-rates': { useExchangeRates: () => ({rates:{PHP:1}}) },
   '@/lib/split-bill-balance-summary': { directoryPersonBalances: (_b, _v, people) => Object.fromEntries(people.map(p => [p.id, {owed:'PHP 0',owes:'PHP 0'}])), splitBillBalanceSummary: () => ({ youOwe: 'PHP 0', owedToYou: 'PHP 0' }), isSameSplitBillPerson: (a,b) => a.toLowerCase() === b.toLowerCase() },
   '@clerk/nextjs': { useUser: () => ({ user: { fullName: 'Alex Reyes', firstName: 'Alex', imageUrl: '/qa-self.png' } }) },
-  '@/components/split-bill-action-buttons': { SplitBillActionButtons: empty },
   '@/components/split-bill-qr-library': { SplitBillQrLibrary: empty },
   '@/lib/account-identity-cache': { readAccountIdentityCache: () => null },
   '@/lib/split-bill': { formatSplitBillAmount: (a,c) => `${c} ${a}`, formatSplitBillSettlementStatus: s => s === 'open' ? 'Open' : s, normalizeCurrencyCode: s => s },
   '@/components/split-bill-entity-avatar': { SplitBillEntityAvatar: ({ name, avatarUrl }) => React.createElement('span', { 'data-avatar-name': name, 'data-avatar-photo': avatarUrl }) },
+}, {
+  window: { dispatchEvent: event => {
+    assert.equal(event.type, 'clover:open-split-bill-add');
+    entryModes.push(event.detail.mode);
+  } },
+  CustomEvent: class { constructor(type, { detail }) { this.type = type; this.detail = detail; } },
 });
+const emptyBills = SplitBillHome({
+  tab: 'Bills', bills: [], groups: [], people: [], currentUserName: 'Alex',
+  onOpenBill: empty, onOpenGroup: empty, onOpenPerson: empty,
+  onDeleteBill: empty, onDeleteGroup: empty, onDeletePerson: empty,
+});
+const emptyActions = nodes(emptyBills, node => node.props?.className === 'split-bill-empty-cta__entry')[0];
+assert.equal(emptyActions.props.children.length, 2);
+for (const button of emptyActions.props.children) button.props.onClick();
+assert.deepEqual(entryModes, ['manual', 'upload']);
 const bill = { id: 'bill', title: 'Fixture lunch', billDate: '2026-11-19', currency: 'PHP', total: '120', resolved: false, settlementStatus: 'open', settlement: { transfers: [] }, payments: [], items: [], participants: ['You','Bea','Nico','Lara','Sam','Other'].map(name => ({ id: name, name })) };
 const before = JSON.stringify(bill);
 let opened;
@@ -148,12 +163,16 @@ for (const width of [320,393,820,1100]) {
   assert.equal(declarations(summary,width)['grid-row'], '2');
   assert.equal(declarations(calendar,width)['grid-row'], '1');
   assert.equal(declarations(summary,width).width, '100%');
+  assert.equal(declarations('.content.content--circles > :is(.topbar, .shell-compact-bar) .circles-topbar-action',width).display, 'inline-flex');
+  assert.equal(declarations('.content.content.content--circles.content--has-back > :is(.topbar, .shell-compact-bar)',width)['grid-template-columns'], '44px minmax(0, 1fr) max-content');
   assert.equal(declarations('.split-bill-list-toolbar > input',width).height, '44px');
   assert.equal(declarations('.split-bill-list-toolbar > .button',width).height, '44px');
   assert.equal(declarations('.split-bill-mobile-context',width)['flex-direction'], 'row');
   assert.equal(declarations('.split-bill-swipe-list',width).gap, '8px');
   assert.equal(declarations('.split-bill-swipe-row__copy > strong',width)['font-size'], declarations('.content--transactions .transactions-mobile-simple-row__name-main',width)['font-size']);
 }
+assert.equal(declarations('.split-bill-home',390)['grid-template-columns'], 'minmax(0, 1fr)', 'Split Bills card content cannot grow the mobile track');
+assert.equal(declarations('.recurring-create--mobile .recurring-create__amount',390)['grid-template-columns'], 'minmax(0, 1fr) max-content', 'The mobile amount and currency fit inside their shared row');
 assert.equal(declarations(summary,1280)['grid-row'], '1', 'Desktop keeps its original summary-first arrangement');
 assert.equal(declarations(calendar,1280)['grid-row'], '2');
 assert.equal(declarations('.contextual-ask-clover__chat .adviser-chat__composer',1280)['margin-top'], undefined, 'Composer docking is scoped to mobile sheets');
