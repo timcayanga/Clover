@@ -318,7 +318,7 @@
     "check": "Reviewed light and dark iOS and Android references. The visible raster and SVG logo share category tile size and alignment inside the existing row slot."
   },
   "mobile/app/auth.tsx": {
-    "digest": "993bc34dd083b08341c87c892eae51921948ed7090df68a69d0f2a2fdaff6d03",
+    "digest": "67c7a43193e4fcfdf6a0df170cf4cc99dffe797423ade1e94ef6af13c2d7196d",
     "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-737894",
     "ownerRequest": "Owner requested investigation and proposed reset fixes, then explicitly authorized: \"okay let's do those fixes\". Exception is limited to existing reset-form status/cooldown labels, control availability and retained code entry after uncertain sends.",
     "check": "Read approved sign-in section and high-fidelity Android form 2478:28887 with screenshot. Reused existing form, field, button, notice and navigation components; assets, geometry and styling unchanged. Actual component regressions cover rate-limit waiting, stale callbacks, navigation, uncertain resend, and provider verification. New error/cooldown states are within the owner-authorized recovery fix. Native device visual comparison and exact IPA/AAB remain unverified; no pixel parity claim."

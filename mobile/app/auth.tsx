@@ -182,7 +182,7 @@ function AuthForm() {
             finishReset("failed", { ...resetFailure, ...resetRecovery.diagnostics(identifier), ...authRequestDiagnostics(resetError), auth_stage: resetStage });
             setError(resetFailure.reason === "rate_limited"
               ? "Too many attempts. Wait a bit before requesting a new code."
-              : "Clover couldn't send the reset code. Tap Send reset code to try again.");
+              : "Clover couldn't confirm the reset request. Check for a code, or retry when the wait ends.");
           }
         } else {
           setError("For your security, choose a new password. Send a reset code to continue.");
@@ -191,6 +191,10 @@ function AuthForm() {
         setPassword("");
         setRepeat("");
         setError("Choose a different password that has not appeared in a data breach.");
+      } else if (method === "password_reset" && stage === "prepare_password_reset" && failure.reason === "credentials") {
+        setError("We couldn't start recovery. Check your details or try your usual sign-in method.");
+      } else if (method === "password_reset" && stage !== "finalize_sign_in" && (failure.reason === "provider_unavailable" || failure.reason === "network")) {
+        setError("Clover couldn't reach the secure sign-in service. Please try again.");
       } else if (stage === "send_email_code") {
         setError(step === "reset" ? "Clover couldn't send the reset code. Tap Send reset code to try again." : "Clover couldn't send the code. Tap Resend code to try again.");
       } else if (stage === "finalize_sign_in") {

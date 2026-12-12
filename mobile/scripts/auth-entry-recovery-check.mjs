@@ -320,6 +320,27 @@ try {
   assert.equal(uncertainSends,1,'A late valid code can proceed without requesting a second email');
   console.log('PASS actual native 429 cooldown, stale callbacks, navigation bypass protection and late-code recovery after 504');
 
+
+  for(const status of [422,504]) {
+    let preparations=0,sends=0;
+    const preparation=harness(false,false,false,'sign-in',undefined,{
+      create:async()=>{
+        if(++preparations===1)return {error:new ClerkAPIResponseError('private provider details',{status,data:[{code:status===422?'form_identifier_not_found':'unexpected_error',message:'private@example.test does not exist'}]})};
+        return {error:null};
+      },resetPasswordEmailCode:{sendCode:async()=>{sends++;return {error:null};}},
+    });
+    fill(preparation,'unused-fixture');
+    find(preparation,'accessibilityLabel','Forgot password?').onPress();
+    await press(preparation,'Send reset code');await completeStep(preparation,'Back to sign in');
+    const notices=preparation.render().filter(v=>v.type==='Notice').map(v=>v.props.children).join(' ');
+    assert.doesNotMatch(notices,/private|does not exist/,'Never show raw identifier/provider details');
+    assert(!preparation.render().some(v=>v.props.label==='Verification code'),'A failed preparation cannot invent a verifiable attempt');
+    assert.equal(sends,0);
+    preparation.advance();await press(preparation,'Send reset code');await completeStep(preparation,'Back to sign in');
+    assert.equal(preparations,2);assert.equal(sends,1);assert(find(preparation,'label','Verification code'));
+  }
+  console.log('PASS actual native reset preparation: generic identifier/service errors, no invalid code entry and controlled retry');
+
 } finally {
   await new Promise(resolve => server.close(resolve));
 }
