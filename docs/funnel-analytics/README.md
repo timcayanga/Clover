@@ -23,6 +23,7 @@ This chat and folder cover signup, activation, upgrades and retention across des
 
 - [Initial audit and experiment backlog](2026-12-12-audit.md)
 - [Implemented corrections, validation and release status](2026-12-12-fixes.md)
+- [Onboarding before/after analysis](2026-12-12-onboarding-before-after.md)
 
 ## Suggested scorecard
 

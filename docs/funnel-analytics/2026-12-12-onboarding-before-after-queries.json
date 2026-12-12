@@ -1,0 +1,924 @@
+{
+  "snapshot": "2026-12-12T13:00:00Z",
+  "project": 388373,
+  "queries": [
+    {
+      "name": "web_before_input",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Sign In viewed",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/sign-in"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_started",
+            "custom_name": "Post-Terms onboarding displayed"
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-21T16:00:00Z",
+          "date_to": "2026-12-05T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-21 16:00:00 to 2026-12-05 16:00:00 (UTC)\n\nMetric|$pageview Sign In viewed|$pageview Onboarding route viewed (includes Terms)|onboarding_started Post-Terms onboarding displayed|onboarding_completed Setup completed (including skip)\nTotal person count|26|0|0|0\nConversion rate|100%|0%|0%|0%\nDropoff rate|0%|100%|100%|100%\nAverage conversion time|-|-|-|-\nMedian conversion time|-|-|-|-\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "web_after_wide",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Sign In viewed",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/sign-in"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_started",
+            "custom_name": "Post-Terms onboarding displayed"
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-06T16:00:00Z",
+          "date_to": "2026-12-11T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-06 16:00:00 to 2026-12-11 13:00:00 (UTC)\n\nMetric|$pageview Sign In viewed|$pageview Onboarding route viewed (includes Terms)|onboarding_started Post-Terms onboarding displayed|onboarding_completed Setup completed (including skip)\nTotal person count|4|0|0|0\nConversion rate|100%|0%|0%|0%\nDropoff rate|0%|100%|100%|100%\nAverage conversion time|-|-|-|-\nMedian conversion time|-|-|-|-\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "web_setup_before",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_started",
+            "custom_name": "Post-Terms onboarding displayed"
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-21T16:00:00Z",
+          "date_to": "2026-12-05T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-21 16:00:00 to 2026-12-05 16:00:00 (UTC)\n\nMetric|$pageview Onboarding route viewed (includes Terms)|onboarding_started Post-Terms onboarding displayed|onboarding_completed Setup completed (including skip)\nTotal person count|3|2|2\nConversion rate|100%|66.67%|66.67%\nDropoff rate|0%|33.33%|33.33%\nAverage conversion time|-|4s|36s\nMedian conversion time|-|4s|36s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "web_setup_after_wide",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_started",
+            "custom_name": "Post-Terms onboarding displayed"
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-06T16:00:00Z",
+          "date_to": "2026-12-11T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-06 16:00:00 to 2026-12-11 13:00:00 (UTC)\n\nMetric|$pageview Onboarding route viewed (includes Terms)|onboarding_started Post-Terms onboarding displayed|onboarding_completed Setup completed (including skip)\nTotal person count|2|2|1\nConversion rate|100%|100%|50%\nDropoff rate|0%|0%|50%\nAverage conversion time|-|16s|9s\nMedian conversion time|-|16s|9s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "web_direct_before",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-21T16:00:00Z",
+          "date_to": "2026-12-05T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-21 16:00:00 to 2026-12-05 16:00:00 (UTC)\n\nMetric|$pageview Onboarding route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|3|3\nConversion rate|100%|100%\nDropoff rate|0%|0%\nAverage conversion time|-|38s\nMedian conversion time|-|40s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "web_direct_after",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "$pageview",
+            "custom_name": "Onboarding route viewed (includes Terms)",
+            "properties": [
+              {
+                "key": "$pathname",
+                "type": "event",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-06T16:00:00Z",
+          "date_to": "2026-12-11T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('desktop_web','mobile_web') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local')"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-06 16:00:00 to 2026-12-11 13:00:00 (UTC)\n\nMetric|$pageview Onboarding route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|2|1\nConversion rate|100%|50%\nDropoff rate|0%|50%\nAverage conversion time|-|16s\nMedian conversion time|-|16s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_before",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Authentication viewed",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/auth"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Setup route viewed (includes Terms)",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-21T16:00:00Z",
+          "date_to": "2026-12-05T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": [
+              "65",
+              "91"
+            ]
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-21 16:00:00 to 2026-12-05 16:00:00 (UTC)\n\n---ios\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|29|18|15\nConversion rate|100%|62.07%|51.72%\nDropoff rate|0%|37.93%|48.28%\nAverage conversion time|-|27s|1m 43s\nMedian conversion time|-|20s|44s\n\n---android\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|27|14|12\nConversion rate|100%|51.85%|44.44%\nDropoff rate|0%|48.15%|55.56%\nAverage conversion time|-|44s|1m 47s\nMedian conversion time|-|38s|47s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_after",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Authentication viewed",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/auth"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Setup route viewed (includes Terms)",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-07T14:30:00Z",
+          "date_to": "2026-12-11T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": "92"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-07 14:30:00 to 2026-12-11 13:00:00 (UTC)\n\n---android\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|5|2|2\nConversion rate|100%|40%|40%\nDropoff rate|0%|60%|60%\nAverage conversion time|-|56s|23s\nMedian conversion time|-|56s|23s\n\n---ios\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|4|0|0\nConversion rate|100%|0%|0%\nDropoff rate|0%|100%|100%\nAverage conversion time|-|-|-\nMedian conversion time|-|-|-\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_setup_before",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Setup route viewed (includes Terms)",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-21T16:00:00Z",
+          "date_to": "2026-12-05T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": [
+              "65",
+              "91"
+            ]
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-21 16:00:00 to 2026-12-05 16:00:00 (UTC)\n\n---ios\nMetric|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|18|15\nConversion rate|100%|83.33%\nDropoff rate|0%|16.67%\nAverage conversion time|-|1m 43s\nMedian conversion time|-|44s\n\n---android\nMetric|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|14|12\nConversion rate|100%|85.71%\nDropoff rate|0%|14.29%\nAverage conversion time|-|1m 11s\nMedian conversion time|-|47s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_setup_after",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Setup route viewed (includes Terms)",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-07T14:30:00Z",
+          "date_to": "2026-12-11T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": "92"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-07 14:30:00 to 2026-12-11 13:00:00 (UTC)\n\n---android\nMetric|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|2|2\nConversion rate|100%|100%\nDropoff rate|0%|0%\nAverage conversion time|-|23s\nMedian conversion time|-|23s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_after_provisional",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Authentication viewed",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/auth"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "screen_viewed",
+            "custom_name": "Setup route viewed (includes Terms)",
+            "properties": [
+              {
+                "type": "event",
+                "key": "screen",
+                "operator": "exact",
+                "value": "/onboarding"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "onboarding_completed",
+            "custom_name": "Setup completed (including skip)"
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-12-07T14:30:00Z",
+          "date_to": "2026-12-12T13:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": "92"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-12-07 14:30:00 to 2026-12-12 13:00:00 (UTC)\n\n---android\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|5|2|2\nConversion rate|100%|40%|40%\nDropoff rate|0%|60%|60%\nAverage conversion time|-|56s|23s\nMedian conversion time|-|56s|23s\n\n---ios\nMetric|screen_viewed Authentication viewed|screen_viewed Setup route viewed (includes Terms)|onboarding_completed Setup completed (including skip)\nTotal person count|6|1|1\nConversion rate|100%|16.67%|16.67%\nDropoff rate|0%|83.33%|83.33%\nAverage conversion time|-|34s|16s\nMedian conversion time|-|34s|16s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    },
+    {
+      "name": "native_historical_pages",
+      "input": {
+        "kind": "FunnelsQuery",
+        "series": [
+          {
+            "kind": "EventsNode",
+            "event": "native_onboarding_stage",
+            "custom_name": "Auth form",
+            "properties": [
+              {
+                "type": "event",
+                "key": "stage",
+                "operator": "exact",
+                "value": "auth_form_viewed"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "native_onboarding_stage",
+            "custom_name": "Signup verified",
+            "properties": [
+              {
+                "type": "event",
+                "key": "stage",
+                "operator": "exact",
+                "value": "signup_verified"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "native_onboarding_stage",
+            "custom_name": "Financial comfort",
+            "properties": [
+              {
+                "type": "event",
+                "key": "stage",
+                "operator": "exact",
+                "value": "setup_step_viewed"
+              },
+              {
+                "type": "event",
+                "key": "step",
+                "operator": "exact",
+                "value": "experience"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "native_onboarding_stage",
+            "custom_name": "First action",
+            "properties": [
+              {
+                "type": "event",
+                "key": "stage",
+                "operator": "exact",
+                "value": "setup_step_viewed"
+              },
+              {
+                "type": "event",
+                "key": "step",
+                "operator": "exact",
+                "value": "first_action"
+              }
+            ]
+          },
+          {
+            "kind": "EventsNode",
+            "event": "native_onboarding_stage",
+            "custom_name": "Setup completed",
+            "properties": [
+              {
+                "type": "event",
+                "key": "stage",
+                "operator": "exact",
+                "value": "setup_completed"
+              }
+            ]
+          }
+        ],
+        "dateRange": {
+          "date_from": "2026-11-14T16:00:00Z",
+          "date_to": "2026-11-20T16:00:00Z"
+        },
+        "properties": [
+          {
+            "key": "analytics_environment",
+            "type": "event",
+            "operator": "exact",
+            "value": "production"
+          },
+          {
+            "type": "hogql",
+            "key": "coalesce(toString(properties.platform), '') IN ('ios','android') AND lower(coalesce(toString(properties.analytics_excluded),'false')) NOT IN ('true','1') AND coalesce(toString(properties.analytics_audience),'') NOT IN ('test','staff','internal','demo') AND lower(coalesce(toString(person.properties.analytics_excluded),'false')) NOT IN ('true','1') AND lower(coalesce(toString(person.properties.email),'')) NOT IN ('hello@clover.ph','timcayanga@gmail.com','review@clover.ph','reviewer@clover.ph','tc97531@gmail.com','tigercayanga@gmail.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.com') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@example.invalid') AND NOT endsWith(lower(coalesce(toString(person.properties.email),'')), '@placeholder.local') AND lower(coalesce(toString(properties.is_simulator),'false')) NOT IN ('true','1')"
+          },
+          {
+            "type": "event",
+            "key": "app_build",
+            "operator": "exact",
+            "value": "59"
+          }
+        ],
+        "filterTestAccounts": true,
+        "funnelsFilter": {
+          "funnelOrderType": "ordered",
+          "funnelWindowInterval": 24,
+          "funnelWindowIntervalUnit": "hour",
+          "funnelVizType": "steps"
+        },
+        "breakdownFilter": {
+          "breakdown": "platform",
+          "breakdown_type": "event"
+        }
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Date range: 2026-11-14 16:00:00 to 2026-11-20 16:00:00 (UTC)\n\n---android\nMetric|native_onboarding_stage Auth form|native_onboarding_stage Signup verified|native_onboarding_stage Financial comfort|native_onboarding_stage First action|native_onboarding_stage Setup completed\nTotal person count|13|6|6|6|6\nConversion rate|100%|46.15%|46.15%|46.15%|46.15%\nDropoff rate|0%|53.85%|53.85%|53.85%|53.85%\nAverage conversion time|-|19s|3s|10s|8s\nMedian conversion time|-|19s|3s|11s|6s\n\n---ios\nMetric|native_onboarding_stage Auth form|native_onboarding_stage Signup verified|native_onboarding_stage Financial comfort|native_onboarding_stage First action|native_onboarding_stage Setup completed\nTotal person count|14|5|5|5|5\nConversion rate|100%|35.71%|35.71%|35.71%|35.71%\nDropoff rate|0%|64.29%|64.29%|64.29%|64.29%\nAverage conversion time|-|18s|1s|2h 31m 24s|7s\nMedian conversion time|-|16s|627ms|15s|7s\n\nConversion and drop-off rates are calculated in overall. For example, \"Conversion rate: 9%\" means that 9% of users from the first step completed the funnel."
+          }
+        ],
+        "structuredContent": null,
+        "isError": false
+      }
+    }
+  ]
+}
