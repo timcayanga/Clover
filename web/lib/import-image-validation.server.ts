@@ -63,19 +63,30 @@ async function createPreview(input: Uint8Array): Promise<ImagePreview> {
     return { data, width: info.width, height: info.height };
   };
 
-  try {
+  const decode = async (source: ReturnType<typeof sharp>) => {
     // libvips can shrink a sideways source before rotating it. On faded type
     // the rounding difference can change a price or year. For ordinary
     // single-frame phone photos, orient first using a bounded RGB intermediate.
     if ((metadata.orientation ?? 1) > 1 && (metadata.pages ?? 1) === 1 && width * height <= 16_000_000) {
-      const upright = await image.autoOrient().flatten({background:"#fff"})
+      const upright = await source.autoOrient().flatten({background:"#fff"})
         .toColourspace("srgb").raw().toBuffer({resolveWithObject:true});
       return await materialize(sharp(upright.data, {raw:{
         width:upright.info.width,height:upright.info.height,channels:upright.info.channels,
       }}));
     }
-    return await materialize(image.autoOrient());
-  } catch {
+    return await materialize(source.autoOrient());
+  };
+  try {
+    return await decode(image);
+  } catch (error) {
+    // Some complete, sequential camera JPEGs have non-standard spectral
+    // selection parameters. libjpeg decodes these but emits this warning.
+    // Retry only this case, with the same bounds and fatal-error checks.
+    if (metadata.format === "jpeg" && !metadata.isProgressive &&
+        bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9 &&
+        error instanceof Error && error.message.trim() === "VipsJpeg: Invalid SOS parameters for sequential JPEG") {
+      return decode(sharp(bytes, {failOn:"error", limitInputPixels:maxPixels}));
+    }
     if (metadata.format !== "heif" || metadata.compression !== "hevc") throw new Error(invalidImage);
     try {
       const decodeHeic = require("heic-decode") as (input: { buffer: Buffer }) => Promise<{

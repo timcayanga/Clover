@@ -1,5 +1,6 @@
+import { receiptEditDistance } from "./receipt-paired-header";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
-import { readLocalReceiptOcrText } from "./local-receipt-ocr-envelope";
+import { readLocalReceiptOcrText, readReceiptOpticalEvidence } from "./local-receipt-ocr-envelope";
 import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 const cents = (n: unknown) => Math.round(Number(n) * 100);
 const money = (n: number) => (n / 100).toFixed(2);
@@ -669,5 +670,593 @@ export function recoverRegisterColumn(
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(30, p.confidence),
+  };
+}
+
+// A cropped register total may lose a leading digit in one reading and
+// its decimal in another. Never reconstruct from arithmetic alone. Require
+// the full decimal in the optical alternatives, the same digits on the
+// phone when visible and two matching ordered price columns including reversals.
+export function recoverClippedRegister(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    p.total ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    !phone ||
+    phone === raw ||
+    p.currencyWarning ||
+    [p.tip, p.serviceCharge, p.rounding].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !/^tota[il] +\d+\.\d\d\s*$/im.test(a) ||
+    [a, b].some(
+      (t) =>
+        classifyUnsettledPurchaseDocument(t) ||
+        /\b(?:refund|void|cash|tender|change|deposit|balance)\b/i.test(t),
+    )
+  )
+    return p;
+  function read(source: string) {
+    const boxes = readReceiptOpticalEvidence(source);
+    const mid = (x: (typeof boxes)[number]) => (x.box[1] + x.box[3]) / 2;
+    const column = boxes
+      .filter(
+        (x) =>
+          x.box[0] > 0.61 && /^\d+(?:\.\d\d)?(?: *-? *[AEFNT])?$/.test(x.text),
+      )
+      .sort((x, y) => mid(x) - mid(y));
+    if (column.length < 7) return;
+    const rows = column.map((x, i) => {
+      const radius = Math.min(
+        0.014,
+        (mid(x) - (i ? mid(column[i - 1]) : 0)) * 0.48,
+        ((column[i + 1] ? mid(column[i + 1]) : 1) - mid(x)) * 0.48,
+      );
+      const label = boxes
+        .filter(
+          (y) =>
+            y.box[2] < x.box[0] &&
+            Math.abs(mid(y) - mid(x)) < radius &&
+            !/^[AEFNT]$/.test(y.text),
+        )
+        .sort((s, t) => s.box[0] - t.box[0])
+        .map((y) => y.text)
+        .join(" ");
+      return {
+        label,
+        box: x,
+        price: x.text.replace(/ *([AEFNT])$/, "").trim(),
+      };
+    });
+    // Some phone crops end immediately after tax. Accept a missing
+    // witness only at this exact boundary, never over a conflicting total.
+    const clipped =
+      source === phone &&
+      /^tax$/i.test(rows[rows.length - 1].label) &&
+      /(?:^|\n)tax +\d+\.\d\d\s*$/i.test(b ?? "");
+    const total = clipped ? undefined : rows.pop();
+    const [sub, tax] = rows.splice(-2);
+    if (
+      !/^s[a-z]{1,3}btotal$/i.test(sub.label) ||
+      !/^tax$/i.test(tax.label) ||
+      ![sub, tax].every((x) => /^\d+\.\d\d$/.test(x.price))
+    )
+      return;
+    return { rows, sub, tax, total };
+  }
+  const l = read(raw),
+    r = read(phone);
+  if (
+    !l ||
+    !r ||
+    l.rows.length !== r.rows.length ||
+    l.sub.price !== r.sub.price ||
+    l.tax.price !== r.tax.price ||
+    l.rows.length < 5 ||
+    !l.total ||
+    !/^tota[il]$/i.test(l.total.label) ||
+    (p.tax && cents(p.tax) !== cents(l.tax.price)) ||
+    (p.subtotal && cents(p.subtotal) !== cents(l.sub.price))
+  )
+    return p;
+  const total = money(cents(l.sub.price) + cents(l.tax.price));
+  if (
+    (r.total && r.total.price.replace(".", "") !== total.replace(".", "")) ||
+    !total.endsWith(l.total.price) ||
+    !l.total.box.alternatives?.some(
+      (x) => x.text === total && (x.confidence ?? 0) >= 0.9,
+    )
+  )
+    return p;
+  const items = [],
+    parts: string[] = [];
+  let sum = 0,
+    discount = 0;
+  for (const [j, row] of l.rows.entries()) {
+    const other = r.rows[j];
+    if (!/^\d+\.\d\d-?$/.test(row.price) || row.price !== other.price) return p;
+    if (row.price.endsWith("-")) {
+      if (![row, other].every((x) => /\d{5,} *\/ *\d{4,}/.test(x.label)))
+        return p;
+      const value = row.price.slice(0, -1);
+      parts.push(value);
+      discount += cents(value);
+      continue;
+    }
+    const clean = (s: string) =>
+      s
+        .replace(/^[-:= ]+/, "")
+        .replace(/^[EF] *=? +/i, "")
+        .replace(/^[\d:)]{3,} +/, "")
+        .replace(/^\*([^*]+)\*$/, "$1")
+        .trim();
+    let label = clean(row.label);
+    const second = clean(other.label);
+    if (
+      ![label, second].every(
+        (x) =>
+          x.length <= 100 &&
+          /[a-z]{2}/i.test(x) &&
+          !/(?:subtotal|member|account|tax|total)/i.test(x),
+      )
+    )
+      return p;
+    const normalized = (s: string) =>
+      key(s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+    if (receiptEditDistance(normalized(label), normalized(second)) > 2)
+      return p;
+    // A quantity and unit price are independent evidence. Remove the damaged
+    // stock number between them and the description only if both copies
+    // identify the same product and the extension is exact.
+    const bulk =
+      /^(\d{1,2}) *@ *(\d+\.\d\d) +[\d ]+[A-Z]?[\d ]+ +([a-z][a-z ]+)$/i;
+    const m = bulk.exec(label),
+      n = bulk.exec(second);
+    if (
+      m &&
+      n &&
+      m[1] === n[1] &&
+      m[2] === n[2] &&
+      m[3] === n[3] &&
+      Number(m[1]) * cents(m[2]) === cents(row.price)
+    ) {
+      label = m[1] + " × " + m[3] + " @ " + m[2];
+    } else if (label.replace(/(?<=[A-Z])0(?=[A-Z])/g, "O") === second) {
+      label = second;
+    }
+    sum += cents(row.price);
+    items.push({ description: label, amount: row.price });
+  }
+  if (
+    sum - discount !== cents(l.sub.price) ||
+    !parts.length ||
+    (p.discount && cents(p.discount) !== discount)
+  )
+    return p;
+  return {
+    ...p,
+    items,
+    subtotal: l.sub.price,
+    tax: l.tax.price,
+    total,
+    discount: money(discount),
+    discountParts: parts,
+    deviceItemEvidence: phone,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(30, p.confidence),
+  };
+}
+
+// Some grocery tills print TAX and BAL together. Tare weights and PLU
+// identifiers look like prices. Read the tagged extensions instead and
+// independently verify each weighed extension before replacing a bad sum.
+export function recoverWeightedBalance(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    [p.tip, p.serviceCharge, p.rounding].some(Number) ||
+    !phone
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b || !a.includes("TARE")) return p;
+  function read(text: string, primary: boolean) {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(refund|void|deposit|change|subtotal|tender|payment)\b/i.test(text)
+    )
+      return;
+    const rows = text
+      .trim()
+      .split(/\r?\n/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const end = /^\** *TAX +(\d*\.\d\d|\d{2}) +BAL +(\d+\.\d\d)$/i.exec(
+      rows.pop() ?? "",
+    );
+    if (!end || (primary && !end[1].includes("."))) return;
+    const tax = end[1].includes(".") ? cents(end[1]) : Number(end[1]);
+    const items: Bill["items"] = [],
+      parts: string[] = [],
+      weights: string[] = [];
+    let sum = 0,
+      discount = 0,
+      weight: number | undefined;
+    for (const row of rows) {
+      const scale =
+        /^(\d+\.\d+) +[l1i]b +@ +(\d+\.\d\d) +\/[l1i]b +TARE *= *\.?\d+$/i.exec(
+          row,
+        );
+      if (scale) {
+        if (weight !== undefined) return;
+        weights.push(scale[1] + "@" + scale[2]);
+        weight = Math.round(Number(scale[1]) * cents(scale[2]) + 1e-8);
+        continue;
+      }
+      if (/^ITEM *=? *\d{4,8}$/i.test(row)) continue;
+      const coupon = /^\*?VC +.+? +off\b.* +(\d+\.\d\d)-$/i.exec(row);
+      if (coupon && items.length && weight === undefined) {
+        discount += cents(coupon[1]);
+        parts.push(coupon[1]);
+        continue;
+      }
+      const m = /^\*? *(.{2,80}?) +(\d+\.\d\d) +[A-Z]$/.exec(row);
+      if (!m) {
+        if (
+          items.length ||
+          weight !== undefined ||
+          /\d+\.\d\d|\b(?:tax|bal|total)\b/i.test(row)
+        )
+          return;
+        continue;
+      }
+      if (
+        !/[a-z]{2}/i.test(m[1]) ||
+        cents(m[2]) <= 0 ||
+        (weight !== undefined && weight !== cents(m[2]))
+      )
+        return;
+      items.push({ description: m[1], amount: m[2] });
+      sum += cents(m[2]);
+      weight = undefined;
+    }
+    if (
+      weight !== undefined ||
+      !weights.length ||
+      !items.length ||
+      sum - discount + tax !== cents(end[2])
+    )
+      return;
+    return { items, parts, weights, sum, discount, tax, total: end[2] };
+  }
+  const l = read(a, true),
+    r = read(b, false);
+  if (
+    !l ||
+    !r ||
+    l.total !== r.total ||
+    l.tax !== r.tax ||
+    l.parts.join() !== r.parts.join() ||
+    l.weights.join() !== r.weights.join() ||
+    l.items.length !== r.items.length ||
+    (p.tax && cents(p.tax) !== l.tax) ||
+    (p.discount && cents(p.discount) !== l.discount) ||
+    l.items.some(
+      (item, i) =>
+        item.amount !== r.items[i].amount ||
+        receiptEditDistance(
+          key(item.description),
+          key(r.items[i].description),
+        ) > 1,
+    )
+  )
+    return p;
+  return {
+    ...p,
+    items: l.items,
+    total: l.total,
+    subtotal: money(l.sum - l.discount),
+    tax: money(l.tax),
+    discount: l.discount ? money(l.discount) : null,
+    discountParts: l.parts,
+    deviceItemEvidence: phone,
+    confidence: Math.min(35, p.confidence),
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+  };
+}
+
+// On skewed register slips the right column can be one line below its
+// heading throughout the recap. Require both complete price sequences,
+// SKU-linked reversals and the independently balanced final amount.
+export function recoverShiftedRegister(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    !phone ||
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    [p.tip, p.serviceCharge, p.rounding].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function read(text: string) {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(refund|void|cash|tender|change|deposit|balance)\b/i.test(text)
+    )
+      return;
+    const recap =
+      /^SUBTOTAL\s+TAX +(\d+\.\d\d)\s+\** *TOTAL +(\d+\.\d\d)\s+(\d+(?:\.\d\d)?)$/i;
+    const pos = text.search(/^SUBTOTAL\s*$/im);
+    if (pos < 0) return;
+    const m = recap.exec(text.slice(pos).trim());
+    if (!m) return;
+    const items: { sku: string; description: string; amount: string }[] = [],
+      credits: string[] = [];
+    let sum = 0,
+      discount = 0;
+    const rows = text
+      .slice(0, pos)
+      .trim()
+      .replace(
+        /^(\d+\.\d\d *[A-Z]?)\r?\n(\d{3,12} +[A-Z][A-Z ]{2,40})$/gm,
+        "$2 $1",
+      )
+      .split(/\r?\n/);
+    for (const row of rows) {
+      const price = /^(.+?) +(\d+\.\d\d)(-?) *[A-Z]?,?$/.exec(
+        row.trim().replace(/^[EF] +/, ""),
+      );
+      if (!price) {
+        if (
+          /\d+\.\d\d|\b(?:total|subtotal|tax)\b/i.test(row) ||
+          (items.length && !/^(?:[AEFIT]|\.+|\*{4}.*\*{4})$/.test(row.trim()))
+        )
+          return;
+        continue;
+      }
+      if (!cents(price[2])) return;
+      if (price[3]) {
+        const id = /^(\d{5,}) *[V/] *(\d{3,})$/.exec(price[1]);
+        if (
+          !id ||
+          items.at(-1)?.sku !== id[2] ||
+          cents(price[2]) > cents(items.at(-1)!.amount)
+        )
+          return;
+        credits.push(id[1] + "/" + id[2] + ":" + price[2]);
+        discount += cents(price[2]);
+        continue;
+      }
+      const product =
+        /^(\d{3,12}) *(\D.*)$/.exec(price[1]) ??
+        /^(\d{3,12}) +(.+)$/.exec(price[1]);
+      if (!product || !/[a-z]{2}/i.test(product[2])) return;
+      items.push({
+        sku: product[1],
+        description: product[2].trim().replace(/^\*+/, ""),
+        amount: price[2],
+      });
+      sum += cents(price[2]);
+    }
+    if (!credits.length || sum - discount !== cents(m[1])) return;
+    return { items, credits, discount, subtotal: m[1], tax: m[2], total: m[3] };
+  }
+  const l = read(a),
+    r = read(b);
+  if (
+    !l ||
+    !r ||
+    l.items.length !== r.items.length ||
+    l.credits.join() !== r.credits.join() ||
+    l.subtotal !== r.subtotal ||
+    l.tax !== r.tax ||
+    !/^\d+\.\d\d$/.test(l.total) ||
+    cents(l.subtotal) + cents(l.tax) !== cents(l.total) ||
+    (p.tax && p.tax !== l.subtotal && p.tax !== l.tax) ||
+    (p.discount && cents(p.discount) !== l.discount)
+  )
+    return p;
+  // A missing decimal and one omitted digit are allowed in the second
+  // total only if the full primary total is exact. Never replace a dispute.
+  const digits = l.total.replace(".", "");
+  if (
+    r.total.includes(".")
+      ? r.total !== l.total
+      : r.total !== digits &&
+        !(
+          r.total.length === digits.length - 1 &&
+          [...digits].some(
+            (_, i) => digits.slice(0, i) + digits.slice(i + 1) === r.total,
+          )
+        )
+  )
+    return p;
+  const normalize = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\$/g, "S")
+      .replace(/0/g, "O");
+  const items = [];
+  for (const [i, x] of l.items.entries()) {
+    const y = r.items[i];
+    if (
+      x.sku !== y.sku ||
+      x.amount !== y.amount ||
+      key(normalize(x.description)) !== key(normalize(y.description))
+    )
+      return p;
+    const description = x.description.replace(/[$0](?=[A-Z])/g, (c, j) =>
+      normalize(y.description)[j] === normalize(c) &&
+      !/[0-9]/.test(y.description[j])
+        ? normalize(c)
+        : c,
+    );
+    items.push({ description, amount: x.amount });
+  }
+  return {
+    ...p,
+    items,
+    subtotal: l.subtotal,
+    tax: l.tax,
+    total: l.total,
+    discount: money(l.discount),
+    discountParts: l.credits.map((s) => s.split(":")[1]),
+    deviceItemEvidence: phone,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 30),
+  };
+}
+
+// Australian registers can show both a unit price and an extended price,
+// followed by a smaller gift-card tender. Stop at the GST-inclusive total.
+// Match both extension columns, including the sign of every discount.
+export function recoverInclusiveRegister(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    !phone ||
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    (p.currency !== "AUD" &&
+      (p.currencySource !== "user_default" || p.currencyMentions?.length)) ||
+    [p.tip, p.serviceCharge, p.rounding, p.tax, p.discount].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (
+    !a ||
+    !b ||
+    a === b ||
+    !/^ABN(?: No)?[: ]+[\d ]{11,16}$/im.test(a) ||
+    !/\b(?:VIC|NSW|QLD|WA|SA|TAS|NT|ACT) +\d{4}\b/i.test(a) ||
+    [a, b].some((t) =>
+      /\b(refund|void|cancelled|USD|NZD|CAD|SGD|EUR|GBP|PHP)\b/i.test(t),
+    )
+  )
+    return p;
+  function read(text: string, source: string) {
+    const totals = [
+      ...text.matchAll(/TOTAL\s*\( *INCL GST\) +(\d+:?\.\d\d|\d+)\s*$/gim),
+    ];
+    if (totals.length !== 1) return;
+    const boxes = readReceiptOpticalEvidence(source).sort(
+      (x, y) => x.box[1] - y.box[1],
+    );
+    const end = boxes.find((x) => /INCL GST/i.test(x.text));
+    if (!end) return;
+    const before = boxes.filter((x) => x.box[1] < end.box[1]);
+    const anchor = before.find((x) => /^\d+\.\d\d *[AZ]$/.test(x.text));
+    if (!anchor) return;
+    const column = before.filter(
+      (x) =>
+        Math.abs(x.box[0] - anchor.box[0]) < 0.035 &&
+        /^\d+\.\d\d(?:-?[ ]*[AZ])?$/.test(x.text),
+    );
+    if (column.length < 3) return;
+    return {
+      before,
+      column,
+      total: totals[0][1].replace(":", ""),
+      prices: column.map((x) => x.text.replace(/ *[AZ]$/, "")),
+    };
+  }
+  const l = read(a, raw),
+    r = read(b, phone);
+  if (
+    !l ||
+    !r ||
+    !/^\d+\.\d\d$/.test(l.total) ||
+    l.total.replace(".", "") !== r.total.replace(".", "") ||
+    l.prices.join() !== r.prices.join()
+  )
+    return p;
+  const items = [],
+    parts: string[] = [];
+  let gross = 0,
+    discount = 0;
+  for (const [j, x] of l.column.entries()) {
+    const value = l.prices[j].replace("-", "");
+    const top = j ? l.column[j - 1].box[1] : x.box[1] - 0.03;
+    const bottom = l.column[j + 1]?.box[1] ?? x.box[1] + 0.03;
+    const names = l.before.filter(
+      (y) =>
+        y.box[1] > top &&
+        y.box[1] <= x.box[1] + 0.002 &&
+        y.box[0] < x.box[0] - 0.05 &&
+        /^[A-Z][A-Z&/ .\d-]{2,48}$/.test(y.text) &&
+        !/^\d/.test(y.text),
+    );
+    const unit = l.before.filter(
+      (y) =>
+        y.text === value &&
+        y.box[0] < x.box[0] - 0.035 &&
+        y.box[1] >= x.box[1] &&
+        y.box[1] < bottom,
+    );
+    if (names.length !== 1 || unit.length !== 1 || !cents(value)) return p;
+    if (l.prices[j].endsWith("-")) {
+      if (!items.length || cents(value) > cents(items[items.length - 1].amount))
+        return p;
+      parts.push(value);
+      discount += cents(value);
+    } else {
+      items.push({ description: names[0].text, amount: value });
+      gross += cents(value);
+    }
+  }
+  if (!parts.length || gross - discount !== cents(l.total)) return p;
+  // Preserve conflicting printed subtotals. A computed subtotal from
+  // misread stock identifiers is weaker than two balanced price columns.
+  if (p.subtotal && cents(p.subtotal) !== gross - discount &&
+      [a, b].some(text => /\bsub\s*total\b/i.test(text))) return p;
+  return {
+    ...p,
+    ...(p.currency === "AUD"
+      ? {}
+      : { receiptAccountMatch: null, tenders: [], paymentMethod: null }),
+    items,
+    currency: "AUD",
+    currencySource: "receipt_location",
+    total: l.total,
+    subtotal: l.total,
+    discount: money(discount),
+    discountParts: parts,
+    deviceItemEvidence: phone,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 30),
   };
 }

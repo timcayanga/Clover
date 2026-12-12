@@ -88,7 +88,7 @@ const splitDetail = (value: unknown) => {
     payments: rows(bill.payments, ["id", "participantId", "amount", "note"]),
     transferSettlements: rows(bill.transferSettlements,["id","fromParticipantId","toParticipantId","fromParticipantName","toParticipantName","amount","createdAt"]),
     participants: rows(bill.participants, ["id", "name"]),
-    items: rows(bill.items, ["id", "description", "amount", "participantIds", "splitMethod", "allocations"]),
+    items: rows(bill.items, ["id", "description", "pricedDescription", "amount", "participantIds", "splitMethod", "allocations"]),
     settlement: {
       ...pick(settlement, ["totalSpent", "totalPaid", "totalOwed"]),
       participants: rows(settlement.participants, ["id", "name", "paid", "owed", "balance"]),

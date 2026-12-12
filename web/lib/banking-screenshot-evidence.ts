@@ -87,7 +87,17 @@ export function inspectBankingScreenshot(text: string): {
   });
   const hasBillSummary = pricedSummary(/^sub[ -]?total\b\s*:?/i) &&
     pricedSummary(/^(?:amount due|due|grand total|total)\b\s*:?/i);
-  const banner = lines.some(line => BANNER.test(line) &&
+  // A POS savings footer can use the same congratulations wording as a
+  // banking app. The receipt heading, VAT summary and tender identify the till.
+  const retailSavings = lines.some(line=>/^sales receipt$/i.test(line)) &&
+    lines.some(line=>/^tota[l!] without vat\b/i.test(line)) &&
+    lines.some(line=>/^(?:cash|cards?)\s*\([a-z]{3}\s*\)/i.test(line));
+  // Register identifiers and priced merchandise distinguish a till savings
+  // message from a banking promotion, even when OCR splits its footer.
+  const registerFooter = lines.some(line => /^(?:pos\s*[i1]d|cashier\s*(?:[i1]d|name))\b/i.test(line)) &&
+    lines.some(line => /^\d{8,14}\s+(?:\d+\s+)?\d+[.,]\d{2}\s+\d+[.,]\d{2}\b/.test(line)) &&
+    pricedSummary(/^total\s*amount\b[ .:：]*/i);
+  const banner = lines.some(line => BANNER.test(line) && !registerFooter && !(retailSavings && /you have saved\b/i.test(line)) &&
     !(hasBillSummary && /^well done[.! ]*$/i.test(line))) || (lines.length <= 4 && lines.some(line => PAYMENT_BANNER.test(line)));
 
   if (history && dated > 0 && amounts.length >= 2 &&

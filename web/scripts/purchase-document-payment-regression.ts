@@ -12,6 +12,8 @@ const examples: [string, UnsettledPurchaseDocument | null][] = [
   ["PRE-AUTHORISATION\nTotal RM 60.00\nThis is not the final fiscal receipt", "provisional_fuel_slip"],
   ["Tax Invoice / Adjustment Note\nCash Inv No.: A18\nTotal payable: 32.10\nReceived above goods in good order", "unverified_invoice"],
   ["Tax Invoice\nTotal RM 50.00\nCash tendered RM 50.00\nPrevious pre-authorisation released", null],
+  ["PRE-AUTHORISATION\nAMOUNT £10.00\nPIN VERIFIED", "card_authorization_hold"],
+  ["PRE-AUTHORIZATION\nAUTH CODE: 74123\nPAYMENT RECEIVED 10.00", null],
   [columnReceipt, null],
   [reordered, null],
   [reordered.replace("Soup 7.00","Soup 8.00"), "unverified_invoice"],

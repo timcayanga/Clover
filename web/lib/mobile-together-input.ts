@@ -1,3 +1,4 @@
+import { separateProducts } from "../../shared/receipt-product";
 import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -104,10 +105,21 @@ export const mobileSplitBillInput = z
               .object({
                 description: z.string().max(500),
                 amount: z.string().max(40),
+                // Older clients send null or partial OCR metadata. Keep the
+                // source line even when its optional unit breakdown is unusable.
+                separateProduct: z.boolean().optional(),
+                quantity: z.unknown().optional(),
+                unitPrice: z.unknown().optional(),
               })
-              // The editor sends OCR metadata on background refinement. Persist
-              // only the description and amount of each source line.
-              .strip(),
+              .strip()
+              .transform(({ quantity, unitPrice, ...line }) => {
+                const valid = typeof quantity === "number" && Number.isInteger(quantity) &&
+                  quantity > 0 && quantity <= 9999 && typeof unitPrice === "string" &&
+                  /^\d{1,12}\.\d{2}$/.test(unitPrice) && /^\d{1,12}\.\d{2}$/.test(line.amount) &&
+                  Number(unitPrice) > 0 &&
+                  quantity * Number(unitPrice.replace(".", "")) === Number(line.amount.replace(".", ""));
+                return { ...line, ...(valid ? { quantity, unitPrice } : {}) };
+              }),
           )
           .max(500),
       })
@@ -237,6 +249,10 @@ export function mobileSplitBillPayload(
   const needsReview = input.receipt?.needsReview === true || unitemized || recovered.length > 0;
   const items: NonNullable<typeof input.reviewedItems> = input.reviewedItems ??
     (recovered.length ? recovered : input.total ? [{description:unitemized ? "Unitemized amount" : input.title,amount:input.total}] : []);
+  const source = input.receipt && separateProducts(
+    input.receipt.items, input.reviewedItems ?? [],
+    readLocalReceiptOcrText(input.receipt.text) ?? input.receipt.text,
+  );
   const payload = {
     ...(input.transactionId ? { transactionId: input.transactionId } : {}),
     ...(input.guidedSplit?{guidedSplit:true,creditEvidence:{discount:input.receipt?.discount,discountParts:input.receipt?.discountParts}}:{}),
@@ -262,7 +278,7 @@ export function mobileSplitBillPayload(
             source: "native-receipt-review",
             receipt: {
               text: input.receipt.text,
-              items: input.receipt.items,
+              items: source,
               ...(input.receipt.discount ? {discount:input.receipt.discount,...(input.receipt.discountParts ? {discountParts:input.receipt.discountParts} : {})} : {}),
               confidence: input.receipt.confidence,
             },
@@ -274,8 +290,8 @@ export function mobileSplitBillPayload(
           },
         }
       : {}),
-    items: items.map((item) => ({
-      description: item.description,
+    items: items.map((item,index) => ({
+      description: input.guidedSplit?item.description:source?.[index]?.productName ?? item.description,
       amount: item.amount,
       participantIds: ("participantIndexes" in item && item.participantIndexes
         ? item.participantIndexes

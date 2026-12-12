@@ -12,10 +12,14 @@ export function isReceiptCurrencyCode(value: string) {
 const marks: Record<string, string> = {
   "₱": "PHP", "PHP": "PHP", "US$": "USD", "HK$": "HKD", "S$": "SGD",
   "A$": "AUD", "NZ$": "NZD", "C$": "CAD", "NT$": "TWD",
-  "RUPIAH": "IDR", "PESO FILIPINO": "PHP", "€": "EUR", "£": "GBP", "฿": "THB", "₩": "KRW", "원": "KRW", "₫": "VND",
+  "E£": "EGP", "EG£": "EGP", "RUPIAH": "IDR", "PESO FILIPINO": "PHP", "€": "EUR", "£": "GBP", "฿": "THB", "₩": "KRW", "원": "KRW", "₫": "VND",
   "₹": "INR", "RP": "IDR", "RM": "MYR", "円": "JPY", "元": "CNY",
 };
-const token = /(?<![\p{L}])(?:(?:US|HK|NZ|NT|S|A|C)\$|(?:rupiah|peso filipino|[A-Z]{3}|Rp\.?|RM)(?![\p{L}])|[₱$€£฿₩원₫₹¥円元])/giu;
+export function qualifiedReceiptCurrencyMark(value: string) {
+  const mark = value.trim().normalize("NFKC").toUpperCase();
+  return /^(?:EG?£|[A-Z]{1,2}\$)$/.test(mark) ? marks[mark] ?? null : null;
+}
+const token = /(?<![\p{L}])(?:EG?£|(?:US|HK|NZ|NT|S|A|C)\$|(?:rupiah|peso filipino|[A-Z]{3}|Rp\.?|RM)(?![\p{L}])|[₱$€£฿₩원₫₹¥円元])/giu;
 const saleTotal = /^(?:bill\s+amount|grand\s+total|bill\s+total|total(?:\s+(?:amount|paid|due|bayar))?|amount\s+(?:due|paid|to\s+pay)|sale\s+amount|jumlah\s+bayar|合計|결제금액|합\s*계)(?=$|[\s:：=\d₱$€£฿₩₫₹¥])/iu;
 const declaredCurrency = /^\s*(?:(?:sale|transaction|purchase|receipt)\s+)?currency\s*[:：=]/iu;
 const secondaryAmount = /^(?:\W*\b(?:cash|change|tender(?:ed)?|card(?: payment)?|payment(?:\s+(?:amount|currency))?|refund|settlement|dcc|conversion|exchange rate|equivalent|converted|balance|promo(?:tion)?|coupon|voucher|rewards?)\b)|^(?:points?\s+(?:earned|balance)|(?:amount|total)\s+(?:in|converted))\b/iu;
@@ -29,6 +33,15 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
     const before = line.slice(0, match.index);
     const after = line.slice(match.index + raw.length);
     if (!allowBareMark && !/\d\s*$/u.test(before) && !/^\s*\d/u.test(after)) continue;
+    // Order and authorization IDs can contain digit-delimited currency
+    // abbreviations (for example 8RP8). A mark embedded in a longer
+    // alphanumeric identifier does not describe a monetary amount.
+    if (/^\s*(?:(?:order|auth(?:orization)?|approval|reference|ref|invoice|ticket|transaction)\b|(?:https?:\/\/|r\/))/i.test(line) && /^[a-z]+\.?$/i.test(raw) && /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(after) &&
+        (/[a-z][a-z0-9]*$/i.test(before) || /^[a-z0-9]*[a-z]/i.test(after))) continue;
+    // Masked account suffixes can end in three letters that resemble an ISO code.
+    if (/[x*•]{2,}\d{0,6}$/i.test(before) && !/^\s*\d+[.,]\d{2}/.test(after)) continue;
+    // SVC is also an ISO code. A service charge is not a currency declaration.
+    if (/^SVC$/i.test(raw) && /^\s*(?:chg|charge|fee)\b/i.test(after)) continue;
     const cleaned = raw.replace(/\.$/u, "").toUpperCase();
     // A quantity followed by "TRY 2 COMBO $10.39" is a product
     // description. Keep genuine TRY amounts next to prices and totals.
@@ -59,6 +72,8 @@ function currencyMarks(line: string, allowBareMark: boolean, region: string | nu
         /^\s+0[.,]00\s*$/.test(after)) continue;
     // SVC is also a currency code. A service percentage is not a currency declaration.
     if (cleaned === "SVC" && /^\s*:?\s*\d+(?:[.,]\d+)?\s*%/.test(after)) continue;
+    if (cleaned === "SVC" && /\d(?:[.,]\d+)?\s*%\s*$/.test(before) &&
+        /^\s+\d+[.,]\d{2}\s*$/.test(after)) continue;
     // Uppercase ISO codes on generic rows avoid interpreting part of an
     // item name as a currency (e.g. "try 10"). Labelled totals accept OCR case.
     const acceptableCode = allowBareMark || raw === cleaned;
@@ -102,46 +117,131 @@ export function stockLabelIndexes(lines: string[]) {
 export function receiptLocationCandidates(text: string) {
   const lines = text.normalize("NFKC").split(/\r?\n/);
   const products = stockLabelIndexes(lines);
-  const source = lines.filter((_,i)=>!products.has(i)).join("\n");
+  const source = lines.filter((_, i) => !products.has(i)).join("\n");
   const matches = regions.flatMap(([currency, pattern]) => {
     const match = source.match(pattern);
     return match ? [{ currency, evidence: match[0] }] : [];
   });
   // A UK postcode beside a domestic London phone number and VAT ID
   // supports GBP even when OCR turns a zero in the postcode into O.
-  const header = source.split(/\r?\n/).slice(0,14).join("\n");
+  const header = source.split(/\r?\n/).slice(0, 14).join("\n");
+  // Restrict airport location hints to a US terminal address. An itinerary,
+  // product name or destination alone does not establish the sale currency.
+  const terminal = header.match(/^(?:Newark Liberty|Los Angeles|San Francisco|John F[.]? Kennedy|Denver|Miami|Orlando|Seattle-Tacoma) (?:Intl[.]?|International) Airport\r?\nTerminal [A-Z0-9]+ (?:Food Court|Concourse|Gate|Level)\b/im);
+  if (terminal && !/\b(?:itinerary|boarding pass|departure|arrival)\b/i.test(source))
+    matches.push({currency:"USD",evidence:terminal[0]});
   // A checksummed Australian Business Number and GST together distinguish
   // Australian register receipts from other dollar regions.
   const abn = header.match(/^ *A\.?B\.?N\.? *:? *((?:\d[ -]*){10}\d) *$/im);
-  if (abn && /\bGST\b/i.test(source) && !matches.some(m => m.currency === "AUD")) {
+  if (
+    abn &&
+    /\bGST\b/i.test(source) &&
+    !matches.some((m) => m.currency === "AUD")
+  ) {
     const digits = abn[1].replace(/\D/g, "");
     const weights = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
-    const sum = weights.reduce((n, weight, i) =>
-      n + weight * (Number(digits[i]) - (i === 0 ? 1 : 0)), 0);
+    const sum = weights.reduce(
+      (n, weight, i) => n + weight * (Number(digits[i]) - (i === 0 ? 1 : 0)),
+      0,
+    );
     if (sum % 89 === 0) matches.push({ currency: "AUD", evidence: abn[0] });
   }
   const post = header.match(/\b[A-Z]{1,2}[0-9O][A-Z0-9]? +\d[A-Z]{2}\b/i);
-  if (post && /\b020(?:[ -]*\d){8}\b/.test(header) &&
-      /\bVAT *(?:number|no\.?) *:? *(?:\d[ -]*){9}(?!\d)/i.test(source) &&
-      !matches.some(m=>m.currency==="GBP")) matches.push({currency:"GBP",evidence:post[0]});
+  if (
+    post &&
+    /\b020(?:[ -]*\d){8}\b/.test(header) &&
+    /\bVAT *(?:number|no\.?) *:? *(?:\d[ -]*){9}(?!\d)/i.test(source) &&
+    !matches.some((m) => m.currency === "GBP")
+  )
+    matches.push({ currency: "GBP", evidence: post[0] });
   // Require independent local signals. GST and "Rs" alone are shared
   // across countries, and a menu in Italian need not be in Italy.
-  const canadianPost = header.match(/\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i);
-  if (canadianPost && /\bGST\s*#\s*:?\s*\d{9}\b/i.test(source) &&
-      !matches.some(m=>m.currency==="CAD")) matches.push({currency:"CAD",evidence:canadianPost[0]});
-  const indianTax = header.match(/\bGST(?:IN)?[ :.-]+\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}\b/i);
-  if (indianTax && /\b[A-Z]{3,}[ ,-]+[1-9]\d{5}\b/i.test(header) &&
-      /\btotal +Rs\.? *\d/i.test(source) && !matches.some(m=>m.currency==="INR"))
-    matches.push({currency:"INR", evidence:indianTax[0]});
+  const canadianPost = header.match(
+    /\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i,
+  );
+  if (
+    canadianPost &&
+    /\bGST\s*#\s*:?\s*\d{9}\b/i.test(source) &&
+    !matches.some((m) => m.currency === "CAD")
+  )
+    matches.push({ currency: "CAD", evidence: canadianPost[0] });
+  const indianTax = header.match(
+    /\bGST(?:IN)?[ :.-]+\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}\b/i,
+  );
+  if (
+    indianTax &&
+    /\b[A-Z]{3,}[ ,-]+[1-9]\d{5}\b/i.test(header) &&
+    /\btotal +Rs\.? *\d/i.test(source) &&
+    !matches.some((m) => m.currency === "INR")
+  )
+    matches.push({ currency: "INR", evidence: indianTax[0] });
+  // Pre-GST Indian bills identify the seller with an eleven-digit TIN.
+  // Require a city and PIN together in the header and a separate VAT charge.
+  const indianAddress = header.match(/\b(?:New Delhi|Mumbai|Kolkata|Chennai|Bengaluru|Bangalore|Hyderabad|Pune)[ ,:-]+[1-9]\d{5}\b/i);
+  if (indianAddress && /\bTIN\s+No\.?[ .:-]+\d{11}\b/i.test(header) &&
+      /^\*?VAT\b[^\n]*\d+[.,]\d{2}\s*$/im.test(source) && !matches.some(m=>m.currency==="INR"))
+    matches.push({currency:"INR",evidence:indianAddress[0]});
   const fiscal = source.match(/\bdocumento\s+fiscale\b/i);
-  if (fiscal && /\bCOPERTI +\d+/i.test(header) && /\b[A-Z]{3,} +\([A-Z]{2}\)/i.test(header) &&
-      /^TOTALE +\d+[.,]\d\d *$/im.test(source) && !matches.some(m=>m.currency==="EUR"))
-    matches.push({currency:"EUR", evidence:fiscal[0]});
-  const malaysia = header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i) ??
+  if (
+    fiscal &&
+    /\bCOPERTI +\d+/i.test(header) &&
+    /\b[A-Z]{3,} +\([A-Z]{2}\)/i.test(header) &&
+    /^TOTALE +\d+[.,]\d\d *$/im.test(source) &&
+    !matches.some((m) => m.currency === "EUR")
+  )
+    matches.push({ currency: "EUR", evidence: fiscal[0] });
+  const malaysia =
+    header.match(/\b\d{5}[ ,]+Kuala Lumpur\b/i) ??
+    (/\bSdn\.?\s+Bhd\.?\b/i.test(header) && /\bGST ID No\.? *:/i.test(header)
+      ? header.match(/\b(?:Selangor|Kuala Lumpur|Penang|Johor Bahru|Kuching)\b/i) : null) ??
     (/\bTel\.? *:? *\+?60(?:[ -]*\d){8,10}\b/i.test(header)
-      ? header.match(/\b\d{5}[ ,]+(?:Langkaw[it1]|Selangor|Penang|Johor Bahru|Malacca|Kuching)\b/i)
+      ? header.match(
+          /\b\d{5}[ ,]+(?:Langkaw[it1]|Selangor|Penang|Johor Bahru|Malacca|Kuching)\b/i,
+        )
       : null);
-  if (malaysia && !matches.some(m=>m.currency==="MYR")) matches.push({currency:"MYR",evidence:malaysia[0]});
+  if (malaysia && !matches.some((m) => m.currency === "MYR"))
+    matches.push({ currency: "MYR", evidence: malaysia[0] });
+  // Combine independent address, phone and tax clues. Keep conflicting
+  // countries in the candidate list so the caller can abstain.
+  const add = (currency: string, clue: RegExpMatchArray | null) => {
+    if (clue && !matches.some((m) => m.currency === currency))
+      matches.push({ currency, evidence: clue[0] });
+  };
+  const address = header.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/\b(?:VAT|Tel\s*(?:No\.?)?\s*:?\s*[0O]\d{3,4})\b/i.test(source))
+    add("GBP", address.match(/\bLondon +[A-Z]{1,2}\d[A-Z\d]? +\d[A-Z]{2}\b/i));
+  if (/\bTel\s*(?:No\.?)?\s*:?\s*[0O](?:[ -]*\d){10}\b/i.test(header))
+    add("GBP", address.match(/, +[A-Z]{1,2}\d[A-Z\d]? +\d[A-Z]{2}\b/i));
+  if (/\b(?:HST|GST|TPS|TVQ)\b/i.test(source)) {
+    // A province immediately followed by a Canadian postal code and
+    // a domestic tax label is stronger than the account's default dollar.
+    add("CAD", address.match(/\b(?:A\.?B|B\.?C|M\.?B|N\.?[BLSUT]|O\.?N|P\.?E|Q\.?C|S\.?K|Y\.?T)\.?[, ]+[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] *\d[ABCEGHJ-NPRSTV-Z]\d\b/i));
+    add("CAD", address.match(/\b(?:Toronto,? *ON|Montreal,? *QC)\b/i));
+    if (/\.ca\b/i.test(source) && /\((?:416|647|905|289|365)\)/.test(header))
+      add(
+        "CAD",
+        address.match(/\bON[ _]+[A-Z][A-Z0-9][A-Z] +[0-9][A-Z][0-9]\b/i),
+      );
+    if (/\.ca\b/i.test(source))
+      add(
+        "CAD",
+        address.match(
+          /\b(?:ON|QC|BC|AB)[ _]+[A-Z][0-9][A-Z] +[0-9][A-Z][0-9]\b/i,
+        ),
+      );
+  }
+  if (/\bSDN\.? +BHD\b/i.test(header) && /\bGST\b/i.test(header))
+    add("MYR", header.match(/\b\d{5}[ ,]+Kuala Lu(?:rn|m)pur\b/i));
+  // A Dubai landline corroborates a Jumeirah Lakes Towers cluster address.
+  // Neither the abbreviation nor a domestic calling prefix is unique alone.
+  if (/\b(?:Tel|Phone)[:. ]+(?:\+971[ -]?4|04)(?:[ -]?\d){7}\b/i.test(header))
+    add("AED", header.match(/\b(?:JLT|Jumeirah Lakes Towers) +Cluster +[A-Z]\b/i));
+  add(
+    "AED",
+    header.match(
+      /^ *(?:Jumeirah Beach Residence|Dubai Marina|Downtown Dubai) *$/im,
+    ),
+  );
   return matches;
 }
 
@@ -156,10 +256,31 @@ export function readPrintedReceiptCurrency(text: string, region: string | null =
   const primary = new Map<string, string>();
   const amounts = new Map<string, string>();
   const lines = body.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  // LE can be ordinary text on a French receipt. Require Egyptian context
+  // and the repeated unit alongside actual prices on distinct sale rows.
+  if (/\b(?:Egypt|Egyptian|Cairo)\b/i.test(body)) {
+    const priced = lines.filter(line => !secondaryAmount.test(line) &&
+      /(?:\bL\.?E\.?[ \t]*\d+[.,]\d{1,2}\b|\b\d+(?:[.,]\d{1,2})?[ \t]+L\.E\.?(?=\s|$))/u.test(line));
+    if (new Set(priced).size >= 2) amounts.set("EGP", "LE");
+  }
   for (const [index, line] of lines.entries()) {
     if (secondaryAmount.test(line)) continue;
+    // An OCR-damaged OPEN timestamp (e.g. 3PEN) can look like Peruvian
+    // currency. Require a timestamp and a neighboring CLOSE marker.
+    if (/^[03O]PEN *:? *[0-9Il]{1,2}\/[0-9Il]{1,2}\/\d{2,4} +\d{1,2} *: *\d{2}/i.test(line) &&
+        /^CLOSE\b/i.test(lines[index+1]??"")) continue;
     // Currency units above a printed price column also survive OCR as a
     // separate line. Require a financial column heading adjacent to the unit.
+    // A till can declare the currency in the line-total column while
+    // printing bare numbers for every price. Ignore product and tender text.
+    const priceColumn = /^(?:item|desc(?:ription)?|sku)\b.{0,32}\b(?:qty|quantity)\b.{0,16}\bprice\s+(?:([A-Z]{2,3})\s*\(total\)|total\s*\(([A-Z]{2,3})\))$/i.exec(line);
+    if (priceColumn && lines.slice(index + 1).some(row =>
+      /^(?:sub\s*total|grand total)\s*:?\s*\d+[.,]\d{2}$/i.test(row))) {
+      const unit = priceColumn[1] ?? priceColumn[2];
+      if (unit === unit.toUpperCase()) {
+        for (const [currency, evidence] of currencyMarks(unit, true, region)) amounts.set(currency, evidence);
+      }
+    }
     const previousLine = lines[index - 1] ?? "";
     const amountTaxHeader = /^tax code\s*%?$/i.test(previousLine) ? lines[index - 2] ?? "" : previousLine;
     // Bare RM can also mean room. Require an item heading and a priced row.

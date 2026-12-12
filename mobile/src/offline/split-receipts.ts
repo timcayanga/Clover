@@ -1,6 +1,10 @@
+import { preserveReceiptSections, type SectionEvidence } from "../../../shared/receipt-section-evidence";
+import { repeatedReceiptBrand } from "../../../shared/receipt-printed-brand";
+import {retainPrintedBundle} from "../../../shared/receipt-printed-bundle";
+import { printedUnits, printedCountLabel, printedWrappedCount, printedIndentedProduct } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
-  isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
+  reconcilePrintedLabels, receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
   receiptAdjustmentItems, receiptDiscountItems, receiptCreditsMatch, nonnegativeReceiptShares,
   reconcileReceiptRows,
 } from "../../../shared/split-bill-experience";
@@ -12,11 +16,20 @@ import type { SavedBill } from "../direct-bill-editor";
 type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
+  sectionEvidence?: SectionEvidence;
+  currencySource?: "receipt_location" | "user_default";
+  currencyMentions?: string[];
+  checkedLayout?: "suggestion" | "reconciled";
+  subtotal?: string | null;
+  deviceCardTable?: boolean;
+  invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
+  disputedSaleDate?: boolean;
+  alternateOpticalDate?: string;
   merchantName: string | null;
   billDate: string | null;
   currency: string;
   total: string | null;
-  items: { description: string; amount: string | null }[];
+  items: { description: string; amount: string | null; quantity?: number | null; unitPrice?: string | null }[];
   serviceCharge?: string | null;
   discount?: string | null;
   discountParts?: string[];
@@ -235,7 +248,31 @@ export function issue(row: PendingBill) {
     return "Assign the discount to people with enough purchases";
   return "";
 }
+function needsReceiptConfirmation(row: PendingBill) {
+  if (row.approved) return false;
+  const remote = row.remote?.preview;
+  if (remote?.invoiceSuggestion || row.devicePreview?.invoiceSuggestion) return true;
+  // A balanced phone table alone does not establish currency or sale date.
+  if (!row.devicePreview?.deviceCardTable) return false;
+  const local = row.devicePreview;
+  if (!remote?.billDate || remote.disputedSaleDate || remote.currencyWarning ||
+      !remote.total || cents(remote.total) !== cents(local.total ?? "") ||
+      remote.currency !== local.currency) return true;
+  if (remote.items.length === local.items.length) return false;
+  // Compare a separate printed tax with the equivalent final tax row.
+  // A count difference alone cannot establish that the purchase changed.
+  const tax = local.items[local.items.length - 1];
+  const normalize = (s:string) => s.replace(/^1 +/,"").trim().toLowerCase();
+  return !remote.tax || !tax || !/^taxes?$/i.test(tax.description) ||
+    cents(remote.tax) !== cents(tax.amount ?? "") ||
+    remote.items.length + 1 !== local.items.length ||
+    remote.items.some((item,index) => normalize(item.description) !== normalize(local.items[index].description) ||
+      cents(item.amount ?? "") !== cents(local.items[index].amount ?? "")) ||
+    local.items.reduce((sum,item)=>sum+cents(item.amount ?? ""),0) !== cents(remote.total);
+}
+
 export function needsApproval(row: PendingBill) {
+  if (needsReceiptConfirmation(row)) return true;
   return (
     !!row.remote &&
     !row.deferred &&
@@ -259,13 +296,42 @@ function printedText(source?: string | null) {
   return offset < 0 ? "" : source.slice(offset + marker.length);
 }
 
+// Allow the neighboring calendar day for travel. A misread future year
+// must not displace an earlier usable date or appear as a verified purchase.
+function plausibleScanDate(value: string | null, upload: string) {
+  const day = value?.slice(0, 10);
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const time = Date.parse(day);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(day) &&
+    time <= Date.parse(upload.slice(0, 10)) + 86400000 ? day : undefined;
+}
+
 function merge(row: PendingBill, p: Preview): PendingBill {
+  p = preserveReceiptSections(p, row.devicePreview);
+  // A later scan can mistake an address or invoice number for a price.
+  // Keep the local invoice and any edits unless the incoming table explains
+  // the same face value. The queue still stores both original readings.
+  const local = row.devicePreview?.invoiceSuggestion;
+  if (local && row.fields.total && p !== row.devicePreview) {
+    const incoming = p.invoiceSuggestion ?? p;
+    const balanced = incoming.currency === local.currency &&
+      cents(incoming.total ?? "") === cents(local.total) &&
+      incoming.items.length > 0 &&
+      incoming.items.every(i => positive(i.amount ?? "")) &&
+      incoming.items.reduce((sum,i) => sum + cents(i.amount ?? ""),0) === cents(local.total);
+    if (!balanced) return row;
+  }
+  // Present the printed invoice amount without treating it as payment.
+  // Keep the original preview on the queue so even solo saves need approval.
+  if(p.invoiceSuggestion)p={...p,...p.invoiceSuggestion,tax:null,serviceCharge:null,tip:null,requiresReview:true,itemAmountsNeedReview:true};
   // Shared bills need the disputed breakdown in the editor before anyone
   // can approve a split. Solo bills can sync the payable with review evidence.
   const evidence = !p.items.length && row.participants.length>1 ? p.reviewOnlyItems : undefined;
+  const source = printedText(p.receiptText) || row.evidence?.primary?.text || "";
+  const incomplete = !!p.itemAmountsNeedReview && p.items.some(i => i.amount === null);
   const items = (evidence ?? p.items)
-    .filter((i) => i.description && (positive(i.amount ?? "") || printedFreeItem(i)))
-    .map(({ description, amount }) => ({ description, amount: amount! }));
+    .filter((i) => i.description && !receiptMetadataLine(i.description, source, i.amount) && (positive(i.amount ?? "") || printedFreeItem(i) || (incomplete && i.amount === null)))
+    .map(({ description, amount }) => ({ description, amount: amount ?? "" }));
   const credits = p.items.length===items.length ? receiptDiscountItems(items,p) : [];
   const adjustments = evidence ? [] : credits.length ? credits : receiptAdjustmentItems(items, p);
   if (adjustments.length) items.push(...adjustments);
@@ -290,14 +356,25 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       .map((i) => i.description),
     printedText(p.receiptText),
   ].join("\n");
-  const fixed = evidence ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
+  const fixed = evidence || incomplete ? {items,inferredFee:false} : repair(p.merchantName || old.title, items, total, text);
   const cleaned = fixed.items;
   // A unique printed, unambiguous US-style date outranks upload-day defaults.
+  // OCR can put a return deadline on its own line, then repeat it in
+  // another view. Exclude that date before considering fallback dates.
+  const deadlines = new Set(
+    Array.from(
+      text.matchAll(
+        /\breturns?(?: with receipt)? (?:by|until|through|thru)\s*:?\s*(\d{1,2})\/(\d{1,2})\/(20\d\d|\d\d)\b/gi,
+      ),
+      ([, m, d, y]) =>
+        y.padStart(4, "20") + "-" + m.padStart(2, "0") + "-" + d.padStart(2, "0"),
+    ),
+  );
   const purchaseText = text
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/expir|valid until|printed on|permit|accredit|issued on|due date/i.test(
+        !/expir|valid until|printed on|permit|accredit|date acc\.|(?:ptu|acc)\.? date issued|issued on|due date/i.test(
           line,
         ),
     )
@@ -310,17 +387,28 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       ([, m, d, y]) => y.padStart(4, "20") + "-" + m.padStart(2, "0") + "-" + d,
     ).filter(
       (d) =>
-        Number.isFinite(Date.parse(d)) &&
+        !deadlines.has(d) && Number.isFinite(Date.parse(d)) &&
         new Date(d).toISOString().startsWith(d),
     ),
   );
-  const candidate = dates.size === 1 ? [...dates][0] : undefined;
+  const scanDate = deadlines.has(p.billDate?.slice(0, 10) ?? "")
+    ? undefined
+    : plausibleScanDate(p.billDate, row.date);
+  const previous = plausibleScanDate(old.date, row.date) ?? row.date;
+  const candidate = dates.size === 1 ? plausibleScanDate([...dates][0], row.date) : undefined;
   const printedDate =
     !p.billDate ||
     p.billDate.slice(0, 10) === row.date ||
     p.billDate.slice(5, 10) === candidate?.slice(5)
       ? candidate
       : undefined;
+  // Sync may return the account's default when a second read misses the
+  // currency. Keep an evidenced denomination attached to the same payable.
+  const printedDevice = row.devicePreview;
+  const keepPrintedCurrency = p.currencySource === "user_default" && !p.currencyWarning && !p.currencyMentions?.length &&
+    printedDevice?.currencySource === "receipt_location" && !printedDevice.currencyWarning &&
+    printedDevice.currency === old.currency && positive(old.total) &&
+    cents(old.total) === cents(p.total ?? "") && !p.invoiceSuggestion;
   const pesos =
     /(?:₱|\bPHP\b|\bGCASH(?:_HT)?\b)/i.test(
       text +
@@ -335,6 +423,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   // payable or become allocations. Keep edits and balanced first reads.
   const disputedSolo = row.participants.length === 1 && positive(p.total ?? "") &&
     !p.items.length && !!p.reviewOnlyItems?.length && !edited.total;
+  const previousItems = edited.items ? old.items : old.items.filter(i => !receiptMetadataLine(i.description, text, i.amount));
   const retain = edited.items || (!cleaned.length && !disputedSolo);
   const balances = (lines: Line[], amount: string) =>
     positive(amount) &&
@@ -348,23 +437,23 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     /^(?:unitemized amount|bill total|grand total|total amount|amount paid|payment|gcash(?:_ht)?)$/i.test(cleaned[0].description.trim());
   const keep =
     cents(old.total) === cents(total) &&
-    balances(old.items, old.total) &&
-    (!balances(cleaned, total) || (summaryOnly && old.items.length > 1 && old.currency === p.currency));
+    balances(previousItems, old.total) &&
+    (!balances(cleaned, total) || (summaryOnly && previousItems.length > 1 && old.currency === p.currency));
+  const invalidTitle = (name:string) => receiptBoilerplate(name) || receiptNonMerchantText(name,text);
   const fields = {
     title: edited.title ? old.title :
-      (p.merchantName && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
-        isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
+      (p.merchantName && !invalidTitle(p.merchantName) && !isPricedItemTitle(p.merchantName,p.items) ? p.merchantName :
+        invalidTitle(old.title) || isPricedItemTitle(old.title,p.items.length ? p.items : p.reviewOnlyItems ?? []) ? "Receipt" : old.title),
     date: edited.date
       ? old.date
-      : printedDate ||
-        (p.billDate?.slice(0, 10) === row.date && old.date !== row.date
-          ? old.date
-          : p.billDate?.slice(0, 10)) ||
-        old.date,
+      : p.disputedSaleDate
+        ? (p.alternateOpticalDate && p.requiresReview && scanDate ? scanDate : row.date)
+        : (scanDate && p.sectionEvidence?.date === scanDate ? scanDate : printedDate) ||
+        (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even
     // when confirmation is required. Mixed readings still keep the old code.
-    currency: edited.currency || (!p.total && !!old.total)
+    currency: edited.currency || keepPrintedCurrency || (!p.total && !!old.total)
       ? old.currency
       : pesos
         ? "PHP"
@@ -372,8 +461,56 @@ function merge(row: PendingBill, p: Preview): PendingBill {
           ? old.currency
           : p.currency,
     total,
-    items: retain || keep ? old.items : cleaned,
+    items: retain || keep ? previousItems : cleaned,
   };
+  // A partial server table may still have a clearer label. Reconcile
+  // against the retained rows only after choosing the balanced table.
+  if (!edited.items && !edited.total && !edited.currency && row.devicePreview &&
+      !p.currencyWarning && !p.invoiceSuggestion && !local &&
+      (!p.total || cents(p.total) === cents(fields.total))) {
+    fields.items = reconcilePrintedLabels(fields, printedText(p.receiptText) ?? "", printedText(row.devicePreview.receiptText) ?? "");
+  }
+  if (fields.items.length <= 100 && !edited.items && !edited.total && !edited.currency && !p.invoiceSuggestion) {
+    const optical = printedText(row.devicePreview?.receiptText) || source;
+    const original = row.devicePreview?.items ?? p.items;
+    const key = (label:string) => label.toLowerCase().replace(/\s*-\s*/g,"-").trim();
+    fields.items = fields.items.map(item => {
+      const unique = fields.items.filter(i => key(i.description) === key(item.description) &&
+        cents(i.amount) === cents(item.amount)).length === 1;
+      if (!unique) return item;
+      // Some visual reads include the count in both the label and quantity.
+      // Remove one prefix only if the actual printed line contains it once.
+      const repeated = item.description.match(/^(\d+) × (\1\s*[x×]\s+.+)$/i);
+      if (repeated && optical.split("\n").some(line =>
+        line.replace(/\s*[x×]\s*/i," x ").toLowerCase().startsWith(
+          repeated[2].replace(/\s*[x×]\s*/i," x ").toLowerCase()+" "))) {
+        return {...item,description:repeated[2]};
+      }
+      const matches = original.filter(i => key(i.description) === key(item.description) &&
+        cents(i.amount ?? "") === cents(item.amount));
+      if (matches.length !== 1) return item;
+      const description = printedCountLabel({...item, quantity:matches[0].quantity}, optical);
+      return description === item.description ? item : {...item,description};
+    });
+  }
+  const wordRows = row.evidence?.primary?.wordRows;
+  if (row.devicePreview && !row.edited.items && !row.edited.total && !row.edited.currency &&
+      fields.currency === row.devicePreview.currency && !p.invoiceSuggestion && !p.currencyWarning &&
+      wordRows) {
+    const rows = wordRows.map(r => r.text);
+    fields.items = retainPrintedBundle(fields.items, fields.total, rows);
+    if (row.devicePreview.total && cents(row.devicePreview.total) === cents(fields.total)) {
+      const local = row.devicePreview.items;
+      if (!edited.title && repeatedReceiptBrand(fields.title, rows) === row.devicePreview.merchantName && row.devicePreview.merchantName) {
+        fields.title = row.devicePreview.merchantName;
+      }
+      fields.items = fields.items.map(item => {
+        const wrapped = printedWrappedCount(item.description, item.amount, local, rows);
+        const description = printedIndentedProduct(wrapped, item.amount, local, wordRows);
+        return description === item.description ? item : { ...item, description };
+      });
+    }
+  }
   return {
     ...row,
     fields,
@@ -382,8 +519,36 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   };
 }
 export function saveBody(row: PendingBill) {
+  if (needsReceiptConfirmation(row)) {
+    throw new Error("Confirm the receipt details before saving this bill.");
+  }
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
   const { title, total, currency, date, items } = row.fields;
+  const transcript = printedText(p.receiptText) || "";
+  const sourceItems = (p.items.length ? p.items : (p.reviewOnlyItems ?? []))
+    .map((item) => {
+      const quantity = "quantity" in item ? item.quantity : null;
+      const unitPrice = "unitPrice" in item ? item.unitPrice : null;
+      const priced =
+        typeof quantity === "number" &&
+        Number.isSafeInteger(quantity) &&
+        quantity > 0 &&
+        quantity <= 9999 &&
+        typeof unitPrice === "string" &&
+        /^\d{1,12}\.\d{2}$/.test(unitPrice) &&
+        cents(unitPrice) > 0 &&
+        quantity * cents(unitPrice) === cents(item.amount ?? "");
+      return {
+        description: item.description,
+        amount: item.amount ?? "",
+        ...(priced ? { quantity, unitPrice } : {}),
+      };
+    })
+    .map((raw) => printedUnits(raw, transcript))
+    .map((source) => ({
+      ...source,
+      ...(!row.edited.items ? { separateProduct: true } : {}),
+    }));
 
   return {
     expense: {
@@ -408,12 +573,9 @@ export function saveBody(row: PendingBill) {
       text: p.receiptText,
       ...(items.some(i=>i.amount.startsWith("-")) && p.discount ? {discount:p.discount,discountParts:p.discountParts} : {}),
       confidence: p.confidence,
-      items: (p.items.length ? p.items : p.reviewOnlyItems ?? []).map(({ description, amount }) => ({
-        description,
-        amount: amount ?? "",
-      })),
+      items: sourceItems,
       dateSource:
-        !row.edited.date && !p.billDate && date === row.date
+        !row.edited.date && !plausibleScanDate(p.billDate, row.date) && date === row.date
           ? "upload"
           : undefined,
       needsReview:
@@ -423,7 +585,7 @@ export function saveBody(row: PendingBill) {
           p.reviewOnlyItems?.length || items.some(i=>i.amount.startsWith("-")) || p.requiresReview ||
           p.itemAmountsNeedReview ||
           p.currencyWarning ||
-          !p.billDate ||
+          !plausibleScanDate(p.billDate, row.date) ||
           !total ||
           !items.length
         ),

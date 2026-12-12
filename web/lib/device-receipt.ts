@@ -1,8 +1,39 @@
+import { countedCashRegister, pesoSkuLines, pesoCashSettlement, printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
+import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
+import { settledRideSummary } from "../../shared/receipt-payment-summary";
+import { readReceiptSections } from "./receipt-section-read";
+import { corroboratedHeadingWord, stackedLogoSuggestion } from "./receipt-merchant-heading";
+import { corroboratedCashierDate, recoverLabeledDate } from "./receipt-date-evidence";
+import {recoverWordRows, layoutSuggestion, excludeIdentifierItems} from "./receipt-layout";
+import {recoverBalancedSequence} from "./receipt-balanced-sequence";
+import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
+import {secondaryPrint,beverageView} from './receipt-secondary-print';
+import {reconcileExtensions} from "./receipt-extension-consensus";
+import {productColumn} from "./receipt-product-column";
+import {guestColumn} from "./receipt-guest-column";
+import {contextualLabels,tenderEvidence,shiftedInvoice,counterDate,cashMenu} from "./receipt-context-repair";
+import { anchoredTable, excludeHeaderCharges } from "./receipt-anchored-table";
+import {counterSummary,stockSpelling} from "./receipt-counter-summary";
+import {checkedLayout} from "./receipt-checked-layout";
+import { tradingHeading, sectionTable, countedInclusiveCash, merchantDomain } from "./receipt-section-table";
+import {registerProof, offsetPriceColumn, datedGuestCheck} from "./receipt-register-proof";
+import {reconcileDescriptionColumn,reconcileBadges} from "./receipt-description-column";
+import { joinBrokenWords, recoverDetail, reviewOpticalTable } from "./receipt-optical-recovery";
+import { countedSale, printedInvoiceSuggestion, sizeSaleForReview } from "./receipt-counted-sale";
+import { exactCounterTax } from "./receipt-counter-tax";
+import { extendedCash, singlePack, alternatingFiscal, cashWithModifiers, inclusiveStockRows, registerReview, cleanMenuGlyphs } from "./receipt-register-review";
+import {balancedColumns,cashColumn,countedMenu,offsetMenu,printedFields} from "./receipt-balanced-columns";
+import {printedContext} from "./receipt-printed-context";
+import { departments, sidewaysTender, contactHeading, inclusiveCash, printedMenu, reviewInvoice, phoneTable, phonePrintHints, settledPrint, phoneSubtotal } from "./receipt-fresh-table";
+import { stationMenu } from "./receipt-station-menu";
+import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
+import { weightedBasket } from "./receipt-weighted-basket";
+import { receiptBoilerplate } from "../../shared/split-bill-experience";
 import {readUnitColumns} from "./receipt-unit-columns";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { readSeatTotals, readInclusiveExtensions, readGuestCheck, readTaxColumns, shiftedRegisterSummary } from "./receipt-tax-columns";
 import { joinedReceiptWord } from "./receipt-word-wrap";
-import { isPricedItemTitle } from "../../shared/split-bill-experience";
+import { isPricedItemTitle, receiptNonMerchantText } from "../../shared/split-bill-experience";
 import { trailingCountCardTable, ungroupedCashExtension, pricedCodeRegister, stockCodeRegister, pairedTaxRegister, matchesExactCashExtension, singleCashExtension, countedSettlement, settledWholeRegister, countedModifierTable, cardExtensionsForReview, inclusiveExtensionsForReview, wrappedCashForReview, splitTenderForReview, voucherRegisterForReview, netPromotionalTable, clippedCashTable, countedTaxTable, countedCashTable, discountedRegisterTable, matchesCountedTaxTable, matchesExtendedRegister, extendedRegisterTable, groupedItemsForReview, groupedChargeSummary, groupedPayableForReview, matchesPrintedCashTable, readGroupedCashTable } from "./receipt-printed-table";
 import { getExplicitEvidenceDates, suggestedUSPurchaseDate, singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { pesoPayableForReview, recoverQuantityTable } from "./printed-payable";
@@ -10,7 +41,8 @@ import { contradictsLocalizedTotal } from "./localized-photo-total";
 import { decimalReceiptSuggestion } from "./decimal-receipt";
 import { regionalSuggestion } from "./regional-receipt";
 import { deviceRegisterPreview, pairedRegisterText } from "../../shared/register-preview";
-import { orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
+import { alignReceiptPriceRows } from "../../shared/receipt-table-alignment";
+import { orderAndroidReceiptLines, orderReceiptOpticalLines } from "../../shared/receipt-optical-rows";
 import { readDamagedMenuRegister, readRegisterInvoice } from "./register-receipt-table";
 import { normalizeDeviceTextEvidence, type OpticalTextLine } from "../../shared/device-text-evidence";
 import { encodeLocalReceiptOcr, hasConflictingReceiptTotalReading } from "./local-receipt-ocr-envelope";
@@ -311,6 +343,24 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  // Registration validity ranges printed below the tax breakdown do not date
+  // the sale. Retain the optical text and any independent purchase timestamp.
+  if (result.currency === "PHP" && /^sales invoice$/im.test(text)) {
+    const taxStart = text.search(/^(?:zero[- ]rated|vat[- ]exempt) sales\b/im);
+    if (taxStart >= 0) {
+      const body = text.slice(0, taxStart);
+      const ranges = text.slice(taxStart).match(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\s*[-–]\s*\d{1,2}\/\d{1,2}\/\d{2,4}\b/g) ?? [];
+      if (result.billDate && ranges.some(range => range.split(/\s*[-–]\s*/).some(stamp =>
+          parseBillDateFromText(stamp)?.slice(0,10) === result.billDate?.slice(0,10))) &&
+          !body.split(/\r?\n/).some(line => parseBillDateFromText(line)?.slice(0,10) === result.billDate?.slice(0,10))) {
+        result.billDate = null;
+        result.disputedSaleDate = true;
+        result.requiresReview = true;
+        result.confidence = Math.min(result.confidence,45);
+      }
+      result.items = result.items.filter(item => !/^(?:zero[- ]rated|vat[- ]exempt) sales$/i.test(item.description.trim()));
+    }
+  }
   if (!result.billDate && !dateUncertain && !documentState && result.currency === "USD" && !result.currencyWarning) {
     const suggested = suggestedUSPurchaseDate(text) ??
       (/\b(?:[a-z]{3,9} ?\d{1,2}['’/]|\d{1,2}-[a-z]{3,9}-)\d{2}\b/i.test(text)
@@ -536,7 +586,245 @@ function printedServiceBreakdown(
   return subs === 1 && fees === 1;
 }
 
-export function parseDeviceReceipt(evidence: unknown, currency: string) {
+
+export function parseDeviceReceipt(evidence: unknown, currency: string): {preview: ReceiptPreviewResult; reliable: boolean} | null {
+  const result = parseDeviceBase(evidence, currency);
+  if (!result || result.reliable) return result;
+  const local = recoverRegister(result.preview);
+  const detail = evidence && typeof evidence === "object" && "detail" in evidence
+    ? normalizeDeviceTextEvidence(evidence.detail) : null;
+  const recovered = detail?.complete && detail.source === "google_mlkit"
+    ? registerDetail(local, orderReceiptOpticalLines(detail.opticalLines ?? [])) : local;
+  const suggested = layoutSuggestion(recoverBalancedSequence(recovered));
+  const primary = evidence && typeof evidence === "object" && "primary" in evidence
+    ? normalizeDeviceTextEvidence(evidence.primary) : null;
+  let preview = primary?.complete && primary.wordRows?.length
+    ? recoverWordRows(suggested, primary.wordRows) : suggested;
+  if (primary?.complete && primary.opticalLines?.length && preview.requiresReview &&
+      !preview.checkedLayout && (!preview.items.length || !preview.total)) {
+    const aligned = alignReceiptPriceRows(primary.opticalLines);
+    if (aligned.length) {
+      const recovered = recoverWordRows(preview, aligned);
+      const candidate = recovered.checkedLayout ? recovered : readReceiptSections(recovered, aligned);
+      if ((candidate.checkedLayout || candidate.sectionEvidence?.items) && candidate.total && candidate.items.length) preview = candidate;
+    }
+  }
+  if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout) {
+    preview = readReceiptSections(excludeIdentifierItems(preview, primary.wordRows), primary.wordRows, primary.opticalLines);
+  }
+  if (primary?.complete && primary.pagesRead === 1 && primary.totalPages === 1 && primary.wordRows &&
+      !preview.disputedSaleDate && !preview.currencyWarning && !preview.invoiceSuggestion &&
+      !preview.participants.length && !preview.splitAllocations.length && !classifyUnsettledPurchaseDocument(primary.text)) {
+    const fare = pesoTransitFare(primary.wordRows.map(r => r.text.trim()), currency);
+    if (fare && (!preview.total || preview.total === fare.total) && (!preview.billDate || preview.billDate === fare.date)) {
+      return {...result, reliable:false, preview:{...preview, merchantName:fare.merchant, billDate:fare.date,
+        items:fare.items, total:fare.total, currency:fare.currency, checkedLayout:"reconciled" as const,
+        requiresReview:true, itemAmountsNeedReview:true, sectionEvidence:fare}};
+    }
+  }
+  if (primary?.complete && primary.wordRows && preview.requiresReview) {
+    const heading = pesoStoreHeading(primary.wordRows, preview.merchantName);
+    if (heading) preview = {...preview, merchantName: heading};
+  }
+  if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout &&
+      !preview.currencyWarning && preview.currency === "PHP" && !preview.participants.length &&
+      !preview.splitAllocations.length && !preview.invoiceSuggestion && !preview.discount && !preview.tip && !preview.serviceCharge) {
+    const piece = printedPieceBasket(primary.wordRows.map(row => row.text.trim()),
+      evidence && typeof evidence === "object" && "pieceRows" in evidence ? evidence.pieceRows : undefined);
+    if (piece && (!preview.total || piece.total === preview.total)) {
+      // Keep an unreadable row editable. The server can fill its price only
+      // when a separate read identifies the same product and the sum agrees.
+      const complete = matchPieceBasket(piece, []);
+      return {...result,reliable:false,preview:{...preview, merchantName:piece.merchant,
+        total:piece.total,items:complete ?? piece.rows,requiresReview:true,itemAmountsNeedReview:true}};
+    }
+  }
+  if (primary?.complete && primary.pagesRead === 1 && primary.totalPages === 1 && primary.wordRows &&
+      preview.requiresReview && !preview.disputedSaleDate && !preview.currencyWarning &&
+      !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length && !preview.splitAllocations.length) {
+    const counted = countedCashRegister(primary.wordRows.map(row=>row.text));
+    if (counted && (!preview.total || preview.total === counted.total) && !preview.invoiceSuggestion &&
+        (!preview.billDate || preview.billDate.slice(0,10) === counted.date) && !preview.currencyMentions.some(c=>c !== counted.currency)) {
+      return {...result,reliable:false,preview:{...preview, currency:counted.currency,currencySource:"receipt_location",
+        total:counted.total,billDate:counted.date,items:counted.items,sectionEvidence:counted,requiresReview:true,itemAmountsNeedReview:true}};
+    }
+    const settlementTotal = pesoCashSettlement(primary.wordRows.map(row => row.text));
+    if (settlementTotal && (!preview.total || preview.total === settlementTotal) && !preview.invoiceSuggestion && !preview.currencyMentions.some(c => c !== "PHP")) {
+      const lines = pesoSkuLines(primary.wordRows.map(row => row.text), settlementTotal);
+      preview = {...preview, ...(lines ? {items:lines} : {}), currency:"PHP", currencySource:"receipt_location", total:settlementTotal,
+        requiresReview:true, itemAmountsNeedReview:true};
+    }
+    const localRegister = /VAT REG TIN:\s*\d{3}-\s*\d{3}-\s*\d{3}-\s*\d{3,5}\b/i.test(primary.text) &&
+      /\bPTU NO\./i.test(primary.text) && /\b(?:Manila|Makati|Cebu|Iloilo|Davao)\b/i.test(primary.text) &&
+      !preview.currencyMentions.length && !/[$€£¥]|\b(?:USD|EUR|SGD|HKD|AUD|CAD|JPY|KRW)\b/i.test(primary.text);
+    const cashSale = (preview.currency === "PHP" || localRegister) && printedCashSale(primary.wordRows.map(row => row.text.trim()));
+    if (cashSale && (!preview.total || preview.total === cashSale.total) && !preview.invoiceSuggestion) {
+      const view = evidence && typeof evidence === "object" && "dateView" in evidence ? normalizeDeviceTextEvidence(evidence.dateView) : null;
+      const date = corroboratedCashierDate(primary, view, preview.billDate);
+      const merchant = corroboratedHeadingWord(preview.merchantName, primary.wordRows.map(row => row.text));
+      preview = {...preview, ...(merchant ? {merchantName:merchant} : {}), ...(localRegister ? {currency:"PHP",currencySource:"receipt_location" as const} : {}), ...(date ? {billDate:date+"T00:00:00.000Z"} : {}), items:cashSale.items, total:cashSale.total, requiresReview:true, itemAmountsNeedReview:true};
+    }
+    const register = printedRegisterExtensions(primary.wordRows.map(row => row.text));
+    if (register && register.merchant && (!preview.total || preview.total === register.total) &&
+        (!preview.billDate || preview.billDate.slice(0,10) === register.date) && (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === register.total)) {
+      return {...result, reliable:false, preview:{...preview, merchantName:register.merchant, total:register.total,
+        billDate:register.date, currency:register.currency, items:register.items, sectionEvidence:{...register, merchant:register.merchant, printedCurrency:true},
+        requiresReview:true, itemAmountsNeedReview:true}};
+    }
+  }
+  if (primary?.complete && primary.opticalLines && currency === "PHP" && preview.currency === "PHP" &&
+      preview.requiresReview && !preview.checkedLayout && !preview.currencyWarning &&
+      !preview.participants.length && !preview.splitAllocations.length) {
+    const document = classifyUnsettledPurchaseDocument(primary.text);
+    const basket = (!document || document === "unverified_invoice") && countedPesoColumns(primary.opticalLines);
+    if (basket && (!preview.total || preview.total === basket.total) &&
+        (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === basket.total)) {
+      const evidence = {...basket, currency:"PHP"};
+      const rows = [...primary.opticalLines].sort((a,b) => a.box[1] - b.box[1]);
+      const seller = repeatedCompanyHeading(rows.map(row => row.text));
+      const merchantName = seller && /^(?:sales? inv[o0][i1l]ce|tax invoice)$/i.test(preview.merchantName ?? "")
+        ? seller : preview.merchantName;
+      return {...result, reliable:false, preview:{...preview, ...basket, merchantName, requiresReview:true,
+        itemAmountsNeedReview:true, sectionEvidence:evidence, ...(document ? {invoiceSuggestion:evidence} : {})}};
+    }
+  }
+  if (primary?.complete && primary.wordRows && currency === "PHP" && preview.currency === "PHP" &&
+      preview.requiresReview && !preview.currencyWarning && !preview.invoiceSuggestion && !preview.total &&
+      !preview.participants.length && !preview.splitAllocations.length) {
+    const document = classifyUnsettledPurchaseDocument(primary.text);
+    const retail = (!document || document === "unverified_invoice") ? pesoRetailSummary(primary.wordRows) : null;
+    if (retail && document === "unverified_invoice" && retail.items) {
+      // An invoice can contain readable goods and a payable even when Clover
+      // cannot verify settlement. Keep that evidence in the invoice review flow.
+      const invoiceSuggestion = {currency:"PHP", total:retail.total, items:retail.items};
+      return {...result, reliable:false, preview:{...preview, ...invoiceSuggestion, invoiceSuggestion, sectionEvidence:invoiceSuggestion,
+        requiresReview:true, itemAmountsNeedReview:true}};
+    }
+    if (retail && !document) preview = {...preview, total:retail.total, items:retail.items ?? preview.items,
+      requiresReview:true, itemAmountsNeedReview:true,
+      sectionEvidence:{currency:"PHP", total:retail.total, ...(retail.items ? {items:retail.items} : {})}};
+  }
+  if (primary?.complete && primary.wordRows?.length && preview.requiresReview && !preview.currencyWarning &&
+      !preview.total && !preview.invoiceSuggestion && !preview.participants.length && !preview.splitAllocations.length &&
+      !classifyUnsettledPurchaseDocument(primary.text)) {
+    const invoice = paidPesoInvoice(primary.wordRows);
+    if (invoice && (!preview.billDate || preview.billDate.slice(0, 10) === invoice.date)) {
+      preview = {...preview, total: invoice.total, items: invoice.items, currency: invoice.currency,
+        currencySource: "receipt_location", billDate: preview.disputedSaleDate ? preview.billDate : invoice.date + "T00:00:00.000Z",
+        requiresReview: true, itemAmountsNeedReview: true,
+        sectionEvidence: {currency: invoice.currency, total: invoice.total, items: invoice.items},
+        ...(invoice.paid ? {checkedLayout: "reconciled" as const} : {})};
+    }
+  }
+  if (primary?.source === "google_mlkit" && preview.requiresReview && preview.checkedLayout && primary.opticalLines) {
+    const merchant = stackedLogoSuggestion(preview.merchantName, primary.opticalLines);
+    if (merchant) preview = { ...preview, merchantName: merchant };
+  }
+  if (primary?.complete && primary.source === "google_mlkit" && preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate &&
+      evidence && typeof evidence === "object" && "dateView" in evidence) {
+    const view = normalizeDeviceTextEvidence(evidence.dateView);
+    const date = view?.complete && view.source === primary.source ? recoverLabeledDate(primary.text, view.text) : null;
+    if (date) return {...result, reliable:false, preview:{...preview,billDate:date+"T00:00:00.000Z",requiresReview:true}};
+  }
+  const settlement = primary?.complete && primary.opticalLines && settledRideSummary(primary.opticalLines);
+  if (settlement && !preview.participants.length && !preview.splitAllocations.length) {
+    // Preserve the original OCR for audit. Charges inside the component
+    // invoices are already included in the settled summary.
+    preview = {...preview, merchantName: settlement.merchant ?? preview.merchantName,
+      ...(settlement.currency ? {currency: settlement.currency, currencySource: "receipt_location" as const,
+        currencyWarning: null, currencyMentions: settlement.printedCurrency ? [settlement.currency] : []} : {}),
+      items: settlement.items, total: settlement.total, subtotal: null, tax: null, discount: null,
+      tip: null, serviceCharge: null, rounding: null, invoiceSuggestion: undefined,
+      reviewOnlyItems: undefined, sectionEvidence: undefined, requiresReview: true};
+  }
+  return preview === result.preview ? result : { ...result, preview };
+}
+
+function parseDeviceBase(evidence: unknown, currency: string) {
+  const result = parsePrimaryReceipt(evidence, currency);
+  if (!result || result.reliable) return result;
+  const primary = tradingHeading(checkedLayout(result.preview),readLocalReceiptOcrText(result.preview.receiptText)??"");
+  const preview = evidence && typeof evidence === "object" && "detail" in evidence
+    ? recoverDetail(primary, evidence.detail)
+    : primary;
+  const raw = evidence && typeof evidence==="object" && "primary" in evidence ? normalizeDeviceTextEvidence(evidence.primary)?.text : undefined;
+  const baseTable = contextualLabels(tenderEvidence(excludeHeaderCharges(anchoredTable(joinBrokenWords(preview))),raw));
+  const secondary=evidence && typeof evidence==="object" && "detail" in evidence ? normalizeDeviceTextEvidence(evidence.detail) : null;
+  const invoice=productColumn(shiftedInvoice(baseTable),secondary);
+  const summary=counterSummary(secondary?.complete ? cashMenu(counterDate(guestColumn(invoice,secondary),secondary.text),secondary) : invoice);
+  const detailText =
+    secondary?.complete && secondary.source === "google_mlkit"
+      ? orderReceiptOpticalLines(secondary.opticalLines ?? [])
+      : "";
+  const paired = detailText
+    ? secondaryPrint(stockSpelling(summary, detailText), detailText)
+    : summary;
+  const labels =
+    evidence && typeof evidence === "object" && "labelView" in evidence
+      ? normalizeDeviceTextEvidence(evidence.labelView)
+      : null;
+  const table =
+    labels?.complete && labels.source === "google_mlkit"
+      ? beverageView(
+          paired,
+          orderReceiptOpticalLines(labels.opticalLines ?? []),
+        )
+      : paired;
+  if(evidence && typeof evidence==="object" && "extensionViews" in evidence)return {...result,preview:reconcileExtensions(table,evidence.extensionViews)};
+  if(evidence && typeof evidence==="object" && "badgeViews" in evidence)return {...result,preview:reconcileBadges(table,evidence.badgeViews)};
+  return { ...result, preview: evidence && typeof evidence === "object" && "primary" in evidence && "detail" in evidence
+    ? reconcileDescriptionColumn(table,evidence.primary,evidence.detail) : table };
+}
+function parsePrimaryReceipt(evidence:unknown,currency:string) {
+  const result=readDeviceReceipt(evidence,currency);
+  if(!result?.preview||result.reliable)return result;
+  const p=printedContext(result.preview,result.preview.receiptText,undefined,undefined,true);
+  const text=readLocalReceiptOcrText(p.receiptText);
+  if (!text || p.invoiceSuggestion) return { ...result, preview: p };
+  const invoice = printedInvoiceSuggestion(p, text);
+  if (invoice) return { ...result, reliable: false, preview: {
+    ...invoice, billDate: hasUncertainPhotoDate(p.receiptText) ? null : invoice.billDate,
+  }};
+  if (classifyUnsettledPurchaseDocument(text)) return { ...result, preview: p };
+  const fields=printedFields(p,text);
+  const corrected = merchantDomain(
+    hasUncertainPhotoDate(p.receiptText)
+      ? { ...fields, billDate: p.billDate }
+      : datedGuestCheck(fields, text),
+    text,
+  );
+  const optics = readReceiptOpticalEvidence(p.receiptText);
+  const section =
+    countedInclusiveCash(corrected, text) ??
+    sectionTable(corrected, text, optics);
+  if (section) return { ...result, reliable: false, preview: section };
+  const register = !hasConflictingReceiptTotalReading(optics) && !hasConflictingCashSettlement(text)
+    ? registerProof(corrected, text) ?? offsetPriceColumn(corrected,text,optics) : null;
+  const sale = register ?? reviewOpticalTable(corrected,text,optics) ?? countedSale(corrected, text) ?? sizeSaleForReview(corrected,text);
+  if (sale) return { ...result, reliable: false, preview: {
+    ...sale, billDate: hasUncertainPhotoDate(p.receiptText) ? null : sale.billDate,
+  }};
+  const table = exactCounterTax(corrected, text) ??
+    extendedCash(corrected, text) ??
+    singlePack(corrected, text) ??
+    alternatingFiscal(corrected, text) ??
+    cashWithModifiers(corrected, text) ??
+    inclusiveStockRows(corrected, text) ??
+    offsetMenu(corrected,readReceiptOpticalEvidence(p.receiptText)) ??
+    countedMenu(corrected, text) ??
+    cashColumn(corrected, text) ??
+    balancedColumns(corrected, text) ??
+    registerReview(corrected, text);
+  if(table && editableReceiptItems(corrected).length && corrected.total){
+    // Never replace a complete breakdown just because another table also balances.
+    const existing=editableReceiptItems(corrected);
+    const same=existing.length===table.items.length && existing.every((i,k)=>Number(i.amount)===Number(table.items[k].amount));
+    if(!same || !table.items.every((i,k)=>existing[k].description.trim().startsWith(i.description)))return {...result,preview:cleanMenuGlyphs(corrected)};
+  }
+  const candidate=cleanMenuGlyphs(table??corrected);
+  return {...result,preview:hasUncertainPhotoDate(p.receiptText)?{...candidate,billDate:p.billDate}:candidate};
+}
+function readDeviceReceipt(evidence: unknown, currency: string) {
   if (!evidence || typeof evidence !== "object" || !("primary" in evidence)) return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
   if (!primary?.text) return null;
@@ -546,9 +834,36 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
   if (paired) return {preview:paired, reliable:Boolean((paired.billDate || !primary.opticalLines?.some(line=>singleReceiptDate(line.text))) && !paired.itemAmountsNeedReview &&
     !paired.currencyWarning && editableReceiptItems(paired).length)};
   const lines = primary.opticalLines ?? [];
-  const text = lines.length ? orderReceiptOpticalLines(lines) : primary.text;
+  const text = !lines.length ? primary.text : primary.source === "google_mlkit"
+    ? orderAndroidReceiptLines(lines, primary.wordRows) : orderReceiptOpticalLines(lines);
   const source = encodeLocalReceiptOcr({engine:primary.source, text, opticalLines:lines});
   const original = singleReadReceiptPreview(source, currency);
+  const printed = reviewInvoice(original,text,currency) ??
+    departments(original,text) ??
+    sidewaysTender(original) ??
+    inclusiveCash(original,text) ??
+    printedMenu(original,text) ??
+    settledPrint(original, text) ??
+    phoneSubtotal(original, text) ??
+    phoneTable(original,text);
+  if (printed) return {preview: printed, reliable: false};
+  const menu = stationMenu(original, text.trim());
+  if (menu) return { preview: menu, reliable: false };
+  // An exact scale extension and cash change can recover a bad barcode
+  // price offline. Keep it editable and require the independent server read.
+  const basket = weightedBasket(text);
+  if (basket && original.total === basket.total && original.subtotal === basket.total &&
+      original.discount === basket.discount && !original.currencyWarning &&
+      !original.tax && !original.serviceCharge && !original.tip && !original.rounding &&
+      !original.participants.length && !original.splitAllocations.length && !original.reviewOnlyItems?.length) {
+    const heading = text.trim().split(/\r?\n/)[0];
+    const merchantName = receiptBoilerplate(original.merchantName) &&
+      /^[a-z][a-z *·&'.-]{3,48}$/i.test(heading) && !paymentAsMerchant(heading)
+      ? heading : original.merchantName;
+    return {preview:{...original, merchantName,
+      items:basket.items.map(({description,amount})=>({description,amount})),
+      requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(45,original.confidence)},reliable:false};
+  }
   const columns = readUnitColumns(original);
   if (columns) return {preview:columns,reliable:false};
   const preview = recoverWrappedDescriptions(original, lines);
@@ -587,21 +902,23 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
         return {preview:{...preview,billDate:date,requiresReview:true,confidence:Math.min(preview.confidence,45)},reliable:false};
     }
   }
-  return {preview,reliable};
+  return {preview: reliable ? preview : contactHeading(phonePrintHints(preview, text), text), reliable};
 }
 
 // Missing participants and an absent printed date can be resolved locally.
 // Spend a visual request only for unresolved purchase evidence.
 // A balanced tender slip can still have a payment label in place of the shop.
 export function paymentAsMerchant(name?:string|null) {
-  return /^(?:eft\s+)?(?:debit|credit)\s+(?:card|tend(?:er)?|pay(?:ment)?)\b|\b(?:debit|credit)\s+card[a-z]{0,2}$/i.test(name?.trim() ?? "");
+  return receiptBoilerplate(name) || /^(?:eft\s+)?(?:debit|credit)\s+(?:card|tend(?:er)?|pay(?:ment)?)\b|\b(?:debit|credit)\s+card[a-z]{0,2}$/i.test(name?.trim() ?? "");
 }
 
 export function needsReceiptPhotoBackup(preview:ReceiptPreviewResult) {
   const text=readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
-  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(text)) return false;
+  // A return policy below settlement is not a refund transaction.
+  const policyFree = withoutSurveyDisclaimer(text).replace(/^(?:strictly +)?no (?:cash )?refund[s]?[.! ]*$/gim, "");
+  if(classifyUnsettledPurchaseDocument(text) || /\b(?:void|refund)\b/i.test(policyFree)) return false;
   const quality=assessReceiptPreviewQuality({...preview,requiresReview:false});
-  if (paymentAsMerchant(preview.merchantName)) return true;
+  if (paymentAsMerchant(preview.merchantName) || receiptNonMerchantText(preview.merchantName ?? null, text)) return true;
   // Skip the paid read only for an exact printed merchant and an
   // independently balanced cash extension. Keep uncertain dates routed.
   const lines = readReceiptOpticalEvidence(preview.receiptText);

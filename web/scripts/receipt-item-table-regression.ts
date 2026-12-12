@@ -401,6 +401,11 @@ assert.equal(parseReceiptPhotoText(weakDate("June 30, 2023")).billDate?.slice(0,
 
 const trailingMoney: OpticalTextLine = {text:"120.00 USD", box:[.5,.1,.8,.15], alternatives:[{text:"720.00 USD",confidence:.90}],confidence:.96};
 const totalLabel: OpticalTextLine = {text:"Bill Total",box:[.1,.1,.35,.15]};
+for (const [text, conflict] of [["120. 00 USD", false], ["121. 00 USD", true]] as const) {
+  assert.equal(hasConflictingReceiptTotalReading([totalLabel, {
+    ...trailingMoney, alternatives: [{text, confidence: .90}],
+  }]), conflict);
+}
 assert.ok(hasConflictingReceiptTotalReading([totalLabel, trailingMoney]));
 assert.ok(hasConflictingReceiptTotalReading([totalLabel, {...trailingMoney,text:"120.00"}, {text:"USD",box:[.85,.1,.95,.15]}]));
 assert.ok(!hasConflictingReceiptTotalReading([{...totalLabel,text:"Coffee"}, trailingMoney]));
@@ -863,7 +868,10 @@ assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...lin
   assert.equal(fallback?.suggestion?.requiresReview,true);
   assert.equal(fallback?.suggestion?.itemAmountsNeedReview,true);
   assert.equal(deviceBillRead(partial,"PHP",Buffer.from("wrong")),null);
-  assert.equal(deviceBillRead({...partial,witness:primary},"PHP",bytes),null);
+  const disputed = deviceBillRead({...partial,witness:primary},"PHP",bytes);
+  assert.equal(disputed?.verified, null);
+  assert.equal(disputed?.suggestion, null);
+  assert.ok(disputed?.fieldEvidence?.receiptText);
   const pair = {primary,witness:primary,sha256};
   const preview = reconciledDeviceBill(pair,"PHP",bytes);
   assert.equal(preview?.merchantName,"Green Cafe");
@@ -2919,6 +2927,13 @@ assert.equal(
 );
 assert.equal(receiptQuarterTurn(sideways.slice(0, 8)), 0);
 assert.equal(receiptQuarterTurn(tilted), 0);
+const offsetPayment = ["Product","Price","Total","Grand Total","1.00","2.00","3.00","6.00","6.00"].map((text,i)=>{
+  const y=i===8 ? .43 : i===1 || i>=4 ? .18 : .71;
+  return {text,confidence:.9,box:[i/10,y,i/10+.02,y+.12] as [number,number,number,number]};
+});
+assert.equal(receiptQuarterTurn(offsetPayment),90);
+assert.equal(receiptQuarterTurn(offsetPayment.map(l=>({...l,box:[l.box[0],1-l.box[3],l.box[2],1-l.box[1]]}))),270);
+assert.equal(receiptQuarterTurn(offsetPayment.slice(1)),0);
 assert.equal(
   verifiedTaxBasket(
     cooking,
@@ -3845,8 +3860,12 @@ import {
   assert.equal(paired?.tax, "1.40");
   const detailed = preservePrintedCharges(paired!, levy);
   assert.equal(detailed.tax, null);
-  assert.deepEqual(detailed.items.slice(-2).map(i => i.amount), ["1.00", "0.40"]);
+  assert.deepEqual(detailed.items.slice(-3).map(i => i.amount), ["1.00", "0.40", "2.00"]);
+  assert.equal(detailed.serviceCharge, null);
   assert.equal(editableReceiptItems(detailed).length, 5);
+  assert.deepEqual(editableReceiptItems(detailed).slice(-3).map(i=>i.description), ["Sales Tax 5%", "CITY Tax 2%", "Service 10%"]);
+  const disputed = preservePrintedCharges(paired!, {...levy,receiptText:opticalText(levyText.replace("City Tax 2%","City Tax 9%"))});
+  assert.equal(disputed.items.at(-1)?.description,"CITY Tax");
   assert.equal(paired?.serviceCharge, "2.00");
   assert.equal(paired?.items[0].quantity, 2);
   assert.equal(matchingLevyReceipt(levy, levy), null);
@@ -4885,6 +4904,16 @@ import { recoverInclusiveFee } from "../lib/receipt-amount-due";
     line_items: [{ description: "Burger", amount: 6.10 }, { description: "Tea", amount: 4 }],
   };
   const first = read(text.replace("5.90", "6.10"));
+  const withBurger = (amount:number)=>({...visual,line_items:[{description:"Burger",amount},visual.line_items[1]]});
+  assert.equal(recoverInclusiveFee(first,read(phone),withBurger(6)).total,"11.00");
+  assert.equal(recoverInclusiveFee(first,read(phone),withBurger(9)),first);
+  const menu = (price:string, last="Coffee") => read(text.replace("5.90",price).replace("Tea 4.00","Tea 1.00\n"+last+" 3.00"));
+  const prefix = {...visual,line_items:[visual.line_items[0],{description:"Tea",amount:1}]};
+  const primary=menu("6.10");
+  assert.equal(recoverInclusiveFee(primary,menu("6.00"),prefix).items[2]?.description,"Coffee");
+  assert.equal(recoverInclusiveFee(primary,menu("6.00","Waffle"),prefix),primary);
+  const conflict={...prefix,line_items:[...prefix.line_items,{description:"Water",amount:null}]};
+  assert.equal(recoverInclusiveFee(primary,menu("6.00"),conflict),primary);
   const recovered = recoverInclusiveFee(first, read(phone), visual);
   assert.equal(recovered.total, "11.00");
   assert.equal(recovered.items[0].amount, "6.00");
@@ -5045,4 +5074,18 @@ import { receiptUpsideDown } from "../lib/receipt-progressive.server";
     ),
     false,
   );
+}
+{
+  const box = (text:string,x:number,y:number,w:number,h:number) => ({
+    text,box:[x,y,x+w,y+h] as [number,number,number,number],confidence:.95,
+  });
+  const tiltedCash = [
+    ...["Cash","Tax","Food Subtotal","Bar Subtotal","Order","Table","Server","Bistro"].map(
+      (s,i)=>box(s,.05+i*.1,.25,.03,.15)),
+    ...["20.00","1.00","9.00","0.00"].map((s,i)=>box(s,.05+i*.1,.74,.04,.055)),
+  ];
+  assert.equal(receiptQuarterTurn(tiltedCash),270);
+  assert.equal(receiptQuarterTurn(tiltedCash.map(l=>({...l,box:[l.box[0],1-l.box[3],l.box[2],1-l.box[1]]}))),90);
+  assert.equal(receiptQuarterTurn(tiltedCash.map(l=>l.text==="Tax"?{...l,text:"Guests"}:l)),0);
+  assert.equal(receiptQuarterTurn([...tiltedCash.slice(0,-1),box("0.00",.35,.21,.04,.055)]),0);
 }

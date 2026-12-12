@@ -35,6 +35,14 @@ const toIsoDate = (year: number, month: number, day: number) => {
 };
 
 export const normalizePrintedMonth = (sourceText: string) => {
+  // A shopping centre unit range such as #04-02/14, #04-32/33
+  // is not a transaction date. Mask only the range in the date reader.
+  sourceText = sourceText.replace(/#\d{1,3}-\d{1,4}\/\d{1,4}, *#?\d{1,3}-\d{1,4}\/\d{1,4}\b/g, " ");
+  // POS dates can use a dotted abbreviation between two hyphens. Preserve
+  // surrounding text so expiry and permit labels still apply to the date.
+  sourceText = sourceText.replace(/(?<![\p{L}\d_-])(\d{1,2})-([A-Za-z]{3,9})\.?-(20\d{2}|\d{2})(?![\p{L}\d_-])/gu,
+    (raw, day: string, month: string, year: string) =>
+      monthIndexes.has(month.toLowerCase()) ? [day, month, year].join(" ") : raw);
   // Correct a zero inside a printed month only in a complete date.
   // The month dictionary and calendar check still reject invalid dates.
   return sourceText.replace(/\b(\d{1,2}[ \t]+)([a-z0]{3,9})(?=,?[ \t]+20\d{2}\b)/gi,
@@ -95,7 +103,7 @@ export function hasOnlyAmbiguousNumericDates(text: string, matches = validNumeri
 }
 
 const purchaseDateLabel = /\b(?:purchase|transaction|sale|order)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)\b|\b(?:purchased|sold)\s+(?:on|at)\b/iu;
-const otherDateLabel = /\b(?:re\s*-?\s*printed|printed|expires|validity|promo expiry)(?=\s*[:：])|\b(?:(?:re\s*-?\s*print(?:ed)?|print(?:ed)?|payment|settlement|posting|posted|terminal(?: local)?|authorization|authorisation|processing|expiry|expiration|due|invoice)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)|(?:re\s*-?\s*printed|printed|paid|settled|posted|authorized|authorised)\s+(?:on|at)|valid\s+(?:until|through|thru|to)|(?:offer|promo(?:tion)?|coupon|voucher)\s+expires|expires(?:\s+on)?|date\s+issued|date\s+of\s+birth)\b/iu;
+const otherDateLabel = /\b(?:re\s*-?\s*printed|printed|expires|validity|promo expiry)(?=\s*[:：])|\b(?:(?:re\s*-?\s*print(?:ed)?|print(?:ed)?|payment|settlement|posting|posted|terminal(?: local)?|authorization|authorisation|processing|expiry|expiration|due|invoice)\s+(?:date(?:\s*(?:and|\/|&)\s*time)?|time|timestamp)|(?:re\s*-?\s*printed|printed|paid|settled|posted|authorized|authorised)\s+(?:on|at)|returns?(?: with receipt)? (?:by|until|through|thru)|(?:valid|good)\s+(?:until|through|thru|to)|(?:offer|promo(?:tion)?|coupon|voucher)\s+(?:expires|ends)|expires(?:\s+on)?|date\s+issued|date\s+of\s+birth)\b/iu;
 const ordinaryDateLabel = /\b(?:date(?:\s*(?:and|\/|&)\s*time)?)\s*[:：]/iu;
 const dateLabels = new RegExp(
   [purchaseDateLabel, otherDateLabel, ordinaryDateLabel].map(pattern => pattern.source).join("|"), "giu",
@@ -262,7 +270,11 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
     /\b\d{1,6}[ \t]+[^\n]{1,55}\b(?:st|street|ave|avenue|rd|road|blvd|drive|dr|hwy|lane|ln)\b/i;
   const address = street.test(header);
   const phoneNumber = phone.test(header);
-  const strong = hasState && (phoneNumber || address);
+  // A register may omit the ZIP. Require a city and uppercase US state,
+  // the domestic phone on the following line, and a dated customer copy.
+  const statePhone = /^[A-Z][A-Za-z .'-]+, (?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\r?\n\(?[2-9]\d{2}\)?[ .-]+\d{3}[ .-]+\d{4}$/m;
+  const datedCopy = /^customer copy\r?\n\d{1,2}\/\d{1,2}\/20\d{2} [0-1]?\d:[0-5]\d(?::[0-5]\d)? [AP]M$/im;
+  const strong = (hasState && (phoneNumber || address)) || (statePhone.test(header) && datedCopy.test(header));
   // Weaker regional clues are usable only if a second reader agrees.
   const supported =
     corroborated &&
@@ -272,12 +284,18 @@ export function suggestedUSPurchaseDate(text: string, corroborated = false) {
         /, *[A-Z]{2}\.? *$/m.test(header) &&
         /\b(?:table|guests?)\b/i.test(header)));
   if (!strong && !supported) return null;
+  return reviewUSNumericDate(text, corroborated && hasState);
+}
+
+// Call only after establishing US location independently. This remains a
+// review suggestion because both calendar orders are valid.
+export function reviewUSNumericDate(text: string, allowRepeated = false) {
   const dates = validNumericReceiptDates(text);
   if (
     !dates.length ||
     !hasOnlyAmbiguousNumericDates(text, dates) ||
     dates.some((match) => match[0] !== dates[0][0]) ||
-    (dates.length > 1 && (!corroborated || !hasState))
+    (dates.length > 1 && !allowRepeated)
   )
     return null;
   const [token, month, separator, day, year] = dates[0];
@@ -309,7 +327,14 @@ export function singlePrintedPurchaseDate(text: string) {
     .replace(/\b([a-z]{3,9} *\d{1,2})[°’'] *(\d{2})(?=\s+\d{1,2}:\d{2})/gi, "$1'$2")
     .replace(/\b([a-z]{3,9} \d{1,2}),(?=20\d\d\b)/gi, "$1, ")
     .replace(/\b(\d{1,2})-([a-z]{3,9})-(20\d{2})(?=\b)/gi, "$1 $2 $3");
-  const dates = getExplicitEvidenceDates(normalized);
+  // OCR may read the second slash on a register timestamp as a comma.
+  // Only the labeled clock line is eligible. Both possible dates still go
+  // through calendar validation and the existing ambiguity checks.
+  const timestampText = normalized.replace(
+    /^(date\s*\/\s*time\s*:?\s*)(\d{1,2}\/\d{1,2}),(20\d{2}|\d{2})(?=[ \t]+(?:[01]?\d|2[0-3]):[0-5]\d[ \t]*$)/gim,
+    "$1$2/$3",
+  );
+  const dates = getExplicitEvidenceDates(timestampText);
   const clocks = normalized.matchAll(
     /\b(?:(\d{1,2})[ -]?([a-z]{3,9})[ -]|([a-z]{3,9})[ ]?(\d{1,2})['’/])(\d{2})(?=\s+(?:[01]?\d|2[0-3]):[0-5]\d)/gi,
   );
@@ -403,4 +428,174 @@ export function corroboratedRegisterDay(
   if ([a, b].every((t) => !validNumericReceiptDates(t).length && compact(t)))
     return visual + "T00:00:00.000Z";
   return null;
+}
+
+// A policy effective date in the footer is unrelated to a sale timestamp
+// immediately above a ticket number. Require the same timestamp in both
+// reads and a matching YYMMDD prefix on the independently printed ticket.
+export function pairedTicketDate(a: string, b: string) {
+  const stamp = (text: string) => {
+    if (otherDateLabel.test(text)) return null;
+    const rows = text
+      .trim()
+      .split(/\r?\n/)
+      .map((row) => row.trim());
+    const tickets = rows.flatMap((row, i) =>
+      /^ticket *: *\d{9,14}$/i.test(row) ? [i] : [],
+    );
+    if (tickets.length !== 1 || tickets[0] < 1 || tickets[0] > 12) return null;
+    const index = tickets[0];
+    const time = rows[index - 1].replace(
+      /^([A-Za-z]{2,6}) +([a-z]{1,5})(?= +\d)/,
+      "$1$2",
+    );
+    if (
+      !/^[a-z]{3,9} +\d{1,2}, +20\d\d +\d{1,2}:[0-5]\d(?: *[ap]m)?$/i.test(time)
+    )
+      return null;
+    const date = singlePrintedPurchaseDate(time);
+    const ticket = rows[index].replace(/\D/g, "");
+    if (!date || !ticket.startsWith(date.slice(2, 10).replace(/-/g, "")))
+      return null;
+    return { date, ticket, time: time.toLowerCase() };
+  };
+  const left = stamp(a),
+    right = stamp(b);
+  return left &&
+    right &&
+    left.ticket === right.ticket &&
+    left.time === right.time
+    ? left.date
+    : null;
+}
+
+// Two optical reads sometimes disagree only on the second slash of a
+// timestamp. Require an unambiguous day, the same nearby clock, different
+// replacement glyphs and no competing printed date. Suggest for review.
+export function pairedBrokenDate(a: string, b: string) {
+  const read = (text: string) => {
+    if (
+      otherDateLabel.test(text) ||
+      validNumericReceiptDates(text).length ||
+      getExplicitEvidenceDates(text).length
+    )
+      return null;
+    const found = [
+      ...text
+        .replace(/\b[il](?=[0-2]:[0-5]\d *[ap]m\b)/gi, "1")
+        .matchAll(
+          /\b(0?[1-9]|1[012])\/(1[3-9]|2\d|3[01])(\d)(20\d\d)\b[^\n]{0,40}\n[^\n]{0,42}?\b((?:0?[1-9]|1[0-2]):[0-5]\d *[AP]M)\b/gi,
+        ),
+    ];
+    if (found.length !== 1) return null;
+    const [, month, day, separator, year, time] = found[0];
+    const date =
+      year + "-" + month.padStart(2, "0") + "-" + day + "T00:00:00.000Z";
+    return Number.isFinite(Date.parse(date)) &&
+      new Date(date).toISOString() === date
+      ? { date, time, separator }
+      : null;
+  };
+  const x = read(a),
+    y = read(b);
+  return x &&
+    y &&
+    x.date === y.date &&
+    x.time === y.time &&
+    x.separator !== y.separator
+    ? x.date
+    : null;
+}
+
+// A checkable Australian business number and local address establish the
+// day-first convention. Only accept one dated register timestamp per image.
+export function australianRegisterDate(text: string) {
+  const match=/^ABN\s*:?\s*((?:\d[ \t]*){11})$/im.exec(text);
+  if (!match || !/\b(?:NSW|VIC|QLD|TAS|WA|SA|NT|ACT)\b[ \t,\n]+\d{4}\b/.test(text))return null;
+  const digits=match[1].replace(/\s/g,"");
+  const weights=[10,1,3,5,7,9,11,13,15,17,19];
+  if (weights.reduce((sum,w,i)=>sum+w*(Number(digits[i])-(i===0?1:0)),0)%89!==0)return null;
+  const dates=[...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/g)];
+  if (dates.length!==1 || getExplicitEvidenceDates(text.replace(dates[0][0], "")).length || !/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[AP]M)?\s+\d{1,2}\/\d{1,2}\/20\d{2}$/im.test(text))return null;
+  return toIsoDate(Number(dates[0][3]),Number(dates[0][2]),Number(dates[0][1]));
+}
+
+// A printed weekday can resolve a numeric month/day without guessing the
+// locale. Require a single dated sale timestamp and only one calendar match.
+export function weekdayPurchaseDate(text: string) {
+  const match = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(\d{1,2})\/(\d{1,2})\/(20\d{2})\s+(?:[01]?\d|2[0-3]):[0-5]\d(?:\s+[AP]M)?$/im.exec(text);
+  if (!match || validNumericReceiptDates(text).length !== 1 || otherDateLabel.test(text) ||
+      /\b(?:expir(?:y|es|ation)|valid until|reprint|due date|delivery date|reservation)\b/i.test(text)) return null;
+  const weekday = ["sun","mon","tue","wed","thu","fri","sat"].indexOf(match[1].toLowerCase());
+  const year=Number(match[4]),a=Number(match[2]),b=Number(match[3]);
+  if (getExplicitEvidenceDates(text.replace(match[0], " ")).length) return null;
+  const dates=[...new Set([toIsoDate(year,a,b),toIsoDate(year,b,a)])].filter((iso): iso is string => !!iso && new Date(iso+"T12:00:00Z").getUTCDay()===weekday);
+  return dates.length === 1 ? dates[0]+"T00:00:00.000Z" : null;
+}
+
+// Request a second local view only for a damaged, explicitly labeled date.
+// A replacement must be printed clearly on that view and share the other
+// components with the original. Both readings remain in the optical evidence.
+export function damagedDateStamp(text: string) {
+  if (otherDateLabel.test(text) || validNumericReceiptDates(text).length)
+    return null;
+  const dates = [
+    ...text.matchAll(/^date\s*:\s*([\dO]{1,3})\/(\d{1,2})\/(20\d{2})\b/gim),
+  ];
+  if (
+    dates.length !== 1 ||
+    !/O/i.test(dates[0][1]) ||
+    Number(dates[0][2]) <= 12
+  )
+    return null;
+  return dates[0];
+}
+export function recoverLabeledDate(primary: string, detail: string) {
+  const damaged = damagedDateStamp(primary);
+  if (!damaged || otherDateLabel.test(detail)) return null;
+  const stamps = [
+    ...detail.matchAll(/^date\s*:\s*(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/gim),
+  ];
+  if (stamps.length !== 1 || validNumericReceiptDates(detail).length !== 1)
+    return null;
+  const [, month, day, year] = stamps[0];
+  if (
+    day !== damaged[2] ||
+    year !== damaged[3] ||
+    ![damaged[1].replace(/O/gi, ""), damaged[1].replace(/O/gi, "0")].includes(
+      month,
+    )
+  )
+    return null;
+  return toIsoDate(Number(year), Number(month), Number(day));
+}
+
+type OpticalEvidence = import("../../shared/device-text-evidence").DeviceTextEvidence;
+const monthStamp = /^[A-Za-z]{3,9}\s+\d{1,2},?\s+20\d{2}$/;
+const saleClock = /\b(?:[01]?\d|2[0-3]):\s*[0-5]\d:\s*[0-5]\d\b/;
+
+export function cashierDateBand(primary: OpticalEvidence) {
+  const dates = primary.opticalLines?.filter(line => monthStamp.test(line.text.trim()));
+  if (!primary.complete || primary.totalPages !== 1 || dates?.length !== 1) return null;
+  const row = dates[0], height = row.box[3] - row.box[1];
+  if (!height || row.confidence == null || row.confidence >= .82) return null;
+  const cashier = primary.wordRows?.some(line => /^cashier\b/i.test(line.text) &&
+    line.box[3] <= row.box[3] && row.box[1] >= line.box[1] && row.box[1] - line.box[3] < .06);
+  const stamp = primary.wordRows?.find(line => line.text.includes(row.text.trim()) && saleClock.test(line.text));
+  if (!cashier || !stamp) return null;
+  return {row, clock:stamp.text.match(saleClock)![0].replace(/\s/g,""),
+    top:Math.max(0,row.box[1]-height*2), bottom:Math.min(1,row.box[3]+height)};
+}
+
+export function corroboratedCashierDate(primary: OpticalEvidence, view: OpticalEvidence | null, original: string | null) {
+  if (!view?.complete || view.totalPages !== 1 || view.source !== primary.source || !original) return null;
+  const band = cashierDateBand(primary);
+  if (!band || !view.text.replace(/\s*:\s*/g,":").includes(band.clock) ||
+      /permit|accred|expir|issued/i.test(view.text)) return null;
+  const rows = view.opticalLines?.filter(line => monthStamp.test(line.text.trim()));
+  if (rows?.length !== 1 || rows[0].confidence == null || rows[0].confidence <= band.row.confidence!) return null;
+  const dates = getExplicitEvidenceDates(view.text);
+  const date = dates.length === 1 && dates[0];
+  return date && date.slice(5) === original.slice(5,10) &&
+    getExplicitEvidenceDates(band.row.text)[0] === original.slice(0,10) ? date : null;
 }

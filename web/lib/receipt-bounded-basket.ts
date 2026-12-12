@@ -18,6 +18,10 @@ const fee =
 // subtotal, never a subset selected for its sum. Postal codes, table IDs,
 // timestamps and suggested tips outside the basket are not purchases.
 export function recoverBoundedBasket(p: Bill): Bill {
+  return readBasket(p, false);
+}
+
+function readBasket(p: Bill, paired: boolean): Bill {
   if (
     !p.total ||
     !p.subtotal ||
@@ -28,7 +32,7 @@ export function recoverBoundedBasket(p: Bill): Bill {
     p.splitAllocations.length ||
     p.reviewOnlyItems?.length ||
     [p.tip, p.rounding, p.discount].some(Number) ||
-    editableReceiptItems(p).length
+    (!paired && editableReceiptItems(p).length)
   )
     return p;
   const t = readLocalReceiptOcrText(p.receiptText);
@@ -113,7 +117,8 @@ export function recoverBoundedBasket(p: Bill): Bill {
       if (/^extras$/i.test(line)) continue;
       if (
         !items.length ||
-        !/^(?:tall|small|large|medium|\*+ *cook [a-z ]+ *\*+)$/i.test(line)
+        (!(paired && /^\*+ *cook [a-z ]+$/i.test(line)) &&
+          !/^(?:tall|small|large|medium|\*+ *cook [a-z ]+ *\*+)$/i.test(line))
       )
         return p;
       items[items.length - 1].description +=
@@ -178,4 +183,74 @@ export function recoverBoundedBasket(p: Bill): Bill {
   return editableReceiptItems(result).length === result.items.length + 1
     ? result
     : p;
+}
+
+// A generic second heading ("Restaurant", "Cafe") can displace the
+// distinctive name above it. Require both headers, the order and the
+// entire priced basket to agree before foregoing a visual fallback.
+export function pairedVenueBasket(a: Bill, b?: Bill | null): Bill | null {
+  if (
+    !b ||
+    !a.billDate ||
+    a.billDate !== b.billDate ||
+    a.currency !== b.currency ||
+    a.total !== b.total ||
+    a.subtotal !== b.subtotal ||
+    a.tax !== b.tax ||
+    !a.merchantName ||
+    !/^(restaurant|cafe|bakery|bar|grill|diner|bistro)$/i.test(
+      a.merchantName,
+    ) ||
+    a.merchantName.toLowerCase() !== b.merchantName?.toLowerCase()
+  )
+    return null;
+  const texts = [a, b].map(
+    (p) => readLocalReceiptOcrText(p.receiptText)?.trim() ?? "",
+  );
+  if (!texts[0] || texts[0] === texts[1]) return null;
+  const headers = texts.map((text) => {
+    const [name, kind] = text.split(/\r?\n/);
+    const order = [...text.matchAll(/^order *# *:?(?: +)?(\d+)\b/gim)];
+    const dates = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d\d)\b/g)];
+    if (
+      !/^[A-Za-z][A-Za-z '&.-]{3,52}$/.test(name) ||
+      /\b(receipt|customer|order|thank|welcome|invoice|copy|payment|cash|total|guest)\b/i.test(
+        name,
+      ) ||
+      kind?.toLowerCase() !== a.merchantName!.toLowerCase() ||
+      order.length !== 1 ||
+      !dates.length ||
+      dates.some(
+        (m) =>
+          Number(m[2]) <= 12 ||
+          [m[3], m[1].padStart(2, "0"), m[2]].join("-") !==
+            a.billDate!.slice(0, 10),
+      )
+    )
+      return null;
+    return { name: name + " " + kind, id: order[0][1] };
+  });
+  const [h, k] = headers;
+  if (
+    !h ||
+    !k ||
+    h.name.toLowerCase() !== k.name.toLowerCase() ||
+    h.id !== k.id
+  )
+    return null;
+  const left = readBasket(a, true),
+    right = readBasket(b, true);
+  if (
+    left === a ||
+    right === b ||
+    left.items.length !== right.items.length ||
+    left.items.some(
+      (item, i) =>
+        item.amount !== right.items[i].amount ||
+        item.description.toLowerCase() !==
+          right.items[i].description.toLowerCase(),
+    )
+  )
+    return null;
+  return { ...left, merchantName: h.name, deviceItemEvidence: b.receiptText };
 }

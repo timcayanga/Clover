@@ -31,7 +31,28 @@ export async function shutdownLocalReceiptOcr() {
     // Terminate only after the worker acknowledges completion or exits.
     try {
       if (finished) await finished;
-      await current.terminate();
+      if (current.threadId !== -1) {
+        // Model creation can still be running even if no scan is active.
+        // Release ONNX sessions on their owning thread before tearing it down.
+        await new Promise<void>((resolve) => {
+          const timeout = setTimeout(() => done(), 15000);
+          const done = () => {
+            clearTimeout(timeout);
+            current.off("exit", done);
+            current.off("message", released);
+            resolve();
+          };
+          const released = (message: { modelsReleased?: boolean }) => {
+            if (message?.modelsReleased) done();
+          };
+          current.once("exit", done);
+          current.on("message", released);
+          current.ref();
+          try { current.postMessage({ releaseModels: true }); }
+          catch { done(); }
+        });
+        if (current.threadId !== -1) await current.terminate();
+      }
     } finally {
       retiring = null;
     }

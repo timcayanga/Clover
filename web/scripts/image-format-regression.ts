@@ -83,6 +83,13 @@ const main = async () => {
 
   const oriented = await sharp({ create: { width: 3200, height: 400, channels: 3, background: "#234567" } })
     .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const cameraJpeg = Buffer.from(oriented);
+  const scanHeader = cameraJpeg.indexOf(Buffer.from([0xff, 0xda]));
+  assert.ok(scanHeader > 0);
+  const scanLength = cameraJpeg.readUInt16BE(scanHeader + 2);
+  cameraJpeg[scanHeader + scanLength] = 0; // Nonstandard end of spectral selection in sequential JPEG.
+  assert.equal(await validateImportImageDecode({ fileName: "camera.jpg", bytes: cameraJpeg }), null);
+  assert.ok(await validateImportImageDecode({ fileName: "incomplete.jpg", bytes: cameraJpeg.subarray(0, Math.floor(cameraJpeg.length / 2)) }));
   const pending = getBoundedImportImagePreview(oriented);
   assert.equal(pending, getBoundedImportImagePreview(oriented));
   assert.equal(await validateImportImageDecode({ fileName: "portrait.jpg", bytes: oriented }), null);

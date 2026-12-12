@@ -2843,3 +2843,16 @@ export const summarizeMerchantText = (value: string, institution?: string | null
   const stripped = stripTrailingStatementNoise(stripLeadingStatementNoise(simplified));
   return stripped || simplified;
 };
+
+// Receipt display names only. A chain can print the locality on the same
+// line as its brand. Keep the full branch in both original transcripts.
+export function receiptBranchBrand(heading: string): string | undefined {
+  const match =
+    /^(in[- ]n[- ]out burger|panda express|burger king|taco bell|dairy queen|starbucks) +(?:(?:san|santa|los|las|fort|mount|new) +[a-z]+(?: +[a-z]+)?|#\d{2,8})$/i.exec(
+      heading.trim(),
+    );
+  if (!match) return;
+  return /^in[- ]n[- ]out burger$/i.test(match[1])
+    ? "In-N-Out Burger"
+    : match[1];
+}

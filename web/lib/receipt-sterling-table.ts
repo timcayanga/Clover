@@ -365,7 +365,7 @@ export function recoverCodedServiceTable(
 ): Bill {
   if (
     !h ||
-    v.currency !== "GBP" ||
+    (v.currency != null && v.currency !== "GBP") ||
     !Array.isArray(v.line_items) ||
     v.line_items.length < 2 ||
     v.line_items.length > 100 ||
@@ -479,7 +479,7 @@ export function recoverCodedServiceTable(
       .replace(/\b\w*\d\w*\b/g, "")
       .replace(/[^a-z]/g, "");
   const items: Bill["items"] = [];
-  let multiplied = false;
+  let hasQuantity = false;
   for (const [i, row] of v.line_items.entries()) {
     if (
       !row ||
@@ -493,9 +493,21 @@ export function recoverCodedServiceTable(
       return p;
     const amount = full.prices[i],
       quantity = row.quantity;
+    // Both price columns and the printed subtotal use extended amounts.
+    // The visual reader may already agree, or multiply the extension again.
+    // Some readers return only names and quantities. The two price columns
+    // already agree in order and reconcile to the printed subtotal. Still
+    // require every name in both bodies and the printed counts below.
+    const omitted = row.amount == null && (row.unit_price == null ||
+      Number(row.unit_price) === Number(amount) ||
+      Number(row.unit_price) === cents(amount)/quantity/100);
+    const extended = Number(row.amount) === Number(amount) &&
+      (row.unit_price == null || Number(row.unit_price) === cents(amount) / quantity / 100);
+    const multipliedAgain = Number(row.unit_price) === Number(amount) &&
+      Math.round(Number(row.amount) * 100) === quantity * cents(amount);
     if (
-      Number(row.unit_price) !== Number(amount) ||
-      Math.round(Number(row.amount) * 100) !== quantity * cents(amount) ||
+      (row.currency && row.currency !== "GBP") ||
+      (!omitted && !extended && !multipliedAgain) ||
       cents(amount) % quantity !== 0 ||
       !cents(amount)
     )
@@ -514,7 +526,7 @@ export function recoverCodedServiceTable(
         )
       )
         return p;
-      multiplied = true;
+      hasQuantity = true;
     }
     items.push({
       description: row.description,
@@ -524,7 +536,7 @@ export function recoverCodedServiceTable(
     });
   }
   const names = items.map((i) => words(i.description)).join("");
-  if (!multiplied || [l, r].some((x) => words(x.body) !== names)) return p;
+  if (!hasQuantity || [l, r].some((x) => words(x.body) !== names)) return p;
   return {
     ...p,
     currency: "GBP",

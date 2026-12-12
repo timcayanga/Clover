@@ -18,6 +18,7 @@ import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -49,24 +50,27 @@ class CloverLocalAIModule : Module() {
       check(model.checkStatus()==FeatureStatus.AVAILABLE) { "The on-device model is unavailable." }
       model.generateContent(generateContentRequest(TextPart(prompt)) { temperature=0.2f; maxOutputTokens=512 }).candidates.firstOrNull()?.text ?: error("No on-device response was generated.")
     }
+    AsyncFunction("readReceiptPhoto") Coroutine { uri: String -> extractText(uri, fast = false, receipt = true) }
     AsyncFunction("extractText") Coroutine { uri: String -> extractText(uri, fast = false) }
     AsyncFunction("extractPhotoTextFast") Coroutine { uri: String -> extractText(uri, fast = true) }
   }
 
-  private suspend fun extractText(uri: String, fast: Boolean): Map<String, Any> = withContext(Dispatchers.IO) {
+  private suspend fun extractText(uri: String, fast: Boolean, receipt: Boolean = false): Map<String, Any> = withContext(Dispatchers.IO) {
       val parsed=Uri.parse(uri)
       require(parsed.scheme=="file") { "Choose a local file." }
       val file=File(parsed.path ?: error("Invalid file."))
       val pdf = file.extension.lowercase() == "pdf"
-      require(!fast || !pdf) { "Choose a local photo." }
-      val maximum = if (pdf) 25L*1024*1024 else 10L*1024*1024
-      require(file.length() in 1..maximum) { "Choose a photo up to 10 MB or a PDF up to 25 MB." }
+      require(!(fast || receipt) || !pdf) { "Choose a local photo." }
+      val maximum = if (pdf || receipt) 25L * 1024 * 1024 else 10L * 1024 * 1024
+      require(file.length() in 1..maximum) { if (receipt) "Choose a receipt photo up to 25 MB." else "Choose a photo up to 10 MB or a PDF up to 25 MB." }
       check(ocrSlot.tryLock()) { "Clover is already reading a file. Try again in a moment." }
       try {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
           var pagesRead=1;var total=1
           var fullResolutionRead = !fast
+          var wordRows = emptyList<Map<String, Any>>()
+          var pieceRows = emptyList<String>()
           var opticalLines = emptyList<Map<String, Any>>()
           val text=if(file.extension.lowercase()=="pdf") {
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -90,7 +94,11 @@ class CloverLocalAIModule : Module() {
               while (longestEdge / sample > limit) sample *= 2
               return sample
             }
-            val fullSample = sampleFor(2400)
+            // A tall slip can fit safely in memory even when the long edge is large.
+            // Halving both axes here loses the dots that distinguish 6 from 5 on thermal dates.
+            val pixels = bounds.outWidth.toLong() * bounds.outHeight
+            val narrowSlip = receipt && longestEdge >= 2L * minOf(bounds.outWidth, bounds.outHeight)
+            val fullSample = if (narrowSlip && pixels <= 6_000_000 && longestEdge <= 4400) 1 else sampleFor(2400)
             val sample = if (fast) sampleFor(1600) else fullSample
             // Both paths use the same recognizer, orientation and source bytes.
             fullResolutionRead = sample == fullSample
@@ -110,27 +118,67 @@ class CloverLocalAIModule : Module() {
                 ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
               }
               if(!matrix.isIdentity) oriented=Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,matrix,true)
-              val result = recognizer.process(InputImage.fromBitmap(oriented,0)).await()
+              // Enlarge small receipt print before the single recognition pass.
+              // Normalized boxes still refer to the original oriented image.
+              val shortEdge = minOf(oriented.width, oriented.height)
+              val scale = if (receipt && shortEdge in 1..699)
+                minOf(2.5, 840.0 / shortEdge, 2300.0 / maxOf(oriented.width, oriented.height)) else 1.0
+              val paper = if (receipt) receiptPaperView(oriented) else null
+              val input = paper?.bitmap ?: if (scale > 1.05) Bitmap.createScaledBitmap(oriented,
+                (oriented.width * scale).toInt(), (oriented.height * scale).toInt(), true) else oriented
+              val width = input.width.toDouble()
+              val height = input.height.toDouble()
+              val result = try { recognizer.process(InputImage.fromBitmap(input,0)).await() }
+                finally { if (input !== oriented) input.recycle() }
               val lines = result.textBlocks.flatMap { it.lines }
               if (lines.size <= 300 && result.text.length <= 40000) {
-                val width = oriented.width.toDouble()
-                val height = oriented.height.toDouble()
+                if (receipt) wordRows = receiptWordRows(lines, width, height) { box -> paper?.originalBox(box) ?: box }
                 opticalLines = lines.mapNotNull { line ->
                   val box = line.boundingBox ?: return@mapNotNull null
                   val coordinates = listOf(box.left / width, box.top / height, box.right / width, box.bottom / height)
                     .map { it.coerceIn(0.0, 1.0) }
                   buildMap<String, Any> {
                     put("text", line.text)
-                    put("box", coordinates)
+                    put("box", paper?.originalBox(coordinates) ?: coordinates)
                     val confidence = line.confidence
                     if (confidence.isFinite() && confidence > 0f && confidence <= 1f) put("confidence", confidence)
                   }
                 }
               }
+              if (receipt && matrix.isIdentity && lines.size in 20..250 &&
+                  Regex("(?im)^MAYA|^GCASH").containsMatchIn(result.text) &&
+                  result.text.contains("PHP", ignoreCase=true) &&
+                  wordRows.any { it["text"].toString().matches(Regex("(?i)ITEMS PURCHASED:\\s*\\d+")) }) {
+                // Only reopen the small printed item region at source resolution.
+                // Bad EXIF, a missing edge or an unreadable strip leaves the first read intact.
+                pieceRows = receiptPieceRows(file, opticalLines, bounds.outWidth, bounds.outHeight, recognizer)
+              }
               result.text
             } finally { if(oriented!==bitmap) oriented.recycle();bitmap.recycle() }
           }
-          mapOf("text" to text.take(40000),"opticalLines" to opticalLines,"pagesRead" to pagesRead,"totalPages" to total,"complete" to (fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000))
+          buildMap<String, Any> {
+            put("text", text.take(40000))
+            put("opticalLines", opticalLines)
+            put("wordRows", wordRows)
+            if (pieceRows.isNotEmpty()) put("pieceRows",pieceRows)
+            put("pagesRead", pagesRead)
+            put("totalPages", total)
+            put("complete", fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000)
+            if (receipt) {
+              // Bind the evidence to the original without copying a camera photo
+              // into the JavaScript heap merely to hash it.
+              val digest = MessageDigest.getInstance("SHA-256")
+              file.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                var count = stream.read(buffer)
+                while (count != -1) {
+                  digest.update(buffer, 0, count)
+                  count = stream.read(buffer)
+                }
+              }
+              put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
+            }
+          }
         } finally {
           recognizer.close()
         }
