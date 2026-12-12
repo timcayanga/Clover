@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { singleReadReceiptPreview } from "../lib/device-receipt";
 import {
   boundedFiscalBasket, hasIdentifierOnlyLabel,
   countedPesoColumns, printedPieceBasket, matchPieceBasket, repeatedCompanyHeading,
@@ -219,3 +220,25 @@ assert.deepEqual(printedCashSale(cashReceipt),{items:[{description:"BREAD ROLL",
 assert.equal(printedCashSale([...cashReceipt,"TOTAL SALES 136.00"]),null);
 assert.equal(printedCashSale(cashReceipt.map(s=>s.replace("20.00","2.00"))),null);
 assert.equal(printedCashSale(cashReceipt.map(s=>s.replace("36.C0","36.80"))),null);
+
+import { countedCashRegister, pesoCashSettlement, pesoSkuLines } from "../../shared/printed-register-extensions";
+import { corroboratedHeadingWord } from "../lib/receipt-merchant-heading";
+const countedRows = ["Philipp ines","12/30/2025(Tue) 15:21:47","INVOICE #31","STAFF:R",
+  "Cocoa 200ml 30.00V","Apple 500ml","39.00 X 2","Rice crackers 79.00V","Total (4) T87.00","CASH 200.00","CHANGE 13.00"];
+assert.deepEqual(countedCashRegister(countedRows),{date:"2025-12-30",currency:"PHP",total:"187.00",
+  items:[{description:"Cocoa 200ml",amount:"30.00"},{description:"Apple 500ml",amount:"78.00"},{description:"Rice crackers",amount:"79.00"}]});
+for (const [a,b] of [["(Tue)","(Sun)"],["CHANGE 13","CHANGE 12"],["(4)","(3)"],["39.00 X 2","39.00 X 2 39.00V"],["Philipp ines","USD Philippines"]]) {
+  assert.equal(countedCashRegister(countedRows.map(s=>s.replace(a,b))),null);
+}
+const skuRows=["VAT REG TIN: 123","4123456789101 SOAP 200G","1 X 35.00 35.00 V","4123456789102 MILK 1L","1 X 50.00 55.00 V","Total Ptp 85.00","CASH 100.00","CHANGE Php 15.00","Item Purchased: 2"];
+assert.equal(pesoCashSettlement(skuRows),"85.00");
+assert.deepEqual(pesoSkuLines(skuRows,"85.00"),[{description:"SOAP 200G",amount:"35.00"},{description:"MILK 1L",amount:null}]);
+assert.equal(pesoSkuLines(skuRows.map(s=>s.replace("CHANGE Php 15","CHANGE Php 5")),"85.00"),null);
+assert.equal(corroboratedHeadingWord("NEW MAN1 LA BAKERY",["NEW MAN1 LA BAKERY","New Manila City"]),"NEW MANILA BAKERY");
+assert.equal(corroboratedHeadingWord("NEW MAN1 LA BAKERY",["NEW MAN1 LA BAKERY","New Town"]),null);
+
+const validityOnly = singleReadReceiptPreview(
+  "Island Grocer\nSALES INVOICE\nApple 280.61\nPHP 280.61\nZero-Rated Sales 0.00\n1132 06/01/20 - 07/31/25", "PHP");
+assert.equal(validityOnly.billDate, null);
+assert.equal(validityOnly.disputedSaleDate, true);
+assert.ok(!validityOnly.items.some(item => item.description === "Zero-Rated Sales"));

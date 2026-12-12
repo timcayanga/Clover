@@ -1,5 +1,5 @@
 import {pesoTransitFare, matchPieceBasket, boundedFiscalBasket, type PieceBasket} from "../../../../../shared/ph-receipt-sections";
-import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedReceiptResult } from "@/lib/receipt-field-route";
+import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedRegisterLabels, scopedReceiptResult } from "@/lib/receipt-field-route";
 import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
 import { receiptReviewFocus } from "@/lib/receipt-section-read";
 import {supportsDirectReview} from "@/lib/receipt-layout";
@@ -291,6 +291,7 @@ const tryReceiptBackup = async (params: {
       fileName: region ? "receipt-region.jpg" : params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
       preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
+      merchantCrop: !!field && field.field === "merchant",
       receiptReviewFocus: field ? "Read only "+field.field+" from this crop. Other fields are already resolved. Never infer missing values." : pdf ? undefined : receiptReviewFocus(params.phone ?? params.preview, readReceiptOpticalEvidence((params.phone ?? params.preview).receiptText)),
       denseRegister, checkedQuantities: params.checkedQuantities, registerDetail:pageImages.some(page=>"registerDetail" in page && page.registerDetail===true),
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
@@ -316,7 +317,15 @@ const tryReceiptBackup = async (params: {
     );
     if (field) {
       params.onRoute?.("region_"+field.field);
-      return scopedReceiptResult(field.field, params.preview, merged);
+      const header = result.receiptDetails.merchant_raw?.trim();
+      const quotes = result.receiptDetails.parser_evidence?.source_text?.split(/\r?\n/).map(s=>s.trim());
+      if (field.field === "merchant" && merged.backupParser?.schemaValidated &&
+          Number(result.receiptDetails.confidence_score) >= 80 && header && header.length <= 80 && quotes?.includes(header) &&
+          /\p{L}/u.test(header) && !receiptNonMerchant({...merged,merchantName:header})) {
+        return scopedReceiptResult("merchant",params.preview,{...merged,merchantName:header});
+      }
+      const candidate = field.field === "items" ? scopedRegisterLabels(params.preview, merged, result.receiptDetails as unknown as Record<string,unknown>) : merged;
+      return scopedReceiptResult(field.field, params.preview, candidate);
     }
     const visual = result.receiptDetails as unknown as Record<string, unknown>;
     const dated = corroboratePurchaseTimestamp(merged, params.phone, visual);
@@ -882,12 +891,31 @@ export async function POST(request: Request) {
             if (invoice.merchantName && /^(?:sales? inv[o0d][i1l]ce|tax invoice)$/i.test(preview.merchantName ?? ""))
               preview = {...preview, merchantName:invoice.merchantName};
           }
+          const skuRows = deviceRead?.skuRows;
+          const skuPreview = deviceRead?.suggestion;
+          if (skuRows && skuPreview?.total && !fieldScoped && !preview.currencyWarning && !preview.invoiceSuggestion &&
+              preview.currency === "PHP" && (!preview.total || preview.total === skuPreview.total) &&
+              !preview.tip && !preview.discount && !preview.serviceCharge && !preview.participants.length &&
+              !preview.splitAllocations.length) {
+            const visual = corroboration?.line_items;
+            // Fill a disputed extension only when the reader independently
+            // prices the complete table, in order, and the settlement agrees.
+            const matches = Array.isArray(visual) && visual.length === skuRows.length &&
+              Number(corroboration?.total) === Number(skuPreview.total) && corroboration?.currency === "PHP" &&
+              visual.every((row,i) => typeof row?.amount === "number" && row.amount > 0 && row.confidence_score >= 70 &&
+                (skuRows[i].amount === null || Math.round(row.amount*100) === Math.round(Number(skuRows[i].amount)*100)) &&
+                typeof row.description === "string" && (skuRows[i].description.toLowerCase().match(/[a-z]{3,}/g) ?? []).some(token => row.description.toLowerCase().includes(token))) &&
+              visual.reduce((sum,row)=>sum+Math.round(row.amount*100),0) === Math.round(Number(skuPreview.total)*100);
+            const items = skuRows.map((item,i)=>({...item,amount:item.amount ?? (matches ? visual[i].amount.toFixed(2) : null)}));
+            preview = {...preview, total:skuPreview.total, items, requiresReview:true, itemAmountsNeedReview:true};
+          }
           const cashSale = deviceRead?.cashSale;
           if (cashSale && !fieldScoped && !preview.invoiceSuggestion && !preview.currencyWarning &&
               preview.currency === "PHP" && (!preview.total || preview.total === cashSale.total) &&
               !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length &&
               !preview.splitAllocations.length) {
-            preview = {...preview, ...cashSale, requiresReview:true, itemAmountsNeedReview:true};
+            const date = deviceRead?.cashierDate;
+            preview = {...preview, ...cashSale, ...(date && !preview.disputedSaleDate && (!preview.billDate || preview.billDate.slice(5,10) === date.slice(5)) ? {billDate:date+"T00:00:00.000Z"} : {}), requiresReview:true, itemAmountsNeedReview:true};
           }
           if (!fieldScoped && deviceRead?.fiscalRows && !preview.invoiceSuggestion && !preview.currencyWarning &&
               preview.currency === "PHP" && !preview.discount && !preview.tip && !preview.serviceCharge) {

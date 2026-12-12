@@ -1,9 +1,9 @@
-import { printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
+import { countedCashRegister, pesoSkuLines, pesoCashSettlement, printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { readReceiptSections } from "./receipt-section-read";
-import { stackedLogoSuggestion } from "./receipt-merchant-heading";
-import { recoverLabeledDate } from "./receipt-date-evidence";
+import { corroboratedHeadingWord, stackedLogoSuggestion } from "./receipt-merchant-heading";
+import { corroboratedCashierDate, recoverLabeledDate } from "./receipt-date-evidence";
 import {recoverWordRows, layoutSuggestion, excludeIdentifierItems} from "./receipt-layout";
 import {recoverBalancedSequence} from "./receipt-balanced-sequence";
 import { recoverRegister, registerDetail } from "./receipt-shifted-prices";
@@ -343,6 +343,24 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  // Registration validity ranges printed below the tax breakdown do not date
+  // the sale. Retain the optical text and any independent purchase timestamp.
+  if (result.currency === "PHP" && /^sales invoice$/im.test(text)) {
+    const taxStart = text.search(/^(?:zero[- ]rated|vat[- ]exempt) sales\b/im);
+    if (taxStart >= 0) {
+      const body = text.slice(0, taxStart);
+      const ranges = text.slice(taxStart).match(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\s*[-–]\s*\d{1,2}\/\d{1,2}\/\d{2,4}\b/g) ?? [];
+      if (result.billDate && ranges.some(range => range.split(/\s*[-–]\s*/).some(stamp =>
+          parseBillDateFromText(stamp)?.slice(0,10) === result.billDate?.slice(0,10))) &&
+          !body.split(/\r?\n/).some(line => parseBillDateFromText(line)?.slice(0,10) === result.billDate?.slice(0,10))) {
+        result.billDate = null;
+        result.disputedSaleDate = true;
+        result.requiresReview = true;
+        result.confidence = Math.min(result.confidence,45);
+      }
+      result.items = result.items.filter(item => !/^(?:zero[- ]rated|vat[- ]exempt) sales$/i.test(item.description.trim()));
+    }
+  }
   if (!result.billDate && !dateUncertain && !documentState && result.currency === "USD" && !result.currencyWarning) {
     const suggested = suggestedUSPurchaseDate(text) ??
       (/\b(?:[a-z]{3,9} ?\d{1,2}['’/]|\d{1,2}-[a-z]{3,9}-)\d{2}\b/i.test(text)
@@ -624,9 +642,27 @@ export function parseDeviceReceipt(evidence: unknown, currency: string): {previe
   if (primary?.complete && primary.pagesRead === 1 && primary.totalPages === 1 && primary.wordRows &&
       preview.requiresReview && !preview.disputedSaleDate && !preview.currencyWarning &&
       !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length && !preview.splitAllocations.length) {
-    const cashSale = preview.currency === "PHP" && printedCashSale(primary.wordRows.map(row => row.text.trim()));
+    const counted = countedCashRegister(primary.wordRows.map(row=>row.text));
+    if (counted && (!preview.total || preview.total === counted.total) && !preview.invoiceSuggestion &&
+        (!preview.billDate || preview.billDate.slice(0,10) === counted.date) && !preview.currencyMentions.some(c=>c !== counted.currency)) {
+      return {...result,reliable:false,preview:{...preview, currency:counted.currency,currencySource:"receipt_location",
+        total:counted.total,billDate:counted.date,items:counted.items,sectionEvidence:counted,requiresReview:true,itemAmountsNeedReview:true}};
+    }
+    const settlementTotal = pesoCashSettlement(primary.wordRows.map(row => row.text));
+    if (settlementTotal && (!preview.total || preview.total === settlementTotal) && !preview.invoiceSuggestion && !preview.currencyMentions.some(c => c !== "PHP")) {
+      const lines = pesoSkuLines(primary.wordRows.map(row => row.text), settlementTotal);
+      preview = {...preview, ...(lines ? {items:lines} : {}), currency:"PHP", currencySource:"receipt_location", total:settlementTotal,
+        requiresReview:true, itemAmountsNeedReview:true};
+    }
+    const localRegister = /VAT REG TIN:\s*\d{3}-\s*\d{3}-\s*\d{3}-\s*\d{3,5}\b/i.test(primary.text) &&
+      /\bPTU NO\./i.test(primary.text) && /\b(?:Manila|Makati|Cebu|Iloilo|Davao)\b/i.test(primary.text) &&
+      !preview.currencyMentions.length && !/[$€£¥]|\b(?:USD|EUR|SGD|HKD|AUD|CAD|JPY|KRW)\b/i.test(primary.text);
+    const cashSale = (preview.currency === "PHP" || localRegister) && printedCashSale(primary.wordRows.map(row => row.text.trim()));
     if (cashSale && (!preview.total || preview.total === cashSale.total) && !preview.invoiceSuggestion) {
-      preview = {...preview, items:cashSale.items, total:cashSale.total, requiresReview:true, itemAmountsNeedReview:true};
+      const view = evidence && typeof evidence === "object" && "dateView" in evidence ? normalizeDeviceTextEvidence(evidence.dateView) : null;
+      const date = corroboratedCashierDate(primary, view, preview.billDate);
+      const merchant = corroboratedHeadingWord(preview.merchantName, primary.wordRows.map(row => row.text));
+      preview = {...preview, ...(merchant ? {merchantName:merchant} : {}), ...(localRegister ? {currency:"PHP",currencySource:"receipt_location" as const} : {}), ...(date ? {billDate:date+"T00:00:00.000Z"} : {}), items:cashSale.items, total:cashSale.total, requiresReview:true, itemAmountsNeedReview:true};
     }
     const register = printedRegisterExtensions(primary.wordRows.map(row => row.text));
     if (register && register.merchant && (!preview.total || preview.total === register.total) &&

@@ -1,3 +1,4 @@
+import { printedLabelGlyphs as glyphs } from "../../shared/receipt-section-evidence";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
 import type { ReceiptPreviewResult } from "./split-bill";
@@ -274,7 +275,7 @@ export function scopedReceiptResult(
     read.items.reduce((n, v) => n + money(v.amount), 0) !== money(base.total)
   )
     return base;
-  return { ...base, ...review, items: read.items };
+  return { ...base, ...review, ...(read.sectionEvidence?.refinedLabels ? {sectionEvidence:read.sectionEvidence} : {}), items: read.items };
 }
 
 // For several uncertain fields, retain the storefront, table and monetary
@@ -325,4 +326,42 @@ export function receiptContentRegion(boxes: OpticalTextLine[]) {
   );
   if (bottom - top < 0.15 || bottom - top > 0.82) return null;
   return { top, bottom };
+}
+
+// The general backup merger may retain the original items when a cropped
+// photo contains no total. Here the complete receipt already proved each
+// extension. Use only optically similar names from the matching priced row.
+export function scopedRegisterLabels(base: ReceiptPreviewResult, merged: ReceiptPreviewResult, raw: Record<string,unknown>) {
+  const proof = base.sectionEvidence;
+  if (!merged.backupParser?.schemaValidated || !proof?.printedCurrency || !proof.items?.length ||
+      proof.total !== base.total || proof.items.length !== base.items.length ||
+      !Array.isArray(raw.line_items) || raw.line_items.length !== base.items.length) return merged;
+  const visual = raw.line_items;
+  if (!base.items.every((item,i) => item.description === proof.items![i].description &&
+      money(item.amount) === money(proof.items![i].amount) && money(visual[i]?.amount) === money(item.amount))) return merged;
+  const items = base.items.map((item,i) => {
+    const row = visual[i];
+    const printed = typeof row?.parser_evidence?.source_text === "string" ?
+      /^\d+\s+(.+?)\s+@\d/.exec(row.parser_evidence.source_text)?.[1] : null;
+    const candidate = printed ?? row?.description;
+    const size = typeof candidate === "string" && /(\d+)(ml|kg|mg|g|l)$/i.exec(candidate);
+    // Anchor the suffix on the visual read. The final letter of a product
+    // name can itself look like a digit (e.g. the "o" in mango).
+    const stem = size ? item.description.slice(0, -size[0].length) : "";
+    const sized = size && stem.length >= 4 &&
+      item.description.toLowerCase().endsWith(size[2].toLowerCase()) &&
+      glyphs(item.description.slice(stem.length)) === glyphs(size[0]) &&
+      stem.slice(-4).toLowerCase() === candidate.slice(0,size.index).slice(-4).toLowerCase() &&
+      row.parser_evidence?.source_text?.includes(size[0]) ? stem + size[0] : null;
+    const label = typeof candidate === "string" && glyphs(candidate) === glyphs(item.description) ? candidate : sized;
+    if (typeof label !== "string" || !label.trim() || !(row.confidence_score >= 85) ||
+        typeof row.parser_evidence?.source_text !== "string" || (label !== sized && !row.parser_evidence.source_text.includes(label)) ||
+        glyphs(label) !== glyphs(item.description) || isReceiptTenderLabel(label)) return item;
+    // Keep the compact register spelling when the second read inserts spaces
+    // inside a single printed product code.
+    const description = /\s/.test(item.description) ? label.trim() : label.replace(/\s/g,"");
+    return {...item,description};
+  });
+  return items.some((item,i) => item.description !== base.items[i].description) ?
+    {...merged,items,sectionEvidence:{...proof,refinedLabels:true,items:items.map((item,i)=>({description:item.description,amount:proof.items![i].amount}))}} : merged;
 }

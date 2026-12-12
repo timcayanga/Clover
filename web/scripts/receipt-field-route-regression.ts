@@ -1,3 +1,4 @@
+import { preserveReceiptSections } from "../../shared/receipt-section-evidence";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
@@ -11,7 +12,7 @@ import {
   receiptFieldPixels,
   receiptFieldPage,
   receiptFieldRoute,
-  scopedReceiptResult,
+  scopedRegisterLabels, scopedReceiptResult,
 } from "../lib/receipt-field-route";
 import { parseReceiptPhotoText } from "../lib/split-bill";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
@@ -169,6 +170,16 @@ async function main() {
     },
   };
   const proven = {...local, items, sectionEvidence:{currency:"PHP",printedCurrency:true,total:"30.00",items}};
+  const damaged = [{description:"CrispMangoi9g",amount:"15.00"},{description:"Drink200m1",amount:"15.00"}];
+  const named = {...proven,items:damaged,sectionEvidence:{...proven.sectionEvidence,items:damaged}};
+  const table = [
+    {description:"CrispyMango19g", amount:15, confidence_score:95, parser_evidence:{source_text:"1 CrispyMango19g @15"}},
+    {description:"Drink 200ml", amount:15, confidence_score:94, parser_evidence:{source_text:"1 Drink 200ml @15"}},
+  ];
+  const corrected = scopedRegisterLabels(named,{...read,items:damaged}, {line_items:table});
+  const synced = preserveReceiptSections(scopedReceiptResult("items",named,corrected), named);
+  assert.deepEqual(synced.items.map(i=>i.description),["CrispMango19g","Drink200ml"]);
+  assert.equal(scopedRegisterLabels(named,read,{line_items:[{...table[0],amount:16},table[1]]}),read);
   const redistributed = [{description:"Tea",amount:"14.00"},{description:"Coffee",amount:"16.00"}];
   assert.equal(scopedReceiptResult("items", proven, {...read,items:redistributed}), proven);
   assert.equal(applyFieldText("items", proven, "Tea 14.00\nCoffee 16.00"), null);

@@ -1,6 +1,9 @@
+export const printedLabelGlyphs = (s: string) => s.toLowerCase().replace(/\s/g,"").replace(/[1il]/g,"l").replace(/0/g,"o");
+
 export type SectionEvidence = {
   currency: string;
   printedCurrency?: boolean;
+  refinedLabels?: boolean;
   total?: string;
   merchant?: string;
   date?: string;
@@ -62,8 +65,13 @@ export function preserveReceiptSections<T extends Preview>(
     proof.date && local.billDate === proof.date && !next.disputedSaleDate
       ? proof.date
       : next.billDate;
+  const refined = next.sectionEvidence;
+  const keepRefinements = refined?.refinedLabels && refined.printedCurrency && refined.currency === proof.currency &&
+    refined.total === proof.total && next.total === proof.total && next.items.length === proof.items?.length &&
+    next.items.every((item,i) => item.amount === proof.items![i].amount && item.amount === refined.items?.[i]?.amount &&
+      item.description === refined.items[i].description && printedLabelGlyphs(item.description) === printedLabelGlyphs(proof.items![i].description));
   const items =
-    proof.items &&
+    !keepRefinements && proof.items &&
     total === proof.total &&
     !next.discount &&
     !next.tip &&

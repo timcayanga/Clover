@@ -117,13 +117,27 @@ export async function readOriginalReceipt(
         const register = require("../../../web/lib/receipt-shifted-prices");
         const registerWidth = register.registerDetailWidth(preview);
         const dates = require("../../../web/lib/receipt-date-evidence") as {
+          cashierDateBand(primary: NonNullable<typeof evidence>["primary"]): {top: number; bottom: number} | null;
           damagedDateStamp(text: string): RegExpMatchArray | null;
           recoverLabeledDate(primary: string, detail: string): string | null;
         };
         const damaged = preview.checkedLayout && !preview.billDate && !preview.disputedSaleDate
           ? dates.damagedDateStamp(evidence.primary.text) : null;
         const dateBox = damaged && evidence.primary.opticalLines?.find(row => row.text.includes(damaged[0]))?.box;
-        if (dateBox) {
+        const cashierBand = preview.currency === "PHP" && preview.total && preview.billDate &&
+          !preview.disputedSaleDate && dates.cashierDateBand(evidence.primary);
+        if (cashierBand) {
+          const dateView = await boundedDetailRead(uri, 1050, {
+            x:0, y:cashierBand.top, bottom:cashierBand.bottom, quality:0.99,
+          });
+          if (dateView?.complete) {
+            const next = parseDeviceReceipt({...evidence,dateView},currency)?.preview;
+            if (next?.billDate && next.billDate !== preview.billDate && next.total === preview.total) {
+              evidence.dateView = dateView;
+              preview = next;
+            }
+          }
+        } else if (dateBox) {
           const [left, top, , bottom] = dateBox;
           const height = bottom - top;
           const dateView = await boundedDetailRead(uri, 980, {

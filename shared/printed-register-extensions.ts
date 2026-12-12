@@ -72,3 +72,90 @@ export function printedCashSale(rows: string[]) {
   return items.reduce((sum, item) => sum + Math.round(+item.amount * 100), 0) === total
     ? {total:(total / 100).toFixed(2),items} : null;
 }
+
+// A cash register may include a tax status after every line extension.
+// The payable, cash and change are independent of a damaged SKU table.
+export function pesoCashSettlement(rows: string[]) {
+  if (rows.some(s => /\b(?:unpaid|void|refund|balance due|split tender|deposit)\b/i.test(s))) return null;
+  const amount = "([0-9]+(?:,[0-9]{3})*\\.[0-9]{2})";
+  const summary = new RegExp("^Total\\s+(?:Php|Ptp|₱)\\s+"+amount+"$","i");
+  const cash = new RegExp("^Cash\\s+"+amount+"$","i");
+  const change = new RegExp("^Change\\s+(?:Php|₱)\\s+"+amount+"$","i");
+  const hits = rows.flatMap((s,i) => summary.test(s.trim()) ? [i] : []);
+  if (hits.length !== 1 || !rows.some(s => /VAT REG TIN/i.test(s))) return null;
+  const i = hits[0], due = rows[i].trim().match(summary)![1];
+  const paid = cash.exec(rows[i+1]?.trim() ?? ""), returned = change.exec(rows[i+2]?.trim() ?? "");
+  const minor = (s:string) => Math.round(Number(s.replace(/,/g,""))*100);
+  return paid && returned && minor(due)>0 && minor(paid[1])-minor(returned[1]) === minor(due)
+    ? (minor(due)/100).toFixed(2) : null;
+}
+
+// Pair a barcode description with the following tax-marked extended price.
+// A product size in the description cannot become its price. When unit and
+// extension disagree, retain the name and leave its amount open for review.
+export function pesoSkuLines(rows: string[], total: string) {
+  if (pesoCashSettlement(rows) !== total) return null;
+  const due = rows.findIndex(row => /^total\s+(?:php|ptp|₱)\s+\d/i.test(row));
+  const count = /^(?:item|[a-z]{2,4}) purchased:\s*(\d+)$/i.exec(rows[due+3] ?? "");
+  const start = rows.findIndex(row => /^[\dC]\d{9,13}\s+\S/i.test(row));
+  if (start < 0 || !count || +count[1] > 100) return null;
+  const items: {description:string; amount:string | null}[] = [];
+  let units = 0;
+  for (let i=start; i<due && /^[\dC]\d{9,13}\s+\S/i.test(rows[i]); i+=2) {
+    const description = rows[i].replace(/^[\dC]\d{9,13}\s+/i,"").trim();
+    const extension = /^(?:(\d+)\s*[x×]\s*(\d+\.\d{2})\s+)?(\d+\.\d{2})\s+[VNE]$/i.exec(rows[i+1] ?? "");
+    if (!extension || !/\p{L}/u.test(description)) return null;
+    const quantity = Number(extension[1] ?? 1);
+    if (!quantity || quantity > 100 || Number(extension[3]) <= 0) return null;
+    units += quantity;
+    const valid = !extension[2] || Math.round(Number(extension[2])*100)*quantity === Math.round(Number(extension[3])*100);
+    items.push({description,amount:valid ? extension[3] : null});
+  }
+  if (units !== +count[1] || !items.length || !items.some(item=>item.amount)) return null;
+  const sum = items.reduce((n,row)=>n+Math.round(Number(row.amount)*100),0);
+  const target = Math.round(Number(total)*100);
+  if (items.some(row=>row.amount===null) ? sum >= target : sum !== target) return null;
+  return items;
+}
+
+// Till layout with tax-marked extensions and optional "unit price X count"
+// on the next line. The item count, cash settlement and calendar weekday
+// independently constrain a damaged total and locale.
+export function countedCashRegister(rows: string[]) {
+  const text = rows.join("\n");
+  if (!/\bphilipp\s*ines\b/i.test(text) || !/^INVOICE\s*#/im.test(text) ||
+      /\b(?:refund|unpaid|void|discount|service charge|tip|balance due|USD|HKD|SGD|CAD|AUD|EUR)\b|[$€£¥]/i.test(text)) return null;
+  const stamp = rows.find(row=>/^\d{2}\/\d{2}\/\d{4}\([A-Za-z]{3}\)\s+\d{1,2}:\d{2}/.test(row));
+  const date = stamp && /^(\d{2})\/(\d{2})\/(\d{4})\(([A-Za-z]{3})\)/.exec(stamp);
+  if (!date) return null;
+  const utc = new Date(Date.UTC(+date[3],+date[1]-1,+date[2]));
+  if (utc.getUTCMonth()+1 !== +date[1] || utc.getUTCDate() !== +date[2] ||
+      ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][utc.getUTCDay()].toLowerCase() !== date[4].toLowerCase()) return null;
+  const start=rows.findIndex(s=>/^STAFF\s*:/i.test(s))+1;
+  const end=rows.findIndex(s=>/^Total\s*\(\d+\)/i.test(s));
+  if (!start || end<=start || end-start>180) return null;
+  const summary=/^Total\s*\((\d+)\)\s+([\dTIlO]+\.\d{2})$/i.exec(rows[end]);
+  const cash=/^CASH\s+(\d+\.\d{2})$/i.exec(rows[end+1]??"");
+  const change=/^CHANGE\s+(\d+\.\d{2})$/i.exec(rows[end+2]??"");
+  if (!summary || !cash || !change) return null;
+  const cents=(s:string)=>Math.round(Number(s)*100);
+  const target=cents(cash[1])-cents(change[1]);
+  if (target<=0 || cents(summary[2].replace(/[TIl]/gi,"1").replace(/O/gi,"0"))!==target) return null;
+  const items:{description:string;amount:string}[]=[];
+  let units=0,sum=0;
+  for (let i=start;i<end;i++) {
+    const line=rows[i].trim();
+    const single=/^(.+?)\s+(\d+\.\d{2})[VNE]$/i.exec(line);
+    const multi=single ? null : /^(\d+\.\d{2})\s*[X×]\s*(\d+)(?:\s+(\d+\.\d{2})[VNE])?$/i.exec(rows[i+1]??"");
+    if (!single && !multi) return null;
+    const description=single?single[1]:line;
+    if (!/\p{L}/u.test(description) || /\b(?:subtotal|cash|change|discount|payment|tender)\b/i.test(description)) return null;
+    const quantity=multi?+multi[2]:1, amount=single?cents(single[2]):cents(multi![1])*quantity;
+    if (!quantity || amount<=0 || (multi && multi[3] && cents(multi[3])!==amount)) return null;
+    items.push({description,amount:(amount/100).toFixed(2)});
+    sum+=amount; units+=quantity;
+    if (multi) i++;
+  }
+  return units===+summary[1] && sum===target ? {currency:"PHP",date:utc.toISOString().slice(0,10),
+    total:(sum/100).toFixed(2),items} : null;
+}

@@ -569,3 +569,33 @@ export function recoverLabeledDate(primary: string, detail: string) {
     return null;
   return toIsoDate(Number(year), Number(month), Number(day));
 }
+
+type OpticalEvidence = import("../../shared/device-text-evidence").DeviceTextEvidence;
+const monthStamp = /^[A-Za-z]{3,9}\s+\d{1,2},?\s+20\d{2}$/;
+const saleClock = /\b(?:[01]?\d|2[0-3]):\s*[0-5]\d:\s*[0-5]\d\b/;
+
+export function cashierDateBand(primary: OpticalEvidence) {
+  const dates = primary.opticalLines?.filter(line => monthStamp.test(line.text.trim()));
+  if (!primary.complete || primary.totalPages !== 1 || dates?.length !== 1) return null;
+  const row = dates[0], height = row.box[3] - row.box[1];
+  if (!height || row.confidence == null || row.confidence >= .82) return null;
+  const cashier = primary.wordRows?.some(line => /^cashier\b/i.test(line.text) &&
+    line.box[3] <= row.box[3] && row.box[1] >= line.box[1] && row.box[1] - line.box[3] < .06);
+  const stamp = primary.wordRows?.find(line => line.text.includes(row.text.trim()) && saleClock.test(line.text));
+  if (!cashier || !stamp) return null;
+  return {row, clock:stamp.text.match(saleClock)![0].replace(/\s/g,""),
+    top:Math.max(0,row.box[1]-height*2), bottom:Math.min(1,row.box[3]+height)};
+}
+
+export function corroboratedCashierDate(primary: OpticalEvidence, view: OpticalEvidence | null, original: string | null) {
+  if (!view?.complete || view.totalPages !== 1 || view.source !== primary.source || !original) return null;
+  const band = cashierDateBand(primary);
+  if (!band || !view.text.replace(/\s*:\s*/g,":").includes(band.clock) ||
+      /permit|accred|expir|issued/i.test(view.text)) return null;
+  const rows = view.opticalLines?.filter(line => monthStamp.test(line.text.trim()));
+  if (rows?.length !== 1 || rows[0].confidence == null || rows[0].confidence <= band.row.confidence!) return null;
+  const dates = getExplicitEvidenceDates(view.text);
+  const date = dates.length === 1 && dates[0];
+  return date && date.slice(5) === original.slice(5,10) &&
+    getExplicitEvidenceDates(band.row.text)[0] === original.slice(0,10) ? date : null;
+}

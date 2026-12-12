@@ -203,3 +203,16 @@ export function stackedLogoSuggestion(current: string | null, boxes: (Box & {con
         header.slice(2).some(line => /^sales receipt$/i.test(line.text)))) return null;
   return second.text.trim();
 }
+
+// Correct a split word in the store heading only if the same word is
+// printed intact elsewhere on the receipt and the glyphs match.
+export function corroboratedHeadingWord(name: string | null, rows: string[]) {
+  if (!name || rows[0]?.toLowerCase() !== name.toLowerCase()) return null;
+  const glyph = (s:string) => s.toLowerCase().replace(/[1il]/g,"l").replace(/0/g,"o");
+  const tokens = new Set(rows.slice(1).flatMap(s => s.toLowerCase().match(/\b[a-z]{5,}\b/g) ?? []));
+  const fixed = name.replace(/\b([A-Z]+[01][A-Z]*) ([A-Z]{2,})\b/g,(pair,a:string,b:string) => {
+    const found = [...tokens].filter(word => glyph(word) === glyph(a+b));
+    return found.length === 1 ? found[0].toUpperCase() : pair;
+  });
+  return fixed !== name ? fixed : null;
+}

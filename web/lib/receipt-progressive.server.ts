@@ -1,4 +1,4 @@
-import { printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
+import { countedCashRegister, pesoSkuLines, printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import {printedPieceBasket, countedPesoColumns, repeatedCompanyHeading} from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { receiptFieldPixels, receiptContentRegion } from "./receipt-field-route";
@@ -16,7 +16,8 @@ import {supportedPhoneTable} from "./receipt-balanced-columns";
 import { withoutSurveyDisclaimer } from "./receipt-promotional-footer";
 import { cashlessGstTable } from "./receipt-cashless-gst";
 import { tripBreakdown } from "./receipt-trip-breakdown";
-import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
+import { corroboratedHeadingWord } from "./receipt-merchant-heading";
+import { cashierDateBand, corroboratedCashierDate, singlePrintedPurchaseDate } from "./receipt-date-evidence";
 import { corroboratesTaxTable, readGuestCheck } from "./receipt-tax-columns";
 import { corroboratedMenuSpelling } from "./receipt-word-wrap";
 import { normalizeDeviceTextEvidence } from "../../shared/device-text-evidence";
@@ -150,19 +151,33 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
     if (optical?.complete && optical.pagesRead === 1 && optical.totalPages === 1 && optical.wordRows &&
         !preview.invoiceSuggestion && !preview.participants.length && !preview.splitAllocations.length &&
         !preview.discount && !preview.tip && !preview.serviceCharge) {
+      const counted = countedCashRegister(optical.wordRows.map(row=>row.text));
+      if (counted && preview.sectionEvidence?.total === counted.total && preview.billDate === counted.date &&
+          JSON.stringify(preview.items) === JSON.stringify(counted.items)) {
+        const stamp = optical.wordRows.find(row=>/^\d{2}\/\d{2}\/\d{4}\(/.test(row.text));
+        if (stamp && stamp.box[1] > .06 && stamp.box[1] < .60) return {verified:null,suggestion:null,
+          regional:{preview,field:{field:"merchant" as const,top:0,bottom:stamp.box[1]}}};
+      }
+      const skuRows = preview.total && pesoSkuLines(optical.wordRows.map(row => row.text),preview.total);
+      if (skuRows && !preview.currencyWarning && JSON.stringify(skuRows) === JSON.stringify(preview.items)) {
+        return {verified:null,suggestion:preview,skuRows};
+      }
       const cashSale = printedCashSale(optical.wordRows.map(row => row.text.trim()));
       if (cashSale && preview.total === cashSale.total && JSON.stringify(preview.items) === JSON.stringify(cashSale.items)) {
-        const dates = optical.opticalLines?.filter(row =>
-          /^(?:JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)\s+\d{1,2},?\s+\d{4}$/i.test(row.text.trim()));
-        const row = dates?.length === 1 && dates[0];
-        if (row && row.confidence != null && row.confidence < 0.82 && preview.merchantName &&
-            preview.billDate && !preview.disputedSaleDate && !preview.currencyWarning &&
-            optical.wordRows.some(line => /^CASHIER\b/i.test(line.text) && line.box[3] <= row.box[3] &&
-              row.box[1] - line.box[3] < 0.06 && row.box[1] >= line.box[1]) &&
-            optical.wordRows.some(line => line.text.includes(row.text.trim()) && /\d{1,2}:\d{2}:\d{2}/.test(line.text))) {
-          const height = row.box[3]-row.box[1];
-          return {verified:null,suggestion:null,regional:{preview,
-            field:{field:"date" as const,top:Math.max(0,row.box[1]-height*2),bottom:Math.min(1,row.box[3]+height)}}};
+        const band = cashierDateBand(optical);
+        if (band && preview.billDate && !preview.disputedSaleDate) {
+          const view = "dateView" in evidence ? normalizeDeviceTextEvidence(evidence.dateView) : null;
+          const original = singlePrintedPurchaseDate(band.row.text);
+          const date = corroboratedCashierDate(optical, view, original);
+          if (date && preview.billDate.slice(0,10) === date &&
+              corroboratedHeadingWord(optical.wordRows[0]?.text, optical.wordRows.map(row => row.text)) === preview.merchantName &&
+              preview.merchantName && !hasConflictingReceiptTotalReading(optical.opticalLines ?? [])) {
+            return {verified:preview,suggestion:null};
+          }
+          if (date && preview.billDate.slice(0,10) === date)
+            return {verified:null, suggestion:null, spelling:preview, cashSale, cashierDate:date};
+          if (preview.merchantName) return {verified:null,suggestion:null,regional:{preview,
+            field:{field:"date" as const,top:band.top,bottom:band.bottom}}};
         }
         return {verified:null, suggestion:null, spelling:preview, cashSale};
       }
