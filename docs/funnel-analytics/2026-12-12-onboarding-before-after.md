@@ -106,6 +106,8 @@ No tracking configuration, saved metric, dashboard, customer data or deployment 
 
 ## Authentication failures versus silent noncontinuation — follow-up
 
+Identity clarification from the [password-reset investigation](2026-12-12-password-reset-investigation.md): affected reset-error identities are unlinked anonymous telemetry people, with no production account namespace or current linked email. These counts and percentages are not verified unique-customer prevalence; repeated launches or unclassified QA may be represented.
+
 Uses the same primary cohorts and snapshot as above. Counts unique people, not repeated error events. An outcome qualifies within 24 hours after **any** eligible auth-screen view, allowing retries. Broad flow errors include explicit auth operation failures, failed bootstrap requests, and failed onboarding saves. A continuation requires a successful bootstrap/Home data response or server onboarding save. Route changes alone were rejected as insufficient evidence: the global screen tracker can report a route before authenticated content is usable.
 
 | Cohort | Entrants | Any auth/account-loading error | Auth-operation error only | Error and no successful continuation | No error, no cancellation, no successful continuation |
