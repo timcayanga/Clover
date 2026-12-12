@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "d294f7502fd2c2b49fb5e8b9cf407a73fa8e9280af569db8a6ad62e16cd1f441",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
-    "matchesDesign": true,
-    "check": "Reserves one icon column in the Recurring row on desktop and compact web so its label, amount and chevron follow in order. Uses the same compact slot in Transactions and removes the extra dark theme category backing in account history."
+    "digest": "108f25b636d91ece1fd92f66bb085140a0dde1602ec05b1e6a2b830a615be5e7",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "Reports doesn't look right. header is wrong, no category icons, subtabs are not shortened to just icons. Reports Overview page looks absolutely wrong Goals header looks wrong, icons in the wrong places",
+    "check": "Compared the Figma Reports Overview, Spending, Goals directory and Budget editor with current native source. Chromium and WebKit verified one header Filter and mascot, compact icon tabs, the Overview hierarchy, Goals actions and seven equal-height entry controls at 320, 390, 768, 1024 and 1440 CSS px in light and dark. WebKit's native select appearance is disabled only inside the shared entry field to preserve its height."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -42,10 +42,10 @@
     "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
   },
   "web/components/clover-shell.tsx": {
-    "digest": "61be8ae1c7732799afd50d9a767f46f0d9fb89959d367f0c23c50d25b9152c48",
-    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
-    "matchesDesign": true,
-    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+    "digest": "ec9b3f8187b67d03bf0163acb8240165d7a65d65724633b043a70520f292366b",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs.",
+    "check": "The Reports frame and native header were reviewed. Browser fixtures verified the compact and wide headers use one Adviser and one filter control. Native navigation, desktop Investments Adviser ordering, and web navigation regressions passed."
   },
   "web/components/home-feature-grid.tsx": {
     "digest": "9faa649e9de425ee8a811d4f97bead6735d73744e0bde349670613852e6fc8cc",
@@ -186,9 +186,111 @@
     "check": "Reviewed the 24px desktop and 20px mobile web slots. Preserves logo proportions and aligns visible artwork with the category tile."
   },
   "web/components/recurring-dashboard.tsx": {
-    "digest": "9cfbd8a9d7a1e1fb4bc03b49892a3f32ca72b8e6cbb53b863b7bc85366d14769",
+    "digest": "22f182675c3896b5765c908ea558d4c69832335a6a491d34c69b9c7baf89b348",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
-    "matchesDesign": true,
-    "check": "Applies shared transaction mark geometry to bank and category artwork in the existing 30px Recurring row slot."
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Compared the Recurring light and dark reference and the native overview source. The empty collection retains the heading and Add action. Calendar, summary and payment tracking regressions passed."
+  },
+  "web/app/accounts/page.tsx": {
+    "digest": "1ebf3a15a78aa1d06a8ed7d44c8e96d6b844f5715bc688af0f8affddebee9be8",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-389",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Accounts Overview reference and empty branches reviewed. Empty and currency-specific empty branches keep artwork and the add action. Loading and retry copy is handled separately."
+  },
+  "web/app/collection-layouts.css": {
+    "digest": "9e00af660553b1483843b9439169c01f0691bc88c7d85e935afbbfda09d2aa1c",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Compared the Budget add frame with compact web. Retired the previous field and header layout overrides. Chromium verified the entry form at 320, 390, 768, 1024 and 1440 CSS px in light and dark."
+  },
+  "web/app/goals/page.tsx": {
+    "digest": "1396477566e308797819abbc1c6d753a3c0f574dd4781d5b8ef098c5cab7a261",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-33455",
+    "ownerRequest": "Goals header looks wrong, icons in the wrong places",
+    "check": "Compared the light and dark Goals directory frames with native PlanHeader. The directory uses the shared menu and centered title, with the mascot and create action in the trailing group. The Goals detail routes were source-reviewed."
+  },
+  "web/app/investments/page.tsx": {
+    "digest": "361d4657389d5905f3cdaca7691e445bf875cdd3e8516d5054884a28215fe8bf",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-45421",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Compared the portfolio surface with the Plan Ahead reference. The no-assets branch keeps its headline and add action. Investment and logo regression suites passed."
+  },
+  "web/app/mobile-refinement.css": {
+    "digest": "f5d7e9b9a8532db4ed1006154b50434f2b3d226c46f51e38c3692c3cfa187a1a",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Removed the obsolete inline Budget field overrides. Compact entry alignment was checked in Chromium light and dark. The existing Goal sheet styles retain their behavior."
+  },
+  "web/app/review/page.tsx": {
+    "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Reviewed the Transactions and Review entry points. The no-review-rows state keeps its heading, art and actions. No uncertain-row logic or confirmed data writes were changed."
+  },
+  "web/app/transactions/page.tsx": {
+    "digest": "505b4cd9668d5bc1b66fa08b217275ac4b4a24c8bdd8dae1b7b2d6071be89320",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "The Transactions directory keeps the headline, receipt artwork and Add action when empty. Filter recovery is a separate state. Native and web transaction suite checks passed."
+  },
+  "web/components/budgeting-workspace.tsx": {
+    "digest": "ba57f205e64137467cdcf8e8a4abc3e3be9819a047dac352eb05b10a58e214b8",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags. blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Compared responsive Budget add frames and native editor against Transactions field patterns. Verified the Budget blank-state heading and mascot CTA, category and account scope, currency selection, control heights and the one-title editor in light and dark. Chromium and WebKit verified the local fixture submission after choosing scope and currency."
+  },
+  "web/components/circles-workspace.tsx": {
+    "digest": "2ef7bd19c31ece227f710a17e203603c0a06d2d30e069af60304650d4a41a50b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Circles directory reference and source branch reviewed. Empty heading and creation actions remain. Circle membership, details and expense regressions passed."
+  },
+  "web/components/dashboard-top-actions.tsx": {
+    "digest": "eaaa382ef8c529875480fd75bc01413e3fcf02f66b1fc408e2ebf9432aa8e088",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "The transaction Add category block uses the same field wrapper as Budgeting and retains the existing Transactions labels, picker and suggestion. Manual entry regression passed."
+  },
+  "web/components/entry-field.tsx": {
+    "digest": "a20dde0f80ef0e2cf79cbdff70ff7c4272f299740f52b3a8f4ba78e2f5e78d89",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Shared field label and control structure follows the transaction entry pattern. Verified Budget form heights across compact and desktop fixtures in both themes and exercised the shared picker."
+  },
+  "web/components/goal-directory.tsx": {
+    "digest": "1263d6a1b965a9434be33cac45c59a9169e44cb742c3d891d5dc1e4374234cda",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-33455",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "The directory frame and Goals source were reviewed. Empty Goals uses the shared title and branded planning CTA. Populated light and dark directory fixtures were reviewed in Chromium."
+  },
+  "web/components/plan-empty-state.tsx": {
+    "digest": "5e92df8e16e5398c9577af5e6c5482297415f301638161cb8729ac98bc0d9f97",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-23920",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Budget and Goals use the existing Clover mascot artwork and preserve their distinct Adviser prompts. Budgeting empty-state fixture checked in both themes."
+  },
+  "web/components/reports-money-over-time-chart.tsx": {
+    "digest": "1a378a2f47766aa3f35b59702d861250873b0655dfbd08101ae7a828d4c04f55",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "Reports Overview page looks absolutely wrong",
+    "check": "Compared Figma Overview and native chart ordering. Chromium checked balance and net-worth panels under a single heading, with amounts and dates fitted into the compact content width."
+  },
+  "web/components/reports-workspace.tsx": {
+    "digest": "2ca0445751a708dc887fc68c5c60586e2e1bc85a105be1d1525b7b5b1b36a908",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "Reports doesn't look right. header is wrong, no category icons, subtabs are not shortened to just icons. Reports Overview page looks absolutely wrong",
+    "check": "Compared Overview and Spending reference frames with the native workspace. Verified the four tabs, Spending category marks, filter and saved report access, and the compact Overview summary and charts in Chromium and WebKit. Report arithmetic, export and detail/API fixtures passed."
+  },
+  "web/components/split-bill-home.tsx": {
+    "digest": "b62066be72393519bd5ca977fd27ba6423726568f4c03419f3b8f469b1e3d5af",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Reviewed the Bills directory and native source. Empty Bills keeps its title, mascot and actions. Rendered participant rows and split-bill details/payment regressions passed."
+  },
+  "web/components/transaction-category-picker.tsx": {
+    "digest": "369e2d3ab7651b6eefd32540825e98ff19a0e2ffe508ac90ab52890c099058ec",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Compared the existing Transactions category picker with the Budget add reference. Chromium checked category artwork, account choices with currency, account-driven currency changes, and the savings-target branch. Existing transaction category behavior uses the same component."
   }
 }

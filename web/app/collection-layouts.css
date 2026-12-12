@@ -111,16 +111,12 @@
 .budget-single-view__amount { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 24px 0 12px; }
 .budget-single-view__amount strong { font-size: 1.8rem; overflow-wrap: anywhere; }
 .budget-single-view__amount span { color: var(--muted); font-size: .85rem; }
-.budget-editor-fields { display: grid; gap: 16px; padding: 0; margin: 16px 0; border: 0; min-width: 0; }
-.budget-editor__inline-controls { min-width: 0; }
-.budget-editor__field { min-width: 0; }
-.budget-editor__field :is(input,select) { width: 100%; min-width: 0; max-width: 100%; }
 .budget-editor__head h2 { font-size: 1.25rem; margin: 0; }
 .budget-editor { max-height: calc(100dvh - 32px); overflow-y: auto; }
 .budget-editor .budget-editor__actions { flex-wrap: wrap; gap: 8px; }
 .budget-history__activity-item > div { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
-  .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) { grid-template-columns: 40px minmax(0,1fr) 40px !important; gap: 8px !important; }
+  .content--circles > :is(.topbar,.shell-compact-bar) { grid-template-columns: 40px minmax(0,1fr) 40px !important; gap: 8px !important; }
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) :is(.topbar__title-wrap,.shell-compact-bar__copy) { grid-column: 2 !important; min-width: 0 !important; width: 100% !important; max-width: none !important; text-align: center !important; justify-self: center !important; }
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) .topbar__title-row { justify-content: center !important; width: 100%; min-width: 0; }
   .content:is(.content--circles,.content--budgeting) > :is(.topbar,.shell-compact-bar) :is(.topbar-actions,.shell-compact-bar__actions) { grid-column: 3 !important; }
@@ -130,7 +126,6 @@
   .content:is(.content--circles,.content--budgeting) :is(.collection-toolbar-action,.circles-topbar-action) { display: inline-flex !important; align-items: center; justify-content: center; padding: 0 !important; width: 40px !important; min-width: 40px !important; height: 40px !important; border-radius: 50% !important; }
   .budget-editor-page { min-width: 0; width: 100%; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .budget-editor.budget-editor--page { position: static !important; width: 100% !important; max-width: none !important; height: auto !important; max-height: none !important; overflow: visible !important; margin: 0 !important; padding: 18px !important; box-shadow: none; }
-  .budget-editor--page .budget-editor__inline-controls { grid-template-columns: minmax(0,1fr); }
   .budget-editor--page .budget-editor__actions { position: static; }
   .budgeting-page--editing .budget-directory-content { display: none; }
 }

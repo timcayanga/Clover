@@ -22,7 +22,6 @@ import { AnimatedTabs } from "./animated-tabs";
 import { ReportsTabIcon } from "./reports-tabs";
 import { ReportsMoneyOverTimeChart } from "./reports-money-over-time-chart";
 import { ReportsCashFlowMap } from "./reports-cash-flow-map";
-import { AdviserHeaderLink } from "./adviser-header-link";
 import { formatCurrencyAmount } from "@/lib/currency-format";
 import {
   defaultReportView,
@@ -243,7 +242,7 @@ export function ReportsWorkspaceView({
   }
   const change = (key: keyof ReportView, value: ReportView[keyof ReportView]) =>
     setDraft((d) => ({ ...d, [key]: value }));
-  const tabBar = (
+  const renderTabs = (iconOnly = false) => (
     <AnimatedTabs
       className="reports-top-tabs mobile-icon-tabs"
       activeKey={view.section}
@@ -252,7 +251,8 @@ export function ReportsWorkspaceView({
       }
       tabs={tabs.map(([key, label]) => ({
         key,
-        label,
+        label: iconOnly ? undefined : label,
+        ariaLabel: label,
         icon: <ReportsTabIcon section={key} />,
         badge: key === "advanced" ? "Plus" : null,
       }))}
@@ -262,31 +262,24 @@ export function ReportsWorkspaceView({
     <CloverShell
       active="reports"
       title="Reports"
-      titleAddon={tabBar}
-      mobileSubheader={filters ? undefined : tabBar}
-      mobileLeadingAction={<AdviserHeaderLink />}
+      titleAddon={renderTabs()}
+      mobileSubheader={filters ? undefined : renderTabs(true)}
       actions={
-        <>
-          <AdviserHeaderLink />
-          <button
-            type="button"
-            className="button button-secondary reports-workspace-filter"
-            aria-label="Filter reports"
-            onClick={() => {
-              setDraft(view);
-              setFilters(!filters);
-            }}
-            aria-expanded={filters}
-          >
-            <img
-              src="/assets/organize/filter.svg"
-              alt=""
-              width={20}
-              height={20}
-            />
-            <span>Filters</span>
-          </button>
-        </>
+        <button
+          type="button"
+          className="button button-secondary reports-workspace-filter"
+          aria-label="Filter reports"
+          onClick={() => {
+            setDraft(view);
+            setFilters(!filters);
+          }}
+          aria-expanded={filters}
+        >
+          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 5v4m4 6v4" />
+          </svg>
+          <span>Filters</span>
+        </button>
       }
     >
       <div
@@ -442,6 +435,16 @@ export function ReportsWorkspaceView({
               income or expenses.
             </p>
             <div className="report-v2-actions">
+              <button
+                type="button"
+                className="report-text-action report-mobile-saved"
+                onClick={() => {
+                  setSavedOpen(true);
+                  setFilters(false);
+                }}
+              >
+                Saved reports
+              </button>
               <div className="report-mobile-export">
                 <label>
                   Export
@@ -502,6 +505,13 @@ export function ReportsWorkspaceView({
         ) : null}
         {savedOpen ? (
           <Panel title="Saved reports">
+            <button
+              type="button"
+              className="report-text-action"
+              onClick={() => setSavedOpen(false)}
+            >
+              Close saved reports
+            </button>
             <p>
               Saved in this Profile. Figures refresh each time you open a
               report.
@@ -604,7 +614,7 @@ export function ReportsWorkspaceView({
           </p>
         ) : null}
         {busy ? <p role="status">Updating reports…</p> : null}
-        <div aria-busy={busy}>
+        <div className="report-v2-results" aria-busy={busy}>
           <ReportDirectory scope={JSON.stringify(view)}>
             {data.reports.map((report) => (
               <ReportPanels
@@ -681,7 +691,7 @@ export function ReportPanels({
             <span>
               {x.name}
               {x.count !== undefined ? (
-                <small>{x.count} transactions</small>
+                <small>{x.count} {x.count === 1 ? "transaction" : "transactions"}</small>
               ) : null}
             </span>
             <strong>{money(x.amount)}</strong>
@@ -750,12 +760,13 @@ export function ReportPanels({
             ))}
           </div>
           <Panel title="Money over time">
-            <ReportsMoneyOverTimeChart currency={c} points={r.balances} />
+            <ReportsMoneyOverTimeChart currency={c} points={r.balances} showTitle={false} />
             <Link href="/accounts">View balance details</Link>
           </Panel>
           <Panel title="Net worth over time">
             <ReportsMoneyOverTimeChart
               title="Net worth"
+              showTitle={false}
               currency={c}
               points={r.netWorth}
             />

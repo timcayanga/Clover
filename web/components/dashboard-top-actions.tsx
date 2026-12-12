@@ -1,5 +1,6 @@
 "use client";
 
+import { EntryField } from "@/components/entry-field";
 import { manualTransactionCategoryId, manualTransactionName, manualTransactionPlaceholder, manualTransactionToday } from "../../shared/manual-transaction-defaults";
 import { mostUsedTransactionAccount } from "../../shared/default-transaction-account";
 import { useDraftCategorySuggestion } from "@/lib/use-draft-category-suggestion";
@@ -692,19 +693,25 @@ export function DashboardManualTransactionModal({
               </div>
             ) : null}
 
-            {form.type !== "transfer" ? <div className="transactions-manual-field transactions-manual-field--embedded-label">
-              <span className="transactions-manual-field__label">Category</span>
-              <TransactionCategoryPicker searchable={false}
-                categories={categories}
-                selectedId={form.categoryId}
-                buttonRef={categoryButtonRef}
-                onSelect={(category) => {
-                  setManualCategoryTouched(true);
-                  setForm((current) => ({ ...current, categoryId: category.id }));
-                }}
-              />
-              {categorySuggestion ? <small>Suggested: {categorySuggestion.categoryName} · {categorySuggestion.confidence}% confidence. Review before saving.</small> : null}
-            </div> : null}
+            {form.type !== "transfer" ? (
+              <EntryField
+                label="Category"
+                picker
+                className="transactions-manual-field transactions-manual-field--embedded-label"
+                labelClassName="transactions-manual-field__label"
+              >
+                <TransactionCategoryPicker searchable={false}
+                  categories={categories}
+                  selectedId={form.categoryId}
+                  buttonRef={categoryButtonRef}
+                  onSelect={(category) => {
+                    setManualCategoryTouched(true);
+                    setForm((current) => ({ ...current, categoryId: category.id }));
+                  }}
+                />
+                {categorySuggestion ? <small>Suggested: {categorySuggestion.categoryName} · {categorySuggestion.confidence}% confidence. Review before saving.</small> : null}
+              </EntryField>
+            ) : null}
 
             <label className="transactions-manual-field transactions-manual-field--embedded-label transactions-manual-date">
               <span className="transactions-manual-field__label"><InterfaceIcon name="date" /> Date</span>

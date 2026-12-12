@@ -376,7 +376,6 @@ export function SplitBillHome({
           {isBlankState ? (
             <section className="split-bill-empty-cta">
               <CloverMascot pose="circles" /><h2>No bills yet</h2>
-              <p>Upload a receipt or add a split bill.</p>
               <SplitBillActionButtons
                 onAddBill={() =>
                   window.dispatchEvent(

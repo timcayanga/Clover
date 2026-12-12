@@ -4510,13 +4510,8 @@ function AccountsPageContent() {
               ) : (
                 accounts.length > 0 ? (
                   <EmptyDataCta
-                    eyebrow={selectedCurrency}
+                    eyebrow=""
                     title={`No ${formatCurrencySymbol(selectedCurrency)} accounts yet`}
-                    copy={`This view is focused on ${formatCurrencySymbol(selectedCurrency)} accounts only. Add or import one to compare balances here, or switch currencies to see the rest of your workspace.`}
-                    highlights={[
-                      "Keep each currency separate when you want a cleaner balance view.",
-                      "Import another statement to let Clover detect the matching account automatically.",
-                    ]}
                     accountHref="/accounts"
                     transactionHref="/transactions?manual=1"
                     actions={
@@ -4530,14 +4525,8 @@ function AccountsPageContent() {
                 ) : (
                   <EmptyDataCta
                     className="empty-state--illustrated"
-                    eyebrow="Accounts"
+                    eyebrow=""
                     title="Build your financial picture here"
-                    copy="This page becomes your account map. Add accounts, upload statements, and Clover organizes each balance into cards you can scan at a glance."
-                    highlights={[
-                      "Create manual accounts for cash, wallets, and balances you want to track today.",
-                      "Upload statements when you want Clover to populate cards for you.",
-                      "Open each card later to review account-specific transactions and details.",
-                    ]}
                     illustration="/assets/mascots/velvet-statement.webp"
                     illustrationAlt="A 3D Clover dashboard illustration"
                     importHref="/accounts?import=1"

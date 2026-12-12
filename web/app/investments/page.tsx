@@ -3587,7 +3587,6 @@ export default function InvestmentsPage() {
                   className="empty-state--illustrated investments-empty-state--compact"
                   eyebrow=""
                   title="No portfolio assets yet."
-                  copy="Add an investment to see your largest positions."
                   illustration={investmentsEmptyStateIllustration}
                   illustrationAlt=""
                   accountHref="/accounts"

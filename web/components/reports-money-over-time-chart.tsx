@@ -30,11 +30,13 @@ export function ReportsMoneyOverTimeChart({
   currency,
   title = "Money over time",
   minimal = false,
+  showTitle = true,
 }: {
   points: ReportsMoneyPoint[];
   currency: string;
   title?: string;
   minimal?: boolean;
+  showTitle?: boolean;
 }) {
   const gradientId = useId();
   const chartRef = useRef<SVGSVGElement>(null);
@@ -113,7 +115,7 @@ export function ReportsMoneyOverTimeChart({
   if (chart.plotted.length === 0) {
     return (
       <>
-        <h4 className="reports-money-over-time__title">{title}</h4>
+        {showTitle ? <h4 className="reports-money-over-time__title">{title}</h4> : null}
         <div className="reports-money-chart__empty">
           No balance history is available for this period.
         </div>
@@ -149,10 +151,12 @@ export function ReportsMoneyOverTimeChart({
   return (
     <>
       {!minimal ? (
-        <div className="report-card__head reports-money-over-time__head">
-          <div className="report-card__head-title">
-            <h4 className="reports-money-over-time__title">{title}</h4>
-          </div>
+        <div className={`report-card__head reports-money-over-time__head${showTitle ? "" : " reports-money-over-time__head--stat-only"}`}>
+          {showTitle ? (
+            <div className="report-card__head-title">
+              <h4 className="reports-money-over-time__title">{title}</h4>
+            </div>
+          ) : null}
           <div
             className="report-card__stat reports-money-over-time__stat"
             aria-live="polite"

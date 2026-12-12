@@ -1,5 +1,5 @@
 "use client";
-import { CloverMascot } from "@/components/clover-mascot";
+import { PlanEmptyState } from "@/components/plan-empty-state";
 
 import { CategoryBrandMark } from "@/components/category-brand-mark";
 import Link from "next/link";
@@ -28,11 +28,9 @@ export function GoalDirectory({ goals }: { goals: GoalCardData[] }) {
   return (
     <section>
       {!goals.length ? (
-        <div className="plan-presets mascot-empty-state"><CloverMascot pose="savings" />
-          <h2>What would you like to work toward?</h2>
-          <p>Set your target and start working toward it.</p>
-          <div className="mascot-empty-state__actions"><Link className="button button-primary" href="/goals/new">Create custom goal</Link><Link className="button button-secondary" href="/adviser?prompt=Help%20me%20plan%20a%20goal">Plan a goal with Clover</Link></div>
-        </div>
+        <PlanEmptyState kind="goal" title="What would you like to work toward?">
+          <Link className="button button-primary" href="/goals/new">Create custom goal</Link>
+        </PlanEmptyState>
       ) : null}
       <div className="collection-card-grid" aria-label="Your goals">
         {goals.map((goal) => (

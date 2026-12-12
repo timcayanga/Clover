@@ -36,6 +36,7 @@ const shared = {
 const { RecurringDashboard } = load('components/recurring-dashboard.tsx', {
   ...shared,
   "./account-brand-mark": { AccountBrandMark: empty },
+  "./merchant-logo": { MerchantLogo: empty },
   '@/lib/recurring-bank-brand': { recurringBankBrand: () => null },
   '@/lib/recurring-dashboard-summary': { recurringDashboardSummary: () => [['Due this month', 'PHP 100']] },
   '@/lib/commitments': { commitmentRecurrenceLabels: {}, commitmentStatusLabels: {} },
@@ -132,7 +133,7 @@ for (const width of [320,393,820,1100]) {
   assert.equal(declarations('.contextual-ask-clover__chat .adviser-chat__composer',width).flex, '0 0 auto');
   assert.equal(declarations('.contextual-ask-clover__chat .adviser-chat__composer textarea',width)['min-height'], '64px');
   assert.equal(declarations('.contextual-ask-clover__chat .adviser-chat__welcome',width)['justify-content'], 'flex-end');
-  for (const scope of ['.content .clover-tabs.compact-product-tabs', '.shell-mobile-subheader .clover-tabs.compact-product-tabs', '.circle-detail .circle-product-tabs.clover-tabs.compact-product-tabs']) {
+  for (const scope of ['.content .clover-tabs.compact-product-tabs', '.shell-mobile-subheader .clover-tabs.compact-product-tabs:not(.reports-top-tabs)', '.circle-detail .circle-product-tabs.clover-tabs.compact-product-tabs']) {
     assert.equal(declarations(scope,width).height, '44px');
     assert.equal(declarations(scope,width)['max-height'], '44px');
     assert.equal(declarations(scope,width).display, 'flex');
@@ -140,6 +141,10 @@ for (const width of [320,393,820,1100]) {
     assert.equal(declarations(`${scope} > button:not(.is-active):not([aria-selected="true"]) :is(.animated-tabs__label,.recurring-tab-label)`,width).display, 'none');
     assert.equal(declarations(`${scope} > button:is(.is-active,[aria-selected="true"]) :is(.animated-tabs__label:not(.recurring-tab-label--mobile),.recurring-tab-label--desktop)`,width)['white-space'], 'nowrap');
   }
+  assert.equal(declarations('.shell-mobile-subheader .reports-top-tabs :is(.animated-tabs__indicator, .animated-tabs__label)',width).display,'none');
+  assert.equal(declarations('.shell-mobile-subheader .reports-top-tabs .animated-tabs__tab',width)['min-height'],'44px');
+  assert.equal(declarations('.report-v2 :is(.report-v2-toolbar, .report-v2-search)',width).display,'none');
+  assert.equal(declarations('.report-mobile-saved',width).display,'block');
   assert.equal(declarations(summary,width)['grid-row'], '2');
   assert.equal(declarations(calendar,width)['grid-row'], '1');
   assert.equal(declarations(summary,width).width, '100%');

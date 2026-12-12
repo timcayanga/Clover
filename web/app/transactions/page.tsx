@@ -7734,7 +7734,6 @@ function TransactionsPageContent() {
       <strong className="transactions-empty-state__title">
         No transactions yet
       </strong>
-      <p>Add a transaction or upload files to build your history.</p>
       <div className="transactions-empty-state__actions">
         <button className="button button-primary button-small transactions-action-button transactions-toolbar-add" type="button" onClick={() => void openManualAdd()} aria-label="Add transaction">
           <span className="button-icon" aria-hidden="true"><ActionIcon name="plus" /></span>
