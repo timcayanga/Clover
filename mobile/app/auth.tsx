@@ -324,6 +324,7 @@ function AuthForm() {
           {initial || step === "reset" ? (
             <Field
               label="Email address"
+              placeholder={step === "sign-in" ? "alex@example.com" : undefined}
               value={email}
               onChangeText={value => { preparedResetEmail.current = null; setEmail(value); }}
               keyboardType="email-address"
@@ -343,6 +344,7 @@ function AuthForm() {
             <>
               <Field
                 label={step === "new-password" ? "New password" : "Password"}
+                placeholder={step === "sign-in" ? "********" : undefined}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry={!visible}
@@ -423,12 +425,12 @@ function AuthForm() {
               style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
             >
               <Switch
-                accessibilityLabel="Stay signed in on this device"
+                accessibilityLabel="Stay signed in"
                 value={remember}
                 onValueChange={setRemember}
                 disabled={busy}
               />
-              <View style={{ flex: 1 }}><Body>Stay signed in on this device</Body></View>
+              <View style={{ flex: 1 }}><Body>Stay signed in</Body></View>
             </View>
           ) : null}
           {step === "sign-up" ? (

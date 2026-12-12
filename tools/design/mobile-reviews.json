@@ -310,5 +310,17 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
     "matchesDesign": true,
     "check": "Reviewed light and dark iOS and Android references. The visible raster and SVG logo share category tile size and alignment inside the existing row slot."
+  },
+  "mobile/app/auth.tsx": {
+    "digest": "dc184bf97578be40b9524a6d2400c921d4119ad575cf4af2e1ff0a22dfe5937f",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=2465-737894",
+    "check": "Compared the native authentication forms across both themes. Updated placeholders and shortened the session label. Native source and typecheck only.",
+    "matchesDesign": true
+  },
+  "mobile/app/transaction/[id].tsx": {
+    "digest": "bf0f21287eade28f3411b8ff2240dc97d5d73f5b6e107fccd6555ef19895fb13",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "check": "Compared the approved native detail and inline control references. Removed the generic review edit button while retaining inline fields and line-item editing. Native source and typecheck only.",
+    "matchesDesign": true
   }
 }

@@ -300,7 +300,6 @@ export default function TransactionDetail() {
                   {reviewReasons.map(reason => <Body key={reason}>{reason}</Body>)}
                   <Button title={busy ? "Saving…" : "Keep"} disabled={busy || session.demo} onPress={()=>void keep()}/>
                   <Button secondary danger title="Delete" disabled={busy || session.demo} onPress={()=>Alert.alert("Delete transaction?","This cannot be undone.",[{text:"Cancel",style:"cancel"},{text:"Delete",style:"destructive",onPress:()=>void remove()}])}/>
-                  <Button secondary title="Edit details" onPress={() => setEditing(true)} />
                 </Card> : null}
                 <Pressable
                   accessibilityRole="button"

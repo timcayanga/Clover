@@ -760,11 +760,9 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
           Back to sign in
         </button>
       ) : (
-        <>
-          New to Clover? <Link className="clover-auth-card__link" href={completeRedirectUrl === "/onboarding?campaign=switch-to-clover" ? "/sign-up?campaign=switch-to-clover" : "/sign-up"}>
-            Create an account
-          </Link>
-        </>
+        <Link className="clover-auth-card__link" href={completeRedirectUrl === "/onboarding?campaign=switch-to-clover" ? "/sign-up?campaign=switch-to-clover" : "/sign-up"}>
+          Create an account
+        </Link>
       )
     ) : (
       <>
@@ -967,7 +965,7 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
                 type="email"
                 autoComplete="email"
                 inputMode="email"
-                placeholder="Enter your email address"
+                placeholder={mode === "sign-in" ? "alex@example.com" : "Enter your email address"}
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 onBlur={() => setTouchedEmail(true)}
@@ -991,7 +989,7 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
                   id="clover-auth-password"
                   type={showPassword ? "text" : "password"}
                   autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
-                  placeholder="Enter your password"
+                  placeholder={mode === "sign-in" ? "********" : "Enter your password"}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   onBlur={() => setTouchedPassword(true)}
@@ -1056,7 +1054,7 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
                   checked={staySignedIn}
                   onChange={(event) => setStaySignedIn(event.target.checked)}
                 />
-                <span>Stay signed in on this device</span>
+                <span>Stay signed in</span>
               </label>
             ) : null}
 

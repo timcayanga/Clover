@@ -118,8 +118,10 @@ export default function TransactionDetailPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editField, setEditField] = useState<string | null>(null);
   const [scope, setScope] = useState<CorrectionScope>("transaction");
   useEffect(() => {
+    setEditField(null);
     if (new URLSearchParams(window.location.search).get("edit") === "1") setEditing(true);
   }, [transactionId]);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -246,11 +248,11 @@ export default function TransactionDetailPage() {
     [accounts]
   );
   const confidenceScore = transaction ? getConfidenceScore(transaction) : 0;
-  const confidenceLabel = confidenceScore >= 85 ? "High confidence" : confidenceScore >= 65 ? "Medium confidence" : "Low confidence";
   const receiptLineTotal = useMemo(() => getManualReceiptLineItemTotal(draft?.receiptLineItems ?? []), [draft?.receiptLineItems]);
 
   const beginEditing = (field: string) => {
     pendingEditFieldRef.current = field;
+    setEditField(field);
     setEditing(true);
   };
 
@@ -265,7 +267,7 @@ export default function TransactionDetailPage() {
       const container = document.querySelector<HTMLElement>(`[data-transaction-detail-field="${field}"]`);
       const control = container?.matches("input, textarea, select, button")
         ? container
-        : container?.querySelector<HTMLElement>("input, textarea, select, button");
+        : container?.querySelector<HTMLElement>(field === "amount" ? "input" : "input, textarea, select, button");
       control?.focus();
       if ((field === "account" || field === "category") && control instanceof HTMLButtonElement) {
         control.click();
@@ -273,7 +275,7 @@ export default function TransactionDetailPage() {
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [editing]);
+  }, [editing, editField]);
 
   const updateLineItem = (index: number, field: "description" | "quantity" | "currency" | "amount", value: string) => {
     setDraft((current) => current ? {
@@ -432,13 +434,9 @@ export default function TransactionDetailPage() {
             <p className="eyebrow">Transaction Details</p>
             <h1>{editing ? "Edit transaction" : "Transaction details"}</h1>
           </div>
-          {transaction ? (
+          {transaction && editing ? (
             <div className="transaction-detail-page__header-actions">
-              {editing ? (
-                <button className="button button-ghost button-small" type="button" onClick={cancelEdit} disabled={saving}>Cancel</button>
-              ) : (
-                <button className="button button-secondary button-small transaction-detail-page__edit-button" type="button" onClick={() => setEditing(true)}>Edit</button>
-              )}
+              <button className="button button-ghost button-small" type="button" onClick={cancelEdit} disabled={saving}>Cancel</button>
             </div>
           ) : null}
         </header>
@@ -472,7 +470,7 @@ export default function TransactionDetailPage() {
                 <strong>{draft.merchantClean || transaction.merchantRaw}</strong>
                 <span>{formatTransactionRecordDate(draft.date, "en-PH")}</span>
               </div>
-              <strong className={`transaction-detail-page__amount is-${draft.type}`}>
+              <strong className="transaction-detail-page__amount transaction-detail-amount">
                 {formatTransactionRecordAmount(draft, "en-PH")}
               </strong>
             </section>
@@ -484,7 +482,7 @@ export default function TransactionDetailPage() {
                 const value = field === "type" ? draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense" : field === "name" ? draft.merchantClean || transaction.merchantRaw : field === "account" ? accountDisplayName : field === "category" ? selectedCategory?.name ?? transaction.categoryName ?? "Other" : field === "tags" ? tagDraft.join(", ") || "No tags" : field === "date" ? formatTransactionRecordDate(draft.date, "en-PH") : field === "amount" ? formatTransactionRecordAmount(draft, "en-PH") : draft.description.trim() || "No notes";
                 return <div className="transaction-detail-page__inline-row" data-transaction-detail-field={field} key={field}>
                   <span className="transaction-detail-page__inline-label">{field === "account" ? <><span className="transaction-detail-brand"><AccountBrandMark accountBrand={accountBrand} label="" /></span>Account</> : field === "category" ? <><CategoryBrandMark categoryName={selectedCategory?.name ?? transaction.categoryName ?? "Other"} size={24} />Category</> : <TransactionDetailLabel label={label} />}</span>
-                  {editing ? <div className="transaction-detail-page__inline-control">{
+                  {editing && (!editField || editField === field) ? <div className="transaction-detail-page__inline-control">{
                     field === "account" ? <TransactionAccountPicker accounts={accountPickerOptions} selectedId={draft.accountId} onSelect={account => setDraft({...draft,accountId:account.id})} ariaLabel="Choose transaction account" /> :
                     field === "category" ? <TransactionCategoryPicker categories={categories} selectedId={draft.categoryId} onSelect={category => { setDraft({...draft,categoryId:category.id}); setScope("transaction"); }} ariaLabel="Choose transaction category" /> :
                     field === "type" ? <select aria-label="Transaction type" value={draft.type} onChange={event => setDraft({...draft,type:event.target.value as "debit" | "credit" | "transfer",isTransfer:event.target.value === "transfer"})}><option value="debit">Expense</option><option value="credit">Income</option><option value="transfer">Transfer</option></select> :
@@ -492,7 +490,7 @@ export default function TransactionDetailPage() {
                     field === "notes" ? <textarea aria-label="Notes" value={draft.description} onChange={event => setDraft({...draft,description:event.target.value})} /> :
                     field === "amount" ? <span className="transaction-detail-page__money-control"><CurrencySelector value={draft.currency} onChange={currency => setDraft({...draft,currency})} options={getCurrencyCatalogCodes()} ariaLabel="Select transaction currency" /><input id="transaction-detail-amount" type="number" aria-label="Amount" min="0" step="0.01" value={draft.amount} onChange={event => setDraft({...draft,amount:event.target.value})} /></span> :
                     <input aria-label={label} type={field === "date" ? "date" : "text"} value={field === "date" ? draft.date : draft.merchantClean} onChange={event => setDraft({...draft,[field === "date" ? "date" : "merchantClean"]:event.target.value})} />
-                  }</div> : <button type="button" aria-label={`Edit ${label}: ${value}`} onClick={() => beginEditing(field)}><span>{value}</span><span className="detail-row-edit" aria-hidden="true">✎</span></button>}
+                  }</div> : <button className="transaction-detail-value" type="button" aria-label={`Edit ${label}: ${value}`} onClick={() => beginEditing(field)}>{value}</button>}
                 </div>;
               })}
             </section>
@@ -530,7 +528,7 @@ export default function TransactionDetailPage() {
                   <QuickAddLineItem key={`${transaction.id}:edit`} currency={draft.currency} count={draft.receiptLineItems.length} disabled={saving} onAdd={addQuickLineItem} />
                 </div>
                 <div className="transaction-detail-page__confidence">
-                  <span className={`transaction-detail-page__confidence-chip is-${confidenceScore >= 85 ? "high" : confidenceScore >= 65 ? "medium" : "low"}`}>{confidenceLabel}</span>
+                  <span>Confidence score</span>
                   <strong>{confidenceScore}%</strong>
                 </div>
                 <p>Clover checks the merchant, account, category, duplicate risk, and parser result.</p>
@@ -546,7 +544,7 @@ export default function TransactionDetailPage() {
                     {transaction.importFileId ? <p>{transaction.importFileName ?? transaction.importFileId}</p> : null}
                   </div>
                   <div className="transaction-detail-page__confidence">
-                    <span className={`transaction-detail-page__confidence-chip is-${confidenceScore >= 85 ? "high" : confidenceScore >= 65 ? "medium" : "low"}`}>{confidenceLabel}</span>
+                    <span>Confidence score</span>
                     <strong>{confidenceScore}%</strong>
                   </div>
                   <section aria-label="Parsed information">
@@ -614,7 +612,6 @@ export default function TransactionDetailPage() {
                 ? setDraft({ ...draft, isExcluded: !draft.isExcluded })
                 : void updateReview({ isExcluded: !transaction.isExcluded })}
               onReview={() => void updateReview({ reviewStatus: "confirmed", isExcluded: transaction.isExcluded })}
-              onEdit={() => beginEditing("category")}
             />
 
             {!editing ? <TransactionCrossFeatureActions
