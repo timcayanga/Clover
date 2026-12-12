@@ -104,3 +104,31 @@ PostHog declares lifecycle install events but none were seen in the last 30 days
 
 No tracking configuration, saved metric, dashboard, customer data or deployment was changed for this analysis.
 
+## Authentication failures versus silent noncontinuation — follow-up
+
+Uses the same primary cohorts and snapshot as above. Counts unique people, not repeated error events. An outcome qualifies within 24 hours after **any** eligible auth-screen view, allowing retries. Broad flow errors include explicit auth operation failures, failed bootstrap requests, and failed onboarding saves. A continuation requires a successful bootstrap/Home data response or server onboarding save. Route changes alone were rejected as insufficient evidence: the global screen tracker can report a route before authenticated content is usable.
+
+| Cohort | Entrants | Any auth/account-loading error | Auth-operation error only | Error and no successful continuation | No error, no cancellation, no successful continuation |
+|---|---:|---:|---:|---:|---:|
+| Android before | 27 | 7 (25.9%) | 7 (25.9%) | 5 (18.5%) | 3 (11.1%) |
+| iOS before | 29 | 6 (20.7%) | 4 (13.8%) | 3 (10.3%) | 4 (13.8%) |
+| Android after, build 92 | 5 | 4 (80.0%) | 3 (60.0%) | 3 (60.0%) | 0 |
+| iOS after, build 92 | 4 | 1 (25.0%) | 1 (25.0%) | 1 (25.0%) | 2 (50.0%) |
+
+Error exposure overlaps successful continuation and should not be added to the other columns. Among the nine after entrants, five (55.6%) had some recorded auth/account-loading error; four (44.4%) had an error and no continuation, two (22.2%) had neither error nor cancellation nor continuation, and three (33.3%) continued. One of those three continuing users had a bootstrap error. Among the six with no observed continuation, four (66.7%) had errors and two (33.3%) were silent. Silence is not proven voluntary abandonment: it can include unrecorded failures or lost identity/telemetry.
+
+The 56 before entrants include 13 people with broad errors (23.2%), eight with an error and no continuation (14.3%), seven silent with no continuation (12.5%), two canceled without error or continuation (3.6%), and 39 with successful continuation (69.6%). Five of the 13 people with broad errors also had continuation evidence.
+
+Recent Android build-92 causes overlap:
+- Three entrants: password_reset_required, provider code form_password_pwned, HTTP 422; 22 recorded failures. This is a password-security/reset requirement, not proof of an application defect.
+- Two entrants: rate_limited sending reset code, HTTP 429; ten failures.
+- Two entrants: provider_unavailable on password login/reset preparation/reset-code sending, HTTP 504; twelve failures across these stages. The retained provider code is other, so exact upstream root cause is not established.
+- One entrant: two bootstrap network_or_response failures (status 0), followed by successful continuation.
+
+Recent iOS build-92 errors affect one person: an identifier-not-found credential failure and generic sign-in/sign-up authentication failures. These do not establish an OTP-code validation problem.
+
+Historical iOS additionally includes one person with 40 HTTP-402 bootstrap failures and one with a bootstrap timeout. HTTP 402 is a recorded response, not a verified explanation of which entitlement or service condition caused it.
+
+Web: before, one of 26 Sign In page viewers (3.8%) encountered four error_shown events and subsequently emitted authenticated. After, zero of four viewers had a recorded error, submission or authenticated event. The 23 before and four after viewers without recorded errors/authentication cannot safely be labelled voluntary abandonment; web stage coverage and intent are incomplete. Repeat visits matter: the errored user's failure occurred more than 24 hours after their first visit but within 24 hours of a later visit.
+
+Priority: investigate the Android password-reset requirement → reset-code 429/504 sequence and the older bootstrap 402 response. Keep rejected credentials, intentional provider cancellation, policy-required reset, technical failure, and successful recovery separately named. No causal claim about the onboarding redesign is supported by these small mixed-intent cohorts.
