@@ -33,6 +33,12 @@
     padding:8px 20px 24px !important;border-radius:24px 24px 0 0 !important;border:1px solid var(--line) !important;
     overflow-y:auto !important;background:var(--surface,#fff) !important;box-shadow:0 -8px 32px #12303c18 !important;
   }
+  body.mobile-creation-page .modal-backdrop:has(> :is(.accounts-add-modal, .transactions-entry--figma)[role="region"]) {
+    inset: 72px 0 0 !important;
+    align-items: flex-start !important;
+    padding-bottom: calc(92px + env(safe-area-inset-bottom)) !important;
+    background: var(--surface) !important;
+  }
   :is(.modal-card,.recurring-create,.split-bill-manual-modal,.budget-editor):has(.mobile-sheet-handle) :is(.modal-head,.circles-dialog__head,.split-bill-manual-modal__head,.budget-editor__head) { position:sticky;top:8px;background:var(--surface,#fff);z-index:3;padding-block:8px 14px; }
   :is(.modal-card,.recurring-create,.split-bill-manual-modal):has(.mobile-sheet-handle) :is(.modal-head,.circles-dialog__head,.split-bill-manual-modal__head) > button,
   .recurring-create:has(.mobile-sheet-handle) .recurring-modal-close { display:none !important; }

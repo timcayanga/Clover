@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "e3fcdaf62fa21446b31c3750f2fb0e06bae4ca96eca3da76a3317746673c0dee",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Compared the Figma Add Recurring frame and the current native source preview. Mobile WebKit and Chromium exercise aligned stacked controls and the flagged currency pill inside the amount row. Existing theme and Reports rules are retained. The compact amount row constrains intrinsic field widths so WebKit keeps every control and the currency flag inside the sheet."
+    "digest": "102ea6a6237ddfdb16767275769763660aa9ecca35e47b4492d644b52174f432",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity. the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy",
+    "check": "Compared upload source cards, order and collapsible details with the Manage Money reference. The standalone chooser only shows the drag prompt at full desktop width with a fine pointer. Reviewed light and dark layouts and theme-aware disclosure text. Previous checks for Reports and recurring entry still apply."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -192,10 +192,10 @@
     "check": "Compared the Recurring light and dark reference and the native overview source. The empty collection retains the heading and Add action. Calendar, summary and payment tracking regressions passed."
   },
   "web/app/accounts/page.tsx": {
-    "digest": "1ebf3a15a78aa1d06a8ed7d44c8e96d6b844f5715bc688af0f8affddebee9be8",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-389",
-    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "Accounts Overview reference and empty branches reviewed. Empty and currency-specific empty branches keep artwork and the add action. Loading and retry copy is handled separately."
+    "digest": "f33dfb1f1cf1ee75d5db8e7f128b149be0e9a88d1f917457f513a10f0e7c0bb8",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-591398",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared Accounts Add bank against the Manage Money frame and current React Native source preview. Compact layout uses one Add Account title and the shared Back button. Desktop still retains its labeled dialog and close action. Previously checked empty and currency-specific branches are unchanged."
   },
   "web/app/collection-layouts.css": {
     "digest": "54052a3edc24eda3f333af26865311771bbd245e385aeaf344aabcaef1cb44ea",
@@ -210,16 +210,16 @@
     "check": "Compared the light and dark Goals directory frames with native PlanHeader. The directory uses the shared menu and centered title, with the mascot and create action in the trailing group. The Goals detail routes were source-reviewed."
   },
   "web/app/investments/page.tsx": {
-    "digest": "361d4657389d5905f3cdaca7691e445bf875cdd3e8516d5054884a28215fe8bf",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-45421",
-    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "Compared the portfolio surface with the Plan Ahead reference. The no-assets branch keeps its headline and add action. Investment and logo regression suites passed."
+    "digest": "6f374244e133be7f105c75a5fde8290010d01128e736ffd1a8948f2a73d2ffb2",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Investments header and Planner tabs in light and dark with Plan Ahead and the existing React Native source preview. The compact Add form has a dedicated title and Back action. Locked tabs use the existing upgrade preview. Existing portfolio empty states and plan access checks remain."
   },
   "web/app/mobile-refinement.css": {
-    "digest": "7f3c324cf8b31448ef62f5f91e0dc67c56e10a1f39ab18d04b93f4b11e19bfd8",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check."
+    "digest": "a8f7e4f090e2f89dabcff543baf8b9bcd0eaf5b54b891ec88ff81047c6f43ac7",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity. the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy",
+    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check. Compared the method row with the Manage Money Upload frame. On compact Accounts, Transactions and Investments Add routes, the sheet starts below the title and stays at the same vertical position as the method changes. Applies an opaque backdrop behind the app navigation."
   },
   "web/app/review/page.tsx": {
     "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
@@ -228,10 +228,10 @@
     "check": "Reviewed the Transactions and Review entry points. The no-review-rows state keeps its heading, art and actions. No uncertain-row logic or confirmed data writes were changed."
   },
   "web/app/transactions/page.tsx": {
-    "digest": "505b4cd9668d5bc1b66fa08b217275ac4b4a24c8bdd8dae1b7b2d6071be89320",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
-    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "The Transactions directory keeps the headline, receipt artwork and Add action when empty. Filter recovery is a separate state. Native and web transaction suite checks passed."
+    "digest": "d1759891ffab5daa89997042f8aff8ec1aa2ea4e0b5bf66047ed011d449ed664",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared Add Expense against the Manage Money frame and current React Native source preview, including the single compact Add Transaction title, Back action and method controls. Desktop retains the labeled dialog. Previously checked empty and filter-recovery branches are unchanged."
   },
   "web/components/budgeting-workspace.tsx": {
     "digest": "ba57f205e64137467cdcf8e8a4abc3e3be9819a047dac352eb05b10a58e214b8",
@@ -310,5 +310,35 @@
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
     "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
     "check": "Verified explicit Manual and Upload tabs through the existing entry sheet in Chromium and WebKit. Header Add retains its device-based initial choice. Context clears when an entry closes."
+  },
+  "web/components/animated-tabs.tsx": {
+    "digest": "c4cde87fb5ea79890668da7a26b50bf3b4881d76b45f40615a09ad6bdeaece7f",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
+    "matchesDesign": true,
+    "check": "Keeps the rendered tabs and lock styling. Locked tabs remain available to keyboard and assistive technology because they open a preview, while truly disabled tabs still use the disabled attribute. Compared the Investments tabs in the Plan Ahead light and dark frame."
+  },
+  "web/components/import-files-modal.tsx": {
+    "digest": "cabe3f6eba151c73cd7728afea6ae3cb81aa635caa5705d08075a5476dde1a83",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "check": "Matched the mobile choice order and simplified chooser copy. Kept photo settings accessible for camera-capable browsers, the weekly privacy reminder, and the existing file/drop handlers. Chromium exercised the actual dialog with synthetic data. Rechecked the approved Upload frame and the responsive capture controls with synthetic browser data.",
+    "ownerRequest": "the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy"
+  },
+  "web/components/upload-source-buttons.tsx": {
+    "digest": "a8d599ba89f9957eda1f97fe42598bffa5031c432094899f179d1227a5a73077",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "check": "Reused the existing three upload source icons. File types and privacy expand on demand from the existing allowlist. Verified the shared options in the actual phone and desktop dialog with a browser fixture. Rechecked the approved Upload frame and the responsive capture controls with synthetic browser data. Capture-capable tablet controls also remain visible at 768 px. The shared picker uses the approved files, camera, library order by default. Receipt-first Split Bills explicitly keeps camera first.",
+    "ownerRequest": "the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy"
+  },
+  "web/components/add-entry-methods.css": {
+    "digest": "d7af4bf3eacdb7f134ed00d09d18dcdf6d73dbfe7adfd1e3b63dd87b175c3adf",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "matchesDesign": true,
+    "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
+  },
+  "web/components/transaction-table-entry.css": {
+    "digest": "243ce7b2ad89c3e83069e38c908df8293b02e4aac228c639fd5a7be8a568c0a9",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "matchesDesign": true,
+    "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
   }
 }

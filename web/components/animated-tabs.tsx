@@ -93,7 +93,6 @@ export function AnimatedTabs({ className, activeKey, onChange, tabs }: AnimatedT
               }
             }}
             disabled={tab.disabled}
-            aria-disabled={tab.locked || undefined}
             aria-pressed={isActive}
           aria-label={premium ? `${tab.ariaLabel ?? tab.label}, Plus and Pro` : tab.ariaLabel ?? tab.label}
         >

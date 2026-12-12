@@ -7852,7 +7852,8 @@ function TransactionsPageContent() {
   return (
     <CloverShell
       active="transactions"
-      title="Transactions"
+      title={mobileCreation ? "Add Transaction" : "Transactions"}
+      mobileBackAction={mobileCreation ? () => { if (!isSaving && !tableLocked) setManualOpen(false); } : undefined}
       desktopTitleAction={<ContextualAskClover context="transactions" planTier={planTier} />}
       mobileLeadingAction={
         <div className="transactions-mobile-leading-actions">
@@ -7860,8 +7861,8 @@ function TransactionsPageContent() {
         </div>
       }
 
-      mobileTrailingAction={<button className="icon-button" type="button" aria-label="Add transaction" onClick={() => void openManualAdd()}><ActionIcon name="plus" /></button>}
-      actions={transactionsShellActions}
+      mobileTrailingAction={mobileCreation ? undefined : <button className="icon-button" type="button" aria-label="Add transaction" onClick={() => void openManualAdd()}><ActionIcon name="plus" /></button>}
+      actions={mobileCreation ? undefined : transactionsShellActions}
     >
       {selectedWorkspaceId ? <FirstUseActivation key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} resultOnly /> : null}
       <ImportFileInput
@@ -8837,19 +8838,22 @@ function TransactionsPageContent() {
             style={manualModalStyle}
             role={mobileCreation ? "region" : "dialog"}
             aria-modal={mobileCreation ? undefined : true}
-            aria-labelledby="add-transaction-title"
+            aria-label={mobileCreation ? "Add Transaction" : undefined}
+            aria-labelledby={mobileCreation ? undefined : "add-transaction-title"}
             onClick={(event) => event.stopPropagation()}
           >
             <MobileSheetHandle onClose={() => setManualOpen(false)} disabled={isSaving || tableLocked} />
-            <div className="modal-head">
-              <div>
-                <p className="eyebrow">Transactions</p>
-                <h4 id="add-transaction-title">Add transaction</h4>
+            {!mobileCreation ? (
+              <div className="modal-head">
+                <div>
+                  <p className="eyebrow">Transactions</p>
+                  <h4 id="add-transaction-title">Add transaction</h4>
+                </div>
+                <button className="icon-button" type="button" onClick={() => { if (!isSaving && !tableLocked) setManualOpen(false); }} disabled={isSaving || tableLocked} aria-label="Close add transaction dialog">
+                  <InterfaceIcon name="close" />
+                </button>
               </div>
-              <button className="icon-button" type="button" onClick={() => { if (!isSaving && !tableLocked) setManualOpen(false); }} disabled={isSaving || tableLocked} aria-label="Close add transaction dialog">
-                <InterfaceIcon name="close" />
-              </button>
-            </div>
+            ) : null}
 
             {(
               <div className="transaction-creation-tabs" style={{ "--entry-tab-index": ["manual", "ask", "upload", "sync"].indexOf(creationTab) } as React.CSSProperties} role="tablist" aria-label="How to add transactions">

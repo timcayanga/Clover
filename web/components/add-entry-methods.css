@@ -70,12 +70,6 @@
   height: auto;
   min-height: 80px;
 }
-@media (min-width: 768px) {
-  .organize-upload-choices .organize-upload-choice--camera,
-  .organize-upload-choices .organize-upload-choice--library {
-    display: none !important;
-  }
-}
 
 .finverse-connect { display: grid; gap: 14px; min-width: 0; }
 .finverse-connect h4, .finverse-connect p { margin: 0; }

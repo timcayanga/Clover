@@ -67681,3 +67681,88 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   .report-v2-summary--accounts .report-v2-summary__cell { padding: 12px; }
   .report-v2-summary--accounts strong { font-size: 16px; }
 }
+
+/* Upload chooser: device inputs scale with the viewport, while explanatory copy stays optional. */
+.modal-backdrop--import-fullscreen .accounts-import-modal--chooser {
+  overflow-y: auto;
+}
+
+.accounts-import-modal--chooser .accounts-import-modal__toolbar,
+.accounts-import-modal--chooser .accounts-import-dropzone--hero,
+.accounts-import-modal--chooser .accounts-import-footer-copy {
+  width: min(100%, 936px);
+  margin-inline: auto;
+}
+
+.modal-backdrop--import-fullscreen .accounts-import-modal--chooser .accounts-import-dropzone--hero {
+  min-height: 0;
+  height: auto;
+  align-content: start;
+  gap: 14px;
+}
+
+.accounts-import-desktop-hint {
+  display: none;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.accounts-import-modal--chooser .organize-upload-choices > .button {
+  min-width: 0;
+}
+
+.upload-file-information {
+  width: 100%;
+  text-align: start;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.upload-file-information > summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.upload-file-information > div {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.upload-file-information p,
+.upload-camera-help {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.upload-file-information a,
+.accounts-import-modal--chooser .accounts-import-footer-copy__privacy a {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+@media (min-width: 1101px) and (hover: hover) and (pointer: fine) {
+  .accounts-import-dropzone:not(:has(.organize-upload-choice--camera)) .accounts-import-desktop-hint {
+    display: block;
+  }
+  .accounts-import-modal--chooser .organize-upload-choices:not(:has(.organize-upload-choice--camera)) {
+    grid-template-columns: minmax(0, 260px);
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1100px), (pointer: coarse) {
+  .modal-backdrop--import-fullscreen .accounts-import-modal--chooser .accounts-import-dropzone--hero:not(.is-active) {
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+  .modal-backdrop--import-fullscreen .accounts-import-modal--chooser .accounts-import-footer-copy { display: grid; }
+  .modal-backdrop--import-fullscreen .accounts-import-modal--chooser .accounts-import-footer-copy > p:last-child { display: block; }
+}
