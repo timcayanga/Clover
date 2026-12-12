@@ -21,4 +21,7 @@ assert.match(analysis, /Failed imports, 7d/);
 assert.match(workspace, /What Clover should improve next/);
 assert.match(workspace, /decision-support suggestions/);
 
+assert.doesNotMatch(analysis, /snapshot\.retention\.active30d|snapshot\.retention\.returning7d/);
+assert.match(analysis, /snapshot\.valueRetention\.status === "ready"/);
+assert.match(analysis, /fully observed customer signups/);
 console.log("Admin analysis regression passed.");

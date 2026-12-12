@@ -59,6 +59,7 @@ export type AdminAnalyticsSnapshot = {
     new7d: number;
     onboardingCompleted: number;
     verified: number;
+    /** Legacy data-entry counts; use retention for recorded value activity. */
     active7d: number;
     active30d: number;
   };

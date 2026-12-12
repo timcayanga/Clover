@@ -168,7 +168,7 @@
     "check": "Reviewed deployed-source diff and current Admin reference metadata (12 Dec 2026). Existing CSS, navigation, card/table classes and controls retained. Semantic metric content changes include explicit cohort tables, labelled independent stage counts and no database fallback curve. No claim of native pixels or fresh full visual parity; SSR fixtures check the existing structure and unavailable/mature-cohort content. Initial inventory unchanged."
   },
   "web/components/admin-command-center.tsx": {
-    "digest": "7a4dcececb5cdea7aa9fa8e46618fc36956188ae1c93ea979464d7f682650b67",
+    "digest": "2fbc1fd15535f7a9372a9b63156d1973b42575d91093fecd259150dce324e8ee",
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=725-241359",
     "ownerRequest": "\"okay please fix those findings\" \u2014 correct the audited analytics labels, unavailable states, cohort metrics and billing stages within the existing Admin cards/tables.",
     "check": "Reviewed deployed-source diff and current Admin reference metadata (12 Dec 2026). Existing CSS, navigation, card/table classes and controls retained. Semantic metric content changes include explicit cohort tables, labelled independent stage counts and no database fallback curve. No claim of native pixels or fresh full visual parity; SSR fixtures check the existing structure and unavailable/mature-cohort content. Initial inventory unchanged."

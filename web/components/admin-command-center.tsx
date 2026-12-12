@@ -22,6 +22,7 @@ export type AdminCommandCenterSnapshot = {
       count: number;
     }>;
   }>;
+  /** Legacy database data-entry counts; valueRetention is the measured activity/cohort source. */
   retention: {
     active30d: number;
     active7d: number;

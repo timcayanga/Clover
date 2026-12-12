@@ -20,20 +20,10 @@ export const buildAdminRecommendations = (
   snapshot: AdminCommandCenterSnapshot,
 ): AdminRecommendation[] => {
   const recommendations: AdminRecommendation[] = [];
-  const activation = snapshot.funnels.find((funnel) => funnel.name === "Activation");
-  const tracking = snapshot.funnels.find((funnel) => funnel.name === "Core tracking");
-  const activationRate = conversion(
-    activation?.steps[0]?.count ?? 0,
-    activation?.steps.at(-1)?.count ?? 0,
-  );
-  const trackingRate = conversion(
-    tracking?.steps[0]?.count ?? 0,
-    tracking?.steps.at(-1)?.count ?? 0,
-  );
-  const retentionRate = conversion(
-    snapshot.retention.active30d,
-    snapshot.retention.returning7d,
-  );
+  // Database adoption snapshots are not conversion or retention cohorts.
+  const day7 = snapshot.valueRetention.status === "ready"
+    ? snapshot.valueRetention.days.find(day => day.day === 7) : undefined;
+  const retentionRate = day7?.rate !== null && day7?.rate !== undefined ? Math.round(day7.rate * 100) : null;
   const failedImports = findAttention(snapshot, "Failed imports, 7d");
   const deployErrors = findAttention(snapshot, "Current deploy errors");
   const reviewQueue = findAttention(snapshot, "Review queue");
@@ -63,37 +53,13 @@ export const buildAdminRecommendations = (
     });
   }
 
-  if (activationRate !== null && (activation?.steps[0]?.count ?? 0) >= 3 && activationRate < 60) {
-    recommendations.push({
-      key: "activation-drop",
-      priority: "medium",
-      area: "Activation",
-      title: "Shorten the path to a usable transaction list",
-      evidence: `${activationRate}% of signed-up users currently reach transactions.`,
-      action: "Inspect the largest step-to-step drop and simplify that exact transition rather than adding more onboarding content.",
-      href: "/admin/analytics",
-    });
-  }
-
-  if (trackingRate !== null && (tracking?.steps[0]?.count ?? 0) >= 3 && trackingRate < 50) {
-    recommendations.push({
-      key: "tracking-freshness",
-      priority: "medium",
-      area: "Core loop",
-      title: "Help users keep their financial records current",
-      evidence: `${trackingRate}% of users who started tracking added transaction data in the last 30 days.`,
-      action: "Test contextual reminders around stale accounts, recurring reviews, and unfinished imports without forcing uploads.",
-      href: "/admin/analytics",
-    });
-  }
-
-  if (retentionRate !== null && snapshot.retention.active30d >= 3 && retentionRate < 35) {
+  if (retentionRate !== null && (day7?.eligible ?? 0) >= 30 && retentionRate < 35) {
     recommendations.push({
       key: "retention",
       priority: "medium",
       area: "Retention",
       title: "Strengthen the reason to return after setup",
-      evidence: `${retentionRate}% of users active in 30 days returned across the measured periods.`,
+      evidence: `${retentionRate}% of ${day7?.eligible.toLocaleString()} fully observed customer signups recorded value activity during their exact day-7 window.`,
       action: "Prioritize weekly summaries, recurring-payment follow-up, and review completion for users who already have data.",
       href: "/admin/analytics",
     });
@@ -128,9 +94,9 @@ export const buildAdminRecommendations = (
       key: `feature-${feature.key}`,
       priority: "opportunity",
       area: feature.label,
-      title: `Improve the ${feature.label} next-step conversion`,
-      evidence: `${viewers.toLocaleString()} users viewed the feature and ${rate}% reached its deepest tracked step.`,
-      action: "Review the first major drop, confirm the event coverage, then simplify or clarify that specific action.",
+      title: `Investigate ${feature.label} engagement`,
+      evidence: `${viewers.toLocaleString()} identified entrants were observed and ${rate}% reached the deepest engagement step so far. Recent entrants may have incomplete seven-day observation.`,
+      action: "Confirm event coverage and complete observation before treating this as a design problem. Editing and deeper actions are optional engagement, not activation requirements.",
       href: "/admin#admin-adoption-title",
     });
   });
