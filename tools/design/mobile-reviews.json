@@ -310,5 +310,11 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
     "matchesDesign": true,
     "check": "Reviewed light and dark iOS and Android references. The visible raster and SVG logo share category tile size and alignment inside the existing row slot."
+  },
+  "mobile/app/transaction/[id].tsx": {
+    "digest": "bf0f21287eade28f3411b8ff2240dc97d5d73f5b6e107fccd6555ef19895fb13",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared the native Transaction Details section in light and dark across form factors. Removed the generic review Edit details action in source. Inline field editing and line-item editing remain available. Installed native builds were not exercised."
   }
 }

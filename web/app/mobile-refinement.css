@@ -59,13 +59,7 @@
   .circles-page .collection-create-card {background:var(--surface,#fff) !important;border:1px dashed var(--teal,#03a8c0) !important;box-shadow:none !important;}
   .content--has-back .budget-single-view__head {display:none;}
   .transaction-detail-page__inline-row {min-height:48px !important;padding:10px 12px !important;}
-  .transaction-detail-page__inline-row > button {display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:13px !important;}
-  .detail-row-edit {color:var(--teal,#03a8c0) !important;font-size:14px;flex-shrink:0;}
-  .transaction-detail-page__summary {display:grid !important;grid-template-columns:30px minmax(0,1fr) auto !important;align-items:center !important;gap:10px !important;}
-  .transaction-detail-page__summary > div {min-width:0;}
-  .transaction-detail-page__summary strong {font-size:14px !important;}
-  .transaction-detail-page__amount {margin:0 !important;white-space:nowrap;}
-  .transaction-detail-page__edit-button {display:none !important;}
+  .transaction-detail-page__inline-row > button {display:flex;align-items:center;justify-content:flex-start;gap:10px;font-size:13px !important;}
   .transaction-detail-page__actions .button-danger {color:var(--danger,#ff3b5c) !important;}
   .split-detail-mobile-back {display:inline-flex;}
   .split-detail-header-actions {justify-content:center;}
@@ -110,11 +104,6 @@
 }
 
 @media(max-width:1100px) {
- .transaction-detail-page__summary > .transaction-detail-page__amount {grid-column:3 !important;grid-row:1 !important;align-self:center;}
- .transaction-detail-page__summary > .category-brand-mark {width:30px !important;height:30px !important;}
-}
-
-@media(max-width:1100px) {
  body:has(.mobile-sheet-handle) .content > :is(.topbar,.shell-compact-bar) :is(.accounts-toolbar-add,.investments-toolbar-add,.recurring-toolbar-add,[aria-label="Add account"],[aria-label="Add investment"],[aria-label="Add recurring"],[aria-label="Filter portfolio"]) {display:none !important;}
 }
 
@@ -150,6 +139,12 @@
   .app-shell .content.content > :is(.topbar, .shell-compact-bar) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) !important;
     padding-inline: 12px !important;
+  }
+  .app-shell .content.content--transactions:has(.transaction-detail-page) > .shell-compact-bar {
+    grid-template-columns: 44px minmax(0, 1fr) 44px !important;
+  }
+  .transaction-detail-page__form > :is(.transaction-drawer-view__amount, [aria-label="Default currency estimate"]) {
+    margin-inline: 16px;
   }
   .app-shell .content.content > :is(.topbar, .shell-compact-bar) > :is(.topbar__title-wrap, .shell-compact-bar__copy) {
     position: static !important;

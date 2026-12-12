@@ -4,6 +4,7 @@ import { TransactionSourceMatches } from "@/components/transaction-source-matche
 import { TransactionConversion, QuickAddLineItem, TransactionLineItemRow } from "@/components/transaction-detail-extras";
 import { createEmptyReceiptLineItem, getReceiptLineItemComputedAmount } from "@/lib/receipt-line-items";
 import type { QuickLineItem } from "../../shared/transaction-detail-extras";
+import { formatTransactionRecordAmount, formatTransactionRecordDate } from "../../shared/transaction-record-display";
 
 import { InterfaceIcon } from "@/components/interface-icon";
 
@@ -227,6 +228,16 @@ export function HomeTransactionDetailModal({
     };
   }, [saving, selected.id]);
 
+  const beginEdit = (field: string) => {
+    setEditing(true);
+    window.requestAnimationFrame(() => {
+      const selector = field === "amount" ? "input" : ":is(input, textarea, button)";
+      const control = dialogRef.current?.querySelector<HTMLElement>(`[data-review-edit-field="${field}"] ${selector}`);
+      control?.focus();
+      if ((field === "account" || field === "category") && control instanceof HTMLButtonElement) control.click();
+    });
+  };
+
   const cancelEdit = () => {
     if (!detail) return;
     setDraft(createDraft(detail));
@@ -294,7 +305,6 @@ export function HomeTransactionDetailModal({
                 </div>
               </div>
               <div className="transaction-drawer__head-actions">
-                {detail && !editing ? <button className="button button-secondary button-small" type="button" onClick={() => setEditing(true)}>Edit</button> : null}
                 <button ref={closeButtonRef} className="icon-button" type="button" onClick={closeDetail} aria-label="Close transaction details"><InterfaceIcon name="close" /></button>
               </div>
             </div>
@@ -308,7 +318,7 @@ export function HomeTransactionDetailModal({
 
             <div className={`transaction-drawer-view__amount is-${draft?.type ?? (selected.type === "income" ? "credit" : selected.type === "transfer" ? "transfer" : "debit")}`}>
               <CategoryBrandMark categoryName={selectedCategory?.name ?? detail?.categoryName ?? selected.categoryName ?? "Other"} size={34} radius={11} />
-              <strong><HomeSensitiveAmount value={formatCurrencyAmount(Number(draft?.amount ?? detail?.amount ?? selected.amount), draft?.currency ?? detail?.currency ?? selected.currency)} currency={draft?.currency ?? detail?.currency ?? selected.currency} /></strong>
+              <strong className="transaction-detail-amount"><HomeSensitiveAmount value={formatTransactionRecordAmount(draft ?? detail ?? selected, "en-PH", "detail-total")} currency={draft?.currency ?? detail?.currency ?? selected.currency} /></strong>
               <em>{new Date(draft?.date ?? detail?.date ?? selected.date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</em>
             </div>
 
@@ -324,7 +334,7 @@ export function HomeTransactionDetailModal({
               <form className="home-transaction-detail__form" onSubmit={save}>
                 {editing ? (
                   <div className="transaction-detail-page__fields">
-                    <div className="transaction-detail-page__type-section">
+                    <div className="transaction-detail-page__type-section" data-review-edit-field="type">
                       <span>Transaction type</span>
                       <div className="transactions-manual-type-toggle" role="group" aria-label="Transaction type">
                         {([
@@ -338,22 +348,29 @@ export function HomeTransactionDetailModal({
                         ))}
                       </div>
                     </div>
-                    <label>Name<input value={draft.merchantClean} onChange={(event) => setDraft({ ...draft, merchantClean: event.target.value })} /></label>
-                    <label>Date<input type="date" required value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></label>
-                    <label>Account<TransactionAccountPicker accounts={accountPickerOptions} selectedId={draft.accountId} onSelect={(account) => setDraft({ ...draft, accountId: account.id })} ariaLabel="Choose transaction account" className="transaction-detail-page__relation-picker" /></label>
-                    <label>Category<TransactionCategoryPicker categories={categories} selectedId={draft.categoryId} onSelect={(category) => setDraft({ ...draft, categoryId: category.id })} ariaLabel="Choose transaction category" className="transaction-detail-page__relation-picker" /></label>
-                    <div className="transaction-detail-page__tags-field"><span>Tags</span><TransactionTagsEditor tags={tags} onChange={setTags} placeholder="Examples: Work, Family" inputAriaLabel="Add tags to transaction" /></div>
-                    <label>Amount<span className="transaction-detail-page__money-control"><CurrencySelector value={draft.currency} onChange={(currency) => setDraft({ ...draft, currency })} options={getCurrencyCatalogCodes()} ariaLabel="Select transaction currency" /><input type="number" required min="0.01" step="0.01" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></span></label>
-                    <label className="transaction-detail-page__notes">Notes<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="Optional note" /></label>
+                    <label data-review-edit-field="name">Name<input value={draft.merchantClean} onChange={(event) => setDraft({ ...draft, merchantClean: event.target.value })} /></label>
+                    <label data-review-edit-field="date">Date<input type="date" required value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></label>
+                    <label data-review-edit-field="account">Account<TransactionAccountPicker accounts={accountPickerOptions} selectedId={draft.accountId} onSelect={(account) => setDraft({ ...draft, accountId: account.id })} ariaLabel="Choose transaction account" className="transaction-detail-page__relation-picker" /></label>
+                    <label data-review-edit-field="category">Category<TransactionCategoryPicker categories={categories} selectedId={draft.categoryId} onSelect={(category) => setDraft({ ...draft, categoryId: category.id })} ariaLabel="Choose transaction category" className="transaction-detail-page__relation-picker" /></label>
+                    <div className="transaction-detail-page__tags-field" data-review-edit-field="tags"><span>Tags</span><TransactionTagsEditor tags={tags} onChange={setTags} placeholder="Examples: Work, Family" inputAriaLabel="Add tags to transaction" /></div>
+                    <label data-review-edit-field="amount">Amount<span className="transaction-detail-page__money-control"><CurrencySelector value={draft.currency} onChange={(currency) => setDraft({ ...draft, currency })} options={getCurrencyCatalogCodes()} ariaLabel="Select transaction currency" /><input type="number" required min="0.01" step="0.01" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></span></label>
+                    <label className="transaction-detail-page__notes" data-review-edit-field="notes">Notes<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="Optional note" /></label>
                   </div>
                 ) : (
                   <dl className="transaction-drawer-view__facts">
                     <div><dt>Original description</dt><dd>{detail.merchantRaw}</dd></div>
-                    <div><dt>Type</dt><dd>{draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense"}</dd></div>
-                    <div><dt>Account</dt><dd>{selectedAccount ? displayAccountName(selectedAccount) : detail.accountName}</dd></div>
-                    <div><dt>Category</dt><dd>{selectedCategory?.name ?? detail.categoryName ?? "Other"}</dd></div>
-                    <div><dt>Tags</dt><dd>{tags.length ? tags.join(", ") : "No tags"}</dd></div>
-                    <div><dt>Notes</dt><dd>{draft.description.trim() || "No notes"}</dd></div>
+                    {([
+                      ["Name", draft.merchantClean || detail.merchantRaw],
+                      ["Type", draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense"],
+                      ["Date", formatTransactionRecordDate(draft.date, "en-PH")],
+                      ["Account", selectedAccount ? displayAccountName(selectedAccount) : detail.accountName],
+                      ["Category", selectedCategory?.name ?? detail.categoryName ?? "Other"],
+                      ["Amount", <HomeSensitiveAmount key="amount" value={formatTransactionRecordAmount(draft, "en-PH")} currency={draft.currency} />],
+                      ["Tags", tags.length ? tags.join(", ") : "No tags"],
+                      ["Notes", draft.description.trim() || "No notes"],
+                    ] as const).map(([label, value]) => (
+                      <div key={label}><dt>{label}</dt><dd><button className="transaction-detail-value" type="button" aria-label={`Edit ${label}`} onClick={() => beginEdit(label.toLowerCase())}>{value}</button></dd></div>
+                    ))}
                   </dl>
                 )}
 

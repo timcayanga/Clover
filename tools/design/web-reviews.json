@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "102ea6a6237ddfdb16767275769763660aa9ecca35e47b4492d644b52174f432",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity. the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy",
-    "check": "Compared upload source cards, order and collapsible details with the Manage Money reference. The standalone chooser only shows the drag prompt at full desktop width with a fine pointer. Reviewed light and dark layouts and theme-aware disclosure text. Previous checks for Reports and recurring entry still apply."
+    "digest": "643975961ecb4af0e0fd9b7e95abd39c7c8e13bb0ae3233385d2e006f7ca185b",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared upload source cards, order and collapsible details with the Manage Money reference. The standalone chooser only shows the drag prompt at full desktop width with a fine pointer. Reviewed light and dark layouts and theme-aware disclosure text. Previous checks for Reports and recurring entry still apply. Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Unified typography and currency emphasis for page and drawer amounts, flat field values and dark action surfaces. Compact Home keeps its visible heading."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -216,10 +216,10 @@
     "check": "Compared the Investments header and Planner tabs in light and dark with Plan Ahead and the existing React Native source preview. The compact Add form has a dedicated title and Back action. Locked tabs use the existing upgrade preview. Existing portfolio empty states and plan access checks remain."
   },
   "web/app/mobile-refinement.css": {
-    "digest": "a8f7e4f090e2f89dabcff543baf8b9bcd0eaf5b54b891ec88ff81047c6f43ac7",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity. the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy",
-    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check. Compared the method row with the Manage Money Upload frame. On compact Accounts, Transactions and Investments Add routes, the sheet starts below the title and stays at the same vertical position as the method changes. Applies an opaque backdrop behind the app navigation."
+    "digest": "f266ac1b778aa91b7d92ed8d3a1a057ab3a693015618f7f039b73a90d19182d2",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "matchesDesign": true,
+    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check. Compared the method row with the Manage Money Upload frame. On compact Accounts, Transactions and Investments Add routes, the sheet starts below the title and stays at the same vertical position as the method changes. Applies an opaque backdrop behind the app navigation. Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Compact field values use start alignment and no longer inherit the old trailing edit icon or field boxes. Compact detail chrome reserves one control on each side so Transaction Details fits at narrow widths."
   },
   "web/app/review/page.tsx": {
     "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
@@ -228,10 +228,10 @@
     "check": "Reviewed the Transactions and Review entry points. The no-review-rows state keeps its heading, art and actions. No uncertain-row logic or confirmed data writes were changed."
   },
   "web/app/transactions/page.tsx": {
-    "digest": "d1759891ffab5daa89997042f8aff8ec1aa2ea4e0b5bf66047ed011d449ed664",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Compared Add Expense against the Manage Money frame and current React Native source preview, including the single compact Add Transaction title, Back action and method controls. Desktop retains the labeled dialog. Previously checked empty and filter-recovery branches are unchanged."
+    "digest": "6d6e28ffa2741354d73b7cf987303583561c9dc9d2dae2efe3156203c47bf105",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Add Expense against the Manage Money frame and current React Native source preview, including the single compact Add Transaction title, Back action and method controls. Desktop retains the labeled dialog. Previously checked empty and filter-recovery branches are unchanged. Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Drawer uses the shared amount typography and flat fields. Confidence remains in the technical details and actionable warnings remain visible."
   },
   "web/components/budgeting-workspace.tsx": {
     "digest": "ba57f205e64137467cdcf8e8a4abc3e3be9819a047dac352eb05b10a58e214b8",
@@ -340,5 +340,29 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
     "matchesDesign": true,
     "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
+  },
+  "web/app/transactions/[transactionId]/page.tsx": {
+    "digest": "3249f6a392d90c42e36a01b773687d5ae70ea25f7f8023a335752dc61c585efc",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Full-screen detail follows Name, Type, Date, Account, Category, Amount, Tags and Notes order. Tap a value to edit that field. The edit deep link still activates the full form."
+  },
+  "web/app/accounts/[accountId]/page.tsx": {
+    "digest": "67d551eb38114b3786ce97e2612911095ef4fe6e92a76379d7ea782784600ea2",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. The Account transaction drawer shares the warning-only review context. Account-specific editor geometry was outside this change."
+  },
+  "web/components/home-transaction-review-card.tsx": {
+    "digest": "834a3430901f3189904e636b02bf6e50dc6986f58550d9579dca54d93c5b20a0",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Home review drawer shares flat values and amount typography. Amounts retain Home privacy handling and keyboard activation focuses the selected field."
+  },
+  "web/components/transaction-review-controls.tsx": {
+    "digest": "2ab47e40268318f74f7664c50c8c593ec6cfbad0dedf51a18c2a0f9e446ac66f",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Warnings retain their reason and review actions. Removed the duplicate generic Edit details action and reused the same warning context in Account and Transactions drawers."
   }
 }
