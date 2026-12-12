@@ -25,6 +25,7 @@ import { PersonBillTable } from "./split-person-ledger";
 import { personLedger } from "../../shared/split-person-ledger";
 import { PersonContactDetails } from "./split-person-search";
 import { SplitBillPageActions } from "@/components/split-bill-page-actions";
+import { SplitGroupPaymentRequest } from "@/components/split-group-payment-request";
 import { SplitBillPaymentTools } from "@/components/split-bill-payment-tools";
 import { SplitBillDetailTools } from "@/components/split-bill-detail-tools";
 import {
@@ -1540,6 +1541,7 @@ export function SplitBillWorkspace({
                   </div>
                 </div>
                 {renderDetailTabs()}{detailTab==="bills"?renderDetailToolbar():null}
+                <SplitGroupPaymentRequest key={selectedGroup.id} groupId={selectedGroup.id} />
                 {detailTab==="overview"?(<>
                     <div className="split-bill-balance-dashboard">
                       <article>

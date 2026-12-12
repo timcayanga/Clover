@@ -144,15 +144,33 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "web/components/split-bill-workspace.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Uses the shared grid for editing saved allocations and retains the existing payment tools. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "ae08189309425de3a2fbf1d1f6076445b77e3c388e85c598059f0294c4dc5376",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
+    "digest": "f1fecc6daab10b6fdaa4d4fd621b2fb9bd47b60a56eb474523c7261fe15da769",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "web/components/split-item-grid.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
     "digest": "d55aa3e84ff872407500883c2e28ecae02f30430bfd9c635f747865baa22e979",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "web/app/split-bill/groups/[groupId]/page.tsx": {
+    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
+    "digest": "30890b601febd4c3863aa57efa40330f6e27157ef10df5d18d2048d66ddb987a",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+  },
+  "web/components/payment-request-share-dialog.tsx": {
+    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
+    "digest": "dcd57b6d174ac71f58e82a6046b91eefa8458138704d43a27f367cbdc3757131",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+  },
+  "web/components/split-group-payment-request.tsx": {
+    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
+    "digest": "5388c50f8fe1eff83e4b847ff4c8d0e7db802aab687eb38121603a2aa1bc8935",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   }
 }

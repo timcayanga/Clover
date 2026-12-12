@@ -280,3 +280,71 @@ void requestRouteRegression().catch((error) => {
   assert.equal(mobileSplitBillInput.safeParse({...free,receipt}).success,false);
   assert.equal(mobileSplitBillInput.safeParse({...free,reviewedItems:[...free.reviewedItems,bag]}).success,false);
 }
+
+import {
+  groupPaymentMessage,
+  groupPaymentPeople,
+  groupPaymentProfileIds,
+  groupPaymentShares,
+} from "../../shared/group-payment-request";
+
+const group = { members: [{ name: "Jamie", previousNames: ["Jay"] }] };
+const transfer = (from: string, name: string, amount: number, payee = "You") => ({
+  fromParticipantId: from,
+  toParticipantId: "owner",
+  fromParticipantName: name,
+  toParticipantName: payee,
+  amount,
+});
+const groupBill = (id: string, currency: string, transfers: ReturnType<typeof transfer>[]) => ({
+  id, currency, group, recorder: "Alex", settlementStatus: "awaiting_payment",
+  settlement: { transfers },
+});
+const groupBills = [
+  groupBill("lunch", "PHP", [transfer("jay", "Jay", 450), transfer("sam", "Sam", 200)]),
+  groupBill("fare", "PHP", [transfer("jamie", "Jamie", 100)]),
+  groupBill("flight", "USD", [transfer("jamie", "Jamie", 20)]),
+  groupBill("another-payee", "PHP", [transfer("jamie", "Jamie", 100, "Pat")]),
+  { ...groupBill("resolved", "PHP", [transfer("jamie", "Jamie", 999)]), resolved: true },
+  { ...groupBill("settled", "PHP", [transfer("jamie", "Jamie", 999)]), settlementStatus: "settled" },
+];
+const existing = [
+  { id: "reusable", status: "requested", amount: "125", currency: "PHP", billAmount: "125" },
+  { id: "reported", status: "payment_reported", amount: "25", currency: "PHP", billAmount: "25" },
+  { id: "converted", status: "requested", amount: "5", currency: "USD", billAmount: "100" },
+];
+const groupPlan = groupPaymentShares(groupBills, "Alex", (id, from) =>
+  id === "lunch" && from === "jay" ? existing : [],
+);
+assert.equal(groupPlan.shares.find((share) => share.from === "jay")?.newCents, 20000);
+assert.deepEqual(groupPlan.shares.find((share) => share.from === "jay")?.reusable, [existing[0]]);
+const groupPeople = groupPaymentPeople(groupPlan.shares);
+assert.deepEqual(groupPeople, [
+  { key: "jamie", name: "Jamie", totals: [{ currency: "PHP", cents: 42500 }, { currency: "USD", cents: 2000 }] },
+  { key: "sam", name: "Sam", totals: [{ currency: "PHP", cents: 20000 }] },
+]);
+const adjusted = groupPaymentShares([groupBill("changed", "PHP", [transfer("jay", "Jay", 5)])], "Alex", () => existing);
+assert.equal(adjusted.hasAdjustedRequests, true);
+assert.deepEqual(adjusted.shares, []);
+const invalidForeign = groupPaymentShares(groupBills.slice(0, 1), "Alex", (_id, from) =>
+  from === "jay" ? [{ ...existing[2], billAmount: null }] : [],
+);
+assert.equal(invalidForeign.hasAdjustedRequests, true);
+assert.deepEqual(invalidForeign.shares.map(({ name }) => name), ["Sam"]);
+const firstPath = "/split-bill/request/aaaaaaaaaaaaaaaaaaaa";
+const secondPath = "/split-bill/request/bbbbbbbbbbbbbbbbbbbb";
+const groupMessage = groupPaymentMessage({
+  group: "Weekend crew",
+  people: groupPeople,
+  bankDetails: ["BPI · Alex · 1234"],
+  links: [{ person: "Jamie", paths: [firstPath, secondPath] }, { person: "Sam", paths: [firstPath] }],
+}, "https://clover.ph", (amount, currency) => `${currency} ${amount.toFixed(2)}`);
+assert.match(groupMessage, /Hi everyone!.*Weekend crew/);
+assert.match(groupMessage, /Jamie · PHP 425\.00 \+ USD 20\.00\nSam · PHP 200\.00/);
+assert.match(groupMessage, /Jamie: https:\/\/clover\.ph\/split-bill\/request\/bills#aaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbb/);
+assert.match(groupMessage, /BPI · Alex · 1234/);
+const savedMethod = { id: "bank", provider: "BPI", label: "BPI", currency: "PHP", isDefault: true };
+assert.deepEqual(groupPaymentProfileIds([savedMethod], "PHP", {}), ["bank"]);
+assert.deepEqual(groupPaymentProfileIds([savedMethod], "PHP", { PHP: [] }), []);
+assert.deepEqual(groupPaymentProfileIds([savedMethod], "USD", {}), []);
+console.log("Group requests: scoped balances, renamed members, settled shares, existing reservations, separate currencies and grouped personal links passed.");

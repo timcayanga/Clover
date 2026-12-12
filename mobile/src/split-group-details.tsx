@@ -6,6 +6,7 @@ import { personLedger, netDebtLabel } from "../../shared/split-person-ledger";
 import { type SavedPerson } from "./split-people-field";
 import { GroupCover } from "./group-cover";
 import { Ionicons } from "@expo/vector-icons";
+import { GroupPaymentRequest } from "./group-payment-request";
 import { ScopedPaymentRequest } from "./scoped-payment-request";
 import { SplitBillRow } from "./split-bill-row";
 import { displayPhoto } from "./prepare-display-photo";
@@ -304,7 +305,8 @@ export function SplitGroupDetails({
       {loadError ? <Notice>{loadError}</Notice> : null}
       {deletion.error && <Notice>{deletion.error}</Notice>}
       {error ? <Notice>{error}</Notice> : null}
-      <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""}/>
+      {group ? <GroupPaymentRequest key={group.id} groupId={group.id} /> : null}
+      <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} />
       {tab === "Bills" || person ? (
         <>
           <SplitBillQuickActions onSelect={setAdding} />

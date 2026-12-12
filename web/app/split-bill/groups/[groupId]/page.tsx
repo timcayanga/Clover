@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SplitGroupPaymentRequest } from "@/components/split-group-payment-request";
 import { CloverShell } from "@/components/clover-shell";
 import { getSplitBillCurrentUser } from "@/lib/split-bill-access";
 import { getPageSessionContext } from "@/lib/page-auth";
@@ -118,6 +119,7 @@ export default async function SplitBillGroupPage({ params }: { params: Promise<{
           </div>
 
           {isFullySettled ? <span className="split-bill-group-detail__status">Fully Settled</span> : null}
+          <SplitGroupPaymentRequest groupId={group.id} />
 
           <div className="split-bill-group-detail__chips">
             {group.members.length > 0 ? (

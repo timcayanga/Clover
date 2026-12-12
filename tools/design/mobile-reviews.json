@@ -30,10 +30,10 @@
     "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/split-group-details.tsx": {
-    "check": "Native source compared to allocation frame and shared row tests. Same BillDetails, grid and navigation across sync. Installed visual comparison pending.",
-    "digest": "bea8d42d6da002cd356a3919b826fedac03c3d2a396fa7661ac7568b1ecf9393",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "matchesDesign": true
+    "check": "Compared the request choices against the mobile Figma frame and individual source. Reused native Card, PlanAction and Button primitives for the balances, selection, payment options and sharing. Native rendering on a signed build remains unverified.",
+    "digest": "a1b56f4098b30270d8d0e086d908468d01b3abbf9a4be8297339083036ed15fa",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "mobile/src/inline-detail-row.tsx": {
     "check": "Compared allocation frame 4285:5301 and shared Bill Details source. Existing grid retained. Shared row tests cover offline and saved states. Native visual verification pending.",
@@ -292,5 +292,11 @@
     "digest": "1959cdcac162be291bd16e39a327f60accea7c768cd1bfe43009dd882e8e3bef",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+  },
+  "mobile/src/group-payment-request.tsx": {
+    "check": "Compared the request choices against the mobile Figma frame and individual source. Reused native Card, PlanAction and Button primitives for the balances, selection, payment options and sharing. Native rendering on a signed build remains unverified.",
+    "digest": "a8efa4171d03bba675014bce82eb8138d066990408f2c5aecf71d44e2196718d",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
+    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   }
 }

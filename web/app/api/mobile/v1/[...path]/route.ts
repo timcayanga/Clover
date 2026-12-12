@@ -879,6 +879,11 @@ async function handle(
             return (await import("@/app/api/split-bills/[billId]/resolution/route")).POST(forwarded,{params:Promise.resolve({billId:path[1]})});
           case "payment-profile-delete":
             return (await import("@/app/api/split-bill-payment-profiles/[profileId]/route")).DELETE(forwarded, { params: Promise.resolve({ profileId: path[1] }) });
+          case "group-payment-requests": {
+            const route = await import("@/app/api/split-bill-groups/[groupId]/payment-requests/route");
+            const args = { params: Promise.resolve({ groupId: path[1] }) };
+            return request.method === "GET" ? route.GET(forwarded, args) : route.POST(forwarded, args);
+          }
           case "payment-requests": {
             const route=await import("@/app/api/split-bills/[billId]/payment-requests/route");
             const args={params:Promise.resolve({billId:path[1]})};

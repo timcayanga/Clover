@@ -69,6 +69,28 @@ async function main() {
   assert.deepEqual(resume.statementSelfHeal,{reason:"stale_statement_image_queue"});
   assert.ok(!JSON.stringify(resume).includes("private"));
 
+  const groupRequests = ["split-bill-groups", "group", "payment-requests"];
+  assert.equal(mobileOperation("GET", groupRequests), "group-payment-requests");
+  assert.equal(mobileOperation("POST", groupRequests), "group-payment-requests");
+  assert.equal(mobileOperation("PATCH", groupRequests), null);
+  const groupPerson = { key: "jamie", name: "Jamie", totals: [{ currency: "PHP", cents: 20000 }] };
+  assert.deepEqual(mobileApiResponse("group-payment-requests", {
+    snapshot: "test",
+    people: [{ ...groupPerson, privateEmail: "private" }],
+    profiles: [{ id: "method", label: "BPI", provider: "BPI", currency: "PHP", isDefault: true, accountNumber: "private" }],
+  }), {
+    snapshot: "test",
+    people: [groupPerson],
+    profiles: [{ id: "method", label: "BPI", provider: "BPI", currency: "PHP", isDefault: true }],
+  });
+  assert.deepEqual(mobileApiResponse("group-payment-requests", {
+    group: "Weekend", people: [groupPerson], bankDetails: ["BPI · 1234"],
+    links: [{ person: "Jamie", paths: ["/split-bill/request/example"], privateEmail: "private" }],
+  }), {
+    group: "Weekend", people: [groupPerson], bankDetails: ["BPI · 1234"],
+    links: [{ person: "Jamie", paths: ["/split-bill/request/example"] }],
+  });
+
   assert.equal(mobileOperation("GET",["circle-invitations"]),"circle-invitations");
   assert.equal(mobileOperation("POST",["circle-invitations","token"]),"circle-invitation");
   assert.equal(mobileOperation("PATCH",["circles","circle","invitations","invite"]),"circle-invite-manage");

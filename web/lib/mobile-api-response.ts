@@ -151,6 +151,15 @@ export function mobileApiResponse(operation: string, value: unknown) {
   if (operation === "split-bills") return data.bill ? { bill: splitDetail(data.bill) } : { ...pick(data, ["page", "hasMore", "viewerName"]), bills: Array.isArray(data.bills) ? data.bills.map(splitDetail) : [] };
   if (operation === "split-bill" || operation === "transfer-settlements" || operation === "resolution") return data.bill ? { bill: splitDetail(data.bill) } : pick(data,["deleted","ok"]);
   if (operation === "payment-profile-delete") return pick(data,["deleted","ok"]);
+  if (operation === "group-payment-requests") return {
+    ...pick(data, ["snapshot", "group", "bankDetails", "hasAdjustedRequests"]),
+    people: Array.isArray(data.people) ? data.people.map((person) => ({
+      ...pick(person, ["key", "name"]),
+      totals: rows(record(person).totals, ["currency", "cents"]),
+    })) : [],
+    ...(Array.isArray(data.profiles) ? { profiles: rows(data.profiles, ["id", "label", "provider", "currency", "isDefault"]) } : {}),
+    ...(Array.isArray(data.links) ? { links: rows(data.links, ["person", "paths"]) } : {}),
+  };
   if (operation === "payment-requests") return { ...pick(data,["shareUrl"]), request: pick(data.request,["id","amount","currency","billAmount","billCurrency","status","shareUrl","bankDetails","payeeName"]), requests: rows(data.requests,["id","amount","currency","status","shareUrl","recipientName","note"]) };
   if (operation === "budgets" || operation === "budget") return {
     budget: pick(data.budget, ["id"]),
