@@ -374,9 +374,17 @@ async function main() {
   );
   assert.match(
     middlewareSource,
-    /if \(isProtectedAppRoute\(request\) && !isPublicPaymentRequest\) \{[\s\S]{0,120}await auth\.protect\(\{[\s\S]{0,120}unauthenticatedUrl:/,
+    /if \(isProtectedAppRoute\(request\) && !isPublicPaymentRequest && !isPublicGroupPayment\) \{[\s\S]{0,120}await auth\.protect\(\{[\s\S]{0,120}unauthenticatedUrl:/,
     "Protected app routes must require Clerk authentication in every deployed environment."
   );
+  const groupMatcher = middlewareSource.match(/const isPublicGroupPayment = (\/[^\n]+?\/)\.test\(request\.nextUrl\.pathname\);/);
+  assert.ok(groupMatcher);
+  const groupPath = new RegExp(groupMatcher[1].slice(1, -1));
+  const groupToken = "group_" + "a".repeat(32);
+  assert.ok(groupPath.test("/split-bill/group-payment/" + groupToken));
+  for (const token of ["short", "group_", groupToken + "/edit", groupToken + "a"]) {
+    assert.equal(groupPath.test("/split-bill/group-payment/" + token), false);
+  }
   const publicRequestMatcher = middlewareSource.match(/const isPublicPaymentRequest = request\.nextUrl\.pathname === "\/split-bill\/request\/bills" \|\| (\/[^\n]+?\/)\.test\(request\.nextUrl\.pathname\);/);
   assert.ok(publicRequestMatcher, "Grouped requests use their exact page path and individual requests use the bounded token matcher.");
   const guestPath = new RegExp(publicRequestMatcher[1].slice(1, -1));
