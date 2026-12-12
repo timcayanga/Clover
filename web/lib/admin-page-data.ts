@@ -15,13 +15,13 @@ const cachedCommandCenter = unstable_cache(
     getAdminCommandCenterSnapshot(
       from && to ? { from: new Date(from), to: new Date(to) } : undefined,
     ),
-  ["admin-command-center-v5"],
+  ["admin-command-center-v6-value-cohorts"],
   { revalidate: 30, tags: ["admin-financial-totals"] },
 );
 
 const cachedAnalytics = unstable_cache(
   async (_environment: string) => getAdminAnalyticsSnapshot(),
-  ["admin-analytics-v6"],
+  ["admin-analytics-v7-value-cohorts"],
   { revalidate: 30 },
 );
 
