@@ -1,3 +1,4 @@
+import { getRetentionAnalytics } from "./retention-analytics";
 import { customerAnalyticsUserWhere } from "./analytics-audience";
 import { prisma } from "@/lib/prisma";
 import type { AdminCommandCenterSnapshot } from "@/components/admin-command-center";
@@ -34,6 +35,7 @@ export async function getAdminCommandCenterSnapshot(
   adoptionRange?: AdminAdoptionRange,
 ): Promise<AdminCommandCenterSnapshot> {
   const now = new Date();
+  const valueRetentionPromise = getRetentionAnalytics(now);
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const eightWeeksAgo = new Date(now.getTime() - 8 * 7 * 24 * 60 * 60 * 1000);
@@ -370,11 +372,12 @@ export async function getAdminCommandCenterSnapshot(
         return { label: step.label, count: databaseFallbacks[step.databaseFallback], source: "Database" as const };
       }
 
-      return { label: step.label, count: 0, source: "Unavailable" as const };
+      return { label: step.label, count: null, source: "Unavailable" as const };
     }),
   }));
 
   return {
+    valueRetention: await valueRetentionPromise,
     adoptionBase: users,
     adoptionRange: {
       from: (adoptionRange?.from ?? getAnalyticsBetaStartedAt()).toISOString(),
@@ -413,7 +416,7 @@ export async function getAdminCommandCenterSnapshot(
     ],
     funnels: [
       {
-        name: "Activation",
+        name: "Setup adoption",
         steps: [
           { label: "Signed up", count: users },
           { label: "Onboarded", count: onboardedUsers },
@@ -422,7 +425,7 @@ export async function getAdminCommandCenterSnapshot(
         ],
       },
       {
-        name: "Core tracking",
+        name: "Data adoption",
         steps: [
           { label: "Started tracking", count: usersStartedTracking },
           { label: "Has transactions", count: usersWithTransactions },
@@ -430,11 +433,11 @@ export async function getAdminCommandCenterSnapshot(
         ],
       },
       {
-        name: "Repeat use",
+        name: "Data-entry activity",
         steps: [
-          { label: "Active 30d", count: retentionCounts[0] },
-          { label: "Active 7d", count: retentionCounts[1] },
-          { label: "Returned", count: retentionCounts[2] },
+          { label: "Added data, 30d", count: retentionCounts[0] },
+          { label: "Added data, 7d", count: retentionCounts[1] },
+          { label: "Added data in both windows", count: retentionCounts[2] },
         ],
       },
     ],

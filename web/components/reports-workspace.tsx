@@ -1,4 +1,6 @@
 "use client";
+import { useReportValueView } from "./product-value-view";
+import { hasReportValue } from "../../shared/product-value-view";
 import { spendingPaceComparisonColor } from "../../shared/reports/outlook";
 import { PremiumPreview } from "./contextual-upgrade";
 import { ReportDirectory } from "./report-directory";
@@ -141,6 +143,10 @@ export function ReportsWorkspaceView({
   const [exporting, setExporting] = useState(false);
   const [exportType, setExportType] = useState<"csv" | "pdf">("csv");
   const sequence = useRef(0);
+  useReportValueView(data.workspaceId, !error && hasReportValue(data.reports, {
+    locked: view.section === "advanced" && !data.paid,
+    showTransfers: view.transfers !== "exclude",
+  }));
   async function download(format: "csv" | "pdf") {
     setExporting(true);
     setError("");

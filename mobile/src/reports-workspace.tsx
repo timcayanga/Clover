@@ -1,4 +1,6 @@
 import { spendingPaceComparisonColor } from "../../shared/reports/outlook";
+import { useReportValueView } from "./product-value-view";
+import { hasReportValue } from "../../shared/product-value-view";
 import { usePageAskScope, usePageAskClover } from "./page-ask-context";
 import { ContextualUpgrade } from "./contextual-upgrade";
 import {
@@ -140,6 +142,10 @@ function ReportWorkspace({
     `reports/workspace?${query}`,
     sampleReportsWorkspace,
   );
+  useReportValueView(session.profileId, !session.demo && !error && hasReportValue(data?.reports, {
+    locked: view.section === "advanced" && !data?.paid,
+    showTransfers: view.transfers !== "exclude",
+  }));
   usePageAskScope({
     page: "reports",
     title: "Reports",

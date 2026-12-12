@@ -35,15 +35,20 @@ assert.ok(FEATURE_FUNNEL_DEFINITIONS.some((feature) => feature.key === "recurrin
 
 const querySource = readSource("lib/posthog-query.ts");
 assert.match(querySource, /getPostHogFeatureFunnels/);
-assert.match(querySource, /countIf\(.*_hit/s);
-assert.match(querySource, /GROUP BY person_id/);
-assert.match(querySource, /_at >= .*_at/);
-assert.match(querySource, /timestamp < toDateTime\('\$\{rangeEnd\}'\)/);
+assert.match(querySource, /buildFeatureFunnelQuery/);
+const sequenceSource = readSource("lib/feature-funnel-query.ts");
+assert.match(sequenceSource, /FEATURE_FUNNEL_WINDOW_DAYS = 7/);
+assert.match(sequenceSource, /windowFunnel/);
+assert.match(sequenceSource, /GROUP BY e.person_id/);
+assert.match(sequenceSource, /environment_accounts/);
+assert.match(sequenceSource, /toUnixTimestamp64Milli/);
+assert.match(sequenceSource, /screen_viewed/);
 
 const commandCenterSource = readSource("components/admin-command-center.tsx");
 assert.match(commandCenterSource, /className="admin-feature-line"/);
 assert.match(commandCenterSource, /className="admin-feature-line__chart"/);
-assert.match(commandCenterSource, /viewers are 100%/);
+assert.match(commandCenterSource, /ordered event steps within 7 days/);
+assert.match(commandCenterSource, /database adoption shown separately/);
 assert.match(commandCenterSource, /name="adoptionFrom"/);
 assert.match(commandCenterSource, /name="adoptionTo"/);
 assert.match(commandCenterSource, /type="date"/);

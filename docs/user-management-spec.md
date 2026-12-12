@@ -69,7 +69,7 @@ Acceptance checks:
 ### Default Plan Assignment
 
 - Every new user is automatically assigned the Free Plan at account creation.
-- After account creation and before financial knowledge, offer Plus and Pro with an equally functional Continue with Free path. No payment method is required for Free.
+- After required terms acceptance, go directly to first-action setup: upload, manual entry or paid bank linking. Show Plus and Pro contextually for a paid action, with Free upload and skip paths retained. No payment method is required for Free.
 - The Free Plan should feel like the natural starting state, not a downgraded state.
 
 ### Post-Signup Onboarding
@@ -291,8 +291,8 @@ permission denial or failure must never prevent scanning. Files and Photo Librar
 inherit today's device location. Save only country/timestamps/approximate accuracy with
 the import for provenance, keeping raw extracted financial evidence separate.
 
-### Optional onboarding upgrade (November 2026)
+### Current onboarding upgrade placement (December 2026)
 
-New accounts remain Free at creation. Immediately after authentication, present Plus and Pro in an optional onboarding step before financial knowledge. Reuse verified regional web offers and native store products. Cancellation returns to the offer with Free still available; provider completion alone never grants access. Preserve the current setup step during checkout and delayed verification.
+New accounts remain Free at creation. After required terms acceptance, go straight to the first-action screen. There is no required plan comparison or financial-knowledge questionnaire. This supersedes the November offer-before-knowledge flow.
 
-The first-action screen offers Connect a bank and Upload documents, with manual entry also available. Effective paid access can connect; Free users see Plus and Pro checkout within the bank option and can still upload or continue without purchase. A verified upgrade here returns to this first-action screen, without repeating financial knowledge or completing onboarding prematurely.
+The first-action screen offers Connect a bank and Upload documents, with manual entry also available. Effective paid access can connect; Free users see Plus and Pro checkout within the bank option and can still upload or skip. Reuse verified regional web offers and native store products. Cancellation returns to the offer; provider completion alone never grants access. Preserve setup and pending verification through checkout. A verified upgrade returns to the first-action screen without completing setup prematurely.

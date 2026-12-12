@@ -9,6 +9,7 @@ import {
   getAnalyticsEnvironment,
   type AnalyticsEventName,
 } from "@/lib/analytics";
+import { buildFeatureFunnelQuery, FEATURE_FUNNEL_WINDOW_DAYS } from "./feature-funnel-query";
 import { FEATURE_FUNNEL_DEFINITIONS } from "@/lib/feature-adoption";
 
 // PostHog's blocking query can exceed five seconds during cold periods. Admin
@@ -30,6 +31,9 @@ export type PostHogFeatureFunnelResult = {
   counts: Record<string, number>;
   isCached: boolean;
   errorCode: PostHogLiveAnalytics["errorCode"];
+  conversionWindowDays?: number;
+  identity?: "posthog_person";
+  observationCutoff?: string;
 };
 
 export type PostHogFeatureFunnelRange = {
@@ -71,10 +75,12 @@ export type PostHogGrowthAnalytics = {
     geography: PostHogLiveAnalytics["status"];
   };
   geographySource: "live" | "fresh_cache" | "stale_cache" | null;
+  /** Compatibility alias for websitePageviews; never a session count. */
   websiteVisits: number;
+  websitePageviews: number;
   uniqueVisitors: number;
   attributedAccounts: number;
-  channels: Array<{ channel: string; source: string; visitors: number; visits: number; accounts: number }>;
+  channels: Array<{ channel: string; source: string; visitors: number; visits: number; pageviews: number; accounts: number }>;
   countries: Array<{ country: string; websiteVisitors: number; activeAccounts: number }>;
   cities: Array<{ city: string; country: string; websiteVisitors: number; activeAccounts: number }>;
   pages: Array<{ route: string; views: number; uniqueVisitors: number; averageDurationMs: number; averageScrollPercent: number }>;
@@ -103,7 +109,7 @@ const emptyResult = (
   };
 };
 
-const getQueryConfig = () => {
+export const getQueryConfig = () => {
   const personalApiKey = process.env.POSTHOG_PERSONAL_API_KEY?.trim() ?? "";
   const projectId = process.env.POSTHOG_PROJECT_ID?.trim() ?? "";
   const appUrl = process.env.POSTHOG_APP_URL?.trim().replace(/\/$/, "") || "https://us.posthog.com";
@@ -139,6 +145,7 @@ const emptyGrowthResult = (
   sections: { acquisition: status, engagement: status, heatmaps: status, geography: status },
   geographySource: null,
   websiteVisits: 0,
+  websitePageviews: 0,
   uniqueVisitors: 0,
   attributedAccounts: 0,
   channels: [],
@@ -212,7 +219,7 @@ type GeographyData = Pick<PostHogGrowthAnalytics, "countries" | "cities">;
 
 const geographyCache = new Map<string, GeographyData & { freshUntil: number; staleUntil: number }>();
 
-const queryPostHog = async (
+export const queryPostHog = async (
   config: NonNullable<ReturnType<typeof getQueryConfig>>,
   query: string,
   name: string,
@@ -245,7 +252,7 @@ const queryPostHog = async (
   }
 };
 
-const rowsAsRecords = (payload: PostHogQueryResponse) => {
+export const rowsAsRecords = (payload: PostHogQueryResponse) => {
   const columns = Array.isArray(payload.columns) ? payload.columns.filter((value): value is string => typeof value === "string") : [];
   const results = Array.isArray(payload.results) ? payload.results.filter((row): row is unknown[] => Array.isArray(row)) : [];
   return results.map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index]])));
@@ -332,6 +339,13 @@ export async function getPostHogGrowthAnalytics(
     WHERE event = 'ui_interaction' AND timestamp >= toDateTime('${startedAt}') AND ${environmentCondition}
     GROUP BY route, x_bucket, y_bucket ORDER BY clicks DESC LIMIT 500
   `;
+  const heatmapTotalsQuery = `
+    SELECT coalesce(nullIf(toString(properties.public_resource_path), ''), toString(properties.route)) AS route,
+      count(*) AS clicks, count(DISTINCT distinct_id) AS unique_visitors
+    FROM events
+    WHERE event = 'ui_interaction' AND timestamp >= toDateTime('${startedAt}') AND ${environmentCondition}
+    GROUP BY route ORDER BY clicks DESC LIMIT 30
+  `;
   const websiteLocationQuery = `
     SELECT 'country' AS level, toString(properties.$geoip_country_name) AS country, '' AS city,
       count(DISTINCT distinct_id) AS people
@@ -366,11 +380,12 @@ export async function getPostHogGrowthAnalytics(
   const now = Date.now();
   const cachedGeography = geographyCache.get(environment);
   const useFreshGeography = Boolean(cachedGeography && cachedGeography.freshUntil > now);
-  const [acquisitionAttempt, conversionAttempt, engagementAttempt, heatmapAttempt, websiteLocationAttempt, activeLocationAttempt] = await Promise.all([
+  const [acquisitionAttempt, conversionAttempt, engagementAttempt, heatmapAttempt, heatmapTotalsAttempt, websiteLocationAttempt, activeLocationAttempt] = await Promise.all([
     queryPostHog(config, acquisitionQuery, `clover_admin_acquisition_${environment}`, environment),
     queryPostHog(config, conversionQuery, `clover_admin_conversion_${environment}`, environment),
     queryPostHog(config, engagementQuery, `clover_admin_engagement_${environment}`, environment),
     queryPostHog(config, heatmapQuery, `clover_admin_heatmap_${environment}`, environment),
+    queryPostHog(config, heatmapTotalsQuery, `clover_admin_heatmap_totals_${environment}`, environment),
     useFreshGeography
       ? Promise.resolve(null)
       : queryPostHog(config, websiteLocationQuery, `clover_admin_website_locations_${environment}`, environment, POSTHOG_GEOGRAPHY_QUERY_TIMEOUT_MS),
@@ -389,6 +404,7 @@ export async function getPostHogGrowthAnalytics(
         source: String(row.source || "Unknown"),
         visitors: toFiniteNumber(row.unique_visitors),
         visits: toFiniteNumber(row.website_visits),
+        pageviews: toFiniteNumber(row.website_visits),
         accounts: conversions.get(`${String(row.channel)}\u0000${String(row.source)}`) ?? 0,
       }))
     : [];
@@ -402,13 +418,15 @@ export async function getPostHogGrowthAnalytics(
       }))
     : [];
   const heatmapGroups = new Map<string, { totalClicks: number; uniqueVisitors: number; cells: Array<{ x: number; y: number; count: number }> }>();
-  if (heatmapAttempt.ok) {
+  const heatmapReady = heatmapAttempt.ok && heatmapTotalsAttempt.ok;
+  const heatmapTotals = heatmapTotalsAttempt.ok ? new Map(rowsAsRecords(heatmapTotalsAttempt.payload).map(row => [String(row.route || "/"), { totalClicks: toFiniteNumber(row.clicks), uniqueVisitors: toFiniteNumber(row.unique_visitors) }])) : new Map<string, { totalClicks: number; uniqueVisitors: number }>();
+  if (heatmapReady && heatmapAttempt.ok) {
     for (const row of rowsAsRecords(heatmapAttempt.payload)) {
       const route = String(row.route || "/");
-      const current = heatmapGroups.get(route) ?? { totalClicks: 0, uniqueVisitors: 0, cells: [] };
+      const totals = heatmapTotals.get(route);
+      if (!totals) continue;
+      const current = heatmapGroups.get(route) ?? { ...totals, cells: [] };
       const count = toFiniteNumber(row.clicks);
-      current.totalClicks += count;
-      current.uniqueVisitors += toFiniteNumber(row.unique_visitors);
       current.cells.push({ x: Math.min(4, toFiniteNumber(row.x_bucket)), y: Math.min(4, toFiniteNumber(row.y_bucket)), count });
       heatmapGroups.set(route, current);
     }
@@ -438,10 +456,10 @@ export async function getPostHogGrowthAnalytics(
   const sections: PostHogGrowthAnalytics["sections"] = {
     acquisition: acquisitionReady ? "ready" : "unavailable",
     engagement: engagementAttempt.ok ? "ready" : "unavailable",
-    heatmaps: heatmapAttempt.ok ? "ready" : "unavailable",
+    heatmaps: heatmapReady ? "ready" : "unavailable",
     geography: geographySource ? "ready" : "unavailable",
   };
-  const attempts = [acquisitionAttempt, conversionAttempt, engagementAttempt, heatmapAttempt, websiteLocationAttempt, activeLocationAttempt]
+  const attempts = [acquisitionAttempt, conversionAttempt, engagementAttempt, heatmapAttempt, heatmapTotalsAttempt, websiteLocationAttempt, activeLocationAttempt]
     .filter((attempt): attempt is PostHogQueryAttempt => attempt !== null);
   const firstFailure = attempts.find((attempt) => !attempt.ok);
   const readyCount = Object.values(sections).filter((status) => status === "ready").length;
@@ -454,7 +472,8 @@ export async function getPostHogGrowthAnalytics(
     isCached: successfulPayloads.every((payload) => payload.is_cached === true) && geographySource !== "live",
     sections,
     geographySource,
-    websiteVisits: channels.reduce((sum, item) => sum + item.visits, 0),
+    websiteVisits: channels.reduce((sum, item) => sum + item.pageviews, 0),
+    websitePageviews: channels.reduce((sum, item) => sum + item.pageviews, 0),
     uniqueVisitors: channels.reduce((sum, item) => sum + item.visitors, 0),
     attributedAccounts: channels.reduce((sum, item) => sum + item.accounts, 0),
     channels,
@@ -465,18 +484,6 @@ export async function getPostHogGrowthAnalytics(
     errorCode: firstFailure && !firstFailure.ok ? firstFailure.errorCode : null,
   };
 }
-
-const criterionCondition = (criterion: { event: string; pathPrefixes?: string[] }) => {
-  const eventCondition = `event = '${escapeHogQl(criterion.event)}'`;
-  if (!criterion.pathPrefixes?.length) {
-    return eventCondition;
-  }
-
-  const paths = criterion.pathPrefixes
-    .map((path) => `startsWith(toString(properties.$pathname), '${escapeHogQl(path)}')`)
-    .join(" OR ");
-  return `(${eventCondition} AND (${paths}))`;
-};
 
 export async function getPostHogFeatureFunnels(
   environment = getAnalyticsEnvironment(),
@@ -492,44 +499,14 @@ export async function getPostHogFeatureFunnels(
       .filter((step) => step.criteria?.length)
       .map((step) => ({ alias: `${feature.key}__${step.key}`, criteria: step.criteria ?? [] }))
   );
-  const stepExpressions = measurableSteps.flatMap(({ alias, criteria }) => {
-    const condition = criteria.map(criterionCondition).join(" OR ");
-    return [
-      `countIf(${condition}) > 0 AS ${alias}_hit`,
-      `minIf(timestamp, ${condition}) AS ${alias}_at`,
-    ];
-  });
-  const selectExpressions = FEATURE_FUNNEL_DEFINITIONS.flatMap((feature) => {
-    const measurableFeatureSteps = feature.steps.filter((step) => step.criteria?.length);
-    return measurableFeatureSteps.map((step, index) => {
-      const stepsThroughCurrent = measurableFeatureSteps.slice(0, index + 1);
-      const progression = [
-        ...stepsThroughCurrent.map((priorStep) => `${feature.key}__${priorStep.key}_hit`),
-        ...stepsThroughCurrent.slice(1).map((currentStep, stepIndex) => {
-          const priorStep = stepsThroughCurrent[stepIndex];
-          return `${feature.key}__${currentStep.key}_at >= ${feature.key}__${priorStep.key}_at`;
-        }),
-      ].join(" AND ");
-      return `countIf(${progression}) AS ${feature.key}__${step.key}`;
-    });
-  });
   const betaStartedAt = getAnalyticsBetaStartedAt();
-  const rangeStart = escapeHogQl((range?.from ?? betaStartedAt).toISOString());
-  const rangeEnd = escapeHogQl((range?.to ?? new Date()).toISOString());
-  const distinctIdPrefix = `${escapeHogQl(environment)}:%`;
-  const query = `
-    SELECT ${selectExpressions.join(",\n      ")}
-    FROM (
-      SELECT
-        toString(distinct_id) AS person_id,
-        ${stepExpressions.join(",\n        ")}
-      FROM events
-      WHERE timestamp >= toDateTime('${rangeStart}')
-        AND timestamp < toDateTime('${rangeEnd}')
-        AND toString(distinct_id) LIKE '${distinctIdPrefix}'
-      GROUP BY person_id
-    )
-  `;
+  const from = range?.from ?? betaStartedAt;
+  const to = range?.to ?? new Date();
+  const rangeStart = from.toISOString();
+  const rangeEnd = to.toISOString();
+  const observationAt = new Date();
+  const observationCutoff = new Date(Math.min(+observationAt, +to + FEATURE_FUNNEL_WINDOW_DAYS * 86400000)).toISOString();
+  const query = buildFeatureFunnelQuery(FEATURE_FUNNEL_DEFINITIONS, environment, from, to, observationAt);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), POSTHOG_QUERY_TIMEOUT_MS);
 
@@ -554,12 +531,22 @@ export async function getPostHogFeatureFunnels(
     }
 
     const payload = (await response.json()) as PostHogQueryResponse;
-    const columns = Array.isArray(payload.columns) ? payload.columns.filter((value): value is string => typeof value === "string") : [];
-    const row = Array.isArray(payload.results) && Array.isArray(payload.results[0]) ? payload.results[0] : [];
-    const counts = Object.fromEntries(
-      measurableSteps.map(({ alias }) => [alias, toFiniteNumber(row[columns.indexOf(alias)])])
-    );
-    return { status: "ready", counts, isCached: payload.is_cached === true, errorCode: null };
+    const expected = measurableSteps.map(({ alias }) => alias);
+    const columns = payload.columns;
+    const resultRows = payload.results;
+    if (!Array.isArray(columns) || columns.length !== expected.length ||
+        columns.some(column => typeof column !== "string") || new Set(columns).size !== columns.length ||
+        expected.some(alias => !columns.includes(alias)) || !Array.isArray(resultRows) || resultRows.length !== 1 ||
+        !Array.isArray(resultRows[0]) || resultRows[0].length !== columns.length) {
+      return { status: "unavailable", counts: {}, isCached: false, errorCode: "query_failed" };
+    }
+    const row = resultRows[0];
+    if (row.some(value => !(typeof value === "number" || typeof value === "string" && /^\d+$/.test(value)) ||
+        !Number.isSafeInteger(Number(value)) || Number(value) < 0)) {
+      return { status: "unavailable", counts: {}, isCached: false, errorCode: "query_failed" };
+    }
+    const counts = Object.fromEntries(expected.map(alias => [alias, Number(row[columns.indexOf(alias)])]));
+    return { status: "ready", counts, isCached: payload.is_cached === true, errorCode: null, conversionWindowDays: FEATURE_FUNNEL_WINDOW_DAYS, identity: "posthog_person", observationCutoff };
   } catch (error) {
     return {
       status: "unavailable",
@@ -651,22 +638,32 @@ export async function getPostHogLiveAnalytics(
 
 export type PlanBillingAnalytics = {
   status: "ready" | "not_configured" | "unavailable";
+  /** Independent event counts; uniqueAccounts includes identified environment-prefixed accounts only. Not correlated conversions. */
+  stages: { event: string; count: number; uniqueAccounts: number }[];
   rows: { event: string; plan: string; provider: string; platform: string; count: number }[];
 };
 export async function getPlanBillingAnalytics(): Promise<PlanBillingAnalytics> {
   const config = getQueryConfig();
-  if (!config) return { status: "not_configured", rows: [] };
+  if (!config) return { status: "not_configured", rows: [], stages: [] };
   const environment = getAnalyticsEnvironment();
   const query = `SELECT event,
-    multiIf(properties.plan_schema_version = 3, coalesce(properties.target_plan, properties.plan_tier, 'unknown'),
+    multiIf(properties.plan_schema_version = 3, coalesce(properties.target_plan, properties.selected_plan, properties.plan_tier, 'unknown'),
       properties.plan_tier = 'premium', 'pro', properties.plan_tier = 'pro', 'plus', properties.plan_tier = 'free', 'free', 'unknown') AS plan,
     coalesce(properties.billing_provider, 'unknown') AS provider,
     coalesce(properties.platform, 'unknown') AS platform, count() AS count
     FROM events WHERE timestamp >= now() - INTERVAL 30 DAY
       AND properties.analytics_environment = '${escapeHogQl(environment)}'
-      AND event IN ('billing_started','billing_success','billing_renewed','billing_cancelled','billing_expired','billing_refunded','billing_restored','plan_changed','plan_grant_changed','plan_override_changed')
-    GROUP BY event, plan, provider, platform ORDER BY count DESC LIMIT 100`;
-  const response = await queryPostHog(config, query, `clover_plan_billing_${environment}`, environment);
-  if (!response.ok) return { status: "unavailable", rows: [] };
-  return { status: "ready", rows: rowsAsRecords(response.payload).map(row => ({ event: String(row.event), plan: String(row.plan), provider: String(row.provider), platform: String(row.platform), count: toFiniteNumber(row.count) })) };
+      AND event IN ('billing_started','billing_success','billing_renewed','billing_cancelled','billing_expired','billing_refunded','billing_restored','plan_changed','plan_grant_changed','plan_override_changed','plan_viewed','plan_selected','checkout_prepare_started','checkout_prepare_finished','checkout_started','checkout_outcome','billing_payment_verified','billing_access_verified')
+    GROUP BY event, plan, provider, platform ORDER BY count DESC`;
+  const stagesQuery = `SELECT event, count() AS count, count(DISTINCT multiIf(toString(distinct_id) LIKE '${escapeHogQl(environment)}:%', toString(person_id), NULL)) AS unique_accounts
+    FROM events WHERE timestamp >= now() - INTERVAL 30 DAY
+      AND properties.analytics_environment = '${escapeHogQl(environment)}'
+      AND event IN ('plan_viewed','plan_selected','checkout_prepare_started','checkout_prepare_finished','checkout_started','checkout_outcome','billing_payment_verified','billing_access_verified')
+    GROUP BY event ORDER BY event`;
+  const [response, stageResponse] = await Promise.all([
+    queryPostHog(config, query, `clover_plan_billing_${environment}`, environment),
+    queryPostHog(config, stagesQuery, `clover_plan_billing_stages_${environment}`, environment),
+  ]);
+  if (!response.ok || !stageResponse.ok) return { status: "unavailable", rows: [], stages: [] };
+  return { status: "ready", stages: rowsAsRecords(stageResponse.payload).map(row => ({ event: String(row.event), count: toFiniteNumber(row.count), uniqueAccounts: toFiniteNumber(row.unique_accounts) })), rows: rowsAsRecords(response.payload).map(row => ({ event: String(row.event), plan: String(row.plan), provider: String(row.provider), platform: String(row.platform), count: toFiniteNumber(row.count) })) };
 }

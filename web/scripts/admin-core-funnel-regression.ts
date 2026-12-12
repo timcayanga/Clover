@@ -10,8 +10,8 @@ const commandCenterUi = readSource("components/admin-command-center.tsx");
 const analyticsUi = readSource("components/admin-analytics-workspace.tsx");
 
 for (const source of [commandCenter, analytics]) {
-  assert.match(source, /name: "Activation"/);
-  assert.match(source, /name: "Core tracking"/);
+  assert.match(source, /name: "Setup adoption"/);
+  assert.match(source, /name: "Data adoption"/);
   assert.match(source, /label: "Started tracking"/);
   assert.match(source, /label: "Transactions available"|label: "Has transactions"/);
   assert.match(source, /label: "Added data in 30d"/);
@@ -23,6 +23,6 @@ assert.match(analytics, /OR:\s*\[\s*\{ accounts: \{ some: \{ createdAt: \{ gte: 
 assert.match(commandCenterUi, /Math\.min\(100, Math\.round/);
 assert.match(commandCenterUi, /Math\.min\(100, Math\.max/);
 assert.match(analyticsUi, /Math\.min\(100, Math\.round/);
-assert.match(analyticsUi, /Activation and core tracking/);
+assert.match(analyticsUi, /Setup and data adoption/);
 
 console.log("Admin core funnel regression passed.");

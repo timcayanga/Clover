@@ -1,3 +1,5 @@
+import { getActivationAnalytics, type ActivationAnalytics } from "./activation-analytics";
+import { getRetentionAnalytics, type RetentionAnalytics } from "./retention-analytics";
 import { customerAnalyticsUserWhere } from "./analytics-audience";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -43,6 +45,8 @@ export const ADMIN_ANALYTICS_EVENTS: AdminAnalyticsEvent[] = ANALYTICS_EVENT_NAM
 }));
 
 export type AdminAnalyticsSnapshot = {
+  retention: RetentionAnalytics;
+  activation: ActivationAnalytics;
   planBilling: PlanBillingAnalytics;
   plans: { free: number; plus: number; pro: number; manualOverrides: number };
   generatedAt: string;
@@ -103,6 +107,8 @@ const activeTransaction = { deletedAt: null } as const;
 
 export async function getAdminAnalyticsSnapshot(): Promise<AdminAnalyticsSnapshot> {
   const planBillingPromise = getPlanBillingAnalytics();
+  const retentionPromise = getRetentionAnalytics();
+  const activationPromise = getActivationAnalytics();
   const now = Date.now();
   const betaStartedAt = getAnalyticsBetaStartedAt();
   const behaviorStartedAt = getBehaviorAnalyticsStartedAt();
@@ -361,6 +367,8 @@ export async function getAdminAnalyticsSnapshot(): Promise<AdminAnalyticsSnapsho
     if (row.planTierLocked) plans.manualOverrides += row._count._all;
   }
   return {
+    retention: await retentionPromise,
+    activation: await activationPromise,
     plans,
     planBilling: await planBillingPromise,
     generatedAt: new Date().toISOString(),
@@ -385,8 +393,8 @@ export async function getAdminAnalyticsSnapshot(): Promise<AdminAnalyticsSnapsho
     reliability: { errors24h, errors7d, openInquiries, topErrors },
     funnels: [
       {
-        name: "Activation",
-        description: "From account creation to usable financial records, whether entered manually or imported.",
+        name: "Setup adoption",
+        description: "Current database states, not ordered signup-to-value conversions.",
         steps: [
           { label: "Accounts created", count: totalUsers },
           { label: "Onboarding completed", count: onboardingCompleted },
@@ -395,8 +403,8 @@ export async function getAdminAnalyticsSnapshot(): Promise<AdminAnalyticsSnapsho
         ],
       },
       {
-        name: "Core tracking",
-        description: "Users who created financial records and kept their transaction data current.",
+        name: "Data adoption",
+        description: "Current data possession and recent data entry, not a retention cohort.",
         steps: [
           { label: "Started tracking", count: usersStartedTracking },
           { label: "Transactions available", count: usersWithTransactions },

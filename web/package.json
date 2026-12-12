@@ -192,7 +192,7 @@
     "qa:transaction-table": "tsx scripts/default-transaction-account-regression.ts && tsx scripts/transaction-table-regression.ts && tsx scripts/receipt-transaction-order-regression.ts",
     "qa:app-font": "tsx scripts/app-font-regression.ts",
     "qa:receipt-detail-refresh": "tsx scripts/transaction-detail-refresh-regression.ts && tsx scripts/transaction-detail-extras-regression.ts && tsx scripts/review-refresh-state-regression.ts && tsx scripts/transaction-review-actions-regression.ts",
-    "qa:analytics": "tsx scripts/analytics-coverage-regression.ts && npm run qa:measurement-gaps && npm run qa:admin-behavior-analytics && npm run qa:posthog-query",
+    "qa:analytics": "tsx scripts/analytics-coverage-regression.ts && npm run qa:measurement-gaps && npm run qa:admin-behavior-analytics && npm run qa:posthog-query && tsx scripts/retention-measurement-regression.ts && tsx scripts/product-value-view-regression.ts && tsx scripts/retention-sql-regression.ts && tsx scripts/analytics-reporting-ui-regression.ts && tsx scripts/retention-transport-regression.ts",
     "qa:plans": "tsx scripts/three-tier-plans-regression.ts && tsx scripts/signup-trial-regression.ts",
     "qa:store-tiers": "tsx scripts/store-tier-regression.ts",
     "qa:plan-admin": "tsx scripts/plan-admin-analytics-regression.ts && tsx scripts/admin-bank-links-regression.ts",

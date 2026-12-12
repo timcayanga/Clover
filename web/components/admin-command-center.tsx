@@ -1,6 +1,8 @@
+import type { RetentionAnalytics } from "@/lib/retention-analytics";
 import Link from "next/link";
 
 export type AdminCommandCenterSnapshot = {
+  valueRetention: RetentionAnalytics;
   adoptionBase: number;
   adoptionRange: {
     from: string;
@@ -37,7 +39,7 @@ export type AdminCommandCenterSnapshot = {
     status: "live" | "fallback";
     steps: Array<{
       label: string;
-      count: number;
+      count: number | null;
       source: "PostHog" | "Database" | "Unavailable";
     }>;
   }>;
@@ -60,11 +62,9 @@ export function AdminCommandCenter({ snapshot }: Props) {
   );
   const totalSignups = snapshot.activity.reduce((total, item) => total + item.signups, 0);
   const totalImports = snapshot.activity.reduce((total, item) => total + item.imports, 0);
-  const retentionRate = snapshot.retention.active30d
-    ? Math.round(
-        (snapshot.retention.returning7d / snapshot.retention.active30d) * 100,
-      )
-    : 0;
+  const valueRetention = snapshot.valueRetention;
+  const day7 = valueRetention.days.find(row => row.day === 7);
+  const retentionRate = valueRetention.status === "ready" && day7?.rate !== null && day7?.rate !== undefined ? `${Math.round(day7.rate * 100)}%` : "—";
   const adoptionFrom = snapshot.adoptionRange.from.slice(0, 10);
   const adoptionTo = snapshot.adoptionRange.to.slice(0, 10);
 
@@ -140,23 +140,23 @@ export function AdminCommandCenter({ snapshot }: Props) {
           aria-labelledby="admin-retention-title"
         >
           <div className="admin-compact-panel__head">
-            <h2 id="admin-retention-title">Retention</h2>
-            <strong className="admin-rate">{retentionRate}%</strong>
+            <h2 id="admin-retention-title">Recorded value activity</h2>
+            <strong className="admin-rate">{retentionRate} D7</strong>
           </div>
           <div className="admin-retention-diagram">
             <div>
-              <strong>{snapshot.retention.active30d.toLocaleString()}</strong>
+              <strong>{valueRetention.status === "ready" ? valueRetention.active30d?.toLocaleString() : "—"}</strong>
               <span>Active 30d</span>
             </div>
             <i aria-hidden="true" />
             <div>
-              <strong>{snapshot.retention.active7d.toLocaleString()}</strong>
+              <strong>{valueRetention.status === "ready" ? valueRetention.active7d?.toLocaleString() : "—"}</strong>
               <span>Active 7d</span>
             </div>
             <i aria-hidden="true" />
             <div>
-              <strong>{snapshot.retention.returning7d.toLocaleString()}</strong>
-              <span>Returned</span>
+              <strong>{valueRetention.status === "ready" ? valueRetention.returning7d?.toLocaleString() : "—"}</strong>
+              <span>Active last 7d and prior 23d</span>
             </div>
           </div>
         </section>
@@ -167,7 +167,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
         aria-labelledby="admin-funnels-title"
       >
         <div className="admin-compact-panel__head">
-          <h2 id="admin-funnels-title">Funnels</h2>
+          <h2 id="admin-funnels-title">Database adoption</h2>
           <Link href="/admin/analytics">Details</Link>
         </div>
         <div className="admin-funnel-grid">
@@ -182,7 +182,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
                 <div className="admin-compact-funnel__title">
                   <strong>{funnel.name}</strong>
                   <span>
-                    {conversion}%
+                    Current state
                   </span>
                 </div>
                 {funnel.steps.map((step) => (
@@ -212,7 +212,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
           <div className="admin-compact-panel__head">
             <div>
               <h2 id="admin-adoption-title">Feature adoption</h2>
-              <span>Unique users · viewers are 100%</span>
+              <span>Identified customers · ordered event steps within 7 days; recent entrants may have incomplete observation; database adoption shown separately</span>
             </div>
             <form className="admin-adoption-range" action="/admin" method="get">
               <label>
@@ -232,17 +232,15 @@ export function AdminCommandCenter({ snapshot }: Props) {
               const posthogSteps = feature.steps.filter((step) => step.source === "PostHog");
               const databaseSteps = feature.steps.filter((step) => step.source === "Database");
               const firstTracked = posthogSteps[0];
-              const fallbackCount = Math.max(0, ...databaseSteps.map((step) => step.count));
+              const fallbackCount = Math.max(0, ...databaseSteps.map((step) => step.count ?? 0));
               const displayedSteps = posthogSteps.length
                 ? posthogSteps
-                : snapshot.adoptionRange.isFiltered
-                  ? []
-                  : databaseSteps;
+                : [];
               const baseline = firstTracked?.count ?? snapshot.adoptionBase;
               const chartWidth = 420;
               const chartHeight = 82;
               const points = displayedSteps.map((step, index) => {
-                const rate = baseline ? Math.min(100, Math.round((step.count / baseline) * 100)) : 0;
+                const rate = baseline ? Math.min(100, Math.round(((step.count ?? 0) / baseline) * 100)) : 0;
                 return {
                   ...step,
                   rate,
@@ -255,7 +253,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
                 <article className="admin-feature-line" key={feature.key}>
                   <div className="admin-feature-line__head">
                     <strong>{feature.label}</strong>
-                    <span>{(firstTracked?.count ?? fallbackCount).toLocaleString()} viewers</span>
+                    <span>{firstTracked ? `${firstTracked.count?.toLocaleString()} entrants` : databaseSteps.length ? `${fallbackCount.toLocaleString()} adopters (database)` : "Unavailable"}</span>
                   </div>
                   {points.length ? (
                     <>
@@ -265,7 +263,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
                         {points.map((point) => (
                           <g key={`${feature.key}-${point.label}`}>
                             <circle cx={point.x} cy={point.y} r="4" className="admin-feature-line__point" />
-                            <title>{`${point.label}: ${point.count.toLocaleString()} users · ${point.rate}% of viewers`}</title>
+                            <title>{`${point.label}: ${point.count?.toLocaleString()} users · ${point.rate}% of viewers`}</title>
                           </g>
                         ))}
                       </svg>
@@ -278,7 +276,7 @@ export function AdminCommandCenter({ snapshot }: Props) {
                         ))}
                       </div>
                     </>
-                  ) : <p className="admin-feature-line__empty">No tracked steps in this period.</p>}
+                  ) : <p className="admin-feature-line__empty">Tracked steps unavailable. Database counts, when available, describe current adoption rather than an ordered funnel.</p>}
                 </article>
               );
             })}

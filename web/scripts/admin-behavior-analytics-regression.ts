@@ -42,7 +42,7 @@ assert.match(queries, /Promise\.all/);
 
 assert.match(snapshot, /uniqueAccountsCreated/);
 assert.match(snapshot, /prisma\.user\.count\(\{ where: \{ AND: \[productionUser/);
-assert.match(workspace, /Website visits to unique account creation/);
+assert.match(workspace, /Website pageviews and account creation/);
 assert.match(workspace, /Time and scroll depth by page/);
 assert.match(workspace, /Click and scroll heatmaps/);
 assert.match(workspace, /Where visitors and active accounts are located/);

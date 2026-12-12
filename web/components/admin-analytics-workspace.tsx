@@ -72,6 +72,7 @@ export function AdminAnalyticsWorkspace({ snapshot }: { snapshot: AdminAnalytics
   const posthogStatus = posthogStatusCopy(snapshot);
   const livePostHog = snapshot.posthog.live;
   const growth = snapshot.growth.posthog;
+  const retention = snapshot.retention;
 
   return (
     <section className="admin-analytics-workspace">
@@ -106,11 +107,23 @@ export function AdminAnalyticsWorkspace({ snapshot }: { snapshot: AdminAnalytics
       </section>
       <section className="table-panel">
         <h2>Plan and billing events · Last 30 days</h2>
+        {snapshot.planBilling.status === "ready" ? <div className="admin-analytics-table-wrap"><table className="admin-analytics-table"><thead><tr><th>Stage event</th><th>Events</th><th>Identified customers</th></tr></thead><tbody>{snapshot.planBilling.stages.map(stage => <tr key={stage.event}><td>{stage.event.replaceAll("_", " ")}</td><td>{stage.count.toLocaleString()}</td><td>{stage.uniqueAccounts.toLocaleString()}</td></tr>)}</tbody></table></div> : null}
+        <p className="panel-muted">Stage totals are independent event aggregates, not a correlated purchase conversion rate. Provider completion, verified payment and verified access remain separate. Renewals and restores are not new paying customers.</p>
         {snapshot.planBilling.status === "ready" ? snapshot.planBilling.rows.length ? <div style={{ overflowX: "auto" }}><table><thead><tr><th>Event</th><th>Plan</th><th>Provider</th><th>Platform</th><th>Events</th></tr></thead><tbody>{snapshot.planBilling.rows.map((row, i) => <tr key={i}><td>{row.event.replaceAll("_", " ")}</td><td>{row.plan}</td><td>{row.provider}</td><td>{row.platform}</td><td>{row.count.toLocaleString()}</td></tr>)}</tbody></table></div> : <p>No plan or billing events in this environment yet.</p> : <p>Plan event queries are {snapshot.planBilling.status === "not_configured" ? "not configured" : "temporarily unavailable"}. Account totals remain available.</p>}
+      </section>
+      <section className="table-panel" aria-labelledby="activation-cohorts-title">
+        <h2 id="activation-cohorts-title">Signup cohorts · first value within 24 hours</h2>
+        <p className="panel-muted">Accounts created since {formatDate(snapshot.activation.cohortStartedAt)} with a full 24-hour observation window. All eligible customer signups count, including failed attempts and no return visit. A usable retained transaction is separate from a server-validated result display; neither proves confirmed accuracy. Display history starts with first-use v2 and is not backfilled.</p>
+        {snapshot.activation.status === "ready" ? <div className="admin-analytics-table-wrap"><table className="admin-analytics-table"><thead><tr><th>Eligible customers</th><th>Usable result in 24h</th><th>Result displayed in 24h</th></tr></thead><tbody><tr><td>{snapshot.activation.eligible?.toLocaleString()}</td><td>{snapshot.activation.available24h?.toLocaleString()} · {percent(snapshot.activation.available24h ?? 0, snapshot.activation.eligible ?? 0)}</td><td>{snapshot.activation.displayed24h?.toLocaleString()} · {percent(snapshot.activation.displayed24h ?? 0, snapshot.activation.eligible ?? 0)}</td></tr></tbody></table></div> : <p>Activation cohort query unavailable. No zero or conversion rate inferred.</p>}
+      </section>
+      <section className="table-panel" aria-labelledby="retention-cohorts-title">
+        <h2 id="retention-cohorts-title">Signup cohorts · recorded value retention</h2>
+        <p className="panel-muted">D1, D7 and D30 are exact 24-hour windows after account creation. Only customers with a full observation window enter each denominator, including customers with no recorded activity. Cohorts start {formatDate(retention.cohortStartedAt)}. Report-read coverage begins with this release; older readers may be undercounted. Generic page views, file selection and background sync do not qualify.</p>
+        {retention.status === "ready" ? <div className="admin-analytics-table-wrap"><table className="admin-analytics-table"><thead><tr><th>Window</th><th>Eligible customers</th><th>Returned</th><th>Rate</th></tr></thead><tbody>{retention.days.map(row => <tr key={row.day}><td>D{row.day}</td><td>{row.eligible.toLocaleString()}</td><td>{row.returned.toLocaleString()}</td><td>{row.rate === null ? "—" : `${Math.round(row.rate * 100)}%`}</td></tr>)}</tbody></table></div> : <p>Retention queries are {retention.status === "not_configured" ? "not configured" : "unavailable"}. No retention rate is inferred from database adoption.</p>}
       </section>
       <div className="admin-analytics-metric-grid">
         <MetricCard label="Users in reporting period" value={snapshot.users.total} detail={`+${snapshot.users.new7d.toLocaleString()} accounts created in the last 7d`} />
-        <MetricCard label="Active users" value={snapshot.users.active7d} detail={`${snapshot.users.active30d.toLocaleString()} active in the last 30d`} />
+        <MetricCard label="Value-active customers, 7d" value={retention.status === "ready" ? retention.active7d ?? "—" : "—"} detail={retention.status === "ready" ? `${retention.active30d?.toLocaleString()} with recorded value activity in 30d` : "Value-activity queries unavailable; no zero inferred"} />
         <MetricCard label="Onboarding complete" value={snapshot.users.onboardingCompleted} detail={`${percent(snapshot.users.onboardingCompleted, snapshot.users.total)} of users`} />
         <MetricCard label="Transactions in reporting period" value={snapshot.product.transactions} detail={`${snapshot.product.accounts.toLocaleString()} accounts added in the reporting period`} />
         <MetricCard label="Imports, 7d" value={snapshot.product.completedImports7d} detail={`${snapshot.product.failedImports7d.toLocaleString()} failed`} tone={snapshot.product.failedImports7d ? "warning" : "default"} />
@@ -135,31 +148,31 @@ export function AdminAnalyticsWorkspace({ snapshot }: { snapshot: AdminAnalytics
         <div className="admin-hub__panel-head">
           <div>
             <p className="eyebrow">Acquisition</p>
-            <h3 id="admin-acquisition-title">Website visits to unique account creation</h3>
+            <h3 id="admin-acquisition-title">Website pageviews and account creation</h3>
           </div>
           <span className="admin-analytics__caption">Tracking from {formatDate(snapshot.growth.trackingStartedAt)}</span>
         </div>
         {growth.sections.acquisition === "ready" ? (
           <>
             <div className="admin-acquisition-funnel" aria-label="Acquisition funnel">
-              <div><span>Website visits</span><strong>{growth.websiteVisits.toLocaleString()}</strong></div>
+              <div><span>Website pageviews</span><strong>{growth.websitePageviews.toLocaleString()}</strong></div>
               <i aria-hidden="true">→</i>
               <div><span>Unique visitors</span><strong>{growth.uniqueVisitors.toLocaleString()}</strong></div>
               <i aria-hidden="true">→</i>
               <div><span>Unique accounts</span><strong>{snapshot.growth.uniqueAccountsCreated.toLocaleString()}</strong></div>
-              <div className="admin-acquisition-funnel__rate"><span>Visitor conversion</span><strong>{percent(snapshot.growth.uniqueAccountsCreated, growth.uniqueVisitors)}</strong></div>
+              <div className="admin-acquisition-funnel__rate"><span>Attributed accounts / visitors</span><strong>{percent(growth.attributedAccounts, growth.uniqueVisitors)}</strong></div>
             </div>
             <div className="admin-analytics-table-wrap">
               <table className="admin-analytics-table">
-                <thead><tr><th>Channel</th><th>Source</th><th>Visitors</th><th>Visits</th><th>Attributed accounts</th></tr></thead>
+                <thead><tr><th>Channel</th><th>Source</th><th>Visitors</th><th>Pageviews</th><th>Attributed accounts</th></tr></thead>
                 <tbody>
                   {growth.channels.map((row) => (
-                    <tr key={`${row.channel}:${row.source}`}><td><strong>{row.channel}</strong></td><td>{row.source}</td><td>{row.visitors.toLocaleString()}</td><td>{row.visits.toLocaleString()}</td><td>{row.accounts.toLocaleString()}</td></tr>
+                    <tr key={`${row.channel}:${row.source}`}><td><strong>{row.channel}</strong></td><td>{row.source}</td><td>{row.visitors.toLocaleString()}</td><td>{row.pageviews.toLocaleString()}</td><td>{row.accounts.toLocaleString()}</td></tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="admin-analytics__footnote">Customer analytics exclude known staff, demo/test identities, simulators and browser bots. Operational server events are retained. Unique accounts come from Clover's database. Attribution is first-touch and begins at the tracking date, so earlier accounts are intentionally excluded.</p>
+            <p className="admin-analytics__footnote">Customer analytics exclude known staff, demo/test identities, simulators and browser bots. Operational server events are retained. Total accounts come from Clover's database and include non-web signups. The attributed ratio uses only observed website attribution, not all account creation. Pageviews are not sessions. Channel visitors may overlap. Missing analytics and identity linking can undercount attribution.</p>
           </>
         ) : (
           <p className="panel-muted">Acquisition aggregates are {growth.status === "not_configured" ? "not configured" : "temporarily unavailable"}. Database account counts and the other analytics panels remain available.</p>
@@ -264,10 +277,10 @@ export function AdminAnalyticsWorkspace({ snapshot }: { snapshot: AdminAnalytics
         <section className="admin-hub__panel glass" aria-labelledby="admin-funnels-title">
           <div className="admin-hub__panel-head">
             <div>
-              <p className="eyebrow">Funnels</p>
-              <h3 id="admin-funnels-title">Activation and core tracking</h3>
+              <p className="eyebrow">Adoption</p>
+              <h3 id="admin-funnels-title">Setup and data adoption</h3>
             </div>
-            <span className="admin-analytics__caption">Live database counts</span>
+            <span className="admin-analytics__caption">Current database states · not ordered funnels</span>
           </div>
           <div className="admin-funnel-list">
             {snapshot.funnels.map((funnel) => {
@@ -279,7 +292,7 @@ export function AdminAnalyticsWorkspace({ snapshot }: { snapshot: AdminAnalytics
                       <strong>{funnel.name}</strong>
                       <span>{funnel.description}</span>
                     </div>
-                    <strong>{percent(funnel.steps.at(-1)?.count ?? 0, first)}</strong>
+                    <strong>Current state</strong>
                   </div>
                   <div className="admin-funnel-card__steps">
                     {funnel.steps.map((step, index) => (

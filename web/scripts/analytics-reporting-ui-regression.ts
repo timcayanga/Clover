@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { transformSync } from "esbuild";
+const require = createRequire(import.meta.url);
+function component(file: string, name: string) {
+  const code = transformSync(readFileSync(file, "utf8"), { loader: "tsx", format: "cjs", jsx: "automatic" }).code;
+  const mod = { exports: {} as Record<string, React.ComponentType<any>> };
+  const localRequire = (id: string) => id === "next/link" ? { default: ({ children, ...props }: any) => React.createElement("a", props, children), __esModule: true }
+    : id === "@/lib/admin-analytics" ? { ADMIN_ANALYTICS_EVENTS: [] } : require(id);
+  new Function("require", "module", "exports", code)(localRequire, mod, mod.exports);
+  return mod.exports[name];
+}
+const Workspace = component("components/admin-analytics-workspace.tsx", "AdminAnalyticsWorkspace");
+const Center = component("components/admin-command-center.tsx", "AdminCommandCenter");
+const value = { status: "unavailable", generatedAt: "2026-12-12T00:00:00Z", cohortStartedAt: "2026-09-13T00:00:00Z", definition: "recorded_value_v1", active7d: null, active30d: null, returning7d: null, days: [], errorCode: "unauthorized" };
+const growth = { status: "unavailable", sections: { acquisition: "unavailable", geography: "unavailable", engagement: "unavailable", heatmaps: "unavailable" }, geographySource: null, channels: [], countries: [], cities: [], pages: [], heatmaps: [] };
+const snapshot: any = { generatedAt: value.generatedAt, retention: value, activation: { status: "unavailable", cohortStartedAt: value.cohortStartedAt }, plans: { free: 3, plus: 1, pro: 0, manualOverrides: 0 }, planBilling: { status: "unavailable", rows: [], stages: [] }, beta: { startedAt: value.cohortStartedAt }, users: { total: 4, new7d: 2, active7d: 99, active30d: 99, onboardingCompleted: 3, verified: 4 }, product: { workspaces: 2, imports: 1, transactions: 4, accounts: 2, completedImports7d: 1, failedImports7d: 0, reviewedTransactions7d: 1, reviewQueueItems: 0, lowConfidenceItems: 0, staleImports: 0, processingImports: 0 }, reliability: { errors24h: 0, errors7d: 0, topErrors: [], openInquiries: 0 }, growth: { posthog: growth, trackingStartedAt: value.cohortStartedAt, uniqueAccountsCreated: 4 }, posthog: { configured: false, dashboardUrl: null, live: { status: "unavailable", errorCode: "unauthorized", missingInstrumentedEvents: [] } }, funnels: [] };
+let html = renderToStaticMarkup(React.createElement(Workspace, { snapshot }));
+assert.match(html, /Retention queries are unavailable/);
+assert.match(html, /Value-activity queries unavailable; no zero inferred/);
+assert.doesNotMatch(html, />99</);
+snapshot.retention = { ...value, status: "ready", active7d: 2, active30d: 3, returning7d: 1, days: [{ day: 1, eligible: 0, returned: 0, rate: null }, { day: 7, eligible: 4, returned: 1, rate: .25 }] };
+snapshot.activation = { status: "ready", cohortStartedAt: value.cohortStartedAt, eligible: 4, available24h: 2, displayed24h: 1 };
+snapshot.planBilling = { status: "ready", rows: [], stages: [{ event: "billing_payment_verified", count: 3, uniqueAccounts: 2 }] };
+html = renderToStaticMarkup(React.createElement(Workspace, { snapshot }));
+assert.match(html, />25%</);
+assert.match(html, /billing payment verified/);
+assert.match(html, /independent event aggregates/);
+const center: any = { valueRetention: value, adoptionBase: 4, adoptionRange: { from: value.cohortStartedAt, to: value.generatedAt, isFiltered: false }, metrics: [], funnels: [], retention: { active30d: 99, active7d: 99, returning7d: 99 }, activity: [], attention: [], adoption: [{ key: "test", label: "Test feature", description: "test", status: "fallback", steps: [{ label: "Viewed", count: null, source: "Unavailable" }] }] };
+html = renderToStaticMarkup(React.createElement(Center, { snapshot: center }));
+assert.match(html, /Unavailable/);
+assert.doesNotMatch(html, />99</);
+assert.doesNotMatch(html, /0 viewers/);
+assert.doesNotMatch(html, /<polyline/);
+center.adoption[0].steps = [{ label: "Created", count: 3, source: "Database" }];
+html = renderToStaticMarkup(React.createElement(Center, { snapshot: center }));
+assert.match(html, /3 adopters \(database\)/);
+assert.doesNotMatch(html, /<polyline/);
+console.log("Analytics UI: real components render unavailable, matured cohorts, stage counts and separate database adoption honestly.");
