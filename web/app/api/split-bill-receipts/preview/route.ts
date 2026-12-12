@@ -1,3 +1,4 @@
+import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedReceiptResult } from "@/lib/receipt-field-route";
 import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
 import { receiptReviewFocus } from "@/lib/receipt-section-read";
 import {supportsDirectReview} from "@/lib/receipt-layout";
@@ -75,7 +76,7 @@ import { classifyUnsettledPurchaseDocument } from "@/lib/purchase-document-payme
 import { mergeReceiptBackup } from "@/lib/receipt-backup-preview";
 import { canUseLocalReceiptPreview } from "@/lib/receipt-item-table";
 import { getClearLocalPhotoRejection, getUploadRejectionDetails, NonFinancialUploadError } from "@/lib/financial-upload-scope";
-import { prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
+import { readLocalReceiptImage, prepareLocalReceiptOcr, type LocalReceiptOcrTimings } from "@/lib/local-receipt-ocr.server";
 import { hasUncertainPhotoDate, needsReceiptPhotoBackup, paymentAsMerchant } from "@/lib/device-receipt";
 import { getBoundedImportImagePreview, validateImportImageDecode } from "@/lib/import-image-validation.server";
 import { readReceiptOpticalEvidence, readLocalReceiptOcrText } from "@/lib/local-receipt-ocr-envelope";
@@ -92,7 +93,7 @@ import { assertRateLimit } from "@/lib/rate-limit";
 import { uploadObject } from "@/lib/s3";
 import { nativeUploadRequest, readReceiptUpload } from "@/lib/native-upload-store";
 import { isUploadPhoto, isUploadPdf, NATIVE_UPLOAD_MAX_SIZE } from "../../../../../shared/native-upload";
-import { invertedPhoneReceipt, orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
+import { receiptQuarterTurn, receiptUpsideDown, invertedPhoneReceipt, orientedReceiptImage, corroboratedGuestCheck, billAttemptForReceipt, cachedReceiptDraft, completeChargedReceipt, canSaveReceiptForReview, deviceBillRead, recoverDeviceItems, firstReceiptRead, receiptDraftId, storeReceiptDraft } from "@/lib/receipt-progressive.server";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { selectedWorkspaceKey } from "@/lib/workspace-selection";
@@ -197,6 +198,9 @@ const tryReceiptBackup = async (params: {
   checkedQuantities?: boolean;
   onVisual?: (v:Record<string,unknown>)=>void;
   onRoute?: (reason: string) => void;
+  onFieldScope?: () => void;
+  regionEvidence?: ReceiptPreviewResult | null;
+  requiredField?: ReceiptFieldRegion;
   phone?: ReceiptPreviewResult | null;
   spelling?: ReceiptPreviewResult | null;
   oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
@@ -207,7 +211,7 @@ const tryReceiptBackup = async (params: {
     return params.preview;
   };
   const pdf = isReceiptPdf(params.file);
-  if ((!pdf && !isUploadPhoto(params.file.name,params.file.type)) || !process.env.OPENAI_API_KEY?.trim()) return keepLocal("disabled");
+  if (!pdf && !isUploadPhoto(params.file.name,params.file.type)) return keepLocal("disabled");
   // An apparent payment and total can agree even when an order number
   // was parsed as a more expensive product. Request visual review through
   // the normal permission and allowance gates for such impossible baskets.
@@ -225,11 +229,29 @@ const tryReceiptBackup = async (params: {
   const route = decideImportParserRoute({
     importMode: "receipt", fileType: pdf ? "application/pdf" : params.file.type,
     imageImport: !pdf, allowPhotoBackup: !pdf,
-    receiptEvidence: reconciled ? "reconciled" : "needs_review",
+    receiptEvidence: reconciled && !params.requiredField ? "reconciled" : "needs_review",
   });
   if (!route.shouldRenderPageImages) return keepLocal("skipped");
 
   try {
+    const geometry = params.regionEvidence ?? params.phone;
+    const phoneBoxes = geometry ? readReceiptOpticalEvidence(geometry.receiptText) : [];
+    const boxes = phoneBoxes.length ? phoneBoxes : readReceiptOpticalEvidence(params.preview.receiptText);
+    const upright = !pdf && !receiptQuarterTurn(boxes) && !receiptUpsideDown(boxes);
+    const field = params.requiredField ?? (upright && !verifyYear && !impossibleCharge && receiptFieldRoute(params.phone, params.preview, boxes));
+    if (field) params.onFieldScope?.();
+    const region = field || (upright && receiptContentRegion(boxes));
+    const frame = region ? params.oriented ?? await getBoundedImportImagePreview(params.bytes) : null;
+    if (params.requiredField && !frame) return keepLocal("region_unavailable");
+    if (field && frame) {
+      const source = await readLocalReceiptImage(receiptFieldPixels(field, frame)).catch(() => null);
+      const recovered = source && applyFieldText(field.field, params.preview, readLocalReceiptOcrText(source) ?? source);
+      if (recovered) {
+        params.onRoute?.("clover_region_"+field.field);
+        return recovered;
+      }
+    }
+    if (!process.env.OPENAI_API_KEY?.trim()) return keepLocal("disabled");
     // Load code while checking the allowance. No image preparation or
     // provider request occurs before the user passes the gate.
     const [allowed, provider] = await Promise.all([
@@ -239,7 +261,7 @@ const tryReceiptBackup = async (params: {
     if (!allowed) return keepLocal("allowance");
     const { parseImportTextWithOpenAIFallback } = provider;
     const { bytes } = params;
-    const pageImages = pdf
+    const pageImages = region && frame ? [await receiptFieldPage(region, frame)] : pdf
       ? await import("@/lib/import-file-text.server").then(module => module.renderReceiptPdfPagesForVision(bytes))
       : await receiptPhotoPage(bytes, params.preview.receiptText, params.oriented,
           Boolean(params.spelling?.billDate && params.spelling.merchantName &&
@@ -254,11 +276,11 @@ const tryReceiptBackup = async (params: {
     const denseRegister = params.checkedQuantities || tinyRegister || (!pdf && (params.receiptText.match(/\d+[.,]\d\d/g)?.length ?? 0) >= 16);
     const result = await parseImportTextWithOpenAIFallback({
       consentUserId: params.consentUserId,
-      text: params.receiptText,
-      fileName: params.file.name,
+      text: region ? (field ? "Read the visible receipt "+field.field+" region." : "Read the printed receipt area.") : params.receiptText,
+      fileName: region ? "receipt-region.jpg" : params.file.name,
       fileType: pdf ? "application/pdf" : params.file.type,
       preferStrongReceiptPhoto: !pdf && (tinyRegister || needsStrongerPhotoRead(params.receiptText)),
-      receiptReviewFocus: pdf ? undefined : receiptReviewFocus(params.phone ?? params.preview, readReceiptOpticalEvidence((params.phone ?? params.preview).receiptText)),
+      receiptReviewFocus: field ? "Read only "+field.field+" from this crop. Other fields are already resolved. Never infer missing values." : pdf ? undefined : receiptReviewFocus(params.phone ?? params.preview, readReceiptOpticalEvidence((params.phone ?? params.preview).receiptText)),
       denseRegister, checkedQuantities: params.checkedQuantities, registerDetail:pageImages.some(page=>"registerDetail" in page && page.registerDetail===true),
       forceFallback: !pdf, forceReceiptHighDetail: !pdf, singleVisualRequest: !pdf, compactItemizedPhoto: !pdf,
       detectedMetadata: null,
@@ -281,6 +303,10 @@ const tryReceiptBackup = async (params: {
           : null,
       }
     );
+    if (field) {
+      params.onRoute?.("region_"+field.field);
+      return scopedReceiptResult(field.field, params.preview, merged);
+    }
     const visual = result.receiptDetails as unknown as Record<string, unknown>;
     const dated = corroboratePurchaseTimestamp(merged, params.phone, visual);
     const named = corroborateMerchant(dated, params.phone, visual);
@@ -313,7 +339,7 @@ const tryReceiptBackup = async (params: {
     const final = registerDay && (!params.phone?.billDate || params.phone.billDate === registerDay)
       ? {...restored,billDate:registerDay,requiresReview:true,confidence:Math.min(35,restored.confidence)} : restored;
     params.onVisual?.(visual);
-    params.onRoute?.(final.items !== params.preview.items ? "items_recovered" :
+    params.onRoute?.(region ? "receipt_content" : final.items !== params.preview.items ? "items_recovered" :
       final.total !== params.preview.total ? "total_recovered" : "review");
     return final;
   } catch (error) {
@@ -500,12 +526,13 @@ export async function POST(request: Request) {
           const candidate = offlineSync && suggestion && supportsDirectReview(suggestion)
             ? {...suggestion, checkedLayout:"suggestion" as const}
             : suggestion;
-          const direct = offlineSync && !devicePreview && candidate?.checkedLayout &&
+          const regional = offlineSync ? deviceRead?.regional : undefined;
+          const direct = regional?.preview ?? (offlineSync && !devicePreview && candidate?.checkedLayout &&
             candidate.total && candidate.requiresReview && hasCheckedBreakdown(candidate) &&
             !candidate.invoiceSuggestion && !candidate.currencyWarning &&
             (!candidate.disputedSaleDate || (!!candidate.alternateOpticalDate && !!candidate.merchantName && candidate.checkedLayout === "suggestion")) &&
             (!candidate.merchantName || (!paymentAsMerchant(candidate.merchantName) && !receiptNonMerchant(candidate)))
-              ? candidate : null;
+              ? candidate : null);
           if (!devicePreview && !direct && !prepare) prepareLocalReceiptOcr();
           // The original bytes remain the storage and retry identity.
           const oriented = !devicePreview
@@ -517,7 +544,7 @@ export async function POST(request: Request) {
           let dense: ReceiptPreviewResult | null = null;
           if (!preview && !direct) {
             try {
-              const read = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented);
+              const read = await firstReceiptRead(validationInput.bytes, selectedFile.name, selectedFile.type, currency, optical, oriented, deviceRead?.fieldEvidence ?? deviceRead?.suggestion);
               preview = read.preview;
               if (preview && read.source) dense = reviewDenseRegister(preview, read.source);
             } catch (error) {
@@ -614,11 +641,12 @@ export async function POST(request: Request) {
           // Backup reads the same immutable bytes. Join both before publishing a draft.
           const recognitionStarted = performance.now();
           let corroboration: Record<string,unknown> | undefined;
+          let fieldScoped = Boolean(regional);
           const recognitionTask = !devicePreview && !agreed ? tryReceiptBackup({
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
             checkedQuantities: !!direct && hasCheckedQuantities(direct),
-            onVisual: v => { corroboration=v; }, preview: initial, oriented, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onRoute: reason => { backupRoute = reason; },
+            onVisual: v => { corroboration=v; }, preview: initial, oriented, requiredField:regional?.field, regionEvidence:deviceRead?.fieldEvidence ?? suggestion, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onFieldScope: () => { fieldScoped = true; }, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.
@@ -784,6 +812,10 @@ export async function POST(request: Request) {
           }
           if (offlineSync) preview = corroboratePrintedMerchant(preview, phone ?? deviceRead?.spelling ?? direct, corroboration);
           preview = preserveReceiptSections(preview, suggestion ?? deviceRead?.verified);
+          // Later whole-receipt heuristics cannot modify fields excluded from
+          // a scoped read, even when the provider declined or failed.
+          if (fieldScoped)
+            preview = recognition.value;
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&
               assessReceiptPreviewQuality(preview).reliableForFastPath) };

@@ -1,3 +1,4 @@
+import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { readReceiptSections } from "./receipt-section-read";
 import { stackedLogoSuggestion } from "./receipt-merchant-heading";
 import { recoverLabeledDate } from "./receipt-date-evidence";
@@ -589,7 +590,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     }
   }
   if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout) {
-    preview = readReceiptSections(excludeIdentifierItems(preview, primary.wordRows), primary.wordRows);
+    preview = readReceiptSections(excludeIdentifierItems(preview, primary.wordRows), primary.wordRows, primary.opticalLines);
   }
   if (primary?.source === "google_mlkit" && preview.requiresReview && preview.checkedLayout && primary.opticalLines) {
     const merchant = stackedLogoSuggestion(preview.merchantName, primary.opticalLines);
@@ -600,6 +601,17 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     const view = normalizeDeviceTextEvidence(evidence.dateView);
     const date = view?.complete && view.source === primary.source ? recoverLabeledDate(primary.text, view.text) : null;
     if (date) return {...result, reliable:false, preview:{...preview,billDate:date+"T00:00:00.000Z",requiresReview:true}};
+  }
+  const settlement = primary?.complete && primary.opticalLines && settledRideSummary(primary.opticalLines);
+  if (settlement && !preview.participants.length && !preview.splitAllocations.length) {
+    // Preserve the original OCR for audit. Charges inside the component
+    // invoices are already included in the settled summary.
+    preview = {...preview, merchantName: settlement.merchant ?? preview.merchantName,
+      ...(settlement.currency ? {currency: settlement.currency, currencySource: "receipt_location" as const,
+        currencyWarning: null, currencyMentions: settlement.printedCurrency ? [settlement.currency] : []} : {}),
+      items: settlement.items, total: settlement.total, subtotal: null, tax: null, discount: null,
+      tip: null, serviceCharge: null, rounding: null, invoiceSuggestion: undefined,
+      reviewOnlyItems: undefined, sectionEvidence: undefined, requiresReview: true};
   }
   return preview === result.preview ? result : { ...result, preview };
 }

@@ -325,7 +325,10 @@ export function skuVatSale(p: Bill, rows: string[]): Bill | null {
   // to its expected next cell. The count and tender are checked below.
   // Normalize optical variants only in complete structural labels. Keep
   // descriptions, amounts, dates, and the original OCR evidence untouched.
-  rows = rows.map(row => row
+  rows = rows.filter(row => !/^[ .:]+$/.test(row)).map(row => row
+    .replace(/^salesreceipt$/i, "Sales Receipt")
+    .replace(/^totalamount(?=[. :]+(?:LE )?\d+\.\d{2}$)/i, "Total Amount")
+    .replace(/^[i1l][ti]e[mn] name qty price total$/i, "Item Name Qty Price Total")
     .replace(/^total (ite[mna]s)[.*: ]+(\d{1,3})$/i, "Total $1 $2")
     .replace(/^ite[mnu] na[mnrs]e(?= qty price(?: total)?$)/i, "Item Name")
     .replace(/^total ite[mna]s(?=[. :]+(?:\d{1,3})?$)/i, "Total Items")

@@ -2,7 +2,13 @@
 // No text, merchant identifiers or reference values enter the exported weights.
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { features, key, score, pairs } from "../lib/receipt-layout-features";
+import {
+  features,
+  key,
+  score,
+  pairs,
+  meta,
+} from "../lib/receipt-layout-features";
 type Sample = { f: number[]; y: number; fold: number; image: string };
 const links: Sample[] = [];
 const merchants: Sample[] = [],
@@ -44,7 +50,26 @@ for (const line of fs
       verified.set(price, name);
     }
   }
+  // A damaged or fragmented name has no reliable negative label. For a
+  // reference price, train competing links only when its positive link is
+  // identifiable or a reviewer has mapped that price box.
+  const itemPrices = new Set(r.items.map((item: [string, number]) => item[1]));
+  const matchesLabel = (label: string, cents: number) =>
+    [label, label.replace(/^\d+\s*(?:x\s+)?/i, "")].some((v) =>
+      prices.has(key(v) + "@" + cents),
+    );
+  const supported = new Set(
+    candidates
+      .filter((p) => matchesLabel(boxes[p.name].text, p.cents))
+      .map((p) => p.price),
+  );
   for (const pair of candidates) {
+    if (
+      itemPrices.has(pair.cents) &&
+      !verified.has(pair.price) &&
+      !supported.has(pair.price)
+    )
+      continue;
     const name = boxes[pair.name].text.trim();
     const y = +[name, name.replace(/^\d+\s*(?:x\s+)?/i, "")].some((a) =>
       prices.has(key(a) + "@" + pair.cents),
@@ -57,10 +82,21 @@ for (const line of fs
         : y,
     });
   }
-  for (const [i, row] of features(e.primary.opticalLines).entries()) {
-    if (i < 10)
+  const observed = features(e.primary.opticalLines);
+  // If the masthead is unreadable, none of the observed boxes is a labeled
+  // example of where the merchant belongs.
+  const hasMerchant = observed
+    .slice(0, 10)
+    .some((row) => names.includes(key(row.text)));
+  for (const [i, row] of observed.entries()) {
+    if (i < 10 && hasMerchant)
       merchants.push({ ...group, f: row.f, y: +names.includes(key(row.text)) });
-    if (row.price)
+    if (
+      row.price &&
+      (matchesLabel(row.label, row.price) ||
+        !itemPrices.has(row.price) ||
+        meta.test(row.label))
+    )
       items.push({
         ...group,
         f: row.f,

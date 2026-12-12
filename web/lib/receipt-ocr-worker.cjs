@@ -1691,6 +1691,15 @@ if (parentPort) {
   // run() reuses these promises and performs recognition only once.
   void Promise.allSettled(["detection", "latin", "korean"].map(getModel));
   parentPort.on("message", async (input) => {
+    if (input.releaseModels) {
+      // A warm-up may have started sessions which never received an image.
+      const models = await Promise.allSettled(sessions.values());
+      await Promise.allSettled(models.flatMap(model =>
+        model.status === "fulfilled" ? [model.value.session.release()] : []));
+      sessions.clear();
+      parentPort.postMessage({ modelsReleased: true });
+      return;
+    }
     const timings = input.measure ? {} : undefined;
     try {
       parentPort.postMessage({ ok: true, result: await run(input.preview, timings), timings });

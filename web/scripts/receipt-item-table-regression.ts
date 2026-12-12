@@ -868,7 +868,10 @@ assert.equal(foldedDraft(extraCents.map(line => line.text === "430 00" ? {...lin
   assert.equal(fallback?.suggestion?.requiresReview,true);
   assert.equal(fallback?.suggestion?.itemAmountsNeedReview,true);
   assert.equal(deviceBillRead(partial,"PHP",Buffer.from("wrong")),null);
-  assert.equal(deviceBillRead({...partial,witness:primary},"PHP",bytes),null);
+  const disputed = deviceBillRead({...partial,witness:primary},"PHP",bytes);
+  assert.equal(disputed?.verified, null);
+  assert.equal(disputed?.suggestion, null);
+  assert.ok(disputed?.fieldEvidence?.receiptText);
   const pair = {primary,witness:primary,sha256};
   const preview = reconciledDeviceBill(pair,"PHP",bytes);
   assert.equal(preview?.merchantName,"Green Cafe");

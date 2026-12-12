@@ -1,3 +1,4 @@
+import { printedOrderingMerchant, repeatedReceiptBrand } from "../../shared/receipt-printed-brand";
 import assert from "node:assert/strict";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
 import { preserveReceiptSections } from "../../shared/receipt-section-evidence";
@@ -200,3 +201,79 @@ const splitMonth = readReceiptSections(
   ),
 );
 assert.ok(splitMonth.billDate?.startsWith("2023-12-27"));
+
+const includedItems = [
+  { description: "Blue Tea", amount: "6.00" },
+  { description: "Bread", amount: "5.00" },
+  { description: "GST", amount: "1.00" },
+];
+const cardPrint = [
+  "Blue Tea $6.00",
+  "Bread $5.00",
+  "Subtotal: $10.00",
+  "GST: $1.00",
+  "Total: $11.00",
+  "Card $11.00",
+];
+const basket = { ...base, total: "11.00", items: includedItems };
+assert.deepEqual(
+  readReceiptSections(basket, lines(cardPrint)).items,
+  includedItems.slice(0, 2),
+);
+assert.deepEqual(
+  readReceiptSections(
+    basket,
+    lines(cardPrint.map((s) => (s === "Card $11.00" ? "Card $10.00" : s))),
+  ).items,
+  includedItems,
+);
+const roundPrint = [
+  "Cashier: Teller",
+  "Noodles 42.80",
+  "Sub-Total 42.80",
+  "10% Svc Charge 4.28",
+  "7% GST 3.30",
+  "13:29 TOTAL 50.40",
+  "VISA 50.40",
+];
+const rounded = readReceiptSections(
+  { ...base, total: "50.40" },
+  lines(roundPrint),
+);
+assert.deepEqual(
+  rounded.items.map((i) => [i.description, i.amount]),
+  [
+    ["Noodles", "42.80"],
+    ["10% Svc Charge", "4.28"],
+    ["7% GST", "3.30"],
+  ],
+);
+assert.equal(rounded.total, "50.40");
+assert.ok(rounded.itemAmountsNeedReview);
+assert.equal(rounded.rounding ?? null, null);
+assert.equal(
+  readReceiptSections(
+    { ...base, total: "50.40" },
+    lines(roundPrint.map((s) => (s === "VISA 50.40" ? "VISA 50.00" : s))),
+  ).items.length,
+  0,
+);
+
+const placed=["A Arc Market","Order number: #5120","Thank you for ordering from Arc Market.","Product Qty Price Total"];
+assert.equal(printedOrderingMerchant(placed),"Arc Market");
+assert.equal(printedOrderingMerchant(["Another Seller",...placed.slice(1)]),null);
+assert.equal(printedOrderingMerchant([...placed,"Thank you for ordering from A Buyer."]),null);
+
+const onlineOrder = ["Product", "8 Silver Market", "Ordr numbr 49", "Thank you for ordering from Silver Market.", "www.silvermarket.com"];
+assert.equal(printedOrderingMerchant(onlineOrder), "Silver Market");
+assert.equal(printedOrderingMerchant([...onlineOrder.slice(0, -1), "www.paymentportal.com"]), null);
+const rideLines = ["Quick Cab", "Thanks for tipping,", "Trip fare", "Quick Cab Cash"];
+assert.equal(repeatedReceiptBrand("Thanks for tipping,", rideLines), "Quick Cab");
+assert.equal(repeatedReceiptBrand("Thanks for tipping,", [...rideLines.slice(0, -1), "Visitor Cash"]), null);
+
+const masthead = ["Juniper House", "Garden Cuisine", "155 Alder Rd", "Tel (234)555-0199"];
+assert.equal(repeatedReceiptBrand("Garden Cuisine",masthead),"Juniper House");
+assert.equal(repeatedReceiptBrand("Garden Cuisine",["Invoice",...masthead.slice(1)]),null);
+assert.equal(repeatedReceiptBrand("Garden Cuisine",masthead.slice(0,3)),null);
+
+assert.equal(repeatedReceiptBrand("Garden Cuisino", [masthead[0], "Garden Cuisino", ...masthead.slice(2)]), masthead[0]);

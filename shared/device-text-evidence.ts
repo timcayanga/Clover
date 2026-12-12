@@ -111,8 +111,8 @@ export function normalizeDeviceTextEvidence(value: unknown): DeviceTextEvidence 
   const text = item.text.replace(/\u0000/g, "").trim();
   if (!text) return null;
   const opticalLines = item.totalPages === 1 ? normalizeOpticalTextLines(item.opticalLines, item.source === "apple_vision") : [];
-  const wordRows = item.totalPages === 1 && item.source === "google_mlkit"
-    ? normalizeOpticalTextLines(item.wordRows) : [];
+  const wordRows = item.totalPages === 1
+    ? normalizeOpticalTextLines(item.wordRows, item.source === "apple_vision") : [];
   return {
     version: 1,
     source: item.source as DeviceTextEvidence["source"],

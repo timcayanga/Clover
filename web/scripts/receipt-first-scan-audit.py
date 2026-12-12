@@ -178,6 +178,10 @@ def audit(refs, attempts, parser_sha256=None):
         counts["first_correct"] += not first
         counts["saved_correct"] += not saved
         counts["correct_first_lost"] += int(not first and bool(saved))
+        if not first and not z:
+            counts["correct_first_without_save"] += 1
+        elif not first and saved:
+            counts["correct_first_changed_on_save"] += 1
         if n not in seen:
             counts["untested"] += 1
         elif not z:

@@ -51,6 +51,13 @@ class Audit(unittest.TestCase):
         self.assertEqual(result["correct_fields_lost_on_save"], {"lines":1})
         self.assertFalse(result["passed"])
 
+    def test_review_and_regression_are_distinct_failures(self):
+        held = audit({"a":ref}, [dict(ok, reload=None, block="review")])
+        changed = audit({"a":ref}, [dict(ok, reload=ok["reload"][:6]+[items[:1]])])
+        self.assertEqual(held["counts"]["correct_first_without_save"], 1)
+        self.assertEqual(changed["counts"]["correct_first_changed_on_save"], 1)
+        self.assertFalse(held["passed"] or changed["passed"])
+
     def test_boundary_and_lines(self):
         for ms in (10000,-1,None,"900",float("nan")):
             self.assertFalse(audit({"a":ref},[dict(ok,reload=[ms,*ok["reload"][1:]])])["passed"])

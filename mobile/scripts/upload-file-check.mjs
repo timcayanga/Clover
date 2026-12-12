@@ -421,6 +421,21 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     },
     saved:(_,bill)=>{assert.equal(bill.id,'one');saved++;},
   };
+  for (const [source, expected] of [["user_default", "EGP"], ["receipt_location", "USD"]]) {
+    let savedCurrency;
+    const device = {...preview, currency:"EGP", currencySource:"receipt_location", receiptText:"Paid in EGP"};
+    const sync = new SplitReceiptQueue(store, {...services, changed:()=>{}, saved:()=>{},
+      read:async()=>({preview:device,evidence:null}),
+      upload:async()=>({attemptId:"sync",receiptStorageKey:"receipt",preview:{...device,currency:"USD",currencySource:source,receiptText:"Cafe"}}),
+      save:async(_,body)=>{savedCurrency=body.currency;return {...body,id:"test",items:body.reviewedItems}}});
+    await sync.add({...seed,currency:"USD"},async()=>"photo");
+    await settle();
+    sync.connect(true);
+    await settle();
+    assert.equal(savedCurrency,expected);
+    await sync.close();
+    records.clear();
+  }
   // Hold recognition open and prove transfer starts, but final processing
   // cannot run until the exact read has been saved. No second upload on success.
   {

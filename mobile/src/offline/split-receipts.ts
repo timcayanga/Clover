@@ -17,6 +17,8 @@ type Line = Pick<import("../bill-details").BillItem, "description" | "amount"> &
   Partial<import("../bill-details").BillItem>;
 export type Preview = {
   sectionEvidence?: SectionEvidence;
+  currencySource?: "receipt_location" | "user_default";
+  currencyMentions?: string[];
   checkedLayout?: "suggestion" | "reconciled";
   subtotal?: string | null;
   deviceCardTable?: boolean;
@@ -400,6 +402,13 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     p.billDate.slice(5, 10) === candidate?.slice(5)
       ? candidate
       : undefined;
+  // Sync may return the account's default when a second read misses the
+  // currency. Keep an evidenced denomination attached to the same payable.
+  const printedDevice = row.devicePreview;
+  const keepPrintedCurrency = p.currencySource === "user_default" && !p.currencyWarning && !p.currencyMentions?.length &&
+    printedDevice?.currencySource === "receipt_location" && !printedDevice.currencyWarning &&
+    printedDevice.currency === old.currency && positive(old.total) &&
+    cents(old.total) === cents(p.total ?? "") && !p.invoiceSuggestion;
   const pesos =
     /(?:₱|\bPHP\b|\bGCASH(?:_HT)?\b)/i.test(
       text +
@@ -444,7 +453,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even
     // when confirmation is required. Mixed readings still keep the old code.
-    currency: edited.currency || (!p.total && !!old.total)
+    currency: edited.currency || keepPrintedCurrency || (!p.total && !!old.total)
       ? old.currency
       : pesos
         ? "PHP"

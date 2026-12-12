@@ -1,3 +1,6 @@
+import { printedOrderingMerchant } from "../../shared/receipt-printed-brand";
+import { roundedRegisterRecap } from "./receipt-rounded-recap";
+import { printedColumnPairs } from "../../shared/receipt-column-pairs";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import type { OpticalTextLine } from "../../shared/device-text-evidence";
 import { singlePrintedPurchaseDate } from "./receipt-date-evidence";
@@ -31,6 +34,92 @@ function amountRow(text: string) {
       .replace(/[:.]+$/, "")
       .trim(),
     value: cents(m[1]),
+  };
+}
+
+// A tax summary can be transcribed as a purchase as well as a recap.
+// Remove it only when both the basket and the separate settlement prove
+// that its value is already included in the printed product prices.
+function grossTaxRecap(p: Bill, rows: string[]): Bill | null {
+  if (
+    !p.total ||
+    p.items.length < 2 ||
+    p.reviewOnlyItems?.length ||
+    [p.tip, p.serviceCharge, p.rounding, p.discount].some(Number)
+  )
+    return null;
+  const taxLabel = /^(?:gst|vat|sales tax|tax)$/i;
+  const charges = p.items.filter((i) => taxLabel.test(i.description.trim()));
+  if (charges.length !== 1 || !charges[0].amount) return null;
+  const base = p.items.filter((i) => i !== charges[0]);
+  const gross = cents(p.total),
+    tax = cents(charges[0].amount);
+  if (
+    !(tax > 0 && gross > tax) ||
+    base.some((i) => !i.amount || cents(i.amount) <= 0) ||
+    base.reduce((n, i) => n + cents(i.amount!), 0) !== gross
+  )
+    return null;
+  const priced = rows.map(amountRow);
+  const starts = priced.flatMap((v, i) =>
+    v && /^sub[ -]?total$/i.test(v.name) ? [i] : [],
+  );
+  if (starts.length !== 1) return null;
+  const start = starts[0],
+    [net, levy, total, paid] = priced.slice(start, start + 4);
+  if (
+    !net ||
+    !levy ||
+    !total ||
+    !paid ||
+    net.value + tax !== gross ||
+    !taxLabel.test(levy.name) ||
+    levy.value !== tax ||
+    !totalRole.test(total.name) ||
+    total.value !== gross ||
+    !/^(?:(?:debit|credit) card|card|visa|mastercard)$/i.test(paid.name) ||
+    paid.value !== gross ||
+    priced.slice(start + 4).some(Boolean)
+  )
+    return null;
+  const merchandise = priced.slice(0, start).filter((v) => v !== null);
+  if (
+    base.length !== merchandise.length ||
+    !base.every(
+      (item, i) =>
+        key(item.description) === key(merchandise[i].name) &&
+        cents(item.amount!) === merchandise[i].value,
+    )
+  )
+    return null;
+  const labelled = rows.slice(0, start).flatMap((row) => {
+    const m = /^(?:restaurant|merchant|store name)\s*:\s*(.{2,70})$/i.exec(row);
+    return m ? [m[1].trim()] : [];
+  });
+  const merchant =
+    labelled.length === 1 &&
+    p.merchantName &&
+    key(labelled[0]) === key(p.merchantName)
+      ? p.merchantName
+      : undefined;
+  return {
+    ...p,
+    items: base,
+    tax: formatted(tax),
+    requiresReview: true,
+    ...(merchant
+      ? {
+          sectionEvidence: {
+            currency: p.currency,
+            total: p.total,
+            merchant,
+            items: base.map((i) => ({
+              description: i.description,
+              amount: i.amount!,
+            })),
+          },
+        }
+      : {}),
   };
 }
 
@@ -116,7 +205,11 @@ function paidMeterCharges(p: Bill, rows: string[]): Bill | null {
   };
 }
 
-export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
+export function readReceiptSections(
+  p: Bill,
+  lines: OpticalTextLine[],
+  optics: OpticalTextLine[] = [],
+): Bill {
   if (
     p.invoiceSuggestion ||
     p.currency === "MIXED" ||
@@ -137,6 +230,11 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
     )
   )
     return p;
+  const rounded = roundedRegisterRecap(p, rows);
+  if (rounded) return rounded;
+  const gross = grossTaxRecap(p, rows);
+  if (gross?.sectionEvidence?.merchant) return gross;
+  p = gross ?? p;
   const meter = paidMeterCharges(p, rows);
   if (meter) return meter;
   const fares = rows.flatMap((s, i) => {
@@ -225,7 +323,7 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
     changes = collect(changeRole);
   const total = totals[0];
   // A matching tender or a separate net total supports the payable even if individual rows remain unreadable.
-  const supported =
+  let supported =
     total > 0 &&
     totals.every((v) => v === total) &&
     changes.length <= 1 &&
@@ -366,6 +464,25 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
     }
     if (wrapped) products = [];
   }
+  // A missing change cell makes the tender arithmetic inconclusive. Use
+  // a complete second reading of the item column only if its extensions sum
+  // exactly to the printed payable. An explicit disagreement still wins.
+  if (
+    total > 0 &&
+    totals.every((v) => v === total) &&
+    (!products.length || !supported) &&
+    (!p.total || cents(p.total) === total) &&
+    optics.length &&
+    (!tenders.length ||
+      supported ||
+      (!changes.length && tenders.every((v) => v >= total)))
+  ) {
+    const paired = printedColumnPairs(optics, formatted(total));
+    if (paired) {
+      products = paired;
+      supported = true;
+    }
+  }
   const reconciled =
     supported &&
     (!p.total || cents(p.total) === total) &&
@@ -403,6 +520,47 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
         /\bEgypt\b/i.test(source) &&
         rows.filter((s) => /\d\s*L\.?E\.?\s*$/i.test(s)).length >= 2);
   }
+  const denom =
+    p.currencySource === "user_default" &&
+    !p.currencyMentions?.length &&
+    proof.total &&
+    /\b(?:Cairo|Egypt)\b/i.test(source) &&
+    rows.filter((row) => /\d\s*L[.]?E[.]?(?:\s|$)/i.test(row)).length >= 2 &&
+    !/\b(?:USD|EUR|GBP|AED|SAR|CAD|AUD|CHF)\b|[$€£₱]\s*\d|\d\s*[$€£₱]/.test(
+      source,
+    )
+      ? "EGP"
+      : p.currency;
+  if (denom !== p.currency) {
+    proof.currency = denom;
+    proof.printedCurrency = true;
+  }
+  // A logo's leading pictogram can be transcribed as a letter. Only trim
+  // it when the footer independently spells the complete first word and a
+  // separate line directly under the logo is a business descriptor.
+  const descriptor = rows[1] ?? "";
+  if (
+    proof.total &&
+    /^(?:(?:food|department|grocery|retail|book) stores?|supermarkets?|restaurants?|pharmacies)$/i.test(
+      descriptor,
+    )
+  ) {
+    const farewell = rows.findIndex((row) =>
+      /^thank you for shopping(?: at)?[!.]?$/i.test(row),
+    );
+    const brand =
+      farewell >= 0 && /^([\p{L}]{4,})(?:\s|$)/u.exec(rows[farewell + 1] ?? "");
+    if (
+      brand &&
+      (key(rows[0]) === key(brand[1]) ||
+        key(rows[0]).slice(1) === key(brand[1]))
+    ) {
+      merchant = brand[1] + " " + descriptor;
+      proof.merchant = merchant;
+    }
+  }
+  const orderMerchant = printedOrderingMerchant(rows);
+  if (orderMerchant) {merchant=orderMerchant;proof.merchant=orderMerchant;}
   if (new Set(brands.map(key)).size === 1 && merchant)
     proof.merchant = merchant;
   const dateRows = rows.filter((s) =>
@@ -430,12 +588,15 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
     );
     if (date) proof.date = date;
   }
-  if (proof.total && !proof.merchant) {
+  if (
+    !proof.merchant &&
+    rows.some((s) => /^(?:cashier|transaction)\s*[:#]/i.test(s))
+  ) {
     // A printed web address supplies an independent spelling witness for the
     // shop name. Require a unique exact match in the address block, excluding
     // generic address words and free email providers.
     const sites = new Set(
-      rows.flatMap((s) => {
+      [...rows, ...optics.map((l) => l.text)].flatMap((s) => {
         const match =
           /^(?:www\.|https?:\/\/(?:www\.)?)([a-z][a-z0-9-]{3,40})\.(?:com|net|org|[a-z]{2})(?:\.[a-z]{2})?\/?$/i.exec(
             s,
@@ -448,7 +609,7 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
           : [];
       }),
     );
-    for (const row of rows) {
+    for (const row of [...rows, ...optics.map((l) => l.text)]) {
       const handles =
         /^facebook\s+@?([a-z0-9_]{4,40})\s*[-·|]\s*instagram\s+@?([a-z0-9_]{4,40})$/i.exec(
           row,
@@ -456,9 +617,16 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
       if (handles && key(handles[1]) === key(handles[2]))
         sites.add(key(handles[1]));
     }
-    const named = rows
-      .slice(0, 15)
-      .filter((s) => /^address\s*:/i.test(s))
+    const addressBlock = rows.slice(0, 15);
+    const named = addressBlock
+      .filter(
+        (s, i) =>
+          /^address\s*[.:]/i.test(s) ||
+          (s.includes(",") &&
+            [addressBlock[i - 1], addressBlock[i + 1]].some(
+              (k) => k && /^address\s*[:.]?$/i.test(k),
+            )),
+      )
       .flatMap((s) =>
         s
           .replace(/^address\s*:/i, "")
@@ -468,7 +636,7 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
       .filter(
         (s) => /^[\p{L}][\p{L} '&.-]{2,50}$/u.test(s) && sites.has(key(s)),
       );
-    if (named.length === 1) {
+    if (new Set(named.map(key)).size === 1) {
       merchant = named[0];
       proof.merchant = merchant;
     }
@@ -518,6 +686,10 @@ export function readReceiptSections(p: Bill, lines: OpticalTextLine[]): Bill {
     items,
     total: payable,
     billDate: p.billDate ?? proof.date ?? null,
+    currency: denom,
+    ...(denom !== p.currency
+      ? { currencySource: "receipt_location" as const }
+      : {}),
     sectionEvidence: proof,
     requiresReview: true,
     itemAmountsNeedReview: true,

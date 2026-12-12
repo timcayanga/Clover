@@ -1,3 +1,30 @@
+// Order confirmations often print the seller twice, alongside the order
+// number and again in an acknowledgement. Require independent agreement
+// with the storefront heading or its own printed website.
+export function printedOrderingMerchant(lines: string[]): string | null {
+  const head = lines.slice(0, 12);
+  const acknowledgements = lines.flatMap(row => {
+    const match = /^thank you for ordering from ([\p{L}][\p{L} &'-]{2,48})[.!]?$/iu.exec(row);
+    return match ? [match[1].trim()] : [];
+  });
+  if (acknowledgements.length !== 1) return null;
+
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  const name = key(acknowledgements[0]);
+  const matchesHeading = (row: string) => key(row) === name || key(row.replace(/^\S\s+/, "")) === name;
+  const site = lines.some(row => {
+    const host = /^(?:https?:\/\/)?www\.([\w-]{3,60})\.(?:com|net|[a-z]{2})(?:\.[a-z]{2})?\/?$/i.exec(row);
+    return host && key(host[1]) === name;
+  });
+  // An exact agreement between heading, acknowledgement and storefront
+  // domain survives a damaged order-number or table-heading label.
+  if (site && head.slice(0, 4).some(matchesHeading)) return acknowledgements[0];
+
+  const order = head.findIndex(row => /^order (?:number|no\.?)\s*[:#]?\s*#?\s*\d/i.test(row));
+  if (order < 1 || !lines.some(row => /^(?:item|product)\s+.{0,18}price\s+total$/i.test(row))) return null;
+  return site || head.slice(0, order).some(matchesHeading) ? acknowledgements[0] : null;
+}
+
 // A branch heading with a phone number can precede the two-line trading name.
 // Accept the short name only when printed again in a longer branch heading.
 export function repeatedReceiptBrand(
@@ -5,8 +32,29 @@ export function repeatedReceiptBrand(
   lines: string[],
 ): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  // A restaurant can print its name over a separate cuisine subtitle.
+  // Require the subtitle itself to be the proposed merchant, plus both a
+  // street address and a contact number immediately below the masthead.
+  const masthead = lines[0]?.trim();
+  if (masthead && current && key(lines[1] ?? "") === key(current) &&
+      /^(?:[\p{L}]+[ -]){1,3}cuisin[eo]$/iu.test(current) &&
+      /^[\p{L}][\p{L}\p{N} &’'.-]{1,48}$/u.test(masthead) &&
+      !/\b(?:receipt|invoice|welcome|thank|cashier|customer|table|server|station|order|bill|copy|cuisine)\b/i.test(masthead) &&
+      lines.slice(2,6).some(row => /^\d+\s*\p{L}/u.test(row) && /\b(?:st|street|ave|avenue|rd|road|blvd|drive|lane)\b/i.test(row)) &&
+      lines.slice(2,7).some(row => /^(?:tel(?:ephone)?|phone)\s*[:.]?\s*\(?\d{2,4}\)?[ .-]*\d{3}[ .-]*\d{4}\b/i.test(row))) return masthead;
+  const store = printedOrderingMerchant(lines);
+  if (store) return store;
   // Email subjects describe the ride. Use the operator only when the same
   // brand appears on the receipt and in its printed acknowledgement.
+  const greeting = /^(?:thanks for tipping|we hope you enjoyed your (?:ride|trip))\b/i;
+  if (greeting.test(current ?? "") && lines.some(row => /^trip fare$/i.test(row.trim()))) {
+    const wallets = new Set(lines.flatMap(row => {
+      const wallet = /^([\p{L}][\p{L} &'-]{1,38}) cash$/iu.exec(row.trim());
+      return wallet ? [key(wallet[1])] : [];
+    }));
+    const heading = lines.slice(0, 4).filter(row => wallets.has(key(row)));
+    if (wallets.size === 1 && heading.length === 1) return heading[0].trim();
+  }
   const subject = lines.slice(0, 6).find(row => key(row) === key(current ?? ""));
   const ride = /^your (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday) (?:morning|afternoon|evening|night) trip with ([\p{L}][\p{L} '&.-]{1,42})$/iu.exec(subject ?? "");
   if (ride) {

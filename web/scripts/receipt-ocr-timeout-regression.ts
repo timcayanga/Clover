@@ -17,7 +17,11 @@ async function verify() {
       join(root, "lib", "receipt-ocr-worker.cjs"),
       `
       let calls = 0;
-      require("node:worker_threads").parentPort.on("message", () => {
+      require("node:worker_threads").parentPort.on("message", input => {
+        if (input.releaseModels) {
+          require("node:worker_threads").parentPort.postMessage({ modelsReleased: true });
+          return;
+        }
         calls++;
         setTimeout(() => {
           require("node:fs").writeFileSync(${JSON.stringify(marker)}, "done");

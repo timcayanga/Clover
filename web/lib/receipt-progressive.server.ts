@@ -1,3 +1,6 @@
+import { settledRideSummary } from "../../shared/receipt-payment-summary";
+import { receiptFieldPixels, receiptContentRegion } from "./receipt-field-route";
+import { restoreReceiptBand } from "./local-receipt-ocr-envelope";
 import { recoverDamagedPriceColumns, tippedCardSale } from "./receipt-unit-extensions";
 import { approvedTaxiFare, taxiTerminalSale, skuVatSale, catalogCashBasket } from "./receipt-priced-goods";
 import { repeatedSkuSale } from "./receipt-counted-table";
@@ -143,16 +146,36 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
   if (
     !evidence ||
     typeof evidence !== "object" ||
-    !("primary" in evidence) ||
-    ("witness" in evidence && evidence.witness != null)
+    !("primary" in evidence)
   )
     return null;
   const primary = normalizeDeviceTextEvidence(evidence.primary);
   if (!primary?.complete || primary.pagesRead !== 1 || primary.totalPages !== 1) return null;
   const preview = parsed.preview;
   const text = readLocalReceiptOcrText(preview.receiptText) ?? preview.receiptText;
+  const ride = primary.opticalLines && settledRideSummary(primary.opticalLines);
+  if (ride?.merchantRegion && ride.currency === preview.currency && ride.total === preview.total &&
+      ride.merchant === preview.merchantName && ride.rideTime.length === 1 && preview.billDate &&
+      singlePrintedPurchaseDate(ride.rideTime[0].replace(/(\d)(?:st|nd|rd|th)\b/gi, "$1")) === preview.billDate &&
+      !preview.disputedSaleDate && !preview.currencyWarning && !preview.participants.length &&
+      !preview.splitAllocations.length && JSON.stringify(ride.items) === JSON.stringify(preview.items) &&
+      !/\b(?:unpaid|pending|refund(?:ed)?|void(?:ed)?|cancell?ed)\b/i.test(primary.text)) {
+    if (ride.corroboratedOperator)
+      return {verified: {...preview, requiresReview: true}, suggestion: null};
+    return {verified: null, suggestion: null, regional: {preview, field: ride.merchantRegion}};
+  }
+  if ("witness" in evidence && evidence.witness != null) {
+    const witness = normalizeDeviceTextEvidence(evidence.witness);
+    // Two enhancement passes on one photo remain one source. Retain the
+    // original geometry for regional OCR without promoting a disputed read.
+    if (!witness?.complete || witness.source !== primary.source || witness.totalPages !== 1 ||
+        !primary.opticalLines?.length || classifyUnsettledPurchaseDocument(text) ||
+        getClearLocalPhotoRejection({text,fileName:"receipt.jpg",fileType:"image/jpeg"}) ||
+        /\b(?:void|refund)\b/i.test(withoutSurveyDisclaimer(withoutExchangePolicy(text)))) return null;
+    return {verified:null,suggestion:null,fieldEvidence:preview};
+  }
   const sections = preview.sectionEvidence;
-  if (sections?.items?.length && sections.merchant && sections.date && sections.total &&
+  if (preview.currencySource !== "user_default" && sections?.items?.length && sections.merchant && sections.date && sections.total &&
       sections.currency === preview.currency && sections.merchant === preview.merchantName &&
       sections.date === preview.billDate && sections.total === preview.total &&
       !preview.disputedSaleDate && !preview.currencyWarning && primary.opticalLines?.length &&
@@ -566,9 +589,14 @@ export function recoverDeviceItems(
   };
 }
 
-export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>) {
+export async function firstReceiptRead(bytes: Uint8Array, name: string, type: string, currency: string, timings?: LocalReceiptOcrTimings, oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>, mobileGeometry?: ReceiptPreviewResult | null) {
   const original = oriented ?? await getBoundedImportImagePreview(bytes);
-  const source = await readLocalReceiptImage(await receiptInkPreview(original).catch(() => original), timings);
+  const boxes = mobileGeometry ? readReceiptOpticalEvidence(mobileGeometry.receiptText) : [];
+  const region = boxes.length && !receiptQuarterTurn(boxes) && !receiptUpsideDown(boxes) ? receiptContentRegion(boxes) : null;
+  const frame = region ? receiptFieldPixels(region,original) : original;
+  const reading = await readLocalReceiptImage(await receiptInkPreview(frame).catch(() => frame), timings);
+  const source = reading && region ? restoreReceiptBand(reading, Math.floor(original.height*region.top)/original.height,
+    frame.height/original.height) : reading;
   if (!source) return { source, preview: null };
   const text = readLocalReceiptOcrText(source) ?? source;
   const rejection = getClearLocalPhotoRejection({text, fileName:name, fileType:type});

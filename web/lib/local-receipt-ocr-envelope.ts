@@ -27,6 +27,21 @@ export function recordReceiptTableCrop(source: string, original: string, replace
   return encodeLocalReceiptOcr({ ...metadata, [kind]: { original, bounds, crop }, text: text.replace(original, () => replacement) });
 }
 
+/** Restore normalized geometry to the source photo after a horizontal band read. */
+export function restoreReceiptBand(source: string, top: number, height: number) {
+  const end = source.indexOf(SEPARATOR, PREFIX.length);
+  if (!source.startsWith(PREFIX) || end < 0) return source;
+  const metadata = JSON.parse(source.slice(PREFIX.length, end));
+  const remap = (line: OpticalTextLine) => {
+    const [x,y,r,b] = line.box;
+    return {...line, box:[x, top + height*y, r, top + height*b]};
+  };
+  return encodeLocalReceiptOcr({...metadata,
+    opticalLines: normalizeOpticalTextLines(metadata.opticalLines).map(remap),
+    ...(metadata.wordRows ? {wordRows: normalizeOpticalTextLines(metadata.wordRows).map(remap)} : {}),
+    sourceBand:{top,height}, text:source.slice(end + SEPARATOR.length)});
+}
+
 /** Edit the reading text without replacing the original optical evidence. */
 export function replaceLocalReceiptOcrText(source: string, text: string) {
   if (!source.startsWith(PREFIX)) return text;

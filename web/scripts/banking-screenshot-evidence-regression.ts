@@ -64,3 +64,7 @@ const dinner = "Steak 50,000\nWELL DONE\nSoup 20,000\nSubtotal 70,000\nTax 7,000
 assert.equal(inspectBankingScreenshot(dinner).kind, "unknown");
 assert.notEqual(assessFinancialUploadScope({text:dinner,fileName:"dinner.jpg",fileType:"image/jpeg"}).decision,"non_financial");
 assert.equal(inspectBankingScreenshot("Well done!\nTransfer Successful\nPHP 500.00\nDone").kind,"screen_only");
+
+const tillFooter = "POS ID: 042\n1234567890123 49.00 49.00\nTotal Amount.. 49.00\nCongratulations!\nYou have saved today";
+assert.equal(inspectBankingScreenshot(tillFooter).kind, "unknown");
+assert.equal(inspectBankingScreenshot(tillFooter.replace("1234567890123 49.00 49.00", "Offer 49.00")).kind, "screen_only");
