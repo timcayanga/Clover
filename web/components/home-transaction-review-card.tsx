@@ -318,7 +318,7 @@ export function HomeTransactionDetailModal({
 
             <div className={`transaction-drawer-view__amount is-${draft?.type ?? (selected.type === "income" ? "credit" : selected.type === "transfer" ? "transfer" : "debit")}`}>
               <CategoryBrandMark categoryName={selectedCategory?.name ?? detail?.categoryName ?? selected.categoryName ?? "Other"} size={34} radius={11} />
-              <strong className="transaction-detail-amount"><HomeSensitiveAmount value={formatTransactionRecordAmount(draft ?? detail ?? selected, "en-PH")} currency={draft?.currency ?? detail?.currency ?? selected.currency} /></strong>
+              <strong className="transaction-detail-amount"><HomeSensitiveAmount value={formatTransactionRecordAmount(draft ?? detail ?? selected, "en-PH", "detail-total")} currency={draft?.currency ?? detail?.currency ?? selected.currency} /></strong>
               <em>{new Date(draft?.date ?? detail?.date ?? selected.date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</em>
             </div>
 
@@ -362,9 +362,9 @@ export function HomeTransactionDetailModal({
                     {([
                       ["Name", draft.merchantClean || detail.merchantRaw],
                       ["Type", draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense"],
+                      ["Date", formatTransactionRecordDate(draft.date, "en-PH")],
                       ["Account", selectedAccount ? displayAccountName(selectedAccount) : detail.accountName],
                       ["Category", selectedCategory?.name ?? detail.categoryName ?? "Other"],
-                      ["Date", formatTransactionRecordDate(draft.date, "en-PH")],
                       ["Amount", <HomeSensitiveAmount key="amount" value={formatTransactionRecordAmount(draft, "en-PH")} currency={draft.currency} />],
                       ["Tags", tags.length ? tags.join(", ") : "No tags"],
                       ["Notes", draft.description.trim() || "No notes"],

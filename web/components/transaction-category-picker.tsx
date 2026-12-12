@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { CategoryBrandMark } from "@/components/category-brand-mark";
 
@@ -10,6 +10,8 @@ export type TransactionPickerCategory = {
   type: string;
   parentCategoryId?: string | null;
 };
+
+type PickerOption = { id: string; name: string; mark: ReactNode };
 
 type TransactionCategoryPickerProps = {
   categories: TransactionPickerCategory[];
@@ -22,6 +24,12 @@ type TransactionCategoryPickerProps = {
   ariaLabel?: string;
   searchable?: boolean;
   showSelectedIcon?: boolean;
+  disabled?: boolean;
+  scopeOptions?: {
+    all: PickerOption;
+    accounts: PickerOption[];
+    onSelect: (id: string) => void;
+  };
 };
 
 const normalize = (value: string) => value.trim().toLowerCase();
@@ -43,11 +51,36 @@ export function TransactionCategoryPicker({
   searchable = true,
   showSelectedIcon = true,
   ariaLabel = "Choose category",
+  disabled = false,
+  scopeOptions,
 }: TransactionCategoryPickerProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const selected = categories.find((category) => category.id === selectedId) ?? null;
+  const selectedScope = scopeOptions && [scopeOptions.all, ...scopeOptions.accounts].find((option) => option.id === selectedId);
+  const visibleAccounts = scopeOptions?.accounts.filter((option) => normalize(option.name).includes(normalize(query)));
+  const closeMenu = () => {
+    setOpen(false);
+    setQuery("");
+  };
+  const renderScopeOption = (option: PickerOption) => (
+    <button
+      key={option.id}
+      type="button"
+      className={`transaction-category-picker__option${option.id === selectedId ? " is-selected" : ""}`}
+      role="option"
+      aria-selected={option.id === selectedId}
+      onClick={() => {
+        scopeOptions?.onSelect(option.id);
+        closeMenu();
+      }}
+    >
+      {option.mark}
+      <span>{option.name}</span>
+      {option.id === selectedId ? <span className="transaction-category-picker__check">✓</span> : null}
+    </button>
+  );
 
   const groups = useMemo(() => {
     const visible = categories.filter((category) => normalize(category.name).includes(normalize(query)));
@@ -101,8 +134,7 @@ export function TransactionCategoryPicker({
       className={`transaction-category-picker__option ${child ? "is-child" : ""} ${category.id === selectedId ? "is-selected" : ""}`}
       onClick={() => {
         onSelect(category);
-        setOpen(false);
-        setQuery("");
+        closeMenu();
       }}
       role="option"
       aria-selected={category.id === selectedId}
@@ -121,23 +153,26 @@ export function TransactionCategoryPicker({
         className={`transactions-manual-picker__button transactions-manual-picker__button--plain ${buttonClassName ?? ""}`.trim()}
         aria-label={ariaLabel}
         aria-expanded={open}
+        aria-haspopup="listbox"
+        disabled={disabled}
         onClick={() => setOpen((current) => !current)}
       >
-        {showSelectedIcon ? <CategoryBrandMark categoryName={selected?.name ?? "Other"} size={24} radius={6} /> : null}
-        <span className="transactions-manual-picker__text">{selected?.name ?? "Other"}</span>
+        {showSelectedIcon ? selectedScope?.mark ?? <CategoryBrandMark categoryName={selected?.name ?? "Other"} size={24} radius={6} /> : null}
+        <span className="transactions-manual-picker__text">{selectedScope?.name ?? selected?.name ?? "Other"}</span>
         <span className="transactions-manual-picker__chevron" aria-hidden="true">▾</span>
       </button>
-      {open ? (
+      {open && !disabled ? (
         <div className={`transaction-category-picker__menu ${menuClassName ?? ""}`.trim()} role="listbox" aria-label={ariaLabel}>
           <div className="transaction-category-picker__head">
-            <strong>Choose category</strong>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Close categories">×</button>
+            <strong>{ariaLabel}</strong>
+            <button type="button" onClick={closeMenu} aria-label={scopeOptions ? "Close budget scope" : "Close categories"}>×</button>
           </div>
 {searchable ? (          <label className="transaction-category-picker__search">
             <span aria-hidden="true">⌕</span>
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search categories" autoFocus />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={scopeOptions ? "Search categories and accounts" : "Search categories"} autoFocus />
           </label>) : null}
           <div className="transaction-category-picker__list">
+            {scopeOptions && !query.trim() ? renderScopeOption(scopeOptions.all) : null}
             {groups.map((section) => (
               <section className="transaction-category-picker__type-group" key={section.type} aria-label={section.label}>
                 <p>{section.label}</p>
@@ -150,10 +185,16 @@ export function TransactionCategoryPicker({
                 {section.orphaned.map((category) => renderOption(category))}
               </section>
             ))}
+            {visibleAccounts?.length ? (
+              <section className="transaction-category-picker__type-group" aria-label="Accounts">
+                <p>Accounts</p>
+                {visibleAccounts.map(renderScopeOption)}
+              </section>
+            ) : null}
           </div>
-          <Link className="transaction-category-picker__manage" href="/transactions/categories" onClick={() => setOpen(false)}>
+          {!scopeOptions ? <Link className="transaction-category-picker__manage" href="/transactions/categories" onClick={() => setOpen(false)}>
             Manage categories
-          </Link>
+          </Link> : null}
         </div>
       ) : null}
     </div>

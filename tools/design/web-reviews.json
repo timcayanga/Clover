@@ -42,10 +42,10 @@
     "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
   },
   "web/components/clover-shell.tsx": {
-    "digest": "61be8ae1c7732799afd50d9a767f46f0d9fb89959d367f0c23c50d25b9152c48",
-    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
-    "matchesDesign": true,
-    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+    "digest": "ec9b3f8187b67d03bf0163acb8240165d7a65d65724633b043a70520f292366b",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs.",
+    "check": "The Reports frame and native header were reviewed. Browser fixtures verified the compact and wide headers use one Adviser and one filter control. Native navigation, desktop Investments Adviser ordering, and web navigation regressions passed."
   },
   "web/components/home-feature-grid.tsx": {
     "digest": "9faa649e9de425ee8a811d4f97bead6735d73744e0bde349670613852e6fc8cc",
@@ -138,16 +138,16 @@
     "check": "Uses the approved shared merchant row mark in the existing 32px Circles transaction picker slot, including the category fallback."
   },
   "web/components/split-bill-entry.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Adds instructions and payer selection in the existing modal. Chromium checked the four editor contexts with simulated preview. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "57fd7d38a5842a027e644ea8a132a3b8707fd43916616029922609cdf1f0ba9d",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "digest": "8ca2c3bedfe5f746e1f6577634d610c44dab8add703655093136b17f188d1efc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Native source preview provides separate Manual and Upload entry choices in the Bills empty state. Web explicit entry modes activate those same tabs. Receipt-guided and context-driven entry keep their existing defaults."
   },
   "web/components/split-bill-workspace.tsx": {
-    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
-    "digest": "f1fecc6daab10b6fdaa4d4fd621b2fb9bd47b60a56eb474523c7261fe15da769",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+    "digest": "2328edfbff12317cb418cfae3bf5b913773a4472fa1c24b4453dfec46847cd31",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "The contextual Add event retains the selected group or person and forwards an explicit entry method. Group, payment link and Split Bill detail regressions cover surrounding behavior. Live payment dispatch was outside this visual audit."
   },
   "web/components/split-item-grid.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
@@ -204,10 +204,10 @@
     "check": "Reviewed the 24px desktop and 20px mobile web slots. Preserves logo proportions and aligns visible artwork with the category tile."
   },
   "web/components/recurring-dashboard.tsx": {
-    "digest": "9cfbd8a9d7a1e1fb4bc03b49892a3f32ca72b8e6cbb53b863b7bc85366d14769",
+    "digest": "22f182675c3896b5765c908ea558d4c69832335a6a491d34c69b9c7baf89b348",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
-    "matchesDesign": true,
-    "check": "Applies shared transaction mark geometry to bank and category artwork in the existing 30px Recurring row slot."
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Compared the Recurring light and dark reference and the native overview source. The empty collection retains the heading and Add action. Calendar, summary and payment tracking regressions passed."
   },
   "web/app/split-bill/group-payment/[token]/page.tsx": {
     "digest": "013ebd97e7ea698dee33f2215f19687cd74fd944006041ec7dde2cc79ccf88fc",
@@ -268,5 +268,137 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
     "check": "Reused the existing three upload source icons. File types and privacy expand on demand from the existing allowlist. Verified the shared options in the actual phone and desktop dialog with a browser fixture.",
     "ownerRequest": "the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy"
+  },
+  "web/app/accounts/page.tsx": {
+    "digest": "f33dfb1f1cf1ee75d5db8e7f128b149be0e9a88d1f917457f513a10f0e7c0bb8",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-591398",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared Accounts Add bank against the Manage Money frame and current React Native source preview. Compact layout uses one Add Account title and the shared Back button. Desktop still retains its labeled dialog and close action. Previously checked empty and currency-specific branches are unchanged."
+  },
+  "web/app/collection-layouts.css": {
+    "digest": "54052a3edc24eda3f333af26865311771bbd245e385aeaf344aabcaef1cb44ea",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the responsive Circles directory and the current native PlanHeader source. Mobile web exposes Add Circle again and reserves separate space for the Circle title and trailing tools. Long-title and currency-menu checks use a populated synthetic Circle at phone widths."
+  },
+  "web/app/goals/page.tsx": {
+    "digest": "1396477566e308797819abbc1c6d753a3c0f574dd4781d5b8ef098c5cab7a261",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-33455",
+    "ownerRequest": "Goals header looks wrong, icons in the wrong places",
+    "check": "Compared the light and dark Goals directory frames with native PlanHeader. The directory uses the shared menu and centered title, with the mascot and create action in the trailing group. The Goals detail routes were source-reviewed."
+  },
+  "web/app/investments/page.tsx": {
+    "digest": "6f374244e133be7f105c75a5fde8290010d01128e736ffd1a8948f2a73d2ffb2",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Investments header and Planner tabs in light and dark with Plan Ahead and the existing React Native source preview. The compact Add form has a dedicated title and Back action. Locked tabs use the existing upgrade preview. Existing portfolio empty states and plan access checks remain."
+  },
+  "web/app/mobile-refinement.css": {
+    "digest": "f266ac1b778aa91b7d92ed8d3a1a057ab3a693015618f7f039b73a90d19182d2",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "matchesDesign": true,
+    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check. Compared the method row with the Manage Money Upload frame. On compact Accounts, Transactions and Investments Add routes, the sheet starts below the title and stays at the same vertical position as the method changes. Applies an opaque backdrop behind the app navigation. Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Compact field values use start alignment and no longer inherit the old trailing edit icon or field boxes. Compact detail chrome reserves one control on each side so Transaction Details fits at narrow widths."
+  },
+  "web/app/review/page.tsx": {
+    "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Reviewed the Transactions and Review entry points. The no-review-rows state keeps its heading, art and actions. No uncertain-row logic or confirmed data writes were changed."
+  },
+  "web/components/budgeting-workspace.tsx": {
+    "digest": "ba57f205e64137467cdcf8e8a4abc3e3be9819a047dac352eb05b10a58e214b8",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags. blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Compared responsive Budget add frames and native editor against Transactions field patterns. Verified the Budget blank-state heading and mascot CTA, category and account scope, currency selection, control heights and the one-title editor in light and dark. Chromium and WebKit verified the local fixture submission after choosing scope and currency."
+  },
+  "web/components/circles-workspace.tsx": {
+    "digest": "2ef7bd19c31ece227f710a17e203603c0a06d2d30e069af60304650d4a41a50b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Circles directory reference and source branch reviewed. Empty heading and creation actions remain. Circle membership, details and expense regressions passed."
+  },
+  "web/components/dashboard-top-actions.tsx": {
+    "digest": "eaaa382ef8c529875480fd75bc01413e3fcf02f66b1fc408e2ebf9432aa8e088",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "The transaction Add category block uses the same field wrapper as Budgeting and retains the existing Transactions labels, picker and suggestion. Manual entry regression passed."
+  },
+  "web/components/entry-field.tsx": {
+    "digest": "a20dde0f80ef0e2cf79cbdff70ff7c4272f299740f52b3a8f4ba78e2f5e78d89",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Shared field label and control structure follows the transaction entry pattern. Verified Budget form heights across compact and desktop fixtures in both themes and exercised the shared picker."
+  },
+  "web/components/goal-directory.tsx": {
+    "digest": "1263d6a1b965a9434be33cac45c59a9169e44cb742c3d891d5dc1e4374234cda",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-33455",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "The directory frame and Goals source were reviewed. Empty Goals uses the shared title and branded planning CTA. Populated light and dark directory fixtures were reviewed in Chromium."
+  },
+  "web/components/plan-empty-state.tsx": {
+    "digest": "5e92df8e16e5398c9577af5e6c5482297415f301638161cb8729ac98bc0d9f97",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-23920",
+    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
+    "check": "Budget and Goals use the existing Clover mascot artwork and preserve their distinct Adviser prompts. Budgeting empty-state fixture checked in both themes."
+  },
+  "web/components/reports-money-over-time-chart.tsx": {
+    "digest": "1a378a2f47766aa3f35b59702d861250873b0655dfbd08101ae7a828d4c04f55",
+    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
+    "ownerRequest": "Reports Overview page looks absolutely wrong",
+    "check": "Compared Figma Overview and native chart ordering. Chromium checked balance and net-worth panels under a single heading, with amounts and dates fitted into the compact content width."
+  },
+  "web/components/split-bill-home.tsx": {
+    "digest": "851b046139d03527dda6981ea65d021d5aa9ed16dcdf2ee9c63a9331ffad2c90",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the responsive Bills frame and the empty Bills state from the native source preview. The title and mascot remain above two labeled entry actions. Chromium and WebKit exercise both opening paths using fictional data."
+  },
+  "web/components/transaction-category-picker.tsx": {
+    "digest": "369e2d3ab7651b6eefd32540825e98ff19a0e2ffe508ac90ab52890c099058ec",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
+    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
+    "check": "Compared the existing Transactions category picker with the Budget add reference. Chromium checked category artwork, account choices with currency, account-driven currency changes, and the savings-target branch. Existing transaction category behavior uses the same component."
+  },
+  "web/components/recurring-create-form.tsx": {
+    "digest": "edfc6e7787d91240747dc035ce800fd222243483425339370d7d9bd0a5a40dec",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Compared the Add Recurring mobile frame with the manual and upload paths in the source preview. The mobile page reuses the shared entry form field and has one heading and a guarded Back action. Recurring ledger regressions check saved values and data handling."
+  },
+  "web/components/recurring-page-client.tsx": {
+    "digest": "a6da50cffcae973f292a1173b814d2325bfa42198c941f6487c45f2ac32a2789",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Mobile creation replaces product subtabs with the Add Recurring title and returns to the selected debt subtab on Back. The browser fixture checked both Chromium and WebKit. Desktop keeps its dialog title and section navigation."
+  },
+  "web/components/split-bill-page-actions.tsx": {
+    "digest": "2bf2787000b4766484d6dae36b857d2996f4c572ec2b4ed49722d8b064157476",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-614386",
+    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
+    "check": "Verified explicit Manual and Upload tabs through the existing entry sheet in Chromium and WebKit. Header Add retains its device-based initial choice. Context clears when an entry closes."
+  },
+  "web/components/animated-tabs.tsx": {
+    "digest": "c4cde87fb5ea79890668da7a26b50bf3b4881d76b45f40615a09ad6bdeaece7f",
+    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
+    "matchesDesign": true,
+    "check": "Keeps the rendered tabs and lock styling. Locked tabs remain available to keyboard and assistive technology because they open a preview, while truly disabled tabs still use the disabled attribute. Compared the Investments tabs in the Plan Ahead light and dark frame."
+  },
+  "web/components/add-entry-methods.css": {
+    "digest": "d7af4bf3eacdb7f134ed00d09d18dcdf6d73dbfe7adfd1e3b63dd87b175c3adf",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "matchesDesign": true,
+    "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
+  },
+  "web/components/transaction-table-entry.css": {
+    "digest": "243ce7b2ad89c3e83069e38c908df8293b02e4aac228c639fd5a7be8a568c0a9",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
+    "matchesDesign": true,
+    "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
+  },
+  "web/app/accounts/[accountId]/page.tsx": {
+    "digest": "67d551eb38114b3786ce97e2612911095ef4fe6e92a76379d7ea782784600ea2",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
+    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. The Account transaction drawer shares the warning-only review context. Account-specific editor geometry was outside this change."
   }
 }

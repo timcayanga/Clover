@@ -2413,12 +2413,6 @@ export default function InvestmentsPage() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!canUseProTabs && (selectedTab === "planner" || selectedTab === "market" || selectedTab === "analysis")) {
-      setSelectedTab("overview");
-    }
-  }, [canUseProTabs, selectedTab]);
-
   const beginEditingAccount = (account: Account) => {
     setEditingAccountId(account.id);
     setEditingDraft(serializeInvestmentEditDraft(account));
@@ -2961,12 +2955,13 @@ export default function InvestmentsPage() {
   return (
     <CloverShell
       active="investments"
-      title="Investments"
-      titleAddon={renderInvestmentTabs()}
-      mobileSubheader={renderInvestmentTabs(true)}
-      mobileLeadingAction={<span id="investment-header-filter" />}
+      title={mobileCreation ? "Add Investment" : "Investments"}
+      mobileBackAction={mobileCreation ? () => { if (!isSaving) setAddOpen(false); } : undefined}
+      titleAddon={mobileCreation ? undefined : renderInvestmentTabs()}
+      mobileSubheader={mobileCreation ? undefined : renderInvestmentTabs(true)}
+      mobileLeadingAction={mobileCreation ? undefined : <span id="investment-header-filter" />}
       mobileTrailingAction={<AdviserHeaderLink />}
-      actions={
+      actions={mobileCreation ? undefined : (
         <div className="investments-header-actions">
                   <InvestmentPortfolioFilters active={investmentSubtypeFilter !== "all" || investmentSortKey !== "value_desc" || portfolioView !== "all"}>
           <CurrencySelector
@@ -3030,7 +3025,7 @@ export default function InvestmentsPage() {
                   </InvestmentPortfolioFilters>
           {renderAddInvestmentButton()}
         </div>
-      }
+      )}
     >
       <div className="accounts-page animate-tab-panel" key={selectedTab}>
         {!loading && message ? <p className="panel-muted">{message}</p> : null}
@@ -3587,7 +3582,6 @@ export default function InvestmentsPage() {
                   className="empty-state--illustrated investments-empty-state--compact"
                   eyebrow=""
                   title="No portfolio assets yet."
-                  copy="Add an investment to see your largest positions."
                   illustration={investmentsEmptyStateIllustration}
                   illustrationAlt=""
                   accountHref="/accounts"
@@ -3991,28 +3985,31 @@ export default function InvestmentsPage() {
             className={`modal-card modal-card--wide accounts-add-modal investments-add-modal glass${manualEntryMode === "table" ? " investments-add-modal--table" : ""}`}
             role={mobileCreation ? "region" : "dialog"}
             aria-modal={mobileCreation ? undefined : true}
-            aria-labelledby="add-investment-title"
+            aria-label={mobileCreation ? "Add Investment" : undefined}
+            aria-labelledby={mobileCreation ? undefined : "add-investment-title"}
             onClick={(event) => event.stopPropagation()}
           >
             <MobileSheetHandle onClose={() => setAddOpen(false)} disabled={isSaving} />
-            <div className="modal-head">
-              <div>
-                <p className="eyebrow">Investments</p>
-                <h4 id="add-investment-title">Add Investment</h4>
+            {!mobileCreation ? (
+              <div className="modal-head">
+                <div>
+                  <p className="eyebrow">Investments</p>
+                  <h4 id="add-investment-title">Add Investment</h4>
+                </div>
+                <button
+                  className="icon-button"
+                  type="button"
+                  onClick={() => {
+                    setManualMoreOpen(false);
+                    setAddOpen(false);
+                  }}
+                  disabled={isSaving}
+                  aria-label="Close add investment"
+                >
+                  ×
+                </button>
               </div>
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => {
-                  setManualMoreOpen(false);
-                  setAddOpen(false);
-                }}
-                disabled={isSaving}
-                aria-label="Close add investment"
-              >
-                ×
-              </button>
-            </div>
+            ) : null}
 
             <AddEntryMethods key={selectedWorkspaceId} kind="investments" workspaceId={selectedWorkspaceId} disabled={isSaving}>
             <div className="investments-entry-toolbar"><button type="button" className="button button-secondary button-small entry-table-toggle" aria-label={manualEntryMode === "single" ? "Table Entry" : "Single Entry"} title={manualEntryMode === "single" ? "Table Entry" : "Single Entry"} disabled={isSaving} onClick={() => setManualEntryMode(mode => mode === "single" ? "table" : "single")}><span aria-hidden="true">{manualEntryMode === "single" ? "▦" : "✎"}</span></button></div>

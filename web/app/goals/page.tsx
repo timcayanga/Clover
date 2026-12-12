@@ -283,7 +283,22 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
       progress: "progress" in goal ? goal.progress : undefined,
       period: goal.activity ? `${homeDateKey(new Date(goal.activity.start))} to ${homeDateKey(new Date(+new Date(goal.activity.end) - 1))}` : undefined,
     }));
-    return <RouteSplash label="goals"><CloverShell active="goals" title="Goals" mobileBackHref="/more" actions={<><Link href="/goals/new" className="button button-primary button-small accounts-toolbar-add" aria-label="Create goal"><span className="button-icon" aria-hidden="true">＋</span><span>Create goal</span></Link></>}><GoalDirectory goals={cards} /></CloverShell></RouteSplash>;
+    return (
+      <RouteSplash label="goals">
+        <CloverShell
+          active="goals"
+          title="Goals"
+          actions={
+            <Link href="/goals/new" className="button button-primary button-small accounts-toolbar-add" aria-label="Create goal">
+              <span className="button-icon" aria-hidden="true">＋</span>
+              <span>Create goal</span>
+            </Link>
+          }
+        >
+          <GoalDirectory goals={cards} />
+        </CloverShell>
+      </RouteSplash>
+    );
   }
   const savedGoal = goalId === "primary" ? null : await prisma.personalGoal.findFirst({ where: { id: goalId, workspaceId: resolvedWorkspace.id } });
   if (goalId !== "primary" && !savedGoal) notFound();

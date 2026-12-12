@@ -8,14 +8,12 @@ export function UploadSourceButtons({
   onCamera,
   onLibrary,
   cameraFirst = false,
-  fileFirst = false,
   photoSettings,
 }: {
   onFiles: () => void;
   onCamera: () => void;
   onLibrary: () => void;
   cameraFirst?: boolean;
-  fileFirst?: boolean;
   photoSettings?: ReactNode;
 }) {
   const [cameraHelp, setCameraHelp] = useState(false);
@@ -24,8 +22,8 @@ export function UploadSourceButtons({
   const files = ["files", "Choose files", onFiles] as const;
   const camera = ["camera", "Take photo", onCamera] as const;
   const library = ["library", "Photo library", onLibrary] as const;
-  const photos = cameraFirst || fileFirst ? [camera, library] : [library, camera];
-  const choices = !mobileSources ? [files] : fileFirst ? [files, ...photos] : [...photos, files];
+  const mobileChoices = cameraFirst ? [camera, library, files] : [files, camera, library];
+  const choices = mobileSources ? mobileChoices : [files];
   return (
     <>
       <div className="organize-upload-choices">

@@ -91,7 +91,7 @@ function SplitBillPeoplePicker({
 
 export function SplitBillPageActions({ currentUserName, people, groups, onBillSaved, onGroupSaved }: SplitBillPageActionsProps) {
   const { setMobileOverlayChrome } = useCloverChrome();
-  const [openAddMode, setOpenAddMode] = useState<"manual" | "import" | null>(null);
+  const [openAddMode, setOpenAddMode] = useState<"manual" | "upload" | "default" | null>(null);
   const [entryContext,setEntryContext]=useState<BillEntryContext>({});
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -103,6 +103,7 @@ export function SplitBillPageActions({ currentUserName, people, groups, onBillSa
 
   const closeAddModal = () => {
     setOpenAddMode(null);
+    setEntryContext({});
   };
 
   const closeGroupModal = () => {
@@ -125,9 +126,11 @@ export function SplitBillPageActions({ currentUserName, people, groups, onBillSa
 
   useEffect(() => {
     const handleOpenAdd = (event: Event) => {
-      const detail = event instanceof CustomEvent ? (event.detail as BillEntryContext | undefined) : undefined;
+      const detail = event instanceof CustomEvent
+        ? (event.detail as (BillEntryContext & { mode?: "manual" | "upload" }) | undefined)
+        : undefined;
       setEntryContext(detail ?? {});
-      setOpenAddMode("manual");
+      setOpenAddMode(detail?.mode === "upload" || detail?.mode === "manual" ? detail.mode : "default");
     };
 
     const handleOpenGroup = (event: Event) => {
@@ -209,10 +212,10 @@ export function SplitBillPageActions({ currentUserName, people, groups, onBillSa
   return (
     <>
       {!isModalOpen ? (
-        <SplitBillActionButtons onAddBill={() => setOpenAddMode("manual")} />
+        <SplitBillActionButtons onAddBill={() => setOpenAddMode("default")} />
       ) : null}
 
-      {openAddMode ? <SplitBillEntry currentUserName={currentUserName} people={people} groups={groups} context={entryContext} onClose={closeAddModal} onSaved={bill=>onBillSaved?.(bill)} /> : null}
+      {openAddMode ? <SplitBillEntry currentUserName={currentUserName} people={people} groups={groups} context={entryContext} initialMethod={openAddMode === "default" ? undefined : openAddMode} onClose={closeAddModal} onSaved={bill=>onBillSaved?.(bill)} /> : null}
 
       {isGroupModalOpen ? createPortal(
         <div className="split-bill-modal split-bill-simple-entry-modal" role="presentation" onClick={closeGroupModal}>

@@ -1,4 +1,5 @@
 "use client";
+import { TransactionReviewContext } from "@/components/transaction-review-controls";
 import { AccountDetailActions } from "@/components/account-detail-actions";
 import { CardReplacementPanel } from "@/components/card-replacement-panel";
 import { supportsCardReplacement, type PublicCardReplacement } from "../../../../shared/card-replacement";
@@ -266,11 +267,6 @@ type ReceiptLineItem = {
   currency?: string | null;
   unitPrice?: string | null;
   amount?: string | null;
-};
-
-type TransactionReviewChip = {
-  label: string;
-  tone: "clear" | "warn" | "danger" | "neutral";
 };
 
 type ImportFile = {
@@ -752,18 +748,6 @@ const normalizeConfidenceScore = (value: number | null | undefined) => {
   return Math.max(0, Math.min(100, Math.round(score)));
 };
 
-const getConfidenceLabel = (value: number) => {
-  if (value >= 85) {
-    return "High";
-  }
-
-  if (value >= 65) {
-    return "Medium";
-  }
-
-  return "Needs review";
-};
-
 const getTransactionConfidenceScore = (transaction: Transaction, warningReason: string | null) => {
   const confidenceSignals = [
     normalizeConfidenceScore(transaction.parserConfidence),
@@ -785,34 +769,6 @@ const getTransactionConfidenceScore = (transaction: Transaction, warningReason: 
     Math.max(20, Math.min(98, (!transaction.categoryId ? 28 : 86) + sourceBoost + (isDuplicateWarning ? -8 : 0) + (hasWarning ? -4 : 0))),
   ];
   return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-};
-
-const getTransactionReviewChips = (transaction: Transaction, warningReason: string | null): TransactionReviewChip[] => {
-  const confidenceScore = getTransactionConfidenceScore(transaction, warningReason);
-  const reviewReasons = getTransactionReviewReasons(transaction);
-  const chips: TransactionReviewChip[] = [];
-
-  if (confidenceScore >= 85 && reviewReasons.length === 0) {
-    chips.push({ label: "High confidence", tone: "clear" });
-  }
-
-  for (const reason of reviewReasons) {
-    chips.push({
-      label: reason,
-      tone:
-        reason === "Review similar transaction"
-          ? "danger"
-          : reason === "Ignored from totals" || reason === "Could not identify merchant"
-            ? "neutral"
-            : "warn",
-    });
-  }
-
-  if (chips.length === 0) {
-    chips.push({ label: getConfidenceLabel(confidenceScore), tone: confidenceScore >= 85 ? "clear" : "neutral" });
-  }
-
-  return chips;
 };
 
 const hexToRgba = (hex: string, alpha: number) => {
@@ -2957,9 +2913,6 @@ function AccountDetailPageContent() {
   const selectedTransactionConfidenceScore = selectedTransaction
     ? getTransactionConfidenceScore(selectedTransaction, selectedTransactionWarningReason)
     : null;
-  const selectedTransactionReviewChips = selectedTransaction
-    ? getTransactionReviewChips(selectedTransaction, selectedTransactionWarningReason)
-    : [];
   const detailTransactionSummary = useMemo(() => {
     if (!selectedTransaction) {
       return "";
@@ -4932,18 +4885,7 @@ function AccountDetailPageContent() {
                 <button className="icon-button transaction-drawer__close-button" type="button" onClick={closeTransactionDetail} aria-label="Close transaction details"><InterfaceIcon name="close" /></button>
               </div>
 
-              {selectedTransactionReviewChips.length > 0 ? (
-                <div className="transaction-drawer-review-status" aria-label="Transaction review context">
-                  {selectedTransactionReviewChips.map((chip) => (
-                    <span
-                      key={chip.label}
-                      className={`transaction-drawer-review-status__chip transaction-drawer-review-status__chip--${chip.tone}`}
-                    >
-                      {chip.label}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
+              <TransactionReviewContext reasons={selectedTransactionReviewReasons} />
 
               <div className="transaction-drawer-form transaction-drawer-form--single">
                 <label>

@@ -2624,7 +2624,7 @@ export function CloverShell({
                 {active === "dashboard" ? <span className="home-header-adviser"><AdviserHeaderLink /></span> : null}
                 {homeNotificationsAction}
                 {!["dashboard", "adviser", "accounts", "investments"].includes(active) ? <span className="shell-mobile-relocated-action">{mobileLeadingAction ?? <AdviserHeaderLink />}</span> : null}
-                {active === "split-bill" || active === "investments" ? <div className="desktop-header-adviser"><AdviserHeaderLink /></div> : null}
+                {active === "reports" || active === "split-bill" || active === "investments" ? <div className="desktop-header-adviser"><AdviserHeaderLink /></div> : null}
                 {mobileTrailingAction ? <div className="shell-mobile-trailing-actions">{mobileTrailingAction}</div> : null}
                 {actions}
               </div>
@@ -2669,7 +2669,7 @@ export function CloverShell({
               {active === "dashboard" ? <span className="home-header-adviser"><AdviserHeaderLink /></span> : null}
               {homeNotificationsAction}
               {!["dashboard", "adviser", "accounts", "investments"].includes(active) ? <span className="shell-mobile-relocated-action">{mobileLeadingAction ?? <AdviserHeaderLink />}</span> : null}
-              {active === "split-bill" || active === "investments" ? <div className="desktop-header-adviser"><AdviserHeaderLink /></div> : null}
+              {active === "reports" || active === "split-bill" || active === "investments" ? <div className="desktop-header-adviser"><AdviserHeaderLink /></div> : null}
               {mobileTrailingAction ? <div className="shell-mobile-trailing-actions">{mobileTrailingAction}</div> : null}
               {actions}
             </div>

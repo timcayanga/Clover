@@ -8673,7 +8673,6 @@ export function ImportFilesModal({
 
           <input ref={photoLibraryInputRef} className="hidden-file-input" type="file" accept="image/*" multiple onChange={handleInputChange} />
           <UploadSourceButtons
-            fileFirst
             onFiles={openFilePicker}
             onCamera={() => cameraInputRef.current?.click()}
             onLibrary={() => photoLibraryInputRef.current?.click()}

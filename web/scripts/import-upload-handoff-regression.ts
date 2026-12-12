@@ -67,7 +67,7 @@ const main = async () => {
   );
   assert.match(modalSource, /className="accounts-import-desktop-hint">Drop files here<\/p>/);
   assert.doesNotMatch(modalSource, /Drop files anywhere on this page|Accepted files: PDF, CSV/);
-  assert.match(modalSource, /<UploadSourceButtons\s+fileFirst\s/);
+  assert.match(modalSource, /<UploadSourceButtons\s+onFiles=\{openFilePicker\}/);
   assert.match(modalSource, /<UploadSecurityCopy\s*\/>/);
   assert.doesNotMatch(
     modalSource,

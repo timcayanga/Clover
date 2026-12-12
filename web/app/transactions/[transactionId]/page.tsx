@@ -122,7 +122,7 @@ export default function TransactionDetailPage() {
   const [scope, setScope] = useState<CorrectionScope>("transaction");
   useEffect(() => {
     setEditField(null);
-    if (new URLSearchParams(window.location.search).get("edit") === "1") setEditing(true);
+    setEditing(new URLSearchParams(window.location.search).get("edit") === "1");
   }, [transactionId]);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [splitBillOpen, setSplitBillOpen] = useState(false);
@@ -464,20 +464,17 @@ export default function TransactionDetailPage() {
           </section>
         ) : transaction && draft ? (
           <form className="transaction-detail-page__form" onSubmit={save}>
-            <section className="transaction-detail-page__summary">
+            <section className="transaction-drawer-view__amount">
               <CategoryBrandMark categoryName={selectedCategory?.name ?? transaction.categoryName ?? "Other"} size={38} radius={12} />
-              <div>
-                <strong>{draft.merchantClean || transaction.merchantRaw}</strong>
-                <span>{formatTransactionRecordDate(draft.date, "en-PH")}</span>
-              </div>
-              <strong className="transaction-detail-page__amount transaction-detail-amount">
-                {formatTransactionRecordAmount(draft, "en-PH")}
+              <strong className="transaction-detail-amount">
+                {formatTransactionRecordAmount(draft, "en-PH", "detail-total")}
               </strong>
+              <em>{draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense"}</em>
             </section>
 
             <TransactionConversion amount={draft.amount} currency={draft.currency} />
             <section className="transaction-detail-page__facts transaction-detail-page__facts--inline">
-              {(["type", "name", "account", "category", "tags", "date", "amount", "notes"] as const).map(field => {
+              {(["name", "type", "date", "account", "category", "amount", "tags", "notes"] as const).map(field => {
                 const label = field[0].toUpperCase() + field.slice(1);
                 const value = field === "type" ? draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense" : field === "name" ? draft.merchantClean || transaction.merchantRaw : field === "account" ? accountDisplayName : field === "category" ? selectedCategory?.name ?? transaction.categoryName ?? "Other" : field === "tags" ? tagDraft.join(", ") || "No tags" : field === "date" ? formatTransactionRecordDate(draft.date, "en-PH") : field === "amount" ? formatTransactionRecordAmount(draft, "en-PH") : draft.description.trim() || "No notes";
                 return <div className="transaction-detail-page__inline-row" data-transaction-detail-field={field} key={field}>

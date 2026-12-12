@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildTransactionDetailDraft, detailDraftTypeToTransactionType } from "../lib/transaction-detail-draft";
+import { formatTransactionRecordAmount } from "../../shared/transaction-record-display";
 import { buildTransactionUpdatePayload } from "../lib/transaction-update-payload";
 
 const sourceTransaction = {
@@ -30,6 +31,11 @@ assert.deepEqual(
   { type: "transfer", isTransfer: true },
   "saving the details editor must persist Transfer consistently"
 );
+
+const expense = { amount: "-29600", currency: "KRW", type: "expense" };
+assert.match(formatTransactionRecordAmount(expense, "en-PH"), /^−KRW\s29,600$/);
+assert.equal(formatTransactionRecordAmount(expense, "en-PH", "detail-total"), "₩29,600");
+assert.equal(formatTransactionRecordAmount({ ...expense, amount: "" }, "en-PH", "detail-total"), "Amount needs review");
 
 const transactionsPage = readFileSync(new URL("../app/transactions/page.tsx", import.meta.url), "utf8");
 const accountDetailPage = readFileSync(new URL("../app/accounts/[accountId]/page.tsx", import.meta.url), "utf8");

@@ -170,11 +170,11 @@ export function RecurringPageClient({
   return (
     <CloverShell
       active="recurring"
-      title="Recurring"
-      titleAddon={renderRecurringTabs()}
-      mobileSubheader={renderRecurringTabs(true)}
+      title={mobileCreation ? "Add Recurring" : "Recurring"}
+      titleAddon={mobileCreation ? undefined : renderRecurringTabs()}
+      mobileSubheader={mobileCreation ? undefined : renderRecurringTabs(true)}
       mobileLeadingAction={<ContextualAskClover context="recurring" planTier={planTier} />}
-      actions={
+      actions={!mobileCreation ? (
         <div className="recurring-shell-actions">
           <span className="recurring-desktop-adviser"><ContextualAskClover context="recurring" planTier={planTier} /></span>
           <button
@@ -197,7 +197,7 @@ export function RecurringPageClient({
             </span>
           </button>
         </div>
-      }
+      ) : undefined}
     >
       <div className="recurring-page__stack">
         <CommitmentsPanel

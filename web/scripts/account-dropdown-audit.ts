@@ -17,11 +17,11 @@ assert.equal(isInvestmentAccountOption({ name: "Wise 7807", type: "wallet" }), f
 assert.equal(isInvestmentAccountOption({ name: "Savings", type: "bank", hasInvestmentActivity: true }), true);
 
 const budget = read("components/budgeting-workspace.tsx");
-const currencyField = budget.indexOf('<span>Currency</span>');
-const amountField = budget.indexOf('<span>Amount</span>');
-const cadenceField = budget.indexOf('<span>Cadence</span>');
+const currencyField = budget.indexOf('<EntryField label="Currency"');
+const amountField = budget.indexOf('<EntryField label="Amount"');
+const cadenceField = budget.indexOf('<EntryField label="Cadence"');
 assert.ok(currencyField > 0 && amountField > currencyField && cadenceField > amountField, "Budget fields must show Currency and Amount before the final Cadence row.");
-assert.match(budget, /data\.accounts\.map[\s\S]{0,180}formatAccountOptionLabel\(item\)/, "Budget account choices must include currency.");
+assert.match(budget, /data\.accounts\.map[\s\S]{0,180}formatAccountOptionLabel\(account\)/, "Budget account choices must include currency.");
 assert.match(read("lib/budgeting-data.ts"), /isInvestmentAccountOption/, "Budget choices must exclude investment-like accounts, not only investment-typed rows.");
 
 const transactions = read("app/transactions/page.tsx");

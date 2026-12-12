@@ -1,6 +1,12 @@
 "use client";
 import { ResourceUpgradeNotice } from "./contextual-upgrade";
-import { CloverMascot } from "@/components/clover-mascot";
+import { PlanEmptyState } from "@/components/plan-empty-state";
+import { EntryField } from "@/components/entry-field";
+import { TransactionCategoryPicker } from "@/components/transaction-category-picker";
+import { CurrencySelector } from "@/components/currency-selector";
+import { AccountBrandMark } from "@/components/account-brand-mark";
+import { getAccountBrand } from "@/lib/account-brand";
+import { getCurrencyCatalogCodes } from "@/lib/currencies";
 import { registerPullRefresh } from "@/lib/pull-refresh";
 import { MobileSheetHandle } from "@/components/mobile-sheet-handle";
 
@@ -211,11 +217,11 @@ export function BudgetingWorkspace({
           {!selectedBudget ? (
             <>
               {!budgets.length ? (
-                <section className="plan-presets mascot-empty-state"><CloverMascot pose="budget" />
-                  <h2>Start with a budget that fits your life</h2>
-                  <p>Set an amount and start planning your spending.</p>
-                  <div className="mascot-empty-state__actions"><button className="button button-primary" onClick={() => { setPreset(null); selectEditor("new"); }}>Create custom budget</button><a className="button button-secondary" href="/adviser?prompt=Help%20me%20plan%20a%20budget">Plan with Clover</a></div>
-                </section>
+                <PlanEmptyState kind="budget" title="Start with a budget that fits your life">
+                  <button type="button" className="button button-primary" onClick={() => { setPreset(null); selectEditor("new"); }}>
+                    Create custom budget
+                  </button>
+                </PlanEmptyState>
               ) : null}
               <div className="collection-card-grid" aria-label="Budgets" hidden={!budgets.length}>
                 {budgets.map((budget) => {
@@ -845,9 +851,9 @@ function BudgetEditor({
       >
         {!budget ? <ResourceUpgradeNotice resource="budgets" /> : null}
         <MobileSheetHandle onClose={onClose} disabled={saving} />
-        <div className="budget-editor__head">
-          <h2>{budget ? "Edit budget" : "Create Budget"}</h2>
-          {!mobile ? (
+        {!mobile ? (
+          <div className="budget-editor__head">
+            <h2>{budget ? "Edit budget" : "Create Budget"}</h2>
             <button
               className="icon-button"
               type="button"
@@ -857,8 +863,8 @@ function BudgetEditor({
             >
               <InterfaceIcon name="close" />
             </button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -883,171 +889,118 @@ function BudgetEditor({
             disabled={saving || !optionsReady}
             className="budget-editor-fields"
           >
-            <div className="budget-editor__inline-controls">
-              <label className="budget-editor__field">
-                <span>Budget name</span>
-                <input
-                  value={form.name}
-                  maxLength={80}
-                  minLength={2}
-                  placeholder="e.g. Groceries"
-                  onChange={(event) => field("name", event.target.value)}
-                />
-              </label>
-              <label className="budget-editor__field">
-                <span>Icon</span>
-                <select
-                  value={form.emoji ?? ""}
-                  onChange={(event) =>
-                    field("emoji", event.target.value || null)
-                  }
-                >
-                  <option value="">
-                    Automatic —{" "}
-                    {
-                      getBudgetAppearance({
-                        name: form.name,
-                        categoryName: data.categories.find(
-                          (category) => category.id === form.categoryId,
-                        )?.name,
-                        kind: form.kind,
-                      }).emoji
-                    }
-                  </option>
-                  {budgetIcons.map((icon) => (
-                    <option key={icon.emoji} value={icon.emoji}>
-                      {icon.emoji} {icon.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="budget-editor__inline-controls">
-              <label className="budget-editor__field">
-                <span>Type</span>
-                <select
-                  value={form.kind}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      kind: event.target.value as BudgetForm["kind"],
-                      scope: "global",
-                      accountId: null,
-                      categoryId: null,
-                    }))
-                  }
-                >
-                  <option value="spend_limit">Spending limit</option>
-                  <option value="savings_target">Savings target</option>
-                </select>
-              </label>
-              <label className="budget-editor__field">
-                <span>Applies to</span>
-                <select
-                  disabled={form.kind === "savings_target"}
-                  value={
-                    form.accountId
-                      ? `account:${form.accountId}`
-                      : (form.categoryId ?? "__all__")
-                  }
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value.startsWith("account:")) {
-                      const account = data.accounts.find(
-                        (item) => item.id === value.slice(8),
-                      );
+            <EntryField label="Budget name">
+              <input
+                value={form.name}
+                maxLength={80}
+                minLength={2}
+                placeholder="e.g. Groceries"
+                onChange={(event) => field("name", event.target.value)}
+              />
+            </EntryField>
+            <EntryField label="Icon">
+              <select
+                value={form.emoji ?? ""}
+                onChange={(event) => field("emoji", event.target.value || null)}
+              >
+                <option value="">
+                  Automatic — {getBudgetAppearance({
+                    name: form.name,
+                    categoryName: data.categories.find((category) => category.id === form.categoryId)?.name,
+                    kind: form.kind,
+                  }).emoji}
+                </option>
+                {budgetIcons.map((icon) => (
+                  <option key={icon.emoji} value={icon.emoji}>{icon.emoji} {icon.label}</option>
+                ))}
+              </select>
+            </EntryField>
+            <EntryField label="Type">
+              <select
+                value={form.kind}
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  kind: event.target.value as BudgetForm["kind"],
+                  scope: "global",
+                  accountId: null,
+                  categoryId: null,
+                }))}
+              >
+                <option value="spend_limit">Spending limit</option>
+                <option value="savings_target">Savings target</option>
+              </select>
+            </EntryField>
+            {form.kind === "spend_limit" ? (
+              <EntryField label="Applies to" picker>
+                <TransactionCategoryPicker
+                  ariaLabel="Applies to"
+                  categories={data.categories.map((category) => ({ ...category, type: "expense" }))}
+                  selectedId={form.accountId ? `account:${form.accountId}` : form.categoryId ?? "__all__"}
+                  disabled={saving || !optionsReady}
+                  onSelect={(category) => setForm((current) => ({
+                    ...current,
+                    scope: "category",
+                    accountId: null,
+                    categoryId: category.id,
+                  }))}
+                  scopeOptions={{
+                    all: {
+                      id: "__all__",
+                      name: "All spending",
+                      mark: <CategoryBrandMark categoryName="Other" size={24} radius={6} />,
+                    },
+                    accounts: data.accounts.map((account) => ({
+                      id: `account:${account.id}`,
+                      name: formatAccountOptionLabel(account),
+                      mark: <AccountBrandMark accountBrand={getAccountBrand(account)} label="" />,
+                    })),
+                    onSelect: (id) => {
+                      const account = data.accounts.find((item) => `account:${item.id}` === id);
                       setForm((current) => ({
                         ...current,
-                        scope: "account",
-                        accountId: value.slice(8),
+                        scope: account ? "account" : "global",
+                        accountId: account?.id ?? null,
                         categoryId: null,
                         currency: account?.currency ?? current.currency,
                       }));
-                    } else
-                      setForm((current) => ({
-                        ...current,
-                        scope: value === "__all__" ? "global" : "category",
-                        accountId: null,
-                        categoryId: value === "__all__" ? null : value,
-                      }));
+                    },
                   }}
-                >
-                  <option value="__all__">All spending</option>
-                  <optgroup label="Categories">
-                    {data.categories.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Accounts">
-                    {data.accounts.map((item) => (
-                      <option key={item.id} value={`account:${item.id}`}>
-                        {formatAccountOptionLabel(item)}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </label>
-            </div>
-            <p className="budget-editor__scope-hint">
-              {form.kind === "savings_target"
-                ? "Savings are measured across this profile's income and spending."
-                : form.scope === "account"
-                  ? "Only transactions from this account are counted."
-                  : form.scope === "category"
-                    ? "Only transactions in this category are counted."
-                    : "All spending in this Clover profile is counted."}
-            </p>
-            <div className="budget-editor__inline-controls">
-              <label className="budget-editor__field">
-                <span>Currency</span>
-                <input
-                  required
-                  minLength={3}
-                  maxLength={8}
-                  value={form.currency}
-                  onChange={(event) =>
-                    field("currency", event.target.value.toUpperCase())
-                  }
                 />
-              </label>
-              <label className="budget-editor__field">
-                <span>Amount</span>
-                <input
-                  required
-                  type="number"
-                  min="0.01"
-                  max="1000000000"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={form.targetAmount}
-                  onChange={(event) =>
-                    field("targetAmount", event.target.value)
-                  }
-                />
-              </label>
-            </div>
-            <div className="budget-editor__inline-controls budget-editor__inline-controls--single">
-              <label className="budget-editor__field">
-                <span>Cadence</span>
-                <select
-                  value={form.cadence}
-                  onChange={(event) =>
-                    field(
-                      "cadence",
-                      event.target.value as BudgetForm["cadence"],
-                    )
-                  }
-                >
-                  {Object.entries(cadenceLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+              </EntryField>
+            ) : null}
+            <EntryField label="Currency" picker>
+              <CurrencySelector
+                value={form.currency}
+                options={[...new Set([form.currency, ...getCurrencyCatalogCodes()])]}
+                ariaLabel={`Budget currency, ${form.currency}`}
+                onChange={(currency) => field("currency", currency)}
+                showCurrencyCode
+                showGroupedSections
+                disabled={saving || !optionsReady}
+              />
+            </EntryField>
+            <EntryField label="Amount">
+              <input
+                required
+                type="number"
+                min="0.01"
+                max="1000000000"
+                step="0.01"
+                inputMode="decimal"
+                value={form.targetAmount}
+                onChange={(event) => field("targetAmount", event.target.value)}
+              />
+            </EntryField>
+            <EntryField label="Cadence">
+              <select
+                value={form.cadence}
+                onChange={(event) => field("cadence", event.target.value as BudgetForm["cadence"])}
+              >
+                {Object.entries(cadenceLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </EntryField>
           </fieldset>
           {error ? (
             <p className="budget-editor__error" role="alert">
