@@ -70,6 +70,7 @@ class CloverLocalAIModule : Module() {
           var pagesRead=1;var total=1
           var fullResolutionRead = !fast
           var wordRows = emptyList<Map<String, Any>>()
+          var pieceRows = emptyList<String>()
           var opticalLines = emptyList<Map<String, Any>>()
           val text=if(file.extension.lowercase()=="pdf") {
             ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -118,26 +119,35 @@ class CloverLocalAIModule : Module() {
               val shortEdge = minOf(oriented.width, oriented.height)
               val scale = if (receipt && shortEdge in 1..699)
                 minOf(2.5, 840.0 / shortEdge, 2300.0 / maxOf(oriented.width, oriented.height)) else 1.0
-              val input = if (scale > 1.05) Bitmap.createScaledBitmap(oriented,
+              val paper = if (receipt) receiptPaperView(oriented) else null
+              val input = paper?.bitmap ?: if (scale > 1.05) Bitmap.createScaledBitmap(oriented,
                 (oriented.width * scale).toInt(), (oriented.height * scale).toInt(), true) else oriented
+              val width = input.width.toDouble()
+              val height = input.height.toDouble()
               val result = try { recognizer.process(InputImage.fromBitmap(input,0)).await() }
                 finally { if (input !== oriented) input.recycle() }
               val lines = result.textBlocks.flatMap { it.lines }
               if (lines.size <= 300 && result.text.length <= 40000) {
-                val width = if (scale > 1.05) (oriented.width * scale).toInt().toDouble() else oriented.width.toDouble()
-                val height = if (scale > 1.05) (oriented.height * scale).toInt().toDouble() else oriented.height.toDouble()
-                if (receipt) wordRows = receiptWordRows(lines, width, height)
+                if (receipt) wordRows = receiptWordRows(lines, width, height) { box -> paper?.originalBox(box) ?: box }
                 opticalLines = lines.mapNotNull { line ->
                   val box = line.boundingBox ?: return@mapNotNull null
                   val coordinates = listOf(box.left / width, box.top / height, box.right / width, box.bottom / height)
                     .map { it.coerceIn(0.0, 1.0) }
                   buildMap<String, Any> {
                     put("text", line.text)
-                    put("box", coordinates)
+                    put("box", paper?.originalBox(coordinates) ?: coordinates)
                     val confidence = line.confidence
                     if (confidence.isFinite() && confidence > 0f && confidence <= 1f) put("confidence", confidence)
                   }
                 }
+              }
+              if (receipt && matrix.isIdentity && lines.size in 20..250 &&
+                  Regex("(?im)^MAYA|^GCASH").containsMatchIn(result.text) &&
+                  result.text.contains("PHP", ignoreCase=true) &&
+                  wordRows.any { it["text"].toString().matches(Regex("(?i)ITEMS PURCHASED:\\s*\\d+")) }) {
+                // Only reopen the small printed item region at source resolution.
+                // Bad EXIF, a missing edge or an unreadable strip leaves the first read intact.
+                pieceRows = receiptPieceRows(file, opticalLines, bounds.outWidth, bounds.outHeight, recognizer)
               }
               result.text
             } finally { if(oriented!==bitmap) oriented.recycle();bitmap.recycle() }
@@ -146,6 +156,7 @@ class CloverLocalAIModule : Module() {
             put("text", text.take(40000))
             put("opticalLines", opticalLines)
             put("wordRows", wordRows)
+            if (pieceRows.isNotEmpty()) put("pieceRows",pieceRows)
             put("pagesRead", pagesRead)
             put("totalPages", total)
             put("complete", fullResolutionRead && text.isNotBlank() && pagesRead > 0 && pagesRead == total && text.length <= 40000)

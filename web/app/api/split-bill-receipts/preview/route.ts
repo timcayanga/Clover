@@ -1,4 +1,4 @@
-import {pesoTransitFare} from "../../../../../shared/ph-receipt-sections";
+import {pesoTransitFare, matchPieceBasket, boundedFiscalBasket, type PieceBasket} from "../../../../../shared/ph-receipt-sections";
 import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedReceiptResult } from "@/lib/receipt-field-route";
 import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
 import { receiptReviewFocus } from "@/lib/receipt-section-read";
@@ -202,6 +202,7 @@ const tryReceiptBackup = async (params: {
   onFieldScope?: () => void;
   regionEvidence?: ReceiptPreviewResult | null;
   requiredField?: ReceiptFieldRegion;
+  piece?: PieceBasket;
   phone?: ReceiptPreviewResult | null;
   spelling?: ReceiptPreviewResult | null;
   oriented?: Awaited<ReturnType<typeof getBoundedImportImagePreview>>;
@@ -246,6 +247,15 @@ const tryReceiptBackup = async (params: {
     if (params.requiredField && !frame) return keepLocal("region_unavailable");
     if (field && frame) {
       const source = await readLocalReceiptImage(receiptFieldPixels(field, frame)).catch(() => null);
+      if (source && params.piece && field.field === "items") {
+        const raw = readLocalReceiptOcrText(source) ?? source;
+        const candidate = parseReceiptPhotoText(source, params.preview.currency);
+        const items = matchPieceBasket(params.piece,candidate.items,raw);
+        if (items) {
+          params.onRoute?.("clover_region_items");
+          return {...params.preview, items, requiresReview:true, itemAmountsNeedReview:true};
+        }
+      }
       const recovered = source && applyFieldText(field.field, params.preview, readLocalReceiptOcrText(source) ?? source);
       if (recovered) {
         params.onRoute?.("clover_region_"+field.field);
@@ -647,7 +657,7 @@ export async function POST(request: Request) {
             consentUserId: user.id, file: selectedFile, bytes: validationInput.bytes,
             receiptText: readLocalReceiptOcrText(initial.receiptText) ?? initial.receiptText,
             checkedQuantities: !!direct && hasCheckedQuantities(direct),
-            onVisual: v => { corroboration=v; }, preview: initial, oriented, requiredField:regional?.field, regionEvidence:deviceRead?.fieldEvidence ?? suggestion, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onFieldScope: () => { fieldScoped = true; }, onRoute: reason => { backupRoute = reason; },
+            onVisual: v => { corroboration=v; }, preview: initial, oriented, requiredField:regional?.field, piece:regional?.piece, regionEvidence:deviceRead?.fieldEvidence ?? suggestion, phone: deviceRead?.suggestion, spelling: deviceRead?.spelling, onUsage: recordUsage, onFieldScope: () => { fieldScoped = true; }, onRoute: reason => { backupRoute = reason; },
           }).finally(() => { backupMs = performance.now() - recognitionStarted; }) : Promise.resolve(initial);
           // With no optical evidence, avoid storing an empty web upload. Give
           // the same consent-gated visual reader one opportunity to recover it.
@@ -829,6 +839,53 @@ export async function POST(request: Request) {
               preview = {...preview, total:fare.total, items:fare.items, merchantName:fare.merchant, billDate:fare.date,
                 requiresReview:true, itemAmountsNeedReview:true, sectionEvidence:fare};
             }
+          }
+          if (regional?.piece) {
+            const base = regional.preview, printed = regional.piece;
+            const items = preview.items.length === printed.rows.length &&
+              preview.items.every((r,i) => (!printed.rows[i].amount || r.amount === printed.rows[i].amount) && r.amount) &&
+              preview.items.reduce((sum,r)=>sum+Math.round(Number(r.amount)*100),0) === Math.round(Number(printed.total)*100)
+              ? preview.items : base.items;
+            preview = {...base, items, requiresReview:true, itemAmountsNeedReview:true};
+          }
+          if (regional?.field.field === "items" && regional.preview.invoiceSuggestion) {
+            const base = regional.preview;
+            const samePrices = preview.items.length === base.items.length &&
+              preview.items.every((row,i) => row.amount === base.items[i].amount);
+            const items = base.invoiceSuggestion!.items.map((item,i) => samePrices ? {...item,description:preview!.items[i].description} : item);
+            preview = {...base, items, invoiceSuggestion:{...base.invoiceSuggestion!,items},
+              requiresReview:true, itemAmountsNeedReview:true};
+          }
+          const piece = deviceRead?.piece;
+          if (!fieldScoped && piece && !devicePreview && !preview.currencyWarning && preview.currency === "PHP" &&
+              (!preview.total || preview.total === piece.total) && !preview.discount && !preview.tip && !preview.serviceCharge &&
+              (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === piece.total) &&
+              !preview.participants.length && !preview.splitAllocations.length) {
+            const items = matchPieceBasket(piece, preview.items, rawTable);
+            if (items) {
+              const basket = {currency:"PHP",items,total:piece.total};
+              preview = {...preview,...basket, merchantName:piece.merchant, invoiceSuggestion:basket,
+                requiresReview:true,itemAmountsNeedReview:true};
+            }
+          }
+          const invoice = deviceRead?.invoiceOnly;
+          const basket = invoice?.sectionEvidence;
+          // Preserve a byte-matched counted basket in the editable invoice.
+          // Approval remains mandatory and a conflicting online total wins review.
+          if (!fieldScoped && basket?.total && basket.items?.length && invoice?.invoiceSuggestion &&
+              !preview.currencyWarning && preview.currency === basket.currency && !preview.discount && !preview.tip && !preview.serviceCharge &&
+              (!preview.total || preview.total === basket.total) &&
+              (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === basket.total) &&
+              !preview.participants.length && !preview.splitAllocations.length) {
+            preview = {...preview, items:basket.items, total:basket.total, invoiceSuggestion:invoice.invoiceSuggestion,
+              requiresReview:true, itemAmountsNeedReview:true, sectionEvidence:basket};
+            if (invoice.merchantName && /^(?:sales? inv[o0d][i1l]ce|tax invoice)$/i.test(preview.merchantName ?? ""))
+              preview = {...preview, merchantName:invoice.merchantName};
+          }
+          if (!fieldScoped && deviceRead?.fiscalRows && !preview.invoiceSuggestion && !preview.currencyWarning &&
+              preview.currency === "PHP" && !preview.discount && !preview.tip && !preview.serviceCharge) {
+            const goods = boundedFiscalBasket(preview.items,preview.total,deviceRead.fiscalRows);
+            if (goods) preview = {...preview,items:goods,requiresReview:true,itemAmountsNeedReview:true};
           }
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&

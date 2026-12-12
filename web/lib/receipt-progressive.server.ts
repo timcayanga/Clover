@@ -1,3 +1,4 @@
+import {printedPieceBasket, countedPesoColumns, repeatedCompanyHeading} from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { receiptFieldPixels, receiptContentRegion } from "./receipt-field-route";
 import { restoreReceiptBand } from "./local-receipt-ocr-envelope";
@@ -141,6 +142,56 @@ export function reconciledDeviceBill(evidence: unknown, currency: string, bytes:
 export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8Array) {
   const parsed = matchedDeviceRead(evidence, currency, bytes);
   if (!parsed) return null;
+  if (!parsed.reliable && !parsed.preview.currencyWarning && parsed.preview.currency === "PHP" &&
+      evidence && typeof evidence === "object" && "primary" in evidence) {
+    const optical = normalizeDeviceTextEvidence(evidence.primary);
+    const preview = parsed.preview;
+    if (optical?.complete && optical.pagesRead === 1 && optical.totalPages === 1 && optical.opticalLines &&
+        preview.invoiceSuggestion && preview.sectionEvidence?.items?.length && preview.merchantName && preview.billDate &&
+        !preview.disputedSaleDate && !preview.discount && !preview.tip && !preview.serviceCharge &&
+        !preview.participants.length && !preview.splitAllocations.length &&
+        !/\b(?:void|refund|outstanding|unpaid|pending|provisional)\b/i.test(optical.text)) {
+      const raw = [...optical.opticalLines].sort((a,b) => a.box[1] - b.box[1]);
+      const basket = countedPesoColumns(raw);
+      const head = raw.find(r => /^ite[mn]$/i.test(r.text.trim()));
+      const foot = raw.find(r => /^items purchased\s*:$/i.test(r.text.trim()));
+      const dates = optical.wordRows?.map(r => /^date:\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\b/i.exec(r.text.trim())).filter(m => !!m);
+      const stamp = dates?.length === 1 && Number(dates[0][1]) > 12 &&
+        [dates[0][3],dates[0][2].padStart(2,"0"),dates[0][1].padStart(2,"0")].join("-");
+      if (basket && head && foot && stamp && preview.billDate.startsWith(stamp) &&
+          preview.merchantName === repeatedCompanyHeading(raw.map(r => r.text)) &&
+          preview.total === basket.total && JSON.stringify(preview.items) === JSON.stringify(basket.items) &&
+          foot.box[1] - head.box[1] > .08 && foot.box[1] - head.box[1] < .75) {
+        return {verified:null, suggestion:null, regional:{preview,field:{field:"items" as const,
+          top:Math.max(0, head.box[1]-.01),bottom:Math.min(1,foot.box[1]+.006)}}};
+      }
+    }
+    const piece = optical?.complete && optical.pagesRead === 1 && optical.totalPages === 1 && optical.wordRows &&
+      printedPieceBasket(optical.wordRows.map(row => row.text.trim()), "pieceRows" in evidence ? evidence.pieceRows : undefined);
+    if (!piece && optical?.complete && optical.totalPages === 1 && optical.wordRows &&
+        optical.wordRows.some(r=>/^Qty of ite[mn]\(s\) purchased:/i.test(r.text.trim())) &&
+        optical.wordRows.some(r=>/^T[oa]tal Tender\s+/i.test(r.text.trim())) &&
+        !parsed.preview.invoiceSuggestion && !parsed.reliable) {
+      return {verified:null,suggestion:null,spelling:parsed.preview, fiscalRows:optical.wordRows.map(r=>r.text.trim())};
+    }
+    if (piece) {
+      const raw = optical?.opticalLines;
+      const top = raw?.find(c => /^Transaction Number/i.test(c.text));
+      const foot = raw?.find(c => /^Items Purchased/i.test(c.text));
+      const stamp = optical.wordRows?.map(c => /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+\d{1,2}:\d{2}\b/.exec(c.text.trim())).filter(m=>!!m);
+      const date = stamp?.length === 1 && Number(stamp[0][2]) > 12 &&
+        [stamp[0][3],stamp[0][1].padStart(2,"0"),stamp[0][2].padStart(2,"0")].join("-");
+      if (top && foot && date && preview.billDate?.startsWith(date) && !preview.disputedSaleDate &&
+          preview.merchantName === piece.merchant && preview.total === piece.total &&
+          !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length &&
+          !preview.splitAllocations.length && piece.rows.filter(r=>!r.amount).length <= 1 &&
+          foot.box[1]-top.box[1] > .07 && foot.box[1]-top.box[1] < .62) {
+        return {verified:null,suggestion:null,regional:{preview,piece,field:{field:"items" as const,
+          top:Math.max(0,top.box[1]-.008),bottom:Math.min(1,foot.box[3]+.008)}}};
+      }
+      return {verified:null, suggestion:null, spelling:parsed.preview, piece};
+    }
+  }
   if (parsed.preview.invoiceSuggestion) return {verified:null,suggestion:null,spelling:undefined,invoiceOnly:parsed.preview};
   if (parsed.reliable) return { verified: parsed.preview, suggestion: null };
   if (

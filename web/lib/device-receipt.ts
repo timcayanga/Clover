@@ -1,4 +1,4 @@
-import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary } from "../../shared/ph-receipt-sections";
+import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { readReceiptSections } from "./receipt-section-read";
 import { stackedLogoSuggestion } from "./receipt-merchant-heading";
@@ -568,7 +568,7 @@ function printedServiceBreakdown(
 }
 
 
-export function parseDeviceReceipt(evidence: unknown, currency: string) {
+export function parseDeviceReceipt(evidence: unknown, currency: string): {preview: ReceiptPreviewResult; reliable: boolean} | null {
   const result = parseDeviceBase(evidence, currency);
   if (!result || result.reliable) return result;
   const local = recoverRegister(result.preview);
@@ -607,6 +607,35 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
     const heading = pesoStoreHeading(primary.wordRows, preview.merchantName);
     if (heading) preview = {...preview, merchantName: heading};
   }
+  if (primary?.complete && primary.wordRows && preview.requiresReview && !preview.checkedLayout &&
+      !preview.currencyWarning && preview.currency === "PHP" && !preview.participants.length &&
+      !preview.splitAllocations.length && !preview.invoiceSuggestion && !preview.discount && !preview.tip && !preview.serviceCharge) {
+    const piece = printedPieceBasket(primary.wordRows.map(row => row.text.trim()),
+      evidence && typeof evidence === "object" && "pieceRows" in evidence ? evidence.pieceRows : undefined);
+    if (piece && (!preview.total || piece.total === preview.total)) {
+      // Keep an unreadable row editable. The server can fill its price only
+      // when a separate read identifies the same product and the sum agrees.
+      const complete = matchPieceBasket(piece, []);
+      return {...result,reliable:false,preview:{...preview, merchantName:piece.merchant,
+        total:piece.total,items:complete ?? piece.rows,requiresReview:true,itemAmountsNeedReview:true}};
+    }
+  }
+  if (primary?.complete && primary.opticalLines && currency === "PHP" && preview.currency === "PHP" &&
+      preview.requiresReview && !preview.checkedLayout && !preview.currencyWarning &&
+      !preview.participants.length && !preview.splitAllocations.length) {
+    const document = classifyUnsettledPurchaseDocument(primary.text);
+    const basket = (!document || document === "unverified_invoice") && countedPesoColumns(primary.opticalLines);
+    if (basket && (!preview.total || preview.total === basket.total) &&
+        (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === basket.total)) {
+      const evidence = {...basket, currency:"PHP"};
+      const rows = [...primary.opticalLines].sort((a,b) => a.box[1] - b.box[1]);
+      const seller = repeatedCompanyHeading(rows.map(row => row.text));
+      const merchantName = seller && /^(?:sales? inv[o0][i1l]ce|tax invoice)$/i.test(preview.merchantName ?? "")
+        ? seller : preview.merchantName;
+      return {...result, reliable:false, preview:{...preview, ...basket, merchantName, requiresReview:true,
+        itemAmountsNeedReview:true, sectionEvidence:evidence, ...(document ? {invoiceSuggestion:evidence} : {})}};
+    }
+  }
   if (primary?.complete && primary.wordRows && currency === "PHP" && preview.currency === "PHP" &&
       preview.requiresReview && !preview.currencyWarning && !preview.invoiceSuggestion && !preview.total &&
       !preview.participants.length && !preview.splitAllocations.length) {
@@ -616,7 +645,7 @@ export function parseDeviceReceipt(evidence: unknown, currency: string) {
       // An invoice can contain readable goods and a payable even when Clover
       // cannot verify settlement. Keep that evidence in the invoice review flow.
       const invoiceSuggestion = {currency:"PHP", total:retail.total, items:retail.items};
-      return {...result, reliable:false, preview:{...preview, ...invoiceSuggestion, invoiceSuggestion,
+      return {...result, reliable:false, preview:{...preview, ...invoiceSuggestion, invoiceSuggestion, sectionEvidence:invoiceSuggestion,
         requiresReview:true, itemAmountsNeedReview:true}};
     }
     if (retail && !document) preview = {...preview, total:retail.total, items:retail.items ?? preview.items,

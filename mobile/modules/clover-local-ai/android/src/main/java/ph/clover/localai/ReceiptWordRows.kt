@@ -6,7 +6,7 @@ import kotlin.math.abs
 
 private data class ReceiptWord(val label: String, val rect: Rect, val source: Rect, val baseline: Double)
 
-internal fun receiptWordRows(lines: List<Text.Line>, width: Double, height: Double): List<Map<String, Any>> {
+internal fun receiptWordRows(lines: List<Text.Line>, width: Double, height: Double, originalBox: (List<Double>) -> List<Double> = { it }): List<Map<String, Any>> {
     val elements = lines.flatMap { it.elements }
     if (elements.size !in 3..900) return emptyList()
     // ML Kit can recognize a sideways receipt without rotating its boxes.
@@ -65,6 +65,6 @@ internal fun receiptWordRows(lines: List<Text.Line>, width: Double, height: Doub
         val box = Rect(ordered.first().source)
         ordered.forEach { box.union(it.source) }
         mapOf("text" to ordered.joinToString(" ") { it.label }, "box" to
-            listOf(box.left / width, box.top / height, box.right / width, box.bottom / height).map { it.coerceIn(0.0, 1.0) })
+            originalBox(listOf(box.left / width, box.top / height, box.right / width, box.bottom / height).map { it.coerceIn(0.0, 1.0) }))
     }
 }

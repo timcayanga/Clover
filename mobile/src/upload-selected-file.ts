@@ -22,7 +22,7 @@ export async function selectedReceiptDraftId(file: SelectedFile, currency: strin
   return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export type ReceiptEvidence = {primary:DeviceTextEvidence; dateView?:DeviceTextEvidence; labelView?:DeviceTextEvidence; extensionViews?:DeviceTextEvidence[]; badgeViews?:DeviceTextEvidence[]; detail?:DeviceTextEvidence; witness?:DeviceTextEvidence; sha256:string};
+export type ReceiptEvidence = {pieceRows?:string[];primary:DeviceTextEvidence; dateView?:DeviceTextEvidence; labelView?:DeviceTextEvidence; extensionViews?:DeviceTextEvidence[]; badgeViews?:DeviceTextEvidence[]; detail?:DeviceTextEvidence; witness?:DeviceTextEvidence; sha256:string};
 
 export async function readReceiptEvidence(uri:string, waitForSlot=false):Promise<ReceiptEvidence | undefined> {
   const ai = CloverLocalAI;
@@ -44,7 +44,7 @@ export async function readReceiptEvidence(uri:string, waitForSlot=false):Promise
       source:Platform.OS === "ios" ? "apple_vision" : "google_mlkit",durationMs:Date.now()-start});
     if (!primary) return;
     if ("sha256" in read && typeof read.sha256 === "string" && /^[0-9a-f]{64}$/.test(read.sha256)) {
-      return {primary, sha256: read.sha256};
+      return {primary, sha256: read.sha256, ...(read.pieceRows?.length ? {pieceRows:read.pieceRows} : {})};
     }
     const bytes = await new File(uri).bytes();
     const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256,bytes));

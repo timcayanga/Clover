@@ -9,6 +9,7 @@ export type ExtractedText = {
   text: string;
   opticalLines?: OpticalTextLine[];
   wordRows?: OpticalTextLine[];
+  pieceRows?: string[];
   pagesRead: number;
   totalPages: number;
   complete: boolean;

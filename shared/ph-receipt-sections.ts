@@ -360,12 +360,51 @@ export function pesoTransitFare(text: string[], defaultCurrency: string) {
   return {merchant, date:parsed.toISOString(), currency:"PHP", total:cents(sum), items};
 }
 
+// A number below the description may be a stock code, price per kilo, or
+// quantity. Only the extended price carries the till's V/E tax flag.
+function countedRetailTable(rows: string[]) {
+  const countAt = rows.findIndex(row => /^items purchased\s*:\s*\d+$/i.test(row));
+  if (countAt < 0) return null;
+  const count = Number(rows[countAt].split(":")[1]);
+  const items: MoneyLine[] = [];
+  const heading = rows.slice(0, countAt).findIndex(row => /^item\s+price\b.*\bamount$/i.test(row));
+  if (heading < 0) return null;
+  for (const row of rows.slice(heading + 1, countAt)) {
+    if (/^[-=\s]+$/.test(row) || /^\d{7,14}(?:\s+[\w-]{1,8}){0,3}$/.test(row)) continue;
+    const match = /^(.+?\p{L}.*?)\s+(\d+(?:,\d{3})*[.,]\d{2})\s*[VE]$/iu.exec(row);
+    if (!match || fee.test(match[1])) return null;
+    const amount = match[2].replace(/,(\d{2})$/, ".$1");
+    const minor = value(amount);
+    if (!Number.isSafeInteger(minor) || minor <= 0) return null;
+    items.push({description:match[1], amount:cents(minor)});
+  }
+  return count > 1 && count === items.length ? items : null;
+}
+
 export function pesoRetailSummary(rows: OpticalTextLine[]) {
   const text = rows.map(r => r.text.trim());
-  if (!/VAT\s*reg(?:istered)?\.?\s*TIN/i.test(text.join("\n")) ||
+  if (!/VAT\s*reg(?:istered)?\.?\s*T[I1]N/i.test(text.join("\n")) ||
       text.some(s => /\b(?:refund|void|unpaid|declined|balance due)\b/i.test(s))) return null;
   // Till printers can put the entire amount in its own narrow column.
   const joined = text.join("\n");
+  // A cash slip may omit a currency symbol. Require Philippine invoice
+  // identifiers, the printed item count, and an exact tender reconciliation.
+  if (/\bMIN\s*:\s*\d/i.test(joined) && /\bSI\s+No\s*:/i.test(joined) &&
+      !/\b(?:USD|EUR|AUD|SGD|MYR|HKD|CAD)\b|[$€£¥]/i.test(joined)) {
+    // A right-aligned negative amount can sit a little above its CHANGE
+    // label in a tilted photo. Only transpose this adjacent pair after cash.
+    const footer = joined.replace(/^(Cash[ \t]*:[ \t]*[\d,]+\.\d{2})\n(-[\d,]+\.\d{2})\nChange[ \t]*:$/gim,
+      "$1\nChange: $2");
+    const summaries = [...footer.matchAll(/^Total\s*:\s*([\d,]+\.\d{2})\s*\nCash\s*:\s*([\d,]+\.\d{2})\s*\nChange\s*:\s*(-?[\d,]+\.\d{2})$/gim)];
+    if (summaries.length === 1) {
+      const [, payable, tender, change] = summaries[0];
+      const minor = value(payable);
+      const items = countedRetailTable(text);
+      if (items && minor > 0 && value(tender) - Math.abs(value(change)) === minor &&
+          items.reduce((sum, row) => sum + value(row.amount), 0) === minor)
+        return {total:cents(minor), items};
+    }
+  }
   const totals = [...joined.matchAll(/^total[ \t]+(?:PHP|₱|P)[ \t]*:?[ \t]*(?:\n[ \t]*)?(\d+(?:,\d{3})*\.\d{2})[ \t]*$/gim)];
   const paid = [...joined.matchAll(/^(?:maya|gcash|rbank|debit card|credit card)[ \t]*:?[ \t]*(?:\n[ \t]*)?(?:PHP|₱|P)?[ \t]*(\d+(?:,\d{3})*\.\d{2})[ \t]*$/gim)];
   if (totals.length !== 1 || paid.length !== 1 || totals[0].index! >= paid[0].index!) return null;
@@ -381,4 +420,218 @@ export function pesoRetailSummary(rows: OpticalTextLine[]) {
   const items = reversed.length > 1 && reversed.every(i => Number(i.amount) > 0) &&
     reversed.reduce((n, i) => n + value(i.amount), 0) === gross ? reversed.reverse() : null;
   return {total:cents(gross), items};
+}
+
+// Read the two columns in print order. A fold can move a price closer to the
+// weight or stock code on the next line than to its own product description.
+export function countedPesoColumns(lines: OpticalTextLine[]) {
+  if (lines.length < 12 || lines.length > 320) return null;
+  const cells = lines.map(({text, box}) => ({text:text.trim(), x:box[0], right:box[2],
+    y:(box[1] + box[3]) / 2, h:box[3] - box[1]})).sort((a,b) => a.y - b.y);
+  const only = (pattern: RegExp) => {
+    const found = cells.filter(c => pattern.test(c.text));
+    return found.length === 1 ? found[0] : null;
+  };
+  const item = only(/^ite[mn]$/i), amount = only(/^a[mn]ount$/i), end = only(/^items purchased\s*:$/i);
+  if (!item || !amount || !end || amount.x - item.x < .18 || end.y <= item.y ||
+      Math.abs(item.y - amount.y) > Math.max(item.h, amount.h) * 2 ||
+      !cells.some(c => /^qty$/i.test(c.text) && c.x > item.x && c.x < amount.x &&
+        Math.abs(c.y - amount.y) < amount.h * 2)) return null;
+  const countCell = cells.filter(c => /^\d{1,2}$/.test(c.text) && c.x > end.right &&
+    Math.abs(c.y - end.y) < 1.3 * end.h);
+  if (countCell.length !== 1) return null;
+  const count = Number(countCell[0].text);
+  if (count < 3 || count > 80) return null;
+  const footer = cells.filter(c => c.y >= Math.min(end.y, countCell[0].y));
+  function footerAmount(label: RegExp) {
+    const targets = footer.filter(c => label.test(c.text));
+    if (targets.length !== 1) return null;
+    const target = targets[0];
+    const values = footer.filter(c => /^\d+(?:,\d{3})*\.\d{2}$/.test(c.text.replace(/ /g,"")) &&
+      c.x > target.right && Math.abs(c.y - target.y) < target.h * .9);
+    return values.length === 1 ? value(values[0].text.replace(/ /g,"")) : null;
+  }
+  const total = footerAmount(/^total(?: php)?\s*:$/i);
+  if (!total || total !== footerAmount(/^(?:maya|gcash)\s*:$/i)) return null;
+  const middle = cells.filter(c => c.y > Math.max(item.y, amount.y) + amount.h * .45 &&
+    c.y < Math.min(end.y, countCell[0].y) - end.h * .5);
+  if (middle.some(c => /\b(?:refund|discount|void|subtotal|deposit|return)\b/i.test(c.text))) return null;
+  const prices = middle.filter(c => /^\d+(?:,\d{3})*\.\d{2}\s*[VE€]$/i.test(c.text) &&
+    Math.abs(c.right - amount.right) < .085);
+  const descriptions = middle.filter(c => c.x < item.right + .025 && c.right < amount.x &&
+    /\p{L}{2}/u.test(c.text) && !/^\d{6,}/.test(c.text));
+  if (descriptions.length !== count || prices.length !== count) return null;
+  const items = descriptions.map((label,i) => ({
+    description:label.text, amount:cents(value(prices[i].text.slice(0,-1).trim())),
+  }));
+  if (items.reduce((s,row) => s + value(row.amount), 0) !== total) return null;
+  for (let i = 0; i < count; i++) {
+    const label = descriptions[i], price = prices[i];
+    if (Math.abs(label.y - price.y) > Math.max(price.h,label.h) * 1.55) return null;
+    const weights = middle.filter(c => c.y > label.y && c.y < (descriptions[i + 1]?.y ?? end.y) &&
+      /^\d+\.\d{2}\s+\d+\.\d{3}\s*K(?:IL|G)$/i.test(c.text));
+    for (const weight of weights) {
+      const [rate, kilos] = weight.text.split(/\s+/);
+      if (Math.round(value(rate) * parseFloat(kilos)) !== value(items[i].amount)) return null;
+    }
+  }
+  return {total:cents(total),items};
+}
+
+// Some till rolls print the legal name twice, first in capitals. Restrict
+// recovery to the first two lines and allow at most two uncertain letters.
+export function repeatedCompanyHeading(rows: string[]) {
+  if (rows.length < 2) return null;
+  const [a,b] = rows.slice(0,2).map(s => s.trim());
+  if (a !== a.toUpperCase() || !/\b(?:INC|CORP|CORPORATION)\.?$/i.test(a) ||
+      !/\b(?:INC|CORP|CORPORATION)\.?$/i.test(b)) return null;
+  const normalize = (s:string) => s.toUpperCase().replace(/[^A-Z0-9]/g,"");
+  const x = normalize(a), y = normalize(b);
+  if (x.length < 12 || x.length !== y.length) return null;
+  return Array.from(x).filter((c,i) => c !== y[i]).length <= 2 ? a : null;
+}
+
+export type PieceBasket = {merchant:string;total:string; rows:{description:string; amount:string|null;detail?:string}[]};
+
+export function printedPieceBasket(rows: string[], strip?: unknown): PieceBasket | null {
+  const text = rows.join("\n");
+  if (!/\bPhilippines\b/i.test(text) || !/POS Serial No/i.test(text)) return null;
+  // Return-policy prose follows the fiscal section. Check reversal and
+  // settlement words within the sale itself, including the tender.
+  const tenderAt = rows.findIndex(row => /^(?:MAYA|GCASH)\s+PHP\b/i.test(row));
+  if (tenderAt < 0 || /\b(?:refund|void|discount applied|outstanding|partial payment|unpaid)\b/i.test(rows.slice(0,tenderAt+1).join("\n"))) return null;
+  const last = rows.findIndex(row => /^ITEMS PURCHASED:\s*\d+$/i.test(row));
+  const first = rows.findIndex(row => /^transaction number\s*:\s*\d+$/i.test(row));
+  if (first < 2 || first >= last) return null;
+  const summary = rows.slice(last + 1).join("\n");
+  const one = (re:RegExp) => {
+    const m = [...summary.matchAll(re)];
+    return m.length === 1 ? value(m[0][1]) : null;
+  };
+  const total = one(/^Total\s+([\d,]+\.\d{2})$/gim);
+  if (!total || total !== one(/^Sales:\s*([\d,]+\.\d{2})$/gim) ||
+      total !== one(/^(?:MAYA|GCASH)\s+PHP\s+([\d,]+\.\d{2})$/gim)) return null;
+  const body = rows.slice(first+1,last);
+  if (body.length < 4 || body.length > 140 || body.length % 2) return null;
+  const basket: PieceBasket = {merchant:rows[0],total:cents(total),rows:[]};
+  if (!/\p{L}{2}/u.test(basket.merchant) || /[\d:]/.test(basket.merchant) ||
+      !/\b(?:inc|corp)\.?$/i.test(rows[1])) return null;
+  let count = 0;
+  for (let i = 0; i < body.length; i += 2) {
+    const description = body[i].trim();
+    if (!/\p{L}{2}/u.test(description) || fee.test(description)) return null;
+    const m = /^(?:(?:(\d{1,3})\s+)?PCS?\b\s*)?(?:[*x]\s*(\d+\.\d{2})\s+)?(?:(\d+\.\d{2})\s+V[E]?)?$/i.exec(body[i+1].trim());
+    if (!m || !body[i+1].trim()) return null;
+    const qty = Number(m[1] ?? 1);
+    if (!qty || (m[2] && (!m[3] || value(m[2])*qty !== value(m[3])))) return null;
+    count += qty;
+    basket.rows.push({description,amount:m[3] ?? null});
+  }
+  if (count !== Number(rows[last].split(":")[1])) return null;
+  if (Array.isArray(strip) && strip.length <= 160 && strip.every(s => typeof s === "string" && s.length <= 240)) {
+    const pairs = strip.flatMap((text:string,i:number) => {
+      const price = /^(?:[0-9\s]*PCS?\s*)?(?:[*x]\s*\d+\.\d{2}\s*)?(\d+\.\d{2})\s+VE?$/i.exec(text);
+      return i && price && /\p{L}{2}/u.test(strip[i-1]) ? [{description:strip[i-1] as string,amount:price[1]}] : [];
+    });
+    const key = (v:string) => v.toLowerCase().replace(/[^\p{L}0-9]/gu,"");
+    const similar = (a:string,b:string) => {
+      const x = key(a), y = key(b);
+      if (x.length < 8 || Math.abs(x.length-y.length) > 3) return false;
+      const chunks = new Set(Array.from({length:y.length-2},(_,i)=>y.slice(i,i+3)));
+      let hits = 0;
+      for (let i=0;i<x.length-2;i++) if (chunks.has(x.slice(i,i+3))) hits++;
+      return hits >= .72 * (Math.max(x.length,y.length)-2);
+    };
+    // Incomplete strips can still corroborate a label whose extension was
+    // legible on both reads. Never transfer an unanchored price by similarity.
+    for (const row of basket.rows) {
+      if (!row.amount) continue;
+      const candidates = pairs.filter(p => p.amount === row.amount && similar(row.description,p.description));
+      if (candidates.length === 1 && basket.rows.filter(r => r.amount === row.amount &&
+          similar(r.description,candidates[0].description)).length === 1) row.detail=candidates[0].description;
+    }
+    // Position, spelling and independently printed extension must all agree.
+    if (pairs.length === basket.rows.length && pairs.every((p,i) => similar(basket.rows[i].description,p.description) &&
+        (!basket.rows[i].amount || p.amount === basket.rows[i].amount)) &&
+        pairs.reduce((sum,p)=>sum+value(p.amount),0) === total) {
+      basket.rows = basket.rows.map((row,i)=>({...row, amount:pairs[i].amount, detail:pairs[i].description}));
+    }
+  }
+  return basket;
+}
+
+export function matchPieceBasket(basket: PieceBasket, independent: {description:string;amount:string|null}[], secondText = "") {
+  // Join OCR-split words only when a separate read contains that whole word.
+  const source = [secondText, ...independent.map(row => row.description)].join("\n");
+  const tokens = new Set(source.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  function restoreSpacing(label: string) {
+    const words = label.split(/\s+/);
+    const out: string[] = [];
+    for (let i=0; i<words.length; i++) {
+      const next = words[i+1];
+      const together = (words[i]+(next ?? "")).toLowerCase();
+      if (next && together.length >= 5 && tokens.has(together) && !tokens.has(words[i].toLowerCase()) &&
+          /^\p{Ll}/u.test(next)) out.push(words[i]+words[++i]);
+      else out.push(words[i]);
+    }
+    return out.join(" ");
+  }
+  const key = (s:string) => s.toUpperCase().replace(/\s+PCS?$/i,"").replace(/[^\p{L}\d]/gu,"");
+  const items: MoneyLine[] = [];
+  for (const row of basket.rows) {
+    let amount = row.amount;
+    if (!amount) {
+      const name = key(row.description);
+      if (name.length < 5 || basket.rows.filter(r => key(r.description) === name).length !== 1) return null;
+      const matches = independent.filter(r => key(r.description) === name && /^\d+\.\d{2}$/.test(r.amount ?? ""));
+      if (matches.length !== 1 || !matches[0].amount) return null;
+      amount = matches[0].amount;
+    }
+    let description = restoreSpacing(row.description);
+    if (row.detail && secondText) {
+      const normalize = (s:string) => s.toLowerCase().replace(/[^\p{L}\d]/gu,"");
+      // Preserve original spelling unless both the close-up and the
+      // separate server read contain the same replacement word.
+      const words = description.split(/\s+/);
+      const alternatives = restoreSpacing(row.detail).split(/\s+/);
+      const prefix = alternatives.slice(0,words.length);
+      if (prefix.length === words.length) {
+        for (let i=0;i<words.length;i++) {
+          const a = normalize(words[i]), b = normalize(prefix[i]);
+          if (a.length >= 5 && a.length === b.length && tokens.has(b) && !tokens.has(a) &&
+              [...a].filter((c,k)=>c!==b[k]).length===1) words[i]=prefix[i];
+        }
+        description = words.join(" ");
+      }
+    }
+    items.push({description,amount});
+  }
+  return items.reduce((s,i) => s + value(i.amount),0) === value(basket.total) ? items : null;
+}
+
+// Some fiscal tills print an invoice identifier beside the time, and cash
+// tender and zero-rated tax after the basket. Trim only the outside rows
+// when both cash/change and the entire remaining basket prove the payable.
+export function boundedFiscalBasket(items: {description:string;amount:string|null}[], total:string|null, rows:string[]) {
+  if (!total || items.length < 3 || items.length > 150) return null;
+  const end = rows.findIndex(s => /^TOTAL\s+\d+(?:,\d{3})*\.\d{2}$/i.test(s.trim()));
+  if (end < 1 || !/VAT SUM[MNH]+ARY/i.test(rows.slice(end).join(" "))) return null;
+  const gross = value(total);
+  if (value(rows[end].trim().split(/\s+/).at(-1)!) !== gross) return null;
+  const cash = rows.slice(end+1).map(s=>/^Cash\s+([\d,]+\.\d{2})$/i.exec(s)).filter(m=>!!m);
+  const change = rows.slice(end+1).map(s=>/^Ch(?:ange|enga) Due\s+\(([\d,]+\.\d{2})\)$/i.exec(s)).filter(m=>!!m);
+  if (cash.length !== 1 || change.length !== 1 || value(cash[0][1])-value(change[0][1]) !== gross) return null;
+  let first = 0, last = items.length;
+  if (/^\d{1,2}:\d{2}\s*[AP]M\s+S[I1]\s+N[O0]\.?$/i.test(items[0].description)) first++;
+  while (last > first) {
+    const row = items[last-1];
+    if (row.amount === null) return null;
+    if (/^zero\s+[a-z]+\s+a[mn]t\s*\([z2]\)$/i.test(row.description) && value(row.amount) === 0) last--;
+    else if (/^t[oa]tal tender$/i.test(row.description) && value(row.amount) === value(cash[0][1])) last--;
+    else break;
+  }
+  if (first === 0 && last === items.length) return null;
+  const basket = items.slice(first,last);
+  return basket.length >= 2 && basket.every(i=>i.amount && value(i.amount)>0) &&
+    basket.reduce((s,i)=>s+value(i.amount!),0) === gross ? basket : null;
 }

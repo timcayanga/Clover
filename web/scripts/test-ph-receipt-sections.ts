@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  hasIdentifierOnlyLabel,
+  boundedFiscalBasket, hasIdentifierOnlyLabel,
+  countedPesoColumns, printedPieceBasket, matchPieceBasket, repeatedCompanyHeading,
   paidPesoInvoice,
   pesoStoreHeading,
   pesoTransitFare,
@@ -149,4 +150,51 @@ assert.equal(pesoRetailSummary(asBoxes(retail.map(s => s.replace("RBANK P100.00"
 assert.deepEqual(pesoRetailSummary(asBoxes(["VAT Reg TIN 123", "Total PHP:", "120.00", "MAYA:", "120.00"])), {total:"120.00",items:null});
 assert.equal(hasIdentifierOnlyLabel([{description:"NCB CHAM", amount:"40.75"}], ["11152526 NCB CHAM", "Pasta 40.75V"]), true);
 assert.equal(hasIdentifierOnlyLabel([{description:"TEA", amount:"40.75"}], ["11152526 TEA", "TEA 40.75V"]), false);
+const cashBasket = ["VAT REG TIN: 123-450-987", "MIN: 123", "SI No: 888",
+  "Item Price Qty Amount", "Salted Eggs 6 47,50V", "01234567 RET", "Kiwi 250-400 52.50E",
+  "Items Purchased: 2", "Total: 100.00", "Cash: 500.00", "CHANGE: -400.00"];
+assert.deepEqual(pesoRetailSummary(asBoxes(cashBasket)), {total:"100.00", items:[
+  {description:"Salted Eggs 6",amount:"47.50"}, {description:"Kiwi 250-400",amount:"52.50"}]});
+assert.equal(pesoRetailSummary(asBoxes([...cashBasket.slice(0,-1),"-400.00","Change:"]))?.items?.length, 2);
+for (const [old, replacement] of [["400.00","399.99"],["Purchased: 2","Purchased: 3"],
+  ["47,50V","47,51V"],["Item Price","Unit Price"],["MIN:", "USD MIN:"]]) {
+  assert.equal(pesoRetailSummary(asBoxes(cashBasket.map(row => row.replace(old, replacement)))), null);
+}
+assert.equal(repeatedCompanyHeading(["FRESH MARKET INC.", "Fresh Narket Inc."]), "FRESH MARKET INC.");
+assert.equal(repeatedCompanyHeading(["SALES INVOICE", "Metro Inc."]), null);
+
+const field = (x:number, y:number, width:number, text:string) => ({
+  text, box:[x,y,x+width,y+.014] as [number,number,number,number]});
+const columnFixture = [field(.1,.1,.055,"Item"),field(.45,.1,.045,"Qty"),field(.63,.1,.1,"Amount"),
+  field(.1,.19,.25,"Mango"),field(.63,.18,.10,"75.00E"),field(.3,.21,.22,"150.00 0.500KIL"),
+  field(.1,.24,.22,"Lime"),field(.63,.23,.10,"5.00V"),field(.1,.28,.22,"Peanuts"),
+  field(.63,.27,.10,"20.00V"),field(.1,.32,.25,"Items purchased:"),field(.53,.32,.05,"3"),
+  field(.1,.36,.09,"Total:"),field(.63,.36,.1,"100.00"),field(.1,.4,.08,"Maya:"),field(.63,.4,.1,"100.00")];
+assert.deepEqual(countedPesoColumns(columnFixture)?.items, [
+  {description:"Mango",amount:"75.00"}, {description:"Lime",amount:"5.00"}, {description:"Peanuts",amount:"20.00"}]);
+for (const [old,replacement] of [["0.500","0.505"],["5.00V","6.00V"],["Peanuts","Refund"],["Qty","Other"]])
+  assert.equal(countedPesoColumns(columnFixture.map(r=>({...r,text:r.text.replace(old,replacement)}))),null);
+const pieceRows = ["Sunny Mart","Sunny Philippines Inc.","POS Serial No: 123","Transaction Number:123",
+  "Green beans 200g","1 PC","Tea 15g","2 PC * 15.00 30.00 V","ITEMS PURCHASED: 3",
+  "Total 65.00","Sales: 65.00","MAYA PHP 65.00","Our policy allows a full refund."];
+const register = printedPieceBasket(pieceRows)!;
+assert.ok(register);
+assert.equal(matchPieceBasket(register, []),null);
+assert.equal(matchPieceBasket(register,[{description:"Green beans",amount:"35.00"}]),null);
+assert.equal(matchPieceBasket(register,[{description:"Green beans 200g PC",amount:"34.99"}]),null);
+assert.deepEqual(matchPieceBasket(register,[{description:"Green beans 200g PC",amount:"35.00"}]),
+  [{description:"Green beans 200g",amount:"35.00"},{description:"Tea 15g",amount:"30.00"}]);
+assert.equal(printedPieceBasket(pieceRows.map(row=>row.replace("2 PC","3 PC"))),null);
+assert.equal(printedPieceBasket(pieceRows.map(row=>row.replace("Green beans","Refund beans"))),null);
 console.log("Philippine receipt section checks passed");
+
+const itemRows = [
+  {description:"4:56 PM SI No", amount:"4185.47"},
+  {description:"Flour", amount:"35.00"},
+  {description:"Rice", amount:"45.00"},
+  {description:"Total Tender", amount:"100.00"},
+];
+const fiscalSummary = ["TOTAL 80.00","Cash 100.00","Change Due (20.00)","VAT SUMMARY"];
+assert.deepEqual(boundedFiscalBasket(itemRows,"80.00",["Item",...fiscalSummary]), itemRows.slice(1,3));
+assert.equal(boundedFiscalBasket(itemRows,"81.00",["Item",...fiscalSummary]),null);
+assert.equal(boundedFiscalBasket(itemRows,"80.00",["Item",...fiscalSummary.filter(s=>!s.startsWith("Cash"))]),null);
