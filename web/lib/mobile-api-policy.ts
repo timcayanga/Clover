@@ -67,6 +67,7 @@ export function mobileOperation(method: string, segments: string[]) {
   if (segments.length === 2 && segments[0] === "split-bill-people" && method === "PATCH") return "split-person-edit";
   if(path==="split-bill-people"&&method==="POST")return "split-person-create";
   if(path==="split-bill-payment-profiles"&&method==="POST")return "split-payment-create";
+  if (segments.length === 3 && segments[0] === "split-bill-groups" && segments[2] === "payment-requests" && ["GET", "POST"].includes(method)) return "group-payment-requests";
   if (path === "split-bill-groups" && method === "POST") return "split-group-create";
   if (segments.length === 2 && segments[0] === "split-bill-groups" && ["PATCH","DELETE"].includes(method)) return "split-group-edit";
   if (path === "split-bills" && ["GET", "POST"].includes(method)) return "split-bills";

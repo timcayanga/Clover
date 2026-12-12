@@ -45,7 +45,13 @@ assert.equal(renderToStaticMarkup(React.createElement(MerchantLogo,{transaction:
 assert.ok(renderToStaticMarkup(React.createElement(MerchantIdentityDetails,{transaction:genericNetto})).includes("website printed on the document"));
 const transaction={...input,normalizedPayload:enrichMerchantIdentityPayload(input)};
 const html=renderToStaticMarkup(React.createElement(MerchantLogo,{transaction}));
-assert.ok(html.includes("starbucks/icon.png"));assert.ok(html.includes('alt=""'));assert.ok(html.includes('width="24"'));
+assert.ok(html.includes("starbucks/icon.png"));assert.ok(html.includes('alt=""'));assert.ok(html.includes('width:24px;height:24px'));
+assert.ok(html.includes('width:19.2px;height:19.2px;object-fit:contain'));
+assert.ok(html.includes('transform:translateY(-1.2px)'));
+const compactLogo = renderToStaticMarkup(React.createElement(MerchantLogo, { transaction, size: 20 }));
+assert.ok(compactLogo.includes('width:20px;height:20px'));
+assert.ok(compactLogo.includes('width:16px;height:16px;object-fit:contain'));
+assert.ok(compactLogo.includes('transform:translateY(-1px)'));
 assert.equal(renderToStaticMarkup(React.createElement(MerchantLogo,{transaction:{...transaction,merchantClean:"Different Company"}})),"");
 const pendingInput={merchantRaw:"Unknown",businessRegistrationId:"198004112M"};
 const pending={...pendingInput,normalizedPayload:enrichMerchantIdentityPayload(pendingInput)};

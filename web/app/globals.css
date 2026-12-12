@@ -21011,7 +21011,7 @@ html[data-theme="dark"] .adviser-footnote__metrics div {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 18px;
+  flex: none;
 }
 
 .transactions-mobile-simple-row__category-icon img {
@@ -59254,11 +59254,6 @@ html[data-theme="dark"] .help-search input {
     gap: 9px;
   }
 
-  html[data-theme="dark"] .accounts-detail__transactions .transactions-mobile-simple-row__category-icon {
-    background: rgba(8, 171, 193, 0.18);
-    border-radius: 10px;
-  }
-
   html[data-theme="dark"] .more-page,
   html[data-theme="dark"] .more-page__content,
   html[data-theme="dark"] .more-page__section {
@@ -64931,7 +64926,6 @@ html[data-theme="dark"] .accounts-detail__credit-inline { background: #132933; }
   .content--transactions .transactions-mobile-simple-row { min-height: 70px; padding: 12px; }
   .content--transactions .transactions-mobile-simple-row__account-brand { display: none; }
   .content--transactions .transactions-mobile-simple-row__name { min-width: 0; gap: 14px; }
-  .content--transactions .transactions-mobile-simple-row__category-icon { flex: 0 0 24px; width: 24px; height: 24px; }
   .content--transactions .transactions-mobile-simple-row__text { min-width: 0; display: grid; gap: 6px; }
   .content--transactions .transactions-mobile-simple-row__name-main { font-size: 13px; font-weight: 600; }
   .content--transactions .transactions-mobile-simple-row__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--muted); }
@@ -64991,12 +64985,12 @@ html[data-theme="dark"] .accounts-detail__credit-inline { background: #132933; }
 .recurring-payment-list__filters { display:flex; gap:8px; }
 .recurring-payment-list__filters select { max-width:160px; min-width:0; background:var(--surface,white); border:1px solid #d1e0e5; border-radius:24px; color:var(--muted); padding:8px 10px; font:inherit; font-size:10px; }
 .recurring-payment-list__filters select:last-child { background:#03a8c0; color:white; }
-.recurring-payment-row { --recurring-color:#03a8c0; width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto 16px; gap:20px; align-items:center; padding:15px 16px; background:transparent; border:1px solid #d1e0e5; border-left:4px solid var(--recurring-color); text-align:left; color:var(--text); cursor:pointer; }
+.recurring-payment-row { --recurring-color:#03a8c0; width:100%; display:grid; grid-template-columns:30px minmax(0,1fr) auto 16px; gap:20px; align-items:center; padding:15px 16px; background:transparent; border:1px solid #d1e0e5; border-left:4px solid var(--recurring-color); text-align:left; color:var(--text); cursor:pointer; }
 .recurring-payment-row[data-kind="debt"] { --recurring-color:#f49a12; }
 .recurring-payment-row[data-kind="reminder"] { --recurring-color:#8c5be8; }
 .recurring-payment-row[data-kind="receivable"] { --recurring-color:#17b978; }
 .recurring-payment-row:hover { background:var(--surface-muted,#f6fbfc); }
-.recurring-payment-row span { display:grid; min-width:0; gap:6px; }
+.recurring-payment-row > span { display:grid; min-width:0; gap:6px; }
 .recurring-payment-row strong { font-size:12px; overflow-wrap:anywhere; }
 .recurring-payment-row small { color:var(--muted); font-size:10px; }
 .recurring-payment-row small[data-overdue="true"] { color:#c65424; }
@@ -65042,7 +65036,7 @@ html[data-theme="dark"] .accounts-detail__credit-inline { background: #132933; }
  .recurring-week button { padding:6px; min-height:66px; }
  .recurring-week button span { font-size:8px; }
  .recurring-payment-list header { flex-wrap:wrap; }
- .recurring-payment-row { gap:8px; padding:13px 9px; grid-template-columns:minmax(0,1fr) minmax(70px,100px) 10px; }
+ .recurring-payment-row { gap:8px; padding:13px 9px; grid-template-columns:30px minmax(0,1fr) minmax(70px,100px) 10px; }
  .recurring-payment-row strong { font-size:11px; }
  .recurring-payment-row small { font-size:9px; }
  .recurring-create { width:100%!important; max-height:none!important; overflow:visible!important; padding:20px!important; }

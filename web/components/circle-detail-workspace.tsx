@@ -16,6 +16,7 @@ import {
 } from "./circle-presentation";
 import { createCircleAvatarDataUrl } from "@/lib/circle-photo";
 import { CategoryBrandMark } from "./category-brand-mark";
+import { MerchantLogo } from "./merchant-logo";
 import { readSelectedWorkspaceId } from "@/lib/workspace-selection";
 import type { CircleSummary, CircleExpenseSummary } from "@/lib/circles";
 import { formatCurrencyAmount as money } from "@/lib/currency-format";
@@ -43,6 +44,7 @@ type Row = {
   categoryName?: string | null;
   type: string;
   merchantLogoUrl?: string | null;
+  merchantLogoNameKey?: string;
 };
 type Form = {
   action: string;
@@ -835,17 +837,11 @@ export function CircleDetailWorkspace({
                       .filter((r) => r.type === "expense")
                       .map((r) => (
                         <article key={r.id}>
-                          {r.merchantLogoUrl ? (
-                            avatar(
-                              r.merchantClean ?? r.merchantRaw,
-                              r.merchantLogoUrl,
-                            )
-                          ) : (
-                            <CategoryBrandMark
-                              categoryName={r.categoryName ?? "Other"}
-                              size={32}
-                            />
-                          )}
+                          <MerchantLogo
+                            transaction={r}
+                            size={32}
+                            fallback={<CategoryBrandMark categoryName={r.categoryName ?? "Other"} size={32} />}
+                          />
                           <div className="circle-rows__body">
                             <strong>{r.merchantClean ?? r.merchantRaw}</strong>
                             <small>{displayDate(r.date, format)}</small>

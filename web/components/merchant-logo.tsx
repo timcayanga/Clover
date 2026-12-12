@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { rowBrandArtwork } from "../../shared/row-icon-layout";
 import { asIdentityRecord, merchantIdentityInputKey } from "@/lib/merchant-identity-context";
 import type { MerchantIdentityInput, MerchantIdentityResult } from "@/lib/logo-identity-types";
 
@@ -35,9 +36,20 @@ export function MerchantLogo({ transaction, size = 24, fallback = null }: { tran
     ? result.logoPath : committedLogo;
   if (!src || src === failedPath || !src.startsWith("/assets/") || src.includes("..")) return fallback;
   const name = result?.candidates?.find(c => c.entryId === result.entryId)?.name ?? "Merchant";
-  return <img src={src} alt="" title={result ? `${name} · logo suggestion (${result.confidence}%)` : name}
-    loading="lazy" width={size} height={size} onError={() => setFailedPath(src)}
-    style={{ width: size, height: size, objectFit: "contain", borderRadius: 6, flexShrink: 0 }} />;
+  const artwork = rowBrandArtwork(size);
+  return (
+    <span style={{ width: size, height: size, display: "inline-grid", placeItems: "center", flexShrink: 0 }}>
+      <img src={src} alt="" title={result ? `${name} · logo suggestion (${result.confidence}%)` : name}
+        loading="lazy" width={Math.round(artwork.size)} height={Math.round(artwork.size)} onError={() => setFailedPath(src)}
+        style={{
+          width: artwork.size,
+          height: artwork.size,
+          objectFit: "contain",
+          borderRadius: 6,
+          transform: `translateY(${artwork.translateY}px)`,
+        }} />
+    </span>
+  );
 }
 
 export function MerchantIdentityDetails({ transaction }: { transaction: MerchantIdentityInput }) {
