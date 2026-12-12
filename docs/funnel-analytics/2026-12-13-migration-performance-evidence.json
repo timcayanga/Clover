@@ -1,0 +1,1229 @@
+{
+  "sourceCommit": "46896f824",
+  "node": "v22.24.0",
+  "method": "Synthetic CSV only; full parser then direct parser in fixed order, not randomized. CPU samples are self samples, not inclusive. Host not isolated. No product source changed. All parser output fields hashed for equality; no network calls.",
+  "retainedArtifacts": "/Users/TimCayanga1/Documents/Clover Analytics Evidence/2026-12-13-root-causes",
+  "runs": {
+    "dec13": {
+      "node": "v22.24.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "results": [
+        {
+          "source": "actual",
+          "count": 100,
+          "inputRows": 300,
+          "outputRows": 200,
+          "profile": false,
+          "parse": {
+            "wallMs": 107.38991699999997,
+            "cpuMs": 152.113,
+            "gcMs": 0,
+            "heapDeltaMiB": 15.082656860351562,
+            "rssMiB": 179.84375,
+            "involuntarySwitches": 390,
+            "majorPageFaults": 37
+          },
+          "enrich": {
+            "wallMs": 0.42466699999999946,
+            "cpuMs": 0.438,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.19618988037109375,
+            "rssMiB": 180.265625,
+            "involuntarySwitches": 0,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 41.56320800000003,
+            "cpuMs": 65.867,
+            "gcMs": 0,
+            "heapDeltaMiB": 12.192802429199219,
+            "rssMiB": 181.4375,
+            "involuntarySwitches": 181,
+            "majorPageFaults": 1
+          },
+          "exactOutputDigest": "e972d091e46f55f8e00e9fb06d11e12af93fabdf67f29c58630193d69986c383",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 500,
+          "inputRows": 1500,
+          "outputRows": 1000,
+          "profile": false,
+          "parse": {
+            "wallMs": 244.2795000000001,
+            "cpuMs": 335.599,
+            "gcMs": 0,
+            "heapDeltaMiB": 10.204460144042969,
+            "rssMiB": 184.890625,
+            "involuntarySwitches": 1136,
+            "majorPageFaults": 1
+          },
+          "enrich": {
+            "wallMs": 0.9391249999998763,
+            "cpuMs": 1.49,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.9357833862304688,
+            "rssMiB": 184.9375,
+            "involuntarySwitches": 2,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 175.32108300000004,
+            "cpuMs": 195.458,
+            "gcMs": 0,
+            "heapDeltaMiB": -3.10809326171875,
+            "rssMiB": 189.703125,
+            "involuntarySwitches": 314,
+            "majorPageFaults": 1
+          },
+          "exactOutputDigest": "7afb2f86ac83275c03b855e91b0c0331042dec7df38c8af36043556f18d8c7a4",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 1500,
+          "inputRows": 4500,
+          "outputRows": 3000,
+          "profile": false,
+          "parse": {
+            "wallMs": 739.4168750000001,
+            "cpuMs": 879.049,
+            "gcMs": 0,
+            "heapDeltaMiB": 14.6236572265625,
+            "rssMiB": 211.453125,
+            "involuntarySwitches": 1489,
+            "majorPageFaults": 2
+          },
+          "enrich": {
+            "wallMs": 2.478624999999738,
+            "cpuMs": 5.053,
+            "gcMs": 0,
+            "heapDeltaMiB": 2.4604034423828125,
+            "rssMiB": 211.546875,
+            "involuntarySwitches": 14,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 525.2915830000002,
+            "cpuMs": 582.022,
+            "gcMs": 0,
+            "heapDeltaMiB": 16.998558044433594,
+            "rssMiB": 226.265625,
+            "involuntarySwitches": 840,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "8338e67da9d2600ce976b0fc44c48b50333d50a82749bc742be330b85785d68e",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 3000,
+          "inputRows": 9000,
+          "outputRows": 6000,
+          "profile": false,
+          "parse": {
+            "wallMs": 1430.4922499999998,
+            "cpuMs": 1542.494,
+            "gcMs": 0,
+            "heapDeltaMiB": 15.136581420898438,
+            "rssMiB": 274.265625,
+            "involuntarySwitches": 2201,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 2.898457999999664,
+            "cpuMs": 2.906,
+            "gcMs": 0,
+            "heapDeltaMiB": 4.850685119628906,
+            "rssMiB": 274.796875,
+            "involuntarySwitches": 0,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1028.4252499999993,
+            "cpuMs": 1081.056,
+            "gcMs": 0,
+            "heapDeltaMiB": 21.819610595703125,
+            "rssMiB": 299.328125,
+            "involuntarySwitches": 1472,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "98273dd8005fe6dd5e67f4d030be77b22eda8479114f5d862a6eb2e464ec5d9e",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 1000,
+          "inputRows": 1000,
+          "outputRows": 1000,
+          "profile": false,
+          "parse": {
+            "wallMs": 217.61833300000035,
+            "cpuMs": 222.854,
+            "gcMs": 0,
+            "heapDeltaMiB": -2.376617431640625,
+            "rssMiB": 313.828125,
+            "involuntarySwitches": 404,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 0.7627919999995356,
+            "cpuMs": 1.546,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.9259796142578125,
+            "rssMiB": 313.84375,
+            "involuntarySwitches": 0,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 167.01741599999968,
+            "cpuMs": 174.534,
+            "gcMs": 0,
+            "heapDeltaMiB": 13.682235717773438,
+            "rssMiB": 317.484375,
+            "involuntarySwitches": 270,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "fa752f9cbe9eb5226a2d43fb51e85fcf4aee212a5aa4a01b58ff2362c16f6d04",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 5000,
+          "inputRows": 5000,
+          "outputRows": 5000,
+          "profile": false,
+          "parse": {
+            "wallMs": 1112.3039159999998,
+            "cpuMs": 1172.842,
+            "gcMs": 0,
+            "heapDeltaMiB": 33.93659210205078,
+            "rssMiB": 303.484375,
+            "involuntarySwitches": 2160,
+            "majorPageFaults": 1
+          },
+          "enrich": {
+            "wallMs": 2.5101660000000265,
+            "cpuMs": 5.592,
+            "gcMs": 0,
+            "heapDeltaMiB": 3.557373046875,
+            "rssMiB": 299.640625,
+            "involuntarySwitches": 6,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1012.3614159999997,
+            "cpuMs": 1032.563,
+            "gcMs": 0,
+            "heapDeltaMiB": 30.536277770996094,
+            "rssMiB": 302.328125,
+            "involuntarySwitches": 2126,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "75fb30ae62b2959abe42d5d40e0d70d6765e149f193a4d89ce6c2f64d2a3d669",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 10000,
+          "inputRows": 10000,
+          "outputRows": 10000,
+          "profile": false,
+          "parse": {
+            "wallMs": 2961.1697910000003,
+            "cpuMs": 3150.458,
+            "gcMs": 0,
+            "heapDeltaMiB": -116.10598754882812,
+            "rssMiB": 318.0625,
+            "involuntarySwitches": 9058,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 4.239125000000058,
+            "cpuMs": 4.25,
+            "gcMs": 0,
+            "heapDeltaMiB": 6.949424743652344,
+            "rssMiB": 318.203125,
+            "involuntarySwitches": 0,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 2181.256540999999,
+            "cpuMs": 2192.004,
+            "gcMs": 0,
+            "heapDeltaMiB": 41.17908477783203,
+            "rssMiB": 333.296875,
+            "involuntarySwitches": 5309,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "9f18d8dd91b42b6ca5b45bda0d49a610845165c8429dd49afa14d6a388b4c519",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 3000,
+          "inputRows": 9000,
+          "outputRows": 6000,
+          "profile": true,
+          "parse": {
+            "wallMs": 1921.6845420000009,
+            "cpuMs": 1994.012,
+            "gcMs": 0,
+            "heapDeltaMiB": 27.47801971435547,
+            "rssMiB": 382.109375,
+            "involuntarySwitches": 6368,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 3.262291000000914,
+            "cpuMs": 3.328,
+            "gcMs": 0,
+            "heapDeltaMiB": 4.1693878173828125,
+            "rssMiB": 382.109375,
+            "involuntarySwitches": 7,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1395.1542080000017,
+            "cpuMs": 1407.693,
+            "gcMs": 0,
+            "heapDeltaMiB": 29.131797790527344,
+            "rssMiB": 388.359375,
+            "involuntarySwitches": 3248,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "98273dd8005fe6dd5e67f4d030be77b22eda8479114f5d862a6eb2e464ec5d9e",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 10000,
+          "inputRows": 10000,
+          "outputRows": 10000,
+          "profile": true,
+          "parse": {
+            "wallMs": 2937.3008340000015,
+            "cpuMs": 3005.428,
+            "gcMs": 0,
+            "heapDeltaMiB": 46.20600891113281,
+            "rssMiB": 407.984375,
+            "involuntarySwitches": 10224,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 6.872125000001688,
+            "cpuMs": 14.478,
+            "gcMs": 0,
+            "heapDeltaMiB": -0.5426559448242188,
+            "rssMiB": 410.609375,
+            "involuntarySwitches": 23,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 2181.2561669999996,
+            "cpuMs": 2291.028,
+            "gcMs": 0,
+            "heapDeltaMiB": -147.66490173339844,
+            "rssMiB": 437.078125,
+            "involuntarySwitches": 6195,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "9f18d8dd91b42b6ca5b45bda0d49a610845165c8429dd49afa14d6a388b4c519",
+          "networkCalls": 0
+        }
+      ]
+    },
+    "dec13-profile": {
+      "node": "v22.24.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "results": [
+        {
+          "source": "actual",
+          "count": 3000,
+          "inputRows": 9000,
+          "outputRows": 6000,
+          "profile": true,
+          "parse": {
+            "wallMs": 1569.8305830000002,
+            "cpuMs": 1977.061,
+            "gcMs": 68.79167795181274,
+            "heapDeltaMiB": 25.552200317382812,
+            "rssMiB": 221.96875,
+            "involuntarySwitches": 7494,
+            "majorPageFaults": 41
+          },
+          "enrich": {
+            "wallMs": 7.1974999999997635,
+            "cpuMs": 13.084,
+            "gcMs": 0,
+            "heapDeltaMiB": 5.272758483886719,
+            "rssMiB": 222.4375,
+            "involuntarySwitches": 40,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1103.1760830000003,
+            "cpuMs": 1242.244,
+            "gcMs": 47.98741899430752,
+            "heapDeltaMiB": 25.85784149169922,
+            "rssMiB": 232.140625,
+            "involuntarySwitches": 5832,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "98273dd8005fe6dd5e67f4d030be77b22eda8479114f5d862a6eb2e464ec5d9e",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 10000,
+          "inputRows": 10000,
+          "outputRows": 10000,
+          "profile": true,
+          "parse": {
+            "wallMs": 2599.6667500000003,
+            "cpuMs": 2523.264,
+            "gcMs": 128.2437928467989,
+            "heapDeltaMiB": 54.5843505859375,
+            "rssMiB": 193.390625,
+            "involuntarySwitches": 20258,
+            "majorPageFaults": 9
+          },
+          "enrich": {
+            "wallMs": 6.0775409999996555,
+            "cpuMs": 11.55,
+            "gcMs": 0,
+            "heapDeltaMiB": 7.1527099609375,
+            "rssMiB": 195.484375,
+            "involuntarySwitches": 22,
+            "majorPageFaults": 3
+          },
+          "direct": {
+            "wallMs": 1685.5212079999992,
+            "cpuMs": 1806.845,
+            "gcMs": 75.26445798575878,
+            "heapDeltaMiB": 38.283050537109375,
+            "rssMiB": 251.40625,
+            "involuntarySwitches": 8346,
+            "majorPageFaults": 8
+          },
+          "exactOutputDigest": "9f18d8dd91b42b6ca5b45bda0d49a610845165c8429dd49afa14d6a388b4c519",
+          "networkCalls": 0
+        }
+      ]
+    },
+    "dec13-final": {
+      "node": "v22.24.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "results": [
+        {
+          "source": "actual",
+          "count": 100,
+          "inputRows": 300,
+          "outputRows": 200,
+          "profile": false,
+          "parse": {
+            "wallMs": 124.073125,
+            "cpuMs": 174.422,
+            "gcMs": 4.487210005521774,
+            "heapDeltaMiB": 5.46063232421875,
+            "rssMiB": 181.09375,
+            "involuntarySwitches": 622,
+            "majorPageFaults": 37
+          },
+          "enrich": {
+            "wallMs": 1.6196250000000418,
+            "cpuMs": 1.568,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.1950531005859375,
+            "rssMiB": 181.4375,
+            "involuntarySwitches": 6,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 121.04933299999993,
+            "cpuMs": 127.574,
+            "gcMs": 4.516499996185303,
+            "heapDeltaMiB": -3.145355224609375,
+            "rssMiB": 182.65625,
+            "involuntarySwitches": 711,
+            "majorPageFaults": 1
+          },
+          "exactOutputDigest": "e972d091e46f55f8e00e9fb06d11e12af93fabdf67f29c58630193d69986c383",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 500,
+          "inputRows": 1500,
+          "outputRows": 1000,
+          "profile": false,
+          "parse": {
+            "wallMs": 238.65204199999994,
+            "cpuMs": 293.101,
+            "gcMs": 8.665582969784737,
+            "heapDeltaMiB": 5.278953552246094,
+            "rssMiB": 188.59375,
+            "involuntarySwitches": 542,
+            "majorPageFaults": 1
+          },
+          "enrich": {
+            "wallMs": 1.0950419999999212,
+            "cpuMs": 5.653,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.9371795654296875,
+            "rssMiB": 188.734375,
+            "involuntarySwitches": 110,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 185.02045799999996,
+            "cpuMs": 245.388,
+            "gcMs": 9.11341904103756,
+            "heapDeltaMiB": -7.4600982666015625,
+            "rssMiB": 191.109375,
+            "involuntarySwitches": 1016,
+            "majorPageFaults": 1
+          },
+          "exactOutputDigest": "7afb2f86ac83275c03b855e91b0c0331042dec7df38c8af36043556f18d8c7a4",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 1500,
+          "inputRows": 4500,
+          "outputRows": 3000,
+          "profile": false,
+          "parse": {
+            "wallMs": 663.0249999999999,
+            "cpuMs": 793.929,
+            "gcMs": 25.80241197347641,
+            "heapDeltaMiB": 13.86773681640625,
+            "rssMiB": 206.671875,
+            "involuntarySwitches": 1295,
+            "majorPageFaults": 1
+          },
+          "enrich": {
+            "wallMs": 1.4383339999999407,
+            "cpuMs": 3.335,
+            "gcMs": 0,
+            "heapDeltaMiB": 2.4602890014648438,
+            "rssMiB": 206.75,
+            "involuntarySwitches": 5,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 473.0127500000003,
+            "cpuMs": 523.284,
+            "gcMs": 19.699337050318718,
+            "heapDeltaMiB": 16.292251586914062,
+            "rssMiB": 221.421875,
+            "involuntarySwitches": 929,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "8338e67da9d2600ce976b0fc44c48b50333d50a82749bc742be330b85785d68e",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 3000,
+          "inputRows": 9000,
+          "outputRows": 6000,
+          "profile": false,
+          "parse": {
+            "wallMs": 1290.6751669999999,
+            "cpuMs": 1388.281,
+            "gcMs": 56.54279491305351,
+            "heapDeltaMiB": 14.961189270019531,
+            "rssMiB": 255.109375,
+            "involuntarySwitches": 2454,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 2.8576670000002196,
+            "cpuMs": 2.857,
+            "gcMs": 0,
+            "heapDeltaMiB": 4.8231964111328125,
+            "rssMiB": 255.65625,
+            "involuntarySwitches": 3,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1145.2227080000002,
+            "cpuMs": 1021.028,
+            "gcMs": 62.269625052809715,
+            "heapDeltaMiB": 21.00910186767578,
+            "rssMiB": 250.796875,
+            "involuntarySwitches": 3438,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "98273dd8005fe6dd5e67f4d030be77b22eda8479114f5d862a6eb2e464ec5d9e",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 1000,
+          "inputRows": 1000,
+          "outputRows": 1000,
+          "profile": false,
+          "parse": {
+            "wallMs": 196.43566699999974,
+            "cpuMs": 199.812,
+            "gcMs": 9.105664998292923,
+            "heapDeltaMiB": -2.5315017700195312,
+            "rssMiB": 274.703125,
+            "involuntarySwitches": 437,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 0.6668749999998909,
+            "cpuMs": 0.67,
+            "gcMs": 0,
+            "heapDeltaMiB": 0.9259414672851562,
+            "rssMiB": 274.734375,
+            "involuntarySwitches": 0,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 151.44958300000053,
+            "cpuMs": 160.677,
+            "gcMs": 7.56150096654892,
+            "heapDeltaMiB": 13.449287414550781,
+            "rssMiB": 279.09375,
+            "involuntarySwitches": 419,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "fa752f9cbe9eb5226a2d43fb51e85fcf4aee212a5aa4a01b58ff2362c16f6d04",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 5000,
+          "inputRows": 5000,
+          "outputRows": 5000,
+          "profile": false,
+          "parse": {
+            "wallMs": 972.9837499999994,
+            "cpuMs": 1025.574,
+            "gcMs": 47.12074902653694,
+            "heapDeltaMiB": 19.269554138183594,
+            "rssMiB": 299.0625,
+            "involuntarySwitches": 2583,
+            "majorPageFaults": 1
+          },
+          "enrich": {
+            "wallMs": 1.8988749999998618,
+            "cpuMs": 1.914,
+            "gcMs": 0,
+            "heapDeltaMiB": 3.5517349243164062,
+            "rssMiB": 299.28125,
+            "involuntarySwitches": 2,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 729.3738749999993,
+            "cpuMs": 754.384,
+            "gcMs": 37.04237402975559,
+            "heapDeltaMiB": 29.15607452392578,
+            "rssMiB": 321.9375,
+            "involuntarySwitches": 1420,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "75fb30ae62b2959abe42d5d40e0d70d6765e149f193a4d89ce6c2f64d2a3d669",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 10000,
+          "inputRows": 10000,
+          "outputRows": 10000,
+          "profile": false,
+          "parse": {
+            "wallMs": 5259.656,
+            "cpuMs": 4242.592,
+            "gcMs": 193.6612110286951,
+            "heapDeltaMiB": -112.28319549560547,
+            "rssMiB": 333.125,
+            "involuntarySwitches": 29441,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 14.101292000001195,
+            "cpuMs": 23.029,
+            "gcMs": 0,
+            "heapDeltaMiB": 7.164237976074219,
+            "rssMiB": 333.109375,
+            "involuntarySwitches": 77,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 4577.037542,
+            "cpuMs": 3370.808,
+            "gcMs": 180.266587048769,
+            "heapDeltaMiB": 45.13367462158203,
+            "rssMiB": 324.140625,
+            "involuntarySwitches": 21058,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "9f18d8dd91b42b6ca5b45bda0d49a610845165c8429dd49afa14d6a388b4c519",
+          "networkCalls": 0
+        },
+        {
+          "source": "actual",
+          "count": 3000,
+          "inputRows": 9000,
+          "outputRows": 6000,
+          "profile": true,
+          "parse": {
+            "wallMs": 4708.770457999999,
+            "cpuMs": 3566.818,
+            "gcMs": 148.34166790544987,
+            "heapDeltaMiB": 23.93714141845703,
+            "rssMiB": 389.125,
+            "involuntarySwitches": 23013,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 8.484749999999622,
+            "cpuMs": 7.192,
+            "gcMs": 0,
+            "heapDeltaMiB": 4.169731140136719,
+            "rssMiB": 389.125,
+            "involuntarySwitches": 39,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 5538.463791999999,
+            "cpuMs": 2600.77,
+            "gcMs": 162.80412702262402,
+            "heapDeltaMiB": 26.778793334960938,
+            "rssMiB": 121,
+            "involuntarySwitches": 20010,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "98273dd8005fe6dd5e67f4d030be77b22eda8479114f5d862a6eb2e464ec5d9e",
+          "networkCalls": 0
+        },
+        {
+          "source": "ynab",
+          "count": 10000,
+          "inputRows": 10000,
+          "outputRows": 10000,
+          "profile": true,
+          "parse": {
+            "wallMs": 2828.3489999999983,
+            "cpuMs": 2495.241,
+            "gcMs": 155.0071729272604,
+            "heapDeltaMiB": -211.46581268310547,
+            "rssMiB": 378.875,
+            "involuntarySwitches": 11788,
+            "majorPageFaults": 0
+          },
+          "enrich": {
+            "wallMs": 6.852666999999201,
+            "cpuMs": 13.354,
+            "gcMs": 0,
+            "heapDeltaMiB": 7.123008728027344,
+            "rssMiB": 379.109375,
+            "involuntarySwitches": 36,
+            "majorPageFaults": 0
+          },
+          "direct": {
+            "wallMs": 1496.1532499999958,
+            "cpuMs": 1617.693,
+            "gcMs": 72.7308778911829,
+            "heapDeltaMiB": -49.33562469482422,
+            "rssMiB": 401.984375,
+            "involuntarySwitches": 4229,
+            "majorPageFaults": 0
+          },
+          "exactOutputDigest": "9f18d8dd91b42b6ca5b45bda0d49a610845165c8429dd49afa14d6a388b4c519",
+          "networkCalls": 0
+        }
+      ]
+    }
+  },
+  "selfSampleBreakdown": {
+    "actual": {
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts": {
+        "hits": 923,
+        "percent": 28.123095673369896
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts": {
+        "hits": 691,
+        "percent": 21.05423522242535
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/indonesian-financial-text.ts": {
+        "hits": 454,
+        "percent": 13.833028641072517
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts": {
+        "hits": 346,
+        "percent": 10.542352224253504
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/korean-financial-text.ts": {
+        "hits": 273,
+        "percent": 8.318098720292504
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/app-migration-import.ts": {
+        "hits": 227,
+        "percent": 6.916514320536258
+      },
+      "(garbage collector)": {
+        "hits": 119,
+        "percent": 3.6258379037172457
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/financial-identity-detection.ts": {
+        "hits": 81,
+        "percent": 2.4680073126142594
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/europe-merchant-corpus.ts": {
+        "hits": 74,
+        "percent": 2.254722730042657
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/uk-merchant-corpus.ts": {
+        "hits": 32,
+        "percent": 0.9750152346130408
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/korean-investment-table.ts": {
+        "hits": 25,
+        "percent": 0.7617306520414382
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/actual-migration-splits.ts": {
+        "hits": 19,
+        "percent": 0.578915295551493
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-engine.ts": {
+        "hits": 6,
+        "percent": 0.18281535648994515
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/indonesian-merchant-context.ts": {
+        "hits": 5,
+        "percent": 0.15234613040828762
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/eastwest-transfer-proof.ts": {
+        "hits": 2,
+        "percent": 0.06093845216331505
+      },
+      "RegExp: \\r?\\n": {
+        "hits": 2,
+        "percent": 0.06093845216331505
+      },
+      "node:internal/util": {
+        "hits": 2,
+        "percent": 0.06093845216331505
+      },
+      "node:inspector": {
+        "hits": 1,
+        "percent": 0.030469226081657527
+      }
+    },
+    "ynab": {
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts": {
+        "hits": 567,
+        "percent": 28.37837837837838
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/indonesian-financial-text.ts": {
+        "hits": 337,
+        "percent": 16.866866866866868
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts": {
+        "hits": 306,
+        "percent": 15.315315315315315
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts": {
+        "hits": 263,
+        "percent": 13.163163163163164
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/korean-financial-text.ts": {
+        "hits": 206,
+        "percent": 10.31031031031031
+      },
+      "(garbage collector)": {
+        "hits": 128,
+        "percent": 6.406406406406407
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/app-migration-import.ts": {
+        "hits": 91,
+        "percent": 4.554554554554555
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/financial-identity-detection.ts": {
+        "hits": 46,
+        "percent": 2.3023023023023024
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/europe-merchant-corpus.ts": {
+        "hits": 21,
+        "percent": 1.0510510510510511
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/korean-investment-table.ts": {
+        "hits": 16,
+        "percent": 0.8008008008008008
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/uk-merchant-corpus.ts": {
+        "hits": 7,
+        "percent": 0.35035035035035034
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/transaction-tags.ts": {
+        "hits": 3,
+        "percent": 0.15015015015015015
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-engine.ts": {
+        "hits": 3,
+        "percent": 0.15015015015015015
+      },
+      "node:inspector": {
+        "hits": 1,
+        "percent": 0.05005005005005005
+      },
+      "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/eastwest-transfer-proof.ts": {
+        "hits": 1,
+        "percent": 0.05005005005005005
+      },
+      "memoryUsage": {
+        "hits": 1,
+        "percent": 0.05005005005005005
+      },
+      "node:internal/util": {
+        "hits": 1,
+        "percent": 0.05005005005005005
+      }
+    }
+  },
+  "hotspots": {
+    "actual": [
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "220",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts",
+          "lineNumber": 1,
+          "columnNumber": 53402
+        },
+        "percent": 5.6368068251066425,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/merchant-labels.ts",
+          "line": 2669,
+          "column": 40,
+          "name": null,
+          "code": "  const anyMatch = rule.patterns?.some((pattern) => pattern.test(normalized) || pattern.test(compact)) ?? false;"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "220",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts",
+          "lineNumber": 1,
+          "columnNumber": 53402
+        },
+        "percent": 5.423522242535039,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/merchant-labels.ts",
+          "line": 2669,
+          "column": 40,
+          "name": null,
+          "code": "  const anyMatch = rule.patterns?.some((pattern) => pattern.test(normalized) || pattern.test(compact)) ?? false;"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "246",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts",
+          "lineNumber": 1,
+          "columnNumber": 1237
+        },
+        "percent": 4.936014625228519,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/data-qa-banks.ts",
+          "line": 1,
+          "column": 22,
+          "name": null,
+          "code": "const normalizeKey = (value: string) =>"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "(garbage collector)",
+          "scriptId": "0",
+          "url": "",
+          "lineNumber": -1,
+          "columnNumber": -1
+        },
+        "percent": 3.6258379037172457,
+        "original": null
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "246",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts",
+          "lineNumber": 1,
+          "columnNumber": 1237
+        },
+        "percent": 2.9859841560024374,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/data-qa-banks.ts",
+          "line": 1,
+          "column": 22,
+          "name": null,
+          "code": "const normalizeKey = (value: string) =>"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 61180
+        },
+        "percent": 2.9250457038391224,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 1463,
+          "column": 22,
+          "name": null,
+          "code": "  candidates.forEach((candidate) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 28746
+        },
+        "percent": 2.224253503960999,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 800,
+          "column": 35,
+          "name": null,
+          "code": "const canonicalStructuredHeader = (value: string) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 80460
+        },
+        "percent": 2.1023765996343693,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 1951,
+          "column": 15,
+          "name": null,
+          "code": "  rows.forEach((headers, headerIndex) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 28746
+        },
+        "percent": 1.9195612431444242,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 800,
+          "column": 35,
+          "name": null,
+          "code": "const canonicalStructuredHeader = (value: string) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "220",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts",
+          "lineNumber": 1,
+          "columnNumber": 54705
+        },
+        "percent": 1.675807434491164,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/merchant-labels.ts",
+          "line": 2711,
+          "column": 37,
+          "name": null,
+          "code": "export const summarizeMerchantText = (value: string, institution?: string | null) => {"
+        }
+      }
+    ],
+    "ynab": [
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "246",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts",
+          "lineNumber": 1,
+          "columnNumber": 1237
+        },
+        "percent": 6.456456456456457,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/data-qa-banks.ts",
+          "line": 1,
+          "column": 22,
+          "name": null,
+          "code": "const normalizeKey = (value: string) =>"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "(garbage collector)",
+          "scriptId": "0",
+          "url": "",
+          "lineNumber": -1,
+          "columnNumber": -1
+        },
+        "percent": 6.406406406406407,
+        "original": null
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "220",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts",
+          "lineNumber": 1,
+          "columnNumber": 53402
+        },
+        "percent": 4.704704704704705,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/merchant-labels.ts",
+          "line": 2669,
+          "column": 40,
+          "name": null,
+          "code": "  const anyMatch = rule.patterns?.some((pattern) => pattern.test(normalized) || pattern.test(compact)) ?? false;"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "246",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/data-qa-banks.ts",
+          "lineNumber": 1,
+          "columnNumber": 1237
+        },
+        "percent": 4.354354354354355,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/data-qa-banks.ts",
+          "line": 1,
+          "column": 22,
+          "name": null,
+          "code": "const normalizeKey = (value: string) =>"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "220",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/merchant-labels.ts",
+          "lineNumber": 1,
+          "columnNumber": 53402
+        },
+        "percent": 3.5035035035035036,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/merchant-labels.ts",
+          "line": 2669,
+          "column": 40,
+          "name": null,
+          "code": "  const anyMatch = rule.patterns?.some((pattern) => pattern.test(normalized) || pattern.test(compact)) ?? false;"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 28746
+        },
+        "percent": 2.6026026026026026,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 800,
+          "column": 35,
+          "name": null,
+          "code": "const canonicalStructuredHeader = (value: string) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 80460
+        },
+        "percent": 2.4024024024024024,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 1951,
+          "column": 15,
+          "name": null,
+          "code": "  rows.forEach((headers, headerIndex) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 28746
+        },
+        "percent": 2.4024024024024024,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 800,
+          "column": 35,
+          "name": null,
+          "code": "const canonicalStructuredHeader = (value: string) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 61180
+        },
+        "percent": 2.2522522522522523,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 1463,
+          "column": 22,
+          "name": null,
+          "code": "  candidates.forEach((candidate) => {"
+        }
+      },
+      {
+        "frame": {
+          "functionName": "",
+          "scriptId": "206",
+          "url": "file:///Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance%20Manager/web/lib/import-parser.ts",
+          "lineNumber": 1,
+          "columnNumber": 35519
+        },
+        "percent": 2.2022022022022023,
+        "original": {
+          "source": "/Users/TimCayanga1/.codex/worktrees/funnel-reporting/Finance Manager/web/lib/import-parser.ts",
+          "line": 885,
+          "column": 34,
+          "name": null,
+          "code": "const scoreStructuredHeaderRow = (headers: string[]) => {"
+        }
+      }
+    ]
+  }
+}
