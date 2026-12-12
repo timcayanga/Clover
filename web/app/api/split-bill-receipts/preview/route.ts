@@ -1,3 +1,4 @@
+import { corroboratedQuantitySale, fiscalRegisterSale, pesoFuelSale, salesHeaderDate, skuHeaderFields, visualUnitRegister } from "@/lib/receipt-fiscal-register";
 import {pesoTransitFare, matchPieceBasket, boundedFiscalBasket, type PieceBasket} from "../../../../../shared/ph-receipt-sections";
 import { type ReceiptFieldRegion, receiptContentRegion, receiptFieldRoute, receiptFieldPage, receiptFieldPixels, applyFieldText, scopedRegisterLabels, scopedReceiptResult } from "@/lib/receipt-field-route";
 import { preserveReceiptSections } from "../../../../../shared/receipt-section-evidence";
@@ -591,7 +592,8 @@ export async function POST(request: Request) {
               (/\b(?:total|subtotal|balance|due)\b/i.test(otherText) ? null : incompleteOrder(preview, rawTable))
             : null;
           const table = !devicePreview && preview ? printedMenu(preview, rawTable, false) ?? pairedMenuPrint(preview, rawTable, phone ?? deviceRead?.spelling) : null;
-          const paired = partial ?? table ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
+          const fiscal = !devicePreview && !direct && !partial && preview ? fiscalRegisterSale(preview,rawTable) ?? pesoFuelSale(preview,rawTable) : null;
+          const paired = fiscal ?? partial ?? table ?? printed ?? (offlineSync && !devicePreview && preview ? pairedRegisterExtensions(preview, witness) ?? pairedPrintedTable(preview, witness) : null);
           const postage = offlineSync && !devicePreview && preview ? pairedPostage(preview,rawTable,otherText) : null;
           const menu = offlineSync && !devicePreview && preview ? pricedMenu(preview,rawTable,otherText) : null;
           const cashItems = offlineSync && !devicePreview && preview ? cashWithModifiers(preview, rawTable) : null;
@@ -908,6 +910,7 @@ export async function POST(request: Request) {
               visual.reduce((sum,row)=>sum+Math.round(row.amount*100),0) === Math.round(Number(skuPreview.total)*100);
             const items = skuRows.map((item,i)=>({...item,amount:item.amount ?? (matches ? visual[i].amount.toFixed(2) : null)}));
             preview = {...preview, total:skuPreview.total, items, requiresReview:true, itemAmountsNeedReview:true};
+            preview = skuHeaderFields(preview,deviceRead?.skuTextRows ?? [],corroboration);
           }
           const cashSale = deviceRead?.cashSale;
           if (cashSale && !fieldScoped && !preview.invoiceSuggestion && !preview.currencyWarning &&
@@ -921,6 +924,15 @@ export async function POST(request: Request) {
               preview.currency === "PHP" && !preview.discount && !preview.tip && !preview.serviceCharge) {
             const goods = boundedFiscalBasket(preview.items,preview.total,deviceRead.fiscalRows);
             if (goods) preview = {...preview,items:goods,requiresReview:true,itemAmountsNeedReview:true};
+          }
+          if (!fieldScoped && !partial && corroboration) preview = visualUnitRegister(preview,rawTable,otherText,corroboration) ?? corroboratedQuantitySale(preview,rawTable,corroboration) ?? preview;
+          if (offlineSync && preview.currency === "PHP" && !preview.invoiceSuggestion && !preview.currencyWarning) {
+            // Derive the header date from the complete optical input even when
+            // the visual reader was only asked for the item table.
+            const date = salesHeaderDate(rawTable);
+            if (date && (!corroboration?.transaction_date || fieldScoped || date === corroboration.transaction_date))
+              preview = {...preview, billDate:date + "T00:00:00.000Z", disputedSaleDate:false,
+                sectionEvidence:{...preview.sectionEvidence, currency:"PHP", date}};
           }
           const result = { ...draftMeta, preview, readyForReviewableBill:!preview.invoiceSuggestion && completeChargedReceipt(preview) && canSaveReceiptForReview(preview),
             reliableForScopedSplit:Boolean(preview.billDate && preview.total && !preview.requiresReview &&

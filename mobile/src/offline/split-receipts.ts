@@ -374,7 +374,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/expir|valid until|printed on|permit|accredit|issued on|due date/i.test(
+        !/expir|valid until|printed on|permit|accredit|date acc\.|(?:ptu|acc)\.? date issued|issued on|due date/i.test(
           line,
         ),
     )
@@ -448,7 +448,7 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       ? old.date
       : p.disputedSaleDate
         ? (p.alternateOpticalDate && p.requiresReview && scanDate ? scanDate : row.date)
-        : printedDate ||
+        : (scanDate && p.sectionEvidence?.date === scanDate ? scanDate : printedDate) ||
         (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even

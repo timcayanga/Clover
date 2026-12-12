@@ -160,7 +160,7 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
       }
       const skuRows = preview.total && pesoSkuLines(optical.wordRows.map(row => row.text),preview.total);
       if (skuRows && !preview.currencyWarning && JSON.stringify(skuRows) === JSON.stringify(preview.items)) {
-        return {verified:null,suggestion:preview,skuRows};
+        return {verified:null,suggestion:preview,skuRows,skuTextRows:optical.wordRows.map(row => row.text)};
       }
       const cashSale = printedCashSale(optical.wordRows.map(row => row.text.trim()));
       if (cashSale && preview.total === cashSale.total && JSON.stringify(preview.items) === JSON.stringify(cashSale.items)) {

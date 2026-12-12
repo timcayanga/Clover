@@ -100,6 +100,7 @@ export function pesoSkuLines(rows: string[], total: string) {
   const start = rows.findIndex(row => /^[\dC]\d{9,13}\s+\S/i.test(row));
   if (start < 0 || !count || +count[1] > 100) return null;
   const items: {description:string; amount:string | null}[] = [];
+  const disputed: {index:number; unit:string; extension:string}[] = [];
   let units = 0;
   for (let i=start; i<due && /^[\dC]\d{9,13}\s+\S/i.test(rows[i]); i+=2) {
     const description = rows[i].replace(/^[\dC]\d{9,13}\s+/i,"").trim();
@@ -109,12 +110,27 @@ export function pesoSkuLines(rows: string[], total: string) {
     if (!quantity || quantity > 100 || Number(extension[3]) <= 0) return null;
     units += quantity;
     const valid = !extension[2] || Math.round(Number(extension[2])*100)*quantity === Math.round(Number(extension[3])*100);
+    if (!valid && quantity === 1) disputed.push({index:items.length,unit:extension[2],extension:extension[3]});
     items.push({description,amount:valid ? extension[3] : null});
   }
   if (units !== +count[1] || !items.length || !items.some(item=>item.amount)) return null;
   const sum = items.reduce((n,row)=>n+Math.round(Number(row.amount)*100),0);
   const target = Math.round(Number(total)*100);
   if (items.some(row=>row.amount===null) ? sum >= target : sum !== target) return null;
+  // For one unit the register prints the same price twice. A unique residue
+  // can resolve different damaged digits if every digit survives in one of
+  // those readings and the remaining basket has independent cash proof.
+  if (disputed.length === 1 && items.filter(item => item.amount === null).length === 1 &&
+      rows.some(row => /^total discount\s+0\.00$/i.test(row)) &&
+      !rows.some(row => /(?:fee|surcharge|deposit|coupon|saving|service charge|rounding|tip)\b/i.test(row) || (/discount/i.test(row) && !/^total discount\s+0\.00$/i.test(row)))) {
+    const {index,unit,extension} = disputed[0];
+    const value = ((target-sum)/100).toFixed(2);
+    const differsOnce = (s:string) => s.length === value.length &&
+      [...s].filter((ch,i) => ch !== value[i]).length === 1;
+    if (differsOnce(unit) && differsOnce(extension) &&
+        [...value].every((ch,i) => ch === unit[i] || ch === extension[i]))
+      items[index].amount = value;
+  }
   return items;
 }
 

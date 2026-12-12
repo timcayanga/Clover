@@ -242,3 +242,50 @@ const validityOnly = singleReadReceiptPreview(
 assert.equal(validityOnly.billDate, null);
 assert.equal(validityOnly.disputedSaleDate, true);
 assert.ok(!validityOnly.items.some(item => item.description === "Zero-Rated Sales"));
+
+const redundantPrice = skuRows.flatMap(row => row.startsWith("Total Ptp") ? ["Total Discount 0.00",row] : [row.replace("50.00 55.00","50.80 53.00")]);
+assert.equal(pesoSkuLines(redundantPrice,"85.00")?.[1].amount,"50.00");
+assert.equal(pesoSkuLines(redundantPrice.map(row => row.replace("53.00","50.90")),"85.00")?.[1].amount,null);
+assert.equal(pesoSkuLines([...redundantPrice,"Service charge 1.00"],"85.00")?.[1].amount,null);
+
+import { salesHeaderDate } from "../lib/receipt-fiscal-register";
+const datedTill = ["SALES INVOICE","SI#: 421","DATE: 4/5/2025 TIME: 1:34:00 PM",
+  "QTY DESCRIPTION AMOUNT","1 BREAD 25.00","ACC VALID UNTIL: 12/31/2026","PTU DATE ISSUED: 11/19/2017"].join("\n");
+assert.equal(salesHeaderDate(datedTill,"2025-04-05"),"2025-04-05");
+assert.equal(salesHeaderDate(datedTill,"2017-11-19"),null);
+assert.equal(salesHeaderDate(datedTill.replace("12/31","31/12"),"2025-04-05"),null);
+assert.equal(salesHeaderDate(datedTill.replace("4/5","2/30"),"2025-03-02"),null);
+assert.equal(salesHeaderDate(datedTill.replace("DATE: 4/5","PTU DATE ISSUED: 4/5"),"2025-04-05"),null);
+
+import { fiscalRegisterSale, pesoFuelSale } from "../lib/receipt-fiscal-register";
+const marketPrint = ["ISLAND MARKET","MANILA PHILIPPINES","VAT REG TIN 111-222-333","QTY DESCRIPTION(S) PRICE",
+  "2 DRIED MANGO 80.00V","@ 40.00","2 ITEM(S)","TOTAL 80.00","CASH 100.00","CHANGE 20.00",
+  "VAT SALE: 71.43","VAT-EXEMPT SALE: 0.00","VAT ZERO-RATED SALE: 0.00","TOTAL SALE: 80.00","12% VAT: 8.57",
+  "THANK YOU FOR CHOOSING ISLAND MARKET","FINAL PERMIT TO USE NUMBER","DATE ISSUED: 01/17/2024",
+  "DATE OF PURCHASE","06/08/2025 10:20:00 AM"].join("\n");
+const baseSale = {...singleReadReceiptPreview(marketPrint,"PHP"),invoiceSuggestion:null,total:null,currencyWarning:null};
+assert.equal(fiscalRegisterSale(baseSale,marketPrint)?.billDate?.slice(0,10),"2025-06-08");
+assert.equal(fiscalRegisterSale(baseSale,marketPrint)?.items[0].amount,"80.00");
+assert.equal(fiscalRegisterSale(baseSale,marketPrint.replace("CASH 100","CASH 110")),null);
+assert.equal(fiscalRegisterSale(baseSale,marketPrint.replace("@ 40","@ 45")),null);
+assert.equal(fiscalRegisterSale(baseSale,marketPrint.replace("01/17","01/07")),null);
+const fuelPrint = ["COAST - NORTH","OPERATOR: COAST FUELS","Philippines","RETAIL SALE OF AUTOMOTIVE FUEL","VAT Registered",
+  "06/20/2025 3:45 PM","02-DIESEL","2.000L x 60.00 P/L VAT P120.00","Sale Total P120.00","CASH P120.00","TOTAL INVOICE P120.00",
+  "TOTAL VOLUME 2.000L","VATable Sale P107.14","VAT Amount P12.86"].join("\n");
+assert.equal(pesoFuelSale(baseSale,fuelPrint)?.items[0].description,"02-DIESEL");
+assert.equal(pesoFuelSale(baseSale,fuelPrint.replace("P107.14","P108.14")),null);
+assert.equal(pesoFuelSale(baseSale,fuelPrint.replace("2.000L x","2.900L x")),null);
+
+import { corroboratedQuantitySale } from "../lib/receipt-fiscal-register";
+const bulkSale = ["ISLAND RETAIL","VAT REG. TIN: 123-456-789-00000","QUEZON CITY","SALES INVOICE",
+  "SI#: 432","DATE: 4/5/2025 TIME: 2:03:00 PM","QTY DESCRIPTION AMOUNT",
+  "10 Manila Paper 1,120.00","SP#C4 @P112.00ea","Total QTY: 10","AMOUNT DUE: 1.120.00",
+  "Cash: 1,500.00","Change: 380.00","VATABLE SALE: 1,000.00","VAT AMOUNT: 120.00",
+  "VAT EXEMPT SALE: 0.00","ZERO RATED SALE: 0.00","PTU DATE ISSUED: 01/19/2017"].join("\n");
+const visualSale = {currency:null,merchant_raw:"ISLAND RETAIL",transaction_date:"2025-04-05",total:1120,
+  line_items:[{description:"Manila Paper",unit_price:112,quantity:10,amount:1120,confidence_score:90}]};
+const checkedSale = {...baseSale,backupParser:{model:"test",schemaValidated:true,confidence:90,promptVersion:"test",reason:"test"}};
+assert.equal(corroboratedQuantitySale(checkedSale,bulkSale,visualSale)?.items[0].description,"Manila Paper SP#C4");
+assert.equal(corroboratedQuantitySale(checkedSale,bulkSale.replace("380.00","381.00"),visualSale),null);
+assert.equal(corroboratedQuantitySale(checkedSale,bulkSale,{...visualSale,currency:"USD"}),null);
+assert.equal(corroboratedQuantitySale(checkedSale,bulkSale.replace("QTY: 10","QTY: 11"),visualSale),null);
