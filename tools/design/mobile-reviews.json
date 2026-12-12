@@ -298,5 +298,17 @@
     "digest": "a8efa4171d03bba675014bce82eb8138d066990408f2c5aecf71d44e2196718d",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+  },
+  "shared/row-icon-layout.ts": {
+    "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "matchesDesign": true,
+    "check": "Shared mark geometry matches the visible category tile in phone and tablet layouts."
+  },
+  "mobile/src/merchant-logo.tsx": {
+    "digest": "55dedc472988827aad4b05275e6718d264e6a4e74e2aaf6ab855f680fba2f9c7",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "matchesDesign": true,
+    "check": "Reviewed light and dark iOS and Android references. The visible raster and SVG logo share category tile size and alignment inside the existing row slot."
   }
 }

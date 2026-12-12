@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "076d998484036d6ff3c853a8d73d2c85321cb7733d2bcc855af57e4ff1e48a9b",
-    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
+    "digest": "d294f7502fd2c2b49fb5e8b9cf407a73fa8e9280af569db8a6ad62e16cd1f441",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
     "matchesDesign": true,
-    "check": "Restored the circular teal Add Transaction control with a white plus and shadow in the approved light and dark dock, including the compact variant."
+    "check": "Reserves one icon column in the Recurring row on desktop and compact web so its label, amount and chevron follow in order. Uses the same compact slot in Transactions and removes the extra dark theme category backing in account history."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -132,10 +132,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "web/components/circle-detail-workspace.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Supplies the expense total to the existing shared allocation grid. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "b3d760a18865e339e56eb2f91d2b915a3a22787100ff89afb1f7cc4d206498d8",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "digest": "debd3858872f08847d59a89d593cc8b104e016e08da2420529ef3e97f6a08e26",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "matchesDesign": true,
+    "check": "Uses the approved shared merchant row mark in the existing 32px Circles transaction picker slot, including the category fallback."
   },
   "web/components/split-bill-entry.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Adds instructions and payer selection in the existing modal. Chromium checked the four editor contexts with simulated preview. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
@@ -172,5 +172,23 @@
     "digest": "5388c50f8fe1eff83e4b847ff4c8d0e7db802aab687eb38121603a2aa1bc8935",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+  },
+  "shared/row-icon-layout.ts": {
+    "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
+    "matchesDesign": true,
+    "check": "Shared icon artwork uses 80% of its existing slot with a 5% upward offset to match the visible category tile."
+  },
+  "web/components/merchant-logo.tsx": {
+    "digest": "7f2984fa48ac8234348114f5a54539f3bd08325efffb05c0c2c90a46dd8a5a74",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=146-453",
+    "matchesDesign": true,
+    "check": "Reviewed the 24px desktop and 20px mobile web slots. Preserves logo proportions and aligns visible artwork with the category tile."
+  },
+  "web/components/recurring-dashboard.tsx": {
+    "digest": "9cfbd8a9d7a1e1fb4bc03b49892a3f32ca72b8e6cbb53b863b7bc85366d14769",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
+    "matchesDesign": true,
+    "check": "Applies shared transaction mark geometry to bank and category artwork in the existing 30px Recurring row slot."
   }
 }
