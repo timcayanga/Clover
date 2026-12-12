@@ -1,3 +1,4 @@
+import * as resetHelpers from "../../shared/auth-reset-recovery.ts";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,9 +15,12 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../../shared/auth
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function harness(active, fails = false, bootstrapError = active, mode = "sign-in", recovery, signInFixture, startSSOFlow, signUpFixture) {
   const calls = [], telemetry = [], states = [], exports = {}; let index = 0;
+  let clock = 1_000_000, intervalTick = () => {};
+  const resetState = resetHelpers.createAuthResetRecovery(() => clock);
+  if (signInFixture && !signInFixture.id) signInFixture.id = 'reset-attempt';
   const session = { error: bootstrapError ? 'Unable to load your account.' : '', refresh: () => calls.push('retry'), signOut: async () => { calls.push('sign-out'); if (fails) throw new Error('Offline'); } };
-  vm.runInNewContext(code, { exports, Error, require: name => {
-    if (name === 'react') return { useEffect() {}, useRef: value => { const i = index++; return states[i] ??= { current: value }; }, useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; } };
+  vm.runInNewContext(code, { exports, Error, setInterval: fn => { intervalTick = fn; return 1; }, clearInterval() {}, require: name => {
+    if (name === 'react') return { useEffect(fn) { fn(); }, useRef: value => { const i = index++; return states[i] ??= { current: value }; }, useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; } };
     if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' };
     if (name === 'react-native') return { Platform: { OS: signInFixture ? 'android' : 'ios' }, ...Object.fromEntries(['ActivityIndicator', 'Image', 'View', 'KeyboardAvoidingView', 'Pressable', 'Switch'].map(n => [n,n])) };
     if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => ({ top: 50, bottom: 34 }) };
@@ -24,6 +28,8 @@ function harness(active, fails = false, bootstrapError = active, mode = "sign-in
     if (name === '@clerk/expo') return { useSignIn: () => ({ signIn: signInFixture ?? { password: async () => ({error:{errors:[{code:'session_exists',message:'Already signed in'}]}}) } }), useSignUp: () => ({ signUp: signUpFixture ?? {} }) };
     if (name === '@clerk/expo/apple') return { useSignInWithApple: () => ({startAppleAuthenticationFlow: startSSOFlow}) };
     if (name === '@clerk/expo/experimental') return { useSSO: () => ({startSSOFlow}) };
+    if (name === '../../shared/auth-reset-recovery') return { ...resetHelpers, authResetRecovery: () => resetState };
+    if (name === '../src/api-base') return {apiBase: () => 'https://fixture.invalid'};
     if (name === '../src/access') return { useAccess: () => ({ active, welcomeAllowed: !active, beginAuthEntry() {}, duringAuthentication: action => action(), recoverSession: async () => { calls.push('recover'); return recovery; } }) };
     if (name === '../src/session-recovery') return {alreadySignedIn: error => error?.errors?.[0]?.code === 'session_exists'};
     if (name === '../../shared/auth-failure') return authHelpers;
@@ -34,7 +40,7 @@ function harness(active, fails = false, bootstrapError = active, mode = "sign-in
     return {};
   }});
   function render() { index = 0; const nodes = []; function walk(node) { if (Array.isArray(node)) return node.forEach(walk); if (!node || typeof node !== 'object') return; nodes.push(node); walk(node.props?.children); } walk(exports.AuthForm()); return nodes; }
-  return { render, calls, telemetry, setActive: value => { active = value; }, entry: needsOnboarding => nativeEntryAccess(active, needsOnboarding, mode) };
+  return { render, calls, telemetry, advance: (ms = 30_001) => { clock += ms; intervalTick(); }, recovery: resetState, setActive: value => { active = value; }, entry: needsOnboarding => nativeEntryAccess(active, needsOnboarding, mode) };
 }
 const signedOut = harness(false).render();
 assert(signedOut.some(n => n.props.title === 'Continue with Google'));
@@ -179,10 +185,12 @@ try {
   const reset = harness(false, false, false, 'sign-in', undefined, resetSignIn);
   fill(reset, 'known-compromised-fixture');
   await press(reset, 'Sign In');
+  await completeStep(reset, 'Back to sign in'); reset.advance();
   await completeStep(reset, 'Send reset code');
   assert.equal(resetSends, 1, 'Android requests a code directly after the password rejection');
   assert.equal(find(reset, 'label', 'Email address').value, 'private@example.test');
   await press(reset, 'Send reset code');
+  await completeStep(reset, 'Back to sign in'); reset.advance();
   await completeStep(reset, 'Resend code');
   find(reset, 'label', 'Verification code').onChangeText('123456');
   await press(reset, 'Continue');
@@ -215,6 +223,7 @@ try {
   });
   fill(direct, 'compromised-fixture');
   await press(direct, 'Sign In');
+  await completeStep(direct, 'Back to sign in'); direct.advance();
   await completeStep(direct, 'Resend code');
   assert.equal(directSends, 1);
   assert.equal(find(direct, 'label', 'Verification code').value, '');
@@ -270,6 +279,47 @@ try {
   await completeStep(google, 'Continue with Google');
   assert.equal(google.telemetry[1].outcome, 'completed');
   assert.equal(oauthCalls, 2);
+
+  let throttledSends=0, throttledStarts=0;
+  const throttled = harness(false,false,false,'sign-in',undefined,{
+    password: () => failures('compromised'),
+    create: async () => { throttledStarts++; return {error:null}; },
+    resetPasswordEmailCode: {sendCode: async () => {
+      throttledSends++;
+      return {error:new ClerkAPIResponseError('Rate limited fixture',{data:[{code:'too_many_requests'}],status:429,retryAfter:60})};
+    },verifyCode: async () => ({error:null})},
+  });
+  fill(throttled,'compromised-fixture');
+  await press(throttled,'Sign In');
+  await completeStep(throttled,'Back to sign in');
+  assert.equal(find(throttled,'title','Resend code in 60s').disabled,true);
+  assert(find(throttled,'label','Verification code'), 'Received codes remain usable after an uncertain send');
+  await find(throttled,'title','Resend code in 60s').onPress();
+  await tick();
+  assert.equal(throttledSends,1,'Handler guard also blocks stale callbacks');
+  assert.equal(throttled.telemetry.at(-1).reason,'reset_cooldown');
+  await press(throttled,'Back to sign in');
+  fill(throttled,'compromised-fixture');
+  await press(throttled,'Sign In');
+  await completeStep(throttled,'Back to sign in');
+  assert.equal(throttledSends,1,'Returning to login cannot bypass the wait or auto-send again');
+  throttled.advance(60_001);
+  await press(throttled,'Resend code');
+  await completeStep(throttled,'Back to sign in');
+  assert.equal(throttledSends,2);
+  assert.equal(throttledStarts,1,'Same reset attempt survives navigation and retry');
+  assert.doesNotMatch(JSON.stringify(throttled.telemetry), /private|compromised-fixture|123456/);
+  let uncertainSends=0;
+  const uncertain=harness(false,false,false,'sign-in',undefined,{
+    password: () => failures('compromised'),create: async () => ({error:null}),
+    resetPasswordEmailCode:{sendCode:async()=>{uncertainSends++;return {error:new ClerkAPIResponseError('fixture',{data:[],status:504})};},verifyCode:async()=>({error:null})},
+  });
+  fill(uncertain,'compromised-fixture');await press(uncertain,'Sign In');await completeStep(uncertain,'Back to sign in');
+  find(uncertain,'label','Verification code').onChangeText('123456');await press(uncertain,'Continue');await completeStep(uncertain,'Back to sign in');
+  assert(find(uncertain,'label','New password'));
+  assert.equal(uncertainSends,1,'A late valid code can proceed without requesting a second email');
+  console.log('PASS actual native 429 cooldown, stale callbacks, navigation bypass protection and late-code recovery after 504');
+
 } finally {
   await new Promise(resolve => server.close(resolve));
 }

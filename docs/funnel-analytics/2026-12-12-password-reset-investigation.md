@@ -10,7 +10,7 @@ A reproducible client retry-handling defect can amplify password-reset friction:
 4. form_identifier_not_found / HTTP 422 during reset preparation: the provider could not find the supplied identifier, rather than evidence of failed OTP delivery.
 5. Older generic code-verification errors lack enough metadata for a narrower diagnosis.
 
-No production authentication requests, password resets, security settings, customer records or installed apps were changed. This task investigated and documented fixes; it did not implement or release them.
+No production authentication requests, password resets, security settings, customer records or installed apps were changed during investigation. The owner subsequently authorized implementation; see [fixes and release status](2026-12-12-password-reset-fixes.md).
 
 ## Evidence scope and identity correction
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { authResetRecovery, authRequestDiagnostics } from "../../shared/auth-reset-recovery";
+import { authFailure } from "../../shared/auth-failure";
 import { needsSignInVerification } from "../../shared/auth-failure";
 
 import { signupProperties, type SignupAttribution } from "../../shared/web-signup-attribution";
@@ -231,6 +233,15 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
   const [touchedResetPassword, setTouchedResetPassword] = useState(false);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [staySignedIn, setStaySignedIn] = useState(true);
+  const resetRecovery = authResetRecovery("web");
+  const resetSendPending = useRef(false);
+  const [resetWait, setResetWait] = useState(0);
+  useEffect(() => {
+    const update = () => setResetWait(resetRecovery.remaining(resetEmailAddress));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [resetRecovery, resetEmailAddress]);
 
   const isReady = auth.isLoaded && signInState.isLoaded && signUpState.isLoaded;
   const signInFormViewed = useRef(false);
@@ -439,7 +450,6 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
     setPhase("form");
     setError(null);
     setNotice(null);
-    setResetEmailAddress("");
     setResetVerificationCode("");
     setResetPassword("");
     setShowResetPassword(false);
@@ -450,30 +460,56 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
     setSecondFactorCode("");
   };
 
-  const sendPasswordResetCode = async () => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    setAttemptedSubmit(true);
+  const trackReset = (stage: string, error?: unknown) => capturePostHogClientEvent("web_signin_stage", {
+    stage, step: "password_reset", ...resetRecovery.diagnostics(trimmedResetEmail),
+    ...(error ? { ...authFailure(error, phase === "reset-password" ? "new-password" : "sign-in"), ...authRequestDiagnostics(error) } : {}),
+  });
 
+  const sendPasswordResetCode = async () => {
+    if (resetSendPending.current) return;
+    setAttemptedSubmit(true);
     if (!resetEmailIsValid) {
-      setBusy(false);
       setError("Please enter the email address you use for Clover.");
       return;
     }
-
+    if (!resetRecovery.begin(trimmedResetEmail)) {
+      setResetWait(resetRecovery.remaining(trimmedResetEmail));
+      setError(`Please wait ${resetRecovery.remaining(trimmedResetEmail)} seconds before requesting another code.`);
+      if (resetRecovery.canVerify(trimmedResetEmail, signInState.signIn.id)) setPhase("reset-code");
+      return;
+    }
+    resetSendPending.current = true;
+    trackReset("reset_send_started");
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    let failure: unknown;
     try {
-      await signInState.signIn.create({
-        strategy: "reset_password_email_code",
-        identifier: trimmedResetEmail,
-      });
-
+      const resetFactor = signInState.signIn.supportedFirstFactors?.find(factor => factor.strategy === "reset_password_email_code");
+      if (resetRecovery.reusable(trimmedResetEmail, signInState.signIn.id) && resetFactor?.strategy === "reset_password_email_code") {
+        await signInState.signIn.prepareFirstFactor({ strategy: "reset_password_email_code", emailAddressId: resetFactor.emailAddressId });
+      } else {
+        await signInState.signIn.create({ strategy: "reset_password_email_code", identifier: trimmedResetEmail });
+        resetRecovery.prepared(trimmedResetEmail, signInState.signIn.id);
+      }
+      resetRecovery.requested(trimmedResetEmail);
       setPhase("reset-code");
       setNotice(`We sent a reset code to ${trimmedResetEmail}.`);
     } catch (err) {
-      setError(getSignInErrorMessage(err, "reset"));
+      failure = err;
+      if (resetRecovery.canVerify(trimmedResetEmail, signInState.signIn.id)) {
+        setPhase("reset-code");
+        setNotice("If a code arrived, you can enter it below. Otherwise wait before requesting another.");
+      }
+      setError(authFailure(err).reason === "rate_limited"
+        ? "Too many attempts. Wait before requesting another code."
+        : getSignInErrorMessage(err, "reset"));
     } finally {
+      resetRecovery.finish(trimmedResetEmail, failure);
+      setResetWait(resetRecovery.remaining(trimmedResetEmail));
+      resetSendPending.current = false;
       setBusy(false);
+      trackReset(failure ? "reset_send_failed" : "reset_send_completed", failure);
     }
   };
 
@@ -490,12 +526,15 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
       });
 
       if (response.status === "needs_new_password") {
+        trackReset("reset_code_verified");
         setPhase("reset-password");
         return;
       }
 
+      trackReset("reset_code_incomplete");
       setError("That reset code could not be confirmed. Request a new code and try again.");
     } catch (err) {
+      trackReset("reset_code_failed", err);
       setError(getSignInErrorMessage(err, "reset"));
     } finally {
       setBusy(false);
@@ -520,6 +559,7 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
         signOutOfOtherSessions: true,
       });
 
+      trackReset("reset_password_saved");
       if (response.status === "complete" && response.createdSessionId) {
         persistRememberedSessionId(staySignedIn ? response.createdSessionId : null);
         setIsRedirecting(true);
@@ -537,6 +577,7 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
 
       setError("We couldn’t finish the password reset just yet. Please try again.");
     } catch (err) {
+      trackReset("reset_password_failed", err);
       setIsRedirecting(false);
       setError(getSignInErrorMessage(err, "reset"));
     } finally {
@@ -813,8 +854,8 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
               We’ll send a reset code to this email so you can create a new password.
             </p>
 
-            <button className="clover-auth-primary" type="submit" disabled={busy}>
-              {busy ? "Sending..." : "Send reset code"}
+            <button className="clover-auth-primary" type="submit" disabled={busy || resetWait > 0}>
+              {busy ? "Sending..." : resetWait > 0 ? `Send reset code in ${resetWait}s` : "Send reset code"}
             </button>
           </>
         ) : mode === "sign-in" && phase === "reset-code" ? (
@@ -843,25 +884,10 @@ function ClerkAuthScreenInner({ mode, completeRedirectUrl }: { mode: "sign-in" |
             <button
               className="clover-auth-secondary"
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setError(null);
-                setNotice(null);
-                setBusy(true);
-                try {
-                  await signInState.signIn.create({
-                    strategy: "reset_password_email_code",
-                    identifier: trimmedResetEmail,
-                  });
-                  setNotice(`We sent a new reset code to ${trimmedResetEmail}.`);
-                } catch (err) {
-                  setError(getSignInErrorMessage(err, "reset"));
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              disabled={busy || resetWait > 0}
+              onClick={() => void sendPasswordResetCode()}
             >
-              Resend code
+              {resetWait > 0 ? `Resend code in ${resetWait}s` : "Resend code"}
             </button>
 
           </>

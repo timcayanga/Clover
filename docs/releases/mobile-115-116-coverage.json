@@ -530,10 +530,12 @@
     "requirement": "Compromised password direct reset, rate limit recovery and callback handling",
     "sourcePaths": [
       "mobile/app/auth.tsx",
-      "web/components/clerk-auth-screen.tsx"
+      "web/components/clerk-auth-screen.tsx",
+      "shared/auth-reset-recovery.ts",
+      "shared/auth-failure.ts"
     ],
     "unresolvedPathAnchors": [],
-    "sourceStatus": "present-requires-behavior-verification",
+    "sourceStatus": "reset-cooldown-and-late-code-recovery-component-regressions-passed",
     "staging": "source-present-runtime-not-reverified",
     "production": "source-present-runtime-not-reverified",
     "ios": "pending-exact-package-verification",

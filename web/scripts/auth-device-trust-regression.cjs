@@ -1,6 +1,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../components/clerk-auth-screen.tsx'),'utf8');
 const code=ts.transpileModule(source+'\nexport { ClerkAuthScreenInner };',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const resetHelpers={};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(require('node:path').join(__dirname,'../../shared/auth-reset-recovery.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:resetHelpers});
 async function scenario(status){
  const states=[],calls=[],stages=[];let index=0;const exports={};
  const signIn={create:async()=>({status,supportedSecondFactors:[{strategy:'email_code',emailAddressId:'verified-email-id'}]}),prepareSecondFactor:async p=>calls.push(['prepare',p]),attemptSecondFactor:async p=>{calls.push(['verify',p]);return {status:'complete',createdSessionId:'verified-session'}}};
@@ -10,6 +12,7 @@ async function scenario(status){
   if(name==='@/components/posthog-analytics')return {trackSignInStep:stage=>stages.push(stage),trackSignInSubmission:(method,step)=>stages.push(step),capturePostHogClientEvent:(event,props)=>stages.push(props.stage)};
   if(name==='next/navigation')return {useRouter:()=>({replace:p=>calls.push(['route',p])})};
   if(name==='@clerk/nextjs')return {useAuth:()=>({isLoaded:true,isSignedIn:false}),useSignIn:()=>({isLoaded:true,signIn,setActive:async p=>calls.push(['active',p])}),useSignUp:()=>({isLoaded:true,signUp:{}})};
+  if(name==='../../shared/auth-reset-recovery')return resetHelpers;
   if(name==='../../shared/auth-failure')return {needsSignInVerification:s=>['needs_client_trust','needs_second_factor'].includes(s)};
   if(name==='@/components/use-social-providers')return {useSocialProviders:()=>[]};
   if(name==='@/lib/clerk-session-persistence')return {persistRememberedSessionId(){},persistStaySignedInPreference(){},readStaySignedInPreference:()=>true};

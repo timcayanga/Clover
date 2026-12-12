@@ -17,6 +17,7 @@ const providerReasons = {
   verification_strategy_invalid: "verification",
   verification_code_too_many_attempts: "rate_limited",
   verification_code_too_many_requests: "rate_limited",
+  verification_code_rate_limit_exceeded: "rate_limited",
   too_many_requests: "rate_limited",
   user_locked: "rate_limited",
   strategy_for_user_invalid: "method_unavailable",
@@ -31,7 +32,7 @@ const providerReasons = {
 type ProviderCode = keyof typeof providerReasons;
 
 /** Never send raw provider messages, identifiers, credentials or URLs to analytics. */
-export function authFailure(error: unknown) {
+export function authFailure(error: unknown, context?: "sign-up" | "new-password" | "sign-in") {
   const problem = error as { status?: unknown; code?: unknown; name?: unknown; errors?: { code?: unknown }[] } | null;
   const code = (Array.isArray(problem?.errors) ? problem.errors[0]?.code : undefined) ?? problem?.code;
   const providerCode = typeof code === "string" && Object.prototype.hasOwnProperty.call(providerReasons, code)
@@ -40,6 +41,7 @@ export function authFailure(error: unknown) {
   const status = typeof problem?.status === "number" && Number.isInteger(problem.status) && problem.status >= 400 && problem.status <= 599 ? problem.status : 0;
   const reason = status === 429 ? "rate_limited"
     : status >= 500 ? "provider_unavailable"
+    : (context === "sign-up" || context === "new-password") && (providerCode === "form_password_pwned" || providerCode === "form_password_compromised") ? "password_rejected_compromised"
     : providerCode ? providerReasons[providerCode]
     : problem?.name === "ClerkOfflineError" || problem?.name === "TypeError" ? "network"
     : "authentication_error";

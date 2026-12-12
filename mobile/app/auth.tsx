@@ -1,3 +1,5 @@
+import { authResetRecovery, AuthResetCooldownError, authRequestDiagnostics } from "../../shared/auth-reset-recovery";
+import { apiBase } from "../src/api-base";
 import { AppVersion } from "../src/app-version";
 import { authFailure, needsSignInVerification } from "../../shared/auth-failure";
 import { beginTelemetry } from "../../shared/analytics";
@@ -73,21 +75,49 @@ function AuthForm() {
     params.restartSSO === "1" ? "Sign-in was interrupted. Please try again." : "",
   );
   const pending = useRef(false);
-  const preparedResetEmail = useRef<string | null>(null);
+  const resetRecovery = authResetRecovery(`native:${apiBase()}`);
+  const [resetWait, setResetWait] = useState(0);
+  useEffect(() => {
+    const update = () => setResetWait(resetRecovery.remaining(email));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [resetRecovery, email]);
   const check = async (result: Promise<{ error: unknown }>) => {
     const { error } = await result;
     if (error) throw error;
   };
   const sendResetCode = async (identifier: string, setStage: (stage: AuthStage) => void) => {
-    if (preparedResetEmail.current !== identifier) {
-      setStage("prepare_password_reset");
-      await check(signIn.create({ identifier }));
-      preparedResetEmail.current = identifier;
+    if (!resetRecovery.begin(identifier)) {
+      if (resetRecovery.canVerify(identifier, signIn.id)) setStep("reset-code");
+      throw new AuthResetCooldownError(resetRecovery.remaining(identifier));
     }
-    setStage("send_email_code");
-    await check(signIn.resetPasswordEmailCode.sendCode());
-    setCode("");
-    setStep("reset-code");
+    setResetWait(resetRecovery.remaining(identifier));
+    let failure: unknown;
+    try {
+      if (!resetRecovery.reusable(identifier, signIn.id)) {
+        setStage("prepare_password_reset");
+        await check(signIn.create({ identifier }));
+        resetRecovery.prepared(identifier, signIn.id);
+      }
+      setStage("send_email_code");
+      resetRecovery.requested(identifier);
+      await check(signIn.resetPasswordEmailCode.sendCode());
+      setCode("");
+      setStep("reset-code");
+      setMessage("Check your email for the reset code.");
+    } catch (e) {
+      failure = e;
+      const problem = authFailure(e);
+      if (resetRecovery.canVerify(identifier, signIn.id) && ["provider_unavailable", "network", "rate_limited"].includes(problem.reason)) {
+        setStep("reset-code");
+        setMessage("If a code arrived, you can enter it below. Otherwise wait before requesting another.");
+      }
+      throw e;
+    } finally {
+      resetRecovery.finish(identifier, failure);
+      setResetWait(resetRecovery.remaining(identifier));
+    }
   };
   const run = async (
     action: (setStage: (stage: AuthStage) => void) => Promise<void>,
@@ -105,16 +135,21 @@ function AuthForm() {
     let stage = initialStage;
     try {
       await duringAuthentication(() => action(next => { stage = next; }));
-      finish("completed", { auth_stage: stage });
+      finish("completed", { auth_stage: stage, ...resetRecovery.diagnostics(email) });
     } catch (e) {
-      const failure = authFailure(e);
+      if (e instanceof AuthResetCooldownError) {
+        finish("canceled", { reason: "reset_cooldown", ...resetRecovery.diagnostics(email) });
+        setError(e.message);
+        return;
+      }
+      const failure = authFailure(e, step === "sign-up" ? "sign-up" : step === "new-password" ? "new-password" : "sign-in");
       const sessionConflict = failure.reason === "session_exists" || alreadySignedIn(e);
       if (sessionConflict && await recoverSession()) {
         finish("completed", { ...failure, auth_stage: stage, recovery: "existing_session" });
         return;
       }
       finish(failure.reason === "user_canceled" ? "canceled" : "failed", {
-        ...failure, auth_stage: stage, reason: sessionConflict ? "session_recovery_failed" : failure.reason,
+        ...failure, ...resetRecovery.diagnostics(email), ...authRequestDiagnostics(e), auth_stage: stage, reason: sessionConflict ? "session_recovery_failed" : failure.reason,
       });
       if (failure.reason === "user_canceled") return;
       if (step === "sign-in" && method === "password" && failure.reason === "credentials") {
@@ -125,7 +160,6 @@ function AuthForm() {
       } else if (failure.reason === "rate_limited") {
         setError("Too many attempts. Wait a bit before trying again.");
       } else if (stage === "password" && failure.reason === "password_reset_required") {
-        preparedResetEmail.current = null;
         setPassword("");
         setStep("reset");
         const identifier = email.trim();
@@ -137,10 +171,15 @@ function AuthForm() {
           let resetStage: AuthStage = "prepare_password_reset";
           try {
             await duringAuthentication(() => sendResetCode(identifier, next => { resetStage = next; }));
-            finishReset("completed", { auth_stage: resetStage });
+            finishReset("completed", { auth_stage: resetStage, ...resetRecovery.diagnostics(identifier) });
           } catch (resetError) {
+            if (resetError instanceof AuthResetCooldownError) {
+              finishReset("canceled", { reason: "reset_cooldown", ...resetRecovery.diagnostics(identifier) });
+              setError(resetError.message);
+              return;
+            }
             const resetFailure = authFailure(resetError);
-            finishReset("failed", { ...resetFailure, auth_stage: resetStage });
+            finishReset("failed", { ...resetFailure, ...resetRecovery.diagnostics(identifier), ...authRequestDiagnostics(resetError), auth_stage: resetStage });
             setError(resetFailure.reason === "rate_limited"
               ? "Too many attempts. Wait a bit before requesting a new code."
               : "Clover couldn't send the reset code. Tap Send reset code to try again.");
@@ -148,10 +187,10 @@ function AuthForm() {
         } else {
           setError("For your security, choose a new password. Send a reset code to continue.");
         }
-      } else if (stage === "submit_new_password" && failure.reason === "password_reset_required") {
+      } else if (failure.reason === "password_rejected_compromised") {
         setPassword("");
         setRepeat("");
-        setError("Choose a different password to continue.");
+        setError("Choose a different password that has not appeared in a data breach.");
       } else if (stage === "send_email_code") {
         setError(step === "reset" ? "Clover couldn't send the reset code. Tap Send reset code to try again." : "Clover couldn't send the code. Tap Resend code to try again.");
       } else if (stage === "finalize_sign_in") {
@@ -325,7 +364,7 @@ function AuthForm() {
             <Field
               label="Email address"
               value={email}
-              onChangeText={value => { preparedResetEmail.current = null; setEmail(value); }}
+              onChangeText={setEmail}
               keyboardType="email-address"
               autoCapitalize="none"
               autoComplete="email"
@@ -387,18 +426,15 @@ function AuthForm() {
                 editable={!busy}
               />
               <Button
-                title="Resend code"
+                title={step === "reset-code" && resetWait > 0 ? `Resend code in ${resetWait}s` : "Resend code"}
                 secondary
-                disabled={busy}
+                disabled={busy || (step === "reset-code" && resetWait > 0)}
                 onPress={() =>
                   void run(async setStage => {
-                    setStage("send_email_code");
-                    await check(
-                      step === "email-verification"
-                        ? signIn.mfa.sendEmailCode()
-                        : signIn.resetPasswordEmailCode.sendCode(),
-                    );
-                    setMessage("A new code was requested. Check your email.");
+                    if (step === "email-verification") {
+                      setStage("send_email_code");
+                      await check(signIn.mfa.sendEmailCode());
+                    } else await sendResetCode(email.trim(), setStage);
                   })
                 }
               />
@@ -411,8 +447,7 @@ function AuthForm() {
               style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}
               disabled={busy}
               onPress={() => {
-                preparedResetEmail.current = null;
-                setStep("reset");
+                        setStep(resetRecovery.canVerify(email, signIn.id) ? "reset-code" : "reset");
                 setPassword("");
                 setError("");
               }}
@@ -462,11 +497,11 @@ function AuthForm() {
                       ? "Create account"
                       : step === "finish-sign-in"
                         ? "Finish signing in"
-                        : step === "reset" ? "Send reset code"
+                        : step === "reset" ? (resetWait > 0 ? `Send reset code in ${resetWait}s` : "Send reset code")
                         : step === "new-password" ? "Save new password"
                           : "Continue"
               }
-              disabled={busy || !valid}
+              disabled={busy || !valid || (step === "reset" && resetWait > 0)}
               onPress={() => void run(submit)}
             />
           ) : (
@@ -518,8 +553,7 @@ function AuthForm() {
               secondary
               disabled={busy}
               onPress={() => {
-                preparedResetEmail.current = null;
-                setStep("sign-in");
+                        setStep("sign-in");
                 setCode("");
                 setPassword("");
                 setRepeat("");
