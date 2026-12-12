@@ -62,9 +62,13 @@ const main = async () => {
   );
   assert.match(
     modalSource,
-    /showWeeklyUploadPrivacyReminder[\s\S]{0,1000}Your upload is used to create your Clover records\.[\s\S]{0,200}marked for deletion after 72 hours[\s\S]{0,150}Clover never sells your data/,
+    /showWeeklyUploadPrivacyReminder[\s\S]{0,1000}Uploads create your Clover records\.[\s\S]{0,200}marked for deletion after 72 hours[\s\S]{0,150}Clover never sells your data/,
     "The first upload of each week should show concise, accurate privacy reassurance."
   );
+  assert.match(modalSource, /className="accounts-import-desktop-hint">Drop files here<\/p>/);
+  assert.doesNotMatch(modalSource, /Drop files anywhere on this page|Accepted files: PDF, CSV/);
+  assert.match(modalSource, /<UploadSourceButtons\s+fileFirst\s/);
+  assert.match(modalSource, /<UploadSecurityCopy\s*\/>/);
   assert.doesNotMatch(
     modalSource,
     /Private by default/,
