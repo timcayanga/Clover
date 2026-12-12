@@ -348,3 +348,59 @@ assert.deepEqual(groupPaymentProfileIds([savedMethod], "PHP", {}), ["bank"]);
 assert.deepEqual(groupPaymentProfileIds([savedMethod], "PHP", { PHP: [] }), []);
 assert.deepEqual(groupPaymentProfileIds([savedMethod], "USD", {}), []);
 console.log("Group requests: scoped balances, renamed members, settled shares, existing reservations, separate currencies and grouped personal links passed.");
+
+const groupToken = "group_" + "a".repeat(32);
+const groupPath = "/split-bill/group-payment/" + groupToken;
+const newMessage = groupPaymentMessage({
+  group: "Weekend crew",
+  people: groupPeople,
+  groupPath,
+  links: [{ person: "Jamie", paths: [firstPath] }],
+  bankDetails: ["Private to the share page"],
+}, "https://clover.ph", (amount, currency) => currency + " " + amount.toFixed(2));
+assert.match(newMessage, /tap Paid next to your name/);
+assert.deepEqual(newMessage.match(/https:\/\/\S+/g), ["https://clover.ph" + groupPath]);
+assert.ok(!newMessage.includes("Private to the share page"));
+
+async function groupPublicRouteRegression() {
+  const fixture = readFileSync(resolve("scripts/fixtures/group-payment-route.txt"), "utf8");
+  const bundle = await build({
+    stdin: {
+      contents: "export {GET,POST} from './app/api/split-bill-group-requests/[token]/route';export {requests} from 'group-fixture';",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+    plugins: [{
+      name: "group-payment-fixture",
+      setup(builder) {
+        builder.onResolve({ filter: /^(group-fixture|@\/lib\/prisma)$/ }, () => ({ path: "group-fixture", namespace: "group-fixture" }));
+        builder.onLoad({ filter: /.*/, namespace: "group-fixture" }, () => ({ contents: fixture, loader: "ts", resolveDir: process.cwd() }));
+      },
+    }],
+  });
+  const mod = { exports: {} as any };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(resolve("package.json")), mod, mod.exports);
+  const { GET, POST, requests } = mod.exports;
+  const context = (token: string) => ({ params: Promise.resolve({ token }) });
+  const response = await GET(new Request("https://clover.test"), context(groupToken));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const result = await response.json();
+  assert.deepEqual(result.people.map(({ name, anchor }: { name: string; anchor: string }) => [name, anchor]), [["Jamie", "person-1"], ["Sam", "person-2"]]);
+  assert.deepEqual(result.people[0].bills[0].items.map(({ description }: { description: string }) => description), ["Jamie’s dinner"]);
+  assert.equal(result.paymentOptions[0].accountNumber, "1234");
+  assert.match(result.paymentOptions[1].qrImageData, /^data:image\/png;base64,/);
+  assert.ok(!("requestIds" in result.people[0]));
+  const post = (person: string) => POST(new Request("https://clover.test", { method: "POST", body: JSON.stringify({ person }) }), context(groupToken));
+  assert.equal((await post("person-3")).status, 404);
+  assert.equal((await post("person-1")).status, 200);
+  assert.equal((await post("person-1")).status, 200);
+  assert.deepEqual(requests.map(({ status }: { status: string }) => status), ["payment_reported", "requested", "paid"]);
+  assert.equal((await GET(new Request("https://clover.test"), context("group_" + "b".repeat(32)))).status, 404);
+  console.log("Group link: scoped roster, selected bank details, generated QR, and retry-safe person-level reporting passed.");
+}
+void groupPublicRouteRegression().catch((error) => { console.error(error); process.exitCode = 1; });

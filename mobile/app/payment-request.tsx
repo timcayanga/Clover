@@ -6,10 +6,12 @@ import { apiBase } from "../src/api-base";
 import {
   paymentOrigin,
   PAYMENT_TOKEN,
+  GROUP_PAYMENT_TOKEN,
 } from "../../shared/payment-request-links";
 import { Body, Card, Notice, Screen, money } from "../src/ui";
 import { PlanAction, PlanHeader } from "../src/plan-ui";
 import { PaymentOptionMark } from "../src/payment-option-mark";
+import { PublicGroupPaymentRequest } from "../src/public-group-payment-request";
 type PublicRequest = {
   recipientName: string;
   payeeName?: string;
@@ -32,11 +34,15 @@ type PublicRequest = {
   } | null;
 };
 export default function PaymentRequest() {
-  const { token, origin } = useLocalSearchParams<{
-    token?: string;
-    origin?: string;
-  }>();
+  const { token, origin } = useLocalSearchParams<{ token?: string; origin?: string }>();
   const requestOrigin = paymentOrigin(origin ?? apiBase());
+  if (typeof token === "string" && GROUP_PAYMENT_TOKEN.test(token)) {
+    return <PublicGroupPaymentRequest key={`${requestOrigin}:${token}`} token={token} origin={requestOrigin} />;
+  }
+  return <IndividualPaymentRequest token={token} requestOrigin={requestOrigin} />;
+}
+
+function IndividualPaymentRequest({ token, requestOrigin }: { token?: string; requestOrigin: string | null }) {
   const identity = `${requestOrigin}:${token}`;
   const latest = useRef(identity);
   latest.current = identity;
