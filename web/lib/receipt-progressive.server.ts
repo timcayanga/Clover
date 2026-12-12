@@ -1,3 +1,4 @@
+import { printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import {printedPieceBasket, countedPesoColumns, repeatedCompanyHeading} from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { receiptFieldPixels, receiptContentRegion } from "./receipt-field-route";
@@ -146,6 +147,50 @@ export function deviceBillRead(evidence: unknown, currency: string, bytes: Uint8
       evidence && typeof evidence === "object" && "primary" in evidence) {
     const optical = normalizeDeviceTextEvidence(evidence.primary);
     const preview = parsed.preview;
+    if (optical?.complete && optical.pagesRead === 1 && optical.totalPages === 1 && optical.wordRows &&
+        !preview.invoiceSuggestion && !preview.participants.length && !preview.splitAllocations.length &&
+        !preview.discount && !preview.tip && !preview.serviceCharge) {
+      const cashSale = printedCashSale(optical.wordRows.map(row => row.text.trim()));
+      if (cashSale && preview.total === cashSale.total && JSON.stringify(preview.items) === JSON.stringify(cashSale.items)) {
+        const dates = optical.opticalLines?.filter(row =>
+          /^(?:JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)\s+\d{1,2},?\s+\d{4}$/i.test(row.text.trim()));
+        const row = dates?.length === 1 && dates[0];
+        if (row && row.confidence != null && row.confidence < 0.82 && preview.merchantName &&
+            preview.billDate && !preview.disputedSaleDate && !preview.currencyWarning &&
+            optical.wordRows.some(line => /^CASHIER\b/i.test(line.text) && line.box[3] <= row.box[3] &&
+              row.box[1] - line.box[3] < 0.06 && row.box[1] >= line.box[1]) &&
+            optical.wordRows.some(line => line.text.includes(row.text.trim()) && /\d{1,2}:\d{2}:\d{2}/.test(line.text))) {
+          const height = row.box[3]-row.box[1];
+          return {verified:null,suggestion:null,regional:{preview,
+            field:{field:"date" as const,top:Math.max(0,row.box[1]-height*2),bottom:Math.min(1,row.box[3]+height)}}};
+        }
+        return {verified:null, suggestion:null, spelling:preview, cashSale};
+      }
+    }
+    if (optical?.complete && optical.totalPages === 1 && optical.pagesRead === 1 && optical.wordRows &&
+        preview.sectionEvidence?.merchant && !preview.disputedSaleDate && !preview.currencyWarning &&
+        !preview.discount && !preview.tip && !preview.serviceCharge && !preview.splitAllocations.length &&
+        !preview.participants.length && !hasConflictingReceiptTotalReading(optical.opticalLines ?? [])) {
+      const register = printedRegisterExtensions(optical.wordRows.map(row => row.text));
+      if (register?.merchant && register.merchant === preview.merchantName && register.date === preview.billDate &&
+          register.total === preview.total && JSON.stringify(register.items) === JSON.stringify(preview.items)) {
+        const rows = optical.wordRows;
+        const first = rows.findIndex(row => /^\d{2}\/\d{2}\/\d{4}\s+\d{1,2}:\d{2}/.test(row.text.trim())) + 1;
+        const items = rows.slice(first, first + register.items.length);
+        // A correct extension cannot establish that every printed letter was
+        // recognized. Ask for the item band only when its OCR is uncertain.
+        const top = Math.max(0, Math.min(...items.map(row => row.box[1])) - 0.005);
+        const bottom = Math.min(1, Math.max(...items.map(row => row.box[3])) + 0.005);
+        // Joined word rows have no confidence of their own. Use the native
+        // text boxes inside the item band, excluding the numeric price column.
+        const uncertain = optical.opticalLines?.some(line => line.box[1] >= top && line.box[3] <= bottom &&
+          /\p{L}/u.test(line.text) && line.confidence != null && line.confidence < 0.8);
+        if (uncertain && bottom > top && bottom - top < 0.65) return {verified:null, suggestion:null,
+          regional:{preview, field:{field:"items" as const, top, bottom}}};
+
+        return {verified:preview, suggestion:null};
+      }
+    }
     if (optical?.complete && optical.pagesRead === 1 && optical.totalPages === 1 && optical.opticalLines &&
         preview.invoiceSuggestion && preview.sectionEvidence?.items?.length && preview.merchantName && preview.billDate &&
         !preview.disputedSaleDate && !preview.discount && !preview.tip && !preview.serviceCharge &&

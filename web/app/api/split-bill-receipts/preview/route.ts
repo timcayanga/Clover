@@ -882,6 +882,13 @@ export async function POST(request: Request) {
             if (invoice.merchantName && /^(?:sales? inv[o0d][i1l]ce|tax invoice)$/i.test(preview.merchantName ?? ""))
               preview = {...preview, merchantName:invoice.merchantName};
           }
+          const cashSale = deviceRead?.cashSale;
+          if (cashSale && !fieldScoped && !preview.invoiceSuggestion && !preview.currencyWarning &&
+              preview.currency === "PHP" && (!preview.total || preview.total === cashSale.total) &&
+              !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length &&
+              !preview.splitAllocations.length) {
+            preview = {...preview, ...cashSale, requiresReview:true, itemAmountsNeedReview:true};
+          }
           if (!fieldScoped && deviceRead?.fiscalRows && !preview.invoiceSuggestion && !preview.currencyWarning &&
               preview.currency === "PHP" && !preview.discount && !preview.tip && !preview.serviceCharge) {
             const goods = boundedFiscalBasket(preview.items,preview.total,deviceRead.fiscalRows);

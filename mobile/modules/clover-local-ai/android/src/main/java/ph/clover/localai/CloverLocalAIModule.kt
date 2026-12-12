@@ -94,7 +94,11 @@ class CloverLocalAIModule : Module() {
               while (longestEdge / sample > limit) sample *= 2
               return sample
             }
-            val fullSample = sampleFor(2400)
+            // A tall slip can fit safely in memory even when the long edge is large.
+            // Halving both axes here loses the dots that distinguish 6 from 5 on thermal dates.
+            val pixels = bounds.outWidth.toLong() * bounds.outHeight
+            val narrowSlip = receipt && longestEdge >= 2L * minOf(bounds.outWidth, bounds.outHeight)
+            val fullSample = if (narrowSlip && pixels <= 6_000_000 && longestEdge <= 4400) 1 else sampleFor(2400)
             val sample = if (fast) sampleFor(1600) else fullSample
             // Both paths use the same recognizer, orientation and source bytes.
             fullResolutionRead = sample == fullSample

@@ -198,3 +198,24 @@ const fiscalSummary = ["TOTAL 80.00","Cash 100.00","Change Due (20.00)","VAT SUM
 assert.deepEqual(boundedFiscalBasket(itemRows,"80.00",["Item",...fiscalSummary]), itemRows.slice(1,3));
 assert.equal(boundedFiscalBasket(itemRows,"81.00",["Item",...fiscalSummary]),null);
 assert.equal(boundedFiscalBasket(itemRows,"80.00",["Item",...fiscalSummary.filter(s=>!s.startsWith("Cash"))]),null);
+
+import { printedRegisterExtensions } from "../../shared/printed-register-extensions";
+const quantityReceipt = ["CORNER MARKET", "CORNER MARKET", "Sales Invoice", "04/17/2026 18:47",
+  "2 Mango 19g @20.50 41.00", "3 Drink 21 63.00", "5 Item(s)", "TOTAL DUE PHP 104.00",
+  "CASH 200.00", "CHANGE PHP 96.00", "Zero-Rated Sales 0.00"];
+assert.deepEqual(printedRegisterExtensions(quantityReceipt)?.items, [
+  {description:"Mango 19g",amount:"41.00"}, {description:"Drink",amount:"63.00"}]);
+for (const [index,replacement] of [[4,"2 Mango 19g @20.50 82.00"],[6,"2 Item(s)"],
+    [9,"CHANGE PHP 95.00"],[3,"04/05/2026 18:47"]] as const) {
+  const changed = [...quantityReceipt];
+  changed[index] = replacement;
+  assert.equal(printedRegisterExtensions(changed),null);
+}
+
+import { printedCashSale } from "../../shared/printed-register-extensions";
+const cashReceipt = ["SALE", "QTY CODE/NAME AMT", "6 BREAD ROLL 36.C0", "PAYMENT DETAILS",
+  "PAYMENT MODE CASH","CASH 56.00","CHANGE 20.00","TOTAL SALES 36.00"];
+assert.deepEqual(printedCashSale(cashReceipt),{items:[{description:"BREAD ROLL",amount:"36.00"}],total:"36.00"});
+assert.equal(printedCashSale([...cashReceipt,"TOTAL SALES 136.00"]),null);
+assert.equal(printedCashSale(cashReceipt.map(s=>s.replace("20.00","2.00"))),null);
+assert.equal(printedCashSale(cashReceipt.map(s=>s.replace("36.C0","36.80"))),null);

@@ -1,3 +1,4 @@
+import { printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
 import { readReceiptSections } from "./receipt-section-read";
@@ -618,6 +619,21 @@ export function parseDeviceReceipt(evidence: unknown, currency: string): {previe
       const complete = matchPieceBasket(piece, []);
       return {...result,reliable:false,preview:{...preview, merchantName:piece.merchant,
         total:piece.total,items:complete ?? piece.rows,requiresReview:true,itemAmountsNeedReview:true}};
+    }
+  }
+  if (primary?.complete && primary.pagesRead === 1 && primary.totalPages === 1 && primary.wordRows &&
+      preview.requiresReview && !preview.disputedSaleDate && !preview.currencyWarning &&
+      !preview.discount && !preview.tip && !preview.serviceCharge && !preview.participants.length && !preview.splitAllocations.length) {
+    const cashSale = preview.currency === "PHP" && printedCashSale(primary.wordRows.map(row => row.text.trim()));
+    if (cashSale && (!preview.total || preview.total === cashSale.total) && !preview.invoiceSuggestion) {
+      preview = {...preview, items:cashSale.items, total:cashSale.total, requiresReview:true, itemAmountsNeedReview:true};
+    }
+    const register = printedRegisterExtensions(primary.wordRows.map(row => row.text));
+    if (register && register.merchant && (!preview.total || preview.total === register.total) &&
+        (!preview.billDate || preview.billDate.slice(0,10) === register.date) && (!preview.invoiceSuggestion || preview.invoiceSuggestion.total === register.total)) {
+      return {...result, reliable:false, preview:{...preview, merchantName:register.merchant, total:register.total,
+        billDate:register.date, currency:register.currency, items:register.items, sectionEvidence:{...register, merchant:register.merchant, printedCurrency:true},
+        requiresReview:true, itemAmountsNeedReview:true}};
     }
   }
   if (primary?.complete && primary.opticalLines && currency === "PHP" && preview.currency === "PHP" &&

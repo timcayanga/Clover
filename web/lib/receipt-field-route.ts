@@ -192,9 +192,12 @@ export function applyFieldText(
       : null;
   }
   if (field === "date") {
-    const date =
-      rows.some((row) => /^(?:(?:sale|purchase)\s+)?date\s*:/i.test(row)) &&
-      singlePrintedPurchaseDate(text);
+    const cashierStamp = rows.some(row => /^cashier\b/i.test(row)) &&
+      rows.some(row => /\b\d{1,2}:\d{2}:\s*\d{2}\b/.test(row)) &&
+      !rows.some(row => /permit|accred|issued|printed|expir/i.test(row));
+    const dated = rows.some((row) => /^(?:(?:sale|purchase)\s+)?date\s*:/i.test(row));
+    const date = (dated || cashierStamp) && singlePrintedPurchaseDate(text);
+    if (cashierStamp && !dated && date && date.slice(5,10) !== base.billDate?.slice(5,10)) return null;
     return date && !base.disputedSaleDate
       ? { ...base, billDate: date, requiresReview: true }
       : null;
@@ -224,11 +227,20 @@ export function applyFieldText(
     items.push({ description: match[1].trim(), amount });
   }
   if (
-    !items.length ||
+    !items.length || !preservesPrintedAmounts(base, items) ||
     items.reduce((sum, v) => sum + money(v.amount), 0) !== money(base.total)
   )
     return null;
   return { ...base, items, itemAmountsNeedReview: true, requiresReview: true };
+}
+
+// Preserve independently verified item extensions while refining their text.
+function preservesPrintedAmounts(base: ReceiptPreviewResult, rows: {amount:string|null}[]) {
+  const evidence = base.sectionEvidence;
+  if (!evidence?.printedCurrency || !evidence.items?.length || !evidence.total ||
+      evidence.total !== base.total || !evidence.items.every((row,i) =>
+        row.amount === base.items[i]?.amount && row.description === base.items[i]?.description)) return true;
+  return rows.length === evidence.items.length && rows.every((row,i) => money(row.amount) === money(evidence.items![i].amount));
 }
 
 export function scopedReceiptResult(
@@ -249,7 +261,7 @@ export function scopedReceiptResult(
       ? { ...base, ...review, billDate: read.billDate }
       : base;
   if (
-    !read.items.length ||
+    !read.items.length || !preservesPrintedAmounts(base, read.items) ||
     read.items.some(
       (v) =>
         !v.description.trim() ||

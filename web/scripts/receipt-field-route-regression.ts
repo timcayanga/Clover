@@ -168,6 +168,13 @@ async function main() {
       reason: null,
     },
   };
+  const proven = {...local, items, sectionEvidence:{currency:"PHP",printedCurrency:true,total:"30.00",items}};
+  const redistributed = [{description:"Tea",amount:"14.00"},{description:"Coffee",amount:"16.00"}];
+  assert.equal(scopedReceiptResult("items", proven, {...read,items:redistributed}), proven);
+  assert.equal(applyFieldText("items", proven, "Tea 14.00\nCoffee 16.00"), null);
+  const cashier = {...local,billDate:"2025-04-19"};
+  assert.equal(applyFieldText("date",cashier,"Cashier Ana\nApril 19, 2026\n05:52:59")?.billDate,"2026-04-19T00:00:00.000Z");
+  assert.equal(applyFieldText("date",cashier,"Cashier Ana\nApril 18, 2026\n05:52:59"),null);
   const merged = scopedReceiptResult("items", local, read);
   assert.deepEqual(merged.items, items);
   assert.equal(merged.merchantName, "Cafe");
