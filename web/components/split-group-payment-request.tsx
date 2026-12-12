@@ -2,21 +2,21 @@
 
 import { useRef, useState } from "react";
 import {
-  groupPaymentMessage,
   groupPaymentProfileIds,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
-import { paymentOptionLabel } from "../../shared/payment-request-amount";
 import { formatSplitBillAmount } from "@/lib/split-bill";
-import { PaymentRequestShareDialog } from "./payment-request-share-dialog";
+import { GroupPaymentSharePreview } from "./group-payment-share-preview";
+import { GroupPaymentMethodMark } from "./group-payment-methods";
+import { SplitBillEntityAvatar } from "./split-bill-entity-avatar";
 
 export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
   const endpoint = `/api/split-bill-groups/${encodeURIComponent(groupId)}/payment-requests`;
   const [preview, setPreview] = useState<GroupPaymentPreview>();
   const [people, setPeople] = useState<string[]>([]);
   const [choices, setChoices] = useState<Record<string, string[]>>({});
-  const [message, setMessage] = useState("");
+  const [prepared, setPrepared] = useState<GroupPaymentMessage>();
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -79,13 +79,10 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
       if (response.status === 409) setRefresh(true);
       if (!response.ok)
         throw new Error(data.error || "Unable to prepare the group request.");
-      setMessage(
-        groupPaymentMessage(
-          data,
-          window.location.origin,
-          formatSplitBillAmount,
-        ),
-      );
+      if (!data.groupPath) throw new Error("The share link wasn’t created. Try again.");
+      setPrepared({ ...data, people: data.people.map((person) => ({
+        ...person, avatarUrl: preview.people.find(({ key }) => key === person.key)?.avatarUrl,
+      })) });
     } catch (error) {
       setError(
         error instanceof Error
@@ -100,12 +97,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
 
   return (
     <section className="split-bill-payment-tools">
-      <PaymentRequestShareDialog
-        message={message}
-        email=""
-        group
-        onClose={() => setMessage("")}
-      />
+      {prepared && <GroupPaymentSharePreview request={prepared} onClose={() => setPrepared(undefined)} />}
       {!preview ? (
         <button
           className="button button-secondary button-small"
@@ -119,8 +111,8 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
         <div className="split-bill-detail-modal__list">
           <fieldset className="split-payment-options" disabled={busy}>
             <legend>Choose who to request from</legend>
-            {preview.people.map(({ key, name, totals }) => (
-              <label key={key} className="split-payment-option">
+            {preview.people.map(({ key, name, totals, avatarUrl }) => (
+              <label key={key} className="group-payment-choice">
                 <input
                   type="checkbox"
                   checked={people.includes(key)}
@@ -133,12 +125,11 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
                     );
                   }}
                 />
-                {name} ·{" "}
-                {totals
-                  .map(({ currency, cents }) =>
-                    formatSplitBillAmount(cents / 100, currency),
-                  )
-                  .join(" + ")}
+                <SplitBillEntityAvatar name={name} avatarUrl={avatarUrl ?? null} />
+                <strong>{name}</strong>
+                <span className="group-payment-choice__amount">{totals
+                  .map(({ currency, cents }) => formatSplitBillAmount(cents / 100, currency))
+                  .join(" + ")}</span>
               </label>
             ))}
             {!preview.people.length && (
@@ -160,38 +151,21 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
                 <span className="split-payment-field__label">
                   Payment options · {currency}
                 </span>
-                <details className="split-payment-dropdown">
-                  <summary>
-                    {profiles
-                      .filter(({ id }) => methods[currency].includes(id))
-                      .map(({ label }) => label)
-                      .join(", ") || "Choose payment methods"}
-                  </summary>
-                  <div className="split-payment-method-grid">
-                    {profiles.map(({ id, provider, label }) => (
-                      <label key={id} className="split-payment-option">
+                <div className="split-payment-method-grid" aria-label={`${currency} payment options`}>
+                    {profiles.map((option) => (
+                      <label key={option.id} className="group-payment-choice">
                         <input
                           type="checkbox"
                           disabled={busy}
-                          checked={methods[currency].includes(id)}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setChoices((previous) => {
-                              const ids = groupPaymentProfileIds(
-                                preview.profiles,
-                                currency,
-                                previous,
-                              );
-                              return {
-                                ...previous,
-                                [currency]: checked
-                                  ? [...ids, id]
-                                  : ids.filter((value) => value !== id),
-                              };
-                            });
-                          }}
+                          checked={methods[currency].includes(option.id)}
+                          onChange={() => setChoices((previous) => {
+                            const ids = groupPaymentProfileIds(preview.profiles, currency, previous);
+                            return { ...previous, [currency]: ids.includes(option.id)
+                              ? ids.filter((id) => id !== option.id)
+                              : [...ids, option.id] };
+                          })}
                         />
-                        {paymentOptionLabel(provider, label)}
+                        <GroupPaymentMethodMark option={option} />
                       </label>
                     ))}
                     {!profiles.length && (
@@ -200,8 +174,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
                         balances.
                       </p>
                     )}
-                  </div>
-                </details>
+                </div>
               </div>
             );
           })}

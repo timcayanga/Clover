@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+const items = [
+  { description: "Jamie’s dinner", amount: "425", participants: [{ participantId: "jamie" }] },
+  { description: "Sam’s dessert", amount: "200", participants: [{ participantId: "sam" }] },
+];
+const bill = { title: "Dinner", rawPayload: null, items };
+export const requests = [
+  { id: "a", billId: "dinner", amount: "425.00", currency: "PHP", recipientParticipantId: "jamie", status: "requested", bill },
+  { id: "b", billId: "dinner", amount: "200.00", currency: "PHP", recipientParticipantId: "sam", status: "requested", bill },
+  { id: "c", billId: "taxi", amount: "20.00", currency: "USD", recipientParticipantId: "jamie", status: "paid", bill },
+];
+export const prisma = {
+  splitBillGroupPaymentShare: {
+    findUnique: async ({ where }) => where.token === "group_" + "a".repeat(32) ? {
+      groupId: "group",
+      userId: "owner",
+      group: { name: "Weekend crew", archivedAt: null },
+      paymentProfileIds: ["bpi", "gcash"],
+      audience: [{ name: "Jamie", requestIds: ["a", "c"] }, { name: "Sam", requestIds: ["b"] }],
+    } : null,
+  },
+  splitBillPaymentRequest: {
+    findMany: async ({ where }) => {
+      assert.deepEqual(where.bill, { groupId: "group", userId: "owner" });
+      return requests.filter(({ id }) => where.id.in.includes(id));
+    },
+    updateMany: async ({ where, data }) => {
+      assert.deepEqual(where.id.in, ["a"]);
+      assert.equal(where.status, "requested");
+      assert.equal(data.status, "payment_reported");
+      requests[0].status = data.status;
+      return { count: 1 };
+    },
+  },
+  splitBillPaymentProfile: {
+    findMany: async ({ where }) => {
+      assert.deepEqual(where, { userId: "owner", id: { in: ["bpi", "gcash"] } });
+      return [
+        { id: "bpi", label: "Bank savings", provider: "BPI", currency: "PHP", accountName: "Alex", accountNumber: "1234", routingCode: null, qrPayload: null, qrImageData: null },
+        { id: "gcash", label: "Wallet", provider: "GCash", currency: "PHP", accountName: "Alex", accountNumber: null, routingCode: null, qrPayload: "fictional-payment-code", qrImageData: null },
+      ];
+    },
+  },
+  $transaction: async (action) => action(prisma),
+  $queryRaw: async () => [],
+};

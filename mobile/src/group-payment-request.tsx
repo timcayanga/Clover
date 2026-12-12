@@ -1,25 +1,29 @@
 import { useRef, useState } from "react";
-import { Share, View } from "react-native";
+import { Linking, Pressable, Share, View } from "react-native";
 import {
   groupPaymentMessage,
   groupPaymentProfileIds,
+  groupPaymentPersonAnchor,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
-import { paymentOptionLabel } from "../../shared/payment-request-amount";
+import { GroupPaymentMethods } from "./group-payment-methods";
+import { PaymentOptionMark } from "./payment-option-mark";
+import { PersonAvatar } from "./person-avatar";
+import { Ionicons } from "@expo/vector-icons";
 import { ApiError, apiBase } from "./api";
 import { PlanAction } from "./plan-ui";
 import { useSession } from "./session";
-import { Body, Button, Card, Notice, money } from "./ui";
+import { Body, Button, Card, Notice, money, useTheme } from "./ui";
 
 export function GroupPaymentRequest({ groupId }: { groupId: string }) {
   const session = useSession();
+  const { colors } = useTheme();
   const endpoint = `split-bill-groups/${encodeURIComponent(groupId)}/payment-requests?workspaceId=${encodeURIComponent(session.profileId)}`;
   const [preview, setPreview] = useState<GroupPaymentPreview>();
   const [people, setPeople] = useState<string[]>([]);
   const [choices, setChoices] = useState<Record<string, string[]>>({});
-  const [expanded, setExpanded] = useState("");
-  const [message, setMessage] = useState("");
+  const [prepared, setPrepared] = useState<GroupPaymentMessage>();
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,7 +43,6 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
       setPreview(data);
       setPeople(data.people.map(({ key }) => key));
       setChoices({});
-      setExpanded("");
       setRefresh(false);
     } catch (error) {
       setError(
@@ -81,11 +84,9 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
         },
         true,
       );
-      setMessage(
-        groupPaymentMessage(data, apiBase(), (amount, currency) =>
-          money(String(amount), currency),
-        ),
-      );
+      setPrepared({ ...data, people: data.people.map((person) => ({
+        ...person, avatarUrl: preview.people.find(({ key }) => key === person.key)?.avatarUrl,
+      })) });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) setRefresh(true);
       setError(
@@ -100,12 +101,12 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
   }
 
   async function share() {
-    if (inFlight.current) return;
+    if (!prepared || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      await Share.share({ message });
+      await Share.share({ message: groupPaymentMessage(prepared, apiBase(), (amount, currency) => money(String(amount), currency)) });
     } catch {
       setError("Unable to open sharing. Try again.");
     } finally {
@@ -127,18 +128,25 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
       </View>
     );
 
-  if (message)
+  if (prepared)
     return (
       <Card>
         <Body muted={false}>Your request is ready</Body>
-        <Body>
-          This message includes personal payment links. Share it only in your
-          group chat.
-        </Body>
-        <Body muted={false}>{message}</Body>
+        <Body>Share this link in your group chat. Everyone on the link can see the selected breakdown and payment details.</Body>
+        {prepared.people.map(({ key, name, avatarUrl, totals }, index) => (
+          <Pressable key={key} accessibilityRole="link" accessibilityLabel={`View ${name}’s group breakdown`}
+            disabled={!prepared.groupPath}
+            onPress={() => void Linking.openURL(`${apiBase()}${prepared.groupPath}#${groupPaymentPersonAnchor(index)}`).catch(() => setError("Couldn’t open the group breakdown."))}
+            style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}>
+            <PersonAvatar name={name} imageUrl={avatarUrl} />
+            <Body muted={false}>{name} · {totals.map(({ cents, currency }) => money(String(cents / 100), currency)).join(" + ")}</Body>
+          </Pressable>
+        ))}
+        <GroupPaymentMethods options={prepared.paymentOptions ?? []} />
+        <Body>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</Body>
         {error ? <Notice>{error}</Notice> : null}
         <Button
-          title="Choose messaging app"
+          title="Share"
           disabled={busy}
           onPress={() => void share()}
         />
@@ -146,7 +154,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
           title="Back to balances"
           disabled={busy}
           onPress={() => {
-            setMessage("");
+            setPrepared(undefined);
             setError("");
           }}
         />
@@ -156,19 +164,17 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
   return (
     <Card>
       <Body muted={false}>Choose who to request from</Body>
-      {preview.people.map(({ key, name, totals }) => (
-        <PlanAction
-          key={key}
-          disabled={busy}
-          title={`${people.includes(key) ? "✓ " : ""}${name} · ${totals.map(({ cents, currency }) => money(String(cents / 100), currency)).join(" + ")}`}
-          onPress={() =>
-            setPeople((previous) =>
-              previous.includes(key)
-                ? previous.filter((id) => id !== key)
-                : [...previous, key],
-            )
-          }
-        />
+      {preview.people.map(({ key, name, avatarUrl, totals }) => (
+        <Pressable key={key} accessibilityRole="checkbox" accessibilityState={{ checked: people.includes(key), disabled: busy }}
+          disabled={busy} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}
+          onPress={() => setPeople((previous) => previous.includes(key) ? previous.filter((id) => id !== key) : [...previous, key])}>
+          <Ionicons name={people.includes(key) ? "checkbox" : "square-outline"} size={22} color={people.includes(key) ? "#03A8C0" : colors.ink} />
+          <PersonAvatar name={name} imageUrl={avatarUrl} />
+          <View style={{ flex: 1 }}>
+            <Body muted={false}>{name}</Body>
+            <Body>{totals.map(({ cents, currency }) => money(String(cents / 100), currency)).join(" + ")}</Body>
+          </View>
+        </Pressable>
       ))}
       {!preview.people.length ? (
         <Body>No outstanding shares you can request in this group.</Body>
@@ -184,41 +190,17 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
           (profile) => profile.currency === currency,
         );
         return (
-          <View key={currency}>
-            <PlanAction
-              title={`Payment options · ${currency} ⌄`}
-              disabled={busy}
-              onPress={() => setExpanded(expanded === currency ? "" : currency)}
-            />
-            <Body>
-              {profiles
-                .filter(({ id }) => methods[currency].includes(id))
-                .map(({ label }) => label)
-                .join(", ") || "Choose payment methods"}
-            </Body>
-            {expanded === currency &&
-              profiles.map(({ id, provider, label }) => (
-                <PlanAction
-                  key={id}
-                  disabled={busy}
-                  title={`${methods[currency].includes(id) ? "✓ " : ""}${paymentOptionLabel(provider, label)}`}
-                  onPress={() =>
-                    setChoices((previous) => {
-                      const ids = groupPaymentProfileIds(
-                        preview.profiles,
-                        currency,
-                        previous,
-                      );
-                      return {
-                        ...previous,
-                        [currency]: ids.includes(id)
-                          ? ids.filter((value) => value !== id)
-                          : [...ids, id],
-                      };
-                    })
-                  }
-                />
-              ))}
+          <View key={currency} style={{ gap: 8 }}>
+            <Body muted={false}>Payment options · {currency}</Body>
+            {profiles.map((option) => (
+              <Pressable key={option.id} accessibilityRole="checkbox" accessibilityState={{ checked: methods[currency].includes(option.id), disabled: busy }} disabled={busy}
+                onPress={() => setChoices((previous) => {
+                  const ids = groupPaymentProfileIds(preview.profiles, currency, previous);
+                  return { ...previous, [currency]: ids.includes(option.id) ? ids.filter((id) => id !== option.id) : [...ids, option.id] };
+                })}>
+                <PaymentOptionMark provider={option.provider} label={option.label} selected={methods[currency].includes(option.id)} identity={option} />
+              </Pressable>
+            ))}
             {!profiles.length ? (
               <Body>
                 Add a {currency} payment option in Payments, then reload

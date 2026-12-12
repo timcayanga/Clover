@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { paymentAppLink, paymentMessageLink, paymentRequestPath, parsePaymentAppLink, paymentOrigin } from "../../shared/payment-request-links";
+import { groupPaymentRequestPath, paymentAppLink, paymentMessageLink, paymentRequestPath, parsePaymentAppLink, paymentOrigin } from "../../shared/payment-request-links";
 import { redirectSystemPath } from "../../mobile/app/+native-intent";
 import { GET } from "../app/.well-known/apple-app-site-association/route";
 
 async function main() {
+const groupToken = "group_" + "ab".repeat(16);
+const groupUrl = "https://clover.ph" + groupPaymentRequestPath(groupToken);
+assert.deepEqual(parsePaymentAppLink(groupUrl), {token: groupToken, origin: "https://clover.ph"});
+assert.equal(redirectSystemPath({path: groupUrl, initial: true}), "/payment-request?token=" + groupToken + "&origin=https%3A%2F%2Fclover.ph");
+assert.equal(parsePaymentAppLink(groupUrl.replace("clover.ph", "other.test")), null);
 const token = "aB_12-".repeat(6);
 for (const origin of ["https://clover.ph", "https://staging.clover.ph"]) {
   const url = origin + paymentRequestPath(token);

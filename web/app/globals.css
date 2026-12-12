@@ -67628,3 +67628,59 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   .dashboard-home--figma .dashboard-home__hero-mini-pill--income .dashboard-home__hero-mini-value { color: #15714a; }
   .dashboard-home--figma .dashboard-home__hero-mini-pill--expense .dashboard-home__hero-mini-value { color: #b22e43; }
 }
+
+/* Split Bills group payment picker, preview, and shared recipient view. */
+.group-payment-choice,
+.group-payment-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.group-payment-choice {
+  padding: 9px 12px;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.group-payment-choice:has(input:checked) { border-color: var(--teal); }
+.group-payment-choice input { flex: none; accent-color: #03a8c0; }
+.group-payment-choice__amount { margin-inline-start: auto; text-align: end; font-variant-numeric: tabular-nums; }
+.group-payment-mark { width: 36px; height: 36px; flex: none; object-fit: contain; border-radius: 8px; }
+.group-payment-overview .group-payment-identity { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.group-payment-overview .group-payment-identity > strong { margin-inline-start: auto; text-align: end; }
+.group-payment-preview a,
+.group-payment-table a { text-decoration: underline; text-underline-offset: 3px; }
+.group-payment-methods { display: grid; gap: 10px; }
+.group-payment-method {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.group-payment-method__details { flex: 1 1 190px; min-width: 0; overflow-wrap: anywhere; }
+.group-payment-qr { background: white; width: 136px; height: 136px; padding: 4px; border-radius: 8px; object-fit: contain; }
+.group-payment-page { width: min(100%, 760px); }
+.group-payment-table-scroll { overflow-x: auto; }
+.group-payment-table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: start; line-height: 1.4; }
+.group-payment-table caption { text-align: start; font-weight: 700; margin-bottom: 8px; }
+.group-payment-table th,
+.group-payment-table td { padding: 8px; vertical-align: top; overflow-wrap: anywhere; }
+.group-payment-table th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--surface); text-align: start; min-width: 90px; }
+.group-payment-table :is(th, td):not(:first-child) { text-align: center; min-width: 90px; }
+.group-payment-table thead th:target { background: color-mix(in srgb, #03a8c0 12%, var(--surface)); }
+.group-payment-table th:not(:first-child) { scroll-margin: 90px; }
+.group-payment-column-person { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.group-payment-table :is(tbody, tfoot) :is(th, td) { border-top: 1px solid var(--line); }
+.group-payment-table small { display: block; color: var(--muted); }
+.group-payment-table tfoot button { display: block; margin: 5px auto 0; }
+.group-payment-clover-cta,
+.group-payment-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.group-payment-clover-cta > strong,
+.group-payment-confirm > span { flex-basis: 100%; }

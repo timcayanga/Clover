@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "d294f7502fd2c2b49fb5e8b9cf407a73fa8e9280af569db8a6ad62e16cd1f441",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
-    "matchesDesign": true,
-    "check": "Reserves one icon column in the Recurring row on desktop and compact web so its label, amount and chevron follow in order. Uses the same compact slot in Transactions and removes the extra dark theme category backing in account history."
+    "digest": "ea3bc2dcc4bc5403cfb1b9907533cab0d3da9d17183b412a9feefc045937c287",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compact and wide Chromium fixtures exercise the group picker, share preview and breakdown in both color schemes. Matches the read-only Split Bills grid with people across the top, bills down the left, and Paid below each total.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -168,10 +168,10 @@
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "web/components/split-group-payment-request.tsx": {
-    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
-    "digest": "5388c50f8fe1eff83e4b847ff4c8d0e7db802aab687eb38121603a2aa1bc8935",
+    "digest": "b213e4e69a6f4e0ef28c3bed1e7e67c009ab06c8019798abaf7bd1311637c80f",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+    "check": "Compared visible multi-select payment choices and avatar rows. Chromium exercised multi-selection before sharing.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "shared/row-icon-layout.ts": {
     "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
@@ -190,5 +190,29 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-535932",
     "matchesDesign": true,
     "check": "Applies shared transaction mark geometry to bank and category artwork in the existing 30px Recurring row slot."
+  },
+  "web/app/split-bill/group-payment/[token]/page.tsx": {
+    "digest": "013ebd97e7ea698dee33f2215f19687cd74fd944006041ec7dde2cc79ccf88fc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4299-5496",
+    "check": "Public group route uses the guest and signed-in versions of the same breakdown. The Chromium fixture compared CTA presence with and without a signed-in viewer.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
+  },
+  "web/components/group-payment-methods.tsx": {
+    "digest": "1deae9d95d47fa12eeebd15041f90c0fc0d9c6fc893eed22a2d28fa22a159aa7",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4291-5219",
+    "check": "Reviewed branded methods, bank details, and scannable QR images in the preview and recipient view, using sample data.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
+  },
+  "web/components/group-payment-share-preview.tsx": {
+    "digest": "98b5559cd30dd93ec412479ddfbc347d0940354ef72710ae057d9d45e576d449",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4291-5219",
+    "check": "Compared avatar and total rows, common breakdown anchors, bank details and Share. Browser fixture verified the Web Share call using a stub.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
+  },
+  "web/components/public-group-payment-request.tsx": {
+    "digest": "5d891aa6fe47665e530bf59cb507675582971937c31ee3df0395f3265ffe9823",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4299-5496",
+    "check": "Compared mobile and desktop light and dark breakdown designs. Browser fixture verified guest-only CTA, payment reporting and remaining rows. Matches the read-only Split Bills grid with people across the top, bills down the left, and Paid below each total.",
+    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   }
 }
