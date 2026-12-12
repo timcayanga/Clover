@@ -70,4 +70,19 @@ assert.match(detailRoute, /export async function GET/);
 assert.match(detailRoute, /assertWorkspaceAccess\(userId, transaction\.workspaceId\)/);
 assert.match(detailRoute, /type: \{ not: "investment" \}/, "Investment holdings must not be returned as transaction accounts.");
 
+const reviewControls = readFileSync(new URL("../components/transaction-review-controls.tsx", import.meta.url), "utf8");
+const signIn = readFileSync(new URL("../components/clerk-auth-screen.tsx", import.meta.url), "utf8");
+for (const screen of [transactionsPage, detailPage]) {
+  assert.match(screen, /className="transaction-detail-value"/);
+  assert.doesNotMatch(screen, /className="[^"]*transaction-(?:drawer|detail-page)__edit-button/);
+  assert.doesNotMatch(screen, /selectedTransactionPrimaryReviewChips|confidenceLabel/);
+}
+assert.doesNotMatch(reviewControls, />Edit details</);
+assert.match(globalStyles, /\.transaction-drawer \.transaction-detail-value,[\s\S]*?background: transparent;[\s\S]*?font: 400 13px/);
+assert.match(transactionsPage, /transaction-detail-amount">\{formatTransactionRecordAmount/);
+assert.match(signIn, /mode === "sign-in" \? "alex@example\.com"/);
+assert.match(signIn, /mode === "sign-in" \? "\*{8}"/);
+assert.match(signIn, /<span>Stay signed in<\/span>/);
+assert.doesNotMatch(signIn, /New to Clover\?/);
+
 console.log("Transaction detail page regression passed.");

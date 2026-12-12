@@ -8,10 +8,9 @@ type Props = {
   editing?: boolean;
   onToggle: () => void;
   onReview: () => void;
-  onEdit: () => void;
 };
 
-export function TransactionReviewControls({ transaction, busy, editing, onToggle, onReview, onEdit }: Props) {
+export function TransactionReviewControls({ transaction, busy, editing, onToggle, onReview }: Props) {
   const reasons = getTransactionReviewReasons(transaction);
   return <section className="transaction-review-controls" aria-label="Totals and review">
     <button className="button button-secondary button-small" type="button" disabled={busy}
@@ -23,7 +22,7 @@ export function TransactionReviewControls({ transaction, busy, editing, onToggle
       <ul>{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
       <div className="detail-warning-actions">
         <button className="button button-primary button-small" type="button" disabled={busy} onClick={onReview}>Mark reviewed</button>
-        <button className="button button-secondary button-small" type="button" disabled={busy} onClick={onEdit}>Edit details</button>
+
       </div>
     </div> : null}
   </section>;
