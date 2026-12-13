@@ -42,10 +42,10 @@
     "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
   },
   "web/components/clover-shell.tsx": {
-    "digest": "ec9b3f8187b67d03bf0163acb8240165d7a65d65724633b043a70520f292366b",
-    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs.",
-    "check": "The Reports frame and native header were reviewed. Browser fixtures verified the compact and wide headers use one Adviser and one filter control. Native navigation, desktop Investments Adviser ordering, and web navigation regressions passed."
+    "digest": "7646e68c71cd2fdd565ec2b11a8290bcabce66a56a5586bba7418ee609d1145d",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4448-15872",
+    "ownerRequest": "i find that i am unable to drag a PDF into Clover desktop anymore, where it's supposed to trigger the upload flow. please reenable this",
+    "check": "The shell forwards dropped files to the existing Choose Files handler. Accounts and Transactions retain their own drop targets. Reviewed the WebKit upload reference and compared the source diff. Desktop Chromium and WebKit shell tests passed for PDF, repeat drop, modal and text drag. The reference covers the upload UI only. Desktop drag overlay pixel parity was not measured."
   },
   "web/components/home-feature-grid.tsx": {
     "digest": "9faa649e9de425ee8a811d4f97bead6735d73744e0bde349670613852e6fc8cc",
@@ -436,5 +436,11 @@
     "check": "Receipt OCR, region geometry or recognition weights behind the existing bill details and item grid. Source changes do not create a screen, draw interface elements or style transaction rows. Runtime data quality is tested separately.",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "matchesDesign": true
+  },
+  "web/components/page-file-drop-zone.tsx": {
+    "digest": "f2beabcf378cd96e574ba2aef0ee61ee5f1e31206daea52e5e0ae0c3fcacabbe",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4448-15872",
+    "ownerRequest": "i find that i am unable to drag a PDF into Clover desktop anymore, where it's supposed to trigger the upload flow. please reenable this",
+    "check": "The existing overlay now recognizes file items and defers to open dialogs. Overlay markup, typography and styles are unchanged. Reviewed the WebKit upload reference and compared the source diff. Desktop Chromium and WebKit shell tests passed for PDF, repeat drop, modal and text drag. The reference covers the upload UI only. Desktop drag overlay pixel parity was not measured."
   }
 }
