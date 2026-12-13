@@ -99,5 +99,65 @@
       "nativeManifestVersionVerified": true
     }
   },
-  "retainedEvidence": "/Users/TimCayanga1/Documents/Clover Analytics Evidence/2026-12-13-priorities"
+  "retainedEvidence": "/Users/TimCayanga1/Documents/Clover Analytics Evidence/2026-12-13-priorities",
+  "installedAndroid": {
+    "inspection": "Read-only package and model inspection; no UI, installs, signout or credential changes",
+    "version": "1.3.2",
+    "build": "94",
+    "installer": "com.android.vending",
+    "model": "IN2013",
+    "androidVersion": "13",
+    "installedBaseApkSha256": "4531b4620682521224755cf4584e33d0efae797974b3c076edc633322b33707d",
+    "matchesRetainedPlayApk": false,
+    "apkSplits": 4,
+    "packageFiles": [
+      {
+        "name": "base.apk",
+        "sha256": "4531b4620682521224755cf4584e33d0efae797974b3c076edc633322b33707d",
+        "bytes": 56310443
+      },
+      {
+        "name": "split_config.arm64_v8a.apk",
+        "sha256": "247301729db0e93615460712a0a57f2019014e97211ac3947d08e37dd030866f",
+        "bytes": 42994264
+      },
+      {
+        "name": "split_config.en.apk",
+        "sha256": "c2865db702296a6b29548ed4733d4efc4d0c26bdd8ad290884417912a9b0d042",
+        "bytes": 73938
+      },
+      {
+        "name": "split_config.xxhdpi.apk",
+        "sha256": "99d1d8c4f9ea4741c198635f0eb0bb4259b68f10224719b104d6f3e41f6345e2",
+        "bytes": 147998
+      }
+    ],
+    "embeddedRelease": {
+      "sourceCommit": "1317be7cc332ab00a70ee98887d0f9b59f71d56a",
+      "sourceFingerprint": "4d733a09dab22243a717ed3fe2ea6e38c48d007e4fae49abc7dc6f06a90296d8",
+      "version": "1.3.2",
+      "build": 94,
+      "apiUrl": "https://clover.ph"
+    },
+    "allPackageSplitsRetained": true,
+    "historicalConfigurationMatched": false,
+    "configurationNote": "Historical app-reported OnePlus8Pro/Android 11 is not this observed IN2013/Android 13 configuration; do not infer same hardware or OS history.",
+    "canonicalProductionClerkKeyVerified": true,
+    "hermesBundleSha256": "6bc9e69d1bcf22d13c49ab9adfa9709231870dea8e24042d90dcd6b4a0c7f5c4"
+  },
+  "fullGate": {
+    "command": "npm run qa:prepush",
+    "sourceCommit": "0aa4c0ac4",
+    "exitCode": 0,
+    "node": "22.24.0",
+    "parserPort": 55583,
+    "actual9000Ms": 868,
+    "ynab10000Ms": 1088,
+    "monarch10000Ms": 970,
+    "spreadsheet10000Ms": 920,
+    "functionTraces": 322,
+    "largestFunctionTraceMiB": 173.64,
+    "traceBudgetMiB": 240,
+    "logSha256": "fd0db07255b5b005f324f2d33ad52e643c2096ca9bc874ce763623c3036ec0e2"
+  }
 }
