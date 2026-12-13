@@ -287,8 +287,16 @@ console.log("PASS shared Bill Details route, inline fields and allocation grid")
 Object.assign(deps["react-native"],{ScrollView:host("scroll-box"),TextInput:host("input-box")});
 Object.assign(deps["./ui"],{dateLabel:v=>v,Card:host("card-box"),SectionTitle:host("section-title"),ButtonGradient:host("gradient-box"),Notice:host("notice-box")});
 deps["./plan-ui"].PlanAction=host("plan-action");
-deps["./inline-detail-row"]={DetailRows:host("detail-rows"),InlineDetailRow:host("inline-row")};
+deps["./bill-calendar"] = {};
+deps["../../shared/currency-mark"] = { currencyMark: code => code };
+deps["react-native"].useWindowDimensions = () => ({ width: 390, height: 844 });
+deps["./ui"].Icon = host("icon-mark");
 deps["./transaction-entry"]={};
+deps["./inline-detail-row"] = load("inline-detail-row");
+for (const file of ["app/transaction/[id].tsx", "app/recurring.tsx", "src/bill-details.tsx", "src/investment-views.tsx"]) {
+  assert.match(source(file), /<RecordSummary\b/);
+  assert.match(source(file), /<DetailRows>/);
+}
 deps["./payment-option-mark"]={};
 deps["./api"]={};
 deps["./pending-split-bills"]=load("pending-split-bills");
@@ -306,7 +314,7 @@ const sample={...row,error:undefined,fields:{...row.fields,items:[{description:"
 const model=deps["./pending-split-bills"].localBill(sample);
 function detailBody(local){
   const html=render(h(BillDetails,{bill:model,peopleProfiles:[],paymentProfiles:[],local}));
-  for(const part of ["inline-row","Currency","Date","Coffee","person-avatar","Add Line Item","To Pay","People and balances"])
+  for(const part of ["Edit Name","Edit Amount","Currency","Date","Coffee","person-avatar","Add Line Item","To Pay","People and balances"])
     assert.ok(html.includes(part),part);
   return html.split("People and balances")[0];
 }

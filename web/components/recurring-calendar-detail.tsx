@@ -1,6 +1,8 @@
 "use client";
 import { AdviserHeaderLink } from "@/components/adviser-header-link";
 
+import { TransactionDetailLabel } from "@/components/transaction-detail-label";
+import { CategoryBrandMark } from "@/components/category-brand-mark";
 import { InterfaceIcon } from "@/components/interface-icon";
 
 import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -147,7 +149,7 @@ export function RecurringCalendarDetail({
     options: SelectOption[],
   ) => (
     <div className={editingField === field ? "is-editing" : undefined}>
-      <dt>{label}</dt>
+      <dt><TransactionDetailLabel label={label} /></dt>
       <dd>
         {editingField === field ? (
           <select
@@ -165,7 +167,7 @@ export function RecurringCalendarDetail({
             {options.map((option) => <option key={option.value || "none"} value={option.value}>{option.label}</option>)}
           </select>
         ) : (
-          <button type="button" className="recurring-calendar-detail__editable" onClick={() => beginEdit(field, value)}>
+          <button type="button" className="recurring-calendar-detail__editable transaction-detail-value" onClick={() => beginEdit(field, value)}>
             {options.find((option) => option.value === value)?.label ?? (value || "Not set")}
           </button>
         )}
@@ -174,7 +176,7 @@ export function RecurringCalendarDetail({
   );
   const renderDate = (field: "dueDate" | "plannedPaymentDate", value: string | null, label: string) => (
     <div className={editingField === field ? "is-editing" : undefined}>
-      <dt>{label}</dt>
+      <dt><TransactionDetailLabel label={label} /></dt>
       <dd>
         {editingField === field ? (
           <input
@@ -189,7 +191,7 @@ export function RecurringCalendarDetail({
             onKeyDown={(event) => handleInputKeyDown(event, field)}
           />
         ) : (
-          <button type="button" className="recurring-calendar-detail__editable" onClick={() => beginEdit(field, value?.slice(0, 10) ?? "")}>
+          <button type="button" className="recurring-calendar-detail__editable transaction-detail-value" onClick={() => beginEdit(field, value?.slice(0, 10) ?? "")}>
             {formatDetailDate(value)}
           </button>
         )}
@@ -198,9 +200,9 @@ export function RecurringCalendarDetail({
   );
 
   return (
-    <div className="recurring-calendar-detail" role="presentation" onClick={onClose}>
+    <div className="recurring-calendar-detail record-overlay" role="presentation" onClick={onClose}>
       <article
-        className="recurring-calendar-detail__card"
+        className="recurring-calendar-detail__card record-drawer"
         role="dialog"
         aria-modal="true"
         aria-labelledby="recurring-calendar-detail-title"
@@ -211,7 +213,7 @@ export function RecurringCalendarDetail({
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
           </button>
           <div>
-            <span>{saving ? "Saving changes…" : "Recurring payment details"}</span>
+            <span>{saving ? "Saving changes…" : "Recurring Details"}</span>
             {editingField === "title" ? (
               <input
                 id="recurring-calendar-detail-title"
@@ -232,11 +234,14 @@ export function RecurringCalendarDetail({
               </h2>
             )}
           </div>
-          <AdviserHeaderLink />
+          <div className="record-tools">
+            <AdviserHeaderLink />
+            <button type="button" className="icon-button record-close" onClick={onClose} aria-label="Close recurring details"><InterfaceIcon name="close" /></button>
+          </div>
         </header>
 
-        <div className="recurring-calendar-detail__hero">
-          <span>{commitment.plannedPaymentDate ? "Planned payment" : commitment.kind === "receivable" ? "Expected" : "Due"} {formatDetailDate(occurrenceDate)}</span>
+        <div className="transaction-drawer-view__amount">
+          <CategoryBrandMark categoryName={commitment.categoryName || "Uncategorized"} size={34} radius={11} />
           {editingField === "amount" ? (
             <input
               className="recurring-calendar-detail__amount-input"
@@ -250,13 +255,46 @@ export function RecurringCalendarDetail({
               onKeyDown={(event) => handleInputKeyDown(event, "amount")}
             />
           ) : (
-            <strong>
+            <strong className="transaction-detail-amount">
               <button type="button" className="recurring-calendar-detail__editable" onClick={() => beginEdit("amount", commitment.amount ?? "")}>
                 {amount}
               </button>
             </strong>
           )}
-          {commitment.counterparty ? <small>{commitment.counterparty}</small> : null}
+          <em>{commitment.plannedPaymentDate ? "Planned payment" : commitment.kind === "receivable" ? "Expected" : "Due"} {formatDetailDate(occurrenceDate)}</em>
+        </div>
+
+        <dl className="transaction-drawer-view__facts">
+          {commitment.counterparty ? <div><dt><TransactionDetailLabel label="Payee" /></dt><dd>{commitment.counterparty}</dd></div> : null}
+          {renderDate("dueDate", commitment.dueDate, "Due date")}
+          {renderDate("plannedPaymentDate", commitment.plannedPaymentDate, "Planned payment")}
+          {!commitment.tracking ? renderSelect("kind", commitment.kind, "Type", commitmentKindOptions) : null}
+          {renderSelect("recurrence", commitment.recurrence, "Repeats", commitmentRecurrenceOptions)}
+          {renderSelect("status", commitment.status, "Status", commitmentStatusOptions)}
+          {renderSelect("accountId", accountValue, "Account", [
+            { value: "", label: "Not linked" },
+            ...accountOptions.map((account) => ({
+              value: account.id,
+              label: formatAccountOptionLabel(account),
+            })),
+          ])}
+          {renderSelect("categoryName", commitment.categoryName ?? "", "Category", [
+            { value: "", label: "Other" },
+            ...categoryOptions.map((category) => ({ value: category, label: category })),
+          ])}
+          {renderSelect("currency", commitment.currency, "Currency", currencyOptions.map((currency) => ({ value: currency, label: currency })))}
+        </dl>
+
+        {commitment.tracking ? <dl className="transaction-drawer-view__facts">
+          {commitment.tracking.paymentAmount !== null ? <div><dt><TransactionDetailLabel label="Payment amount" /></dt><dd>{formatCurrencyAmount(commitment.tracking.paymentAmount, commitment.currency)}</dd></div> : null}
+          {commitment.tracking.totalPayments !== null ? <><div><dt><TransactionDetailLabel label="Total payments" /></dt><dd>{commitment.tracking.totalPayments}</dd></div><div><dt><TransactionDetailLabel label="Payments already made" /></dt><dd>{commitment.tracking.paymentsMade}</dd></div></> : null}
+          <div><dt><TransactionDetailLabel label="Remind me" /></dt><dd>{commitment.tracking.reminderDays === null ? "No reminder" : `${commitment.tracking.reminderDays} days before`}</dd></div>
+          {commitment.tracking.endDate ? <div><dt><TransactionDetailLabel label="Ends" /></dt><dd>{commitment.tracking.endDate}</dd></div> : null}
+          {commitment.tracking.reference ? <div><dt><TransactionDetailLabel label="Reference" /></dt><dd>{commitment.tracking.reference}</dd></div> : null}
+        </dl> : null}
+
+        <div className="transaction-drawer-view__facts record-fields">
+          <label className="record-field"><TransactionDetailLabel label="Notes" /><textarea className="settings-input" rows={1} aria-label="Notes" placeholder="Add a note" value={commitment.notes ?? ""} onChange={event => setPending(current => ({ ...current, notes: event.target.value }))}/></label>
         </div>
 
         {evidenceUrl && Object.keys(pending).length === 0 ? (
@@ -277,34 +315,6 @@ export function RecurringCalendarDetail({
           </section>
         ) : null}
 
-        <dl className="recurring-calendar-detail__facts">
-          {renderDate("dueDate", commitment.dueDate, "Due date")}
-          {renderDate("plannedPaymentDate", commitment.plannedPaymentDate, "Planned payment")}
-          {!commitment.tracking ? renderSelect("kind", commitment.kind, "Type", commitmentKindOptions) : null}
-          {renderSelect("recurrence", commitment.recurrence, "Repeats", commitmentRecurrenceOptions)}
-          {renderSelect("status", commitment.status, "Status", commitmentStatusOptions)}
-          {renderSelect("accountId", accountValue, "Account", [
-            { value: "", label: "Not linked" },
-            ...accountOptions.map((account) => ({
-              value: account.id,
-              label: formatAccountOptionLabel(account),
-            })),
-          ])}
-          {renderSelect("categoryName", commitment.categoryName ?? "", "Category", [
-            { value: "", label: "Other" },
-            ...categoryOptions.map((category) => ({ value: category, label: category })),
-          ])}
-          {renderSelect("currency", commitment.currency, "Currency", currencyOptions.map((currency) => ({ value: currency, label: currency })))}
-        </dl>
-
-        {commitment.tracking ? <dl className="recurring-calendar-detail__facts">
-          {commitment.tracking.paymentAmount !== null ? <div><dt>Payment amount</dt><dd>{formatCurrencyAmount(commitment.tracking.paymentAmount, commitment.currency)}</dd></div> : null}
-          {commitment.tracking.totalPayments !== null ? <><div><dt>Total payments</dt><dd>{commitment.tracking.totalPayments}</dd></div><div><dt>Payments already made</dt><dd>{commitment.tracking.paymentsMade}</dd></div></> : null}
-          <div><dt>Remind me</dt><dd>{commitment.tracking.reminderDays === null ? "No reminder" : `${commitment.tracking.reminderDays} days before`}</dd></div>
-          {commitment.tracking.endDate ? <div><dt>Ends</dt><dd>{commitment.tracking.endDate}</dd></div> : null}
-          {commitment.tracking.reference ? <div><dt>Reference</dt><dd>{commitment.tracking.reference}</dd></div> : null}
-        </dl> : null}
-
         {commitment.evidenceTransactionIds.length > 0 ? (
           <section className="recurring-calendar-detail__notes recurring-saved-evidence">
             <span>Transaction history</span>
@@ -318,7 +328,6 @@ export function RecurringCalendarDetail({
           </section>
         ) : null}
 
-        <label className="recurring-calendar-detail__notes"><span>Notes</span><textarea className="settings-textarea" aria-label="Notes" value={commitment.notes ?? ""} onChange={event => setPending(current => ({ ...current, notes: event.target.value }))}/></label>
         <footer className="recurring-detail-actions">
           {saveError ? <p role="alert">{saveError}</p> : null}
           {onComplete && commitment.status !== "resolved" ? <label><input type="checkbox" checked={Boolean(commitment.occurrenceCompletedAt)} disabled={completing || submitting || Object.keys(pending).length > 0} onChange={event => onComplete(event.target.checked)}/> Mark this payment as complete</label> : null}

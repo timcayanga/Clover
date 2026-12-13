@@ -1,4 +1,5 @@
-import { usePageAskClover, usePageAskScope } from "../src/page-ask-context";
+import { PlanDonut } from "../src/plan-donut";
+import { usePageAskScope } from "../src/page-ask-context";
 import { ResourceUpgradeNotice } from "../src/contextual-upgrade";
 import { AdaptiveGrid } from "../src/adaptive";
 import { CloverEmptyState } from "../src/clover-mascot";
@@ -79,7 +80,6 @@ export default function Budgeting() {
   const { colors, dark } = useTheme();
   const { data, setData, error, reload } = usePlanData("budgets", sample);
   const [selected, setSelected] = useState<Budget | null>(null);
-  const askClover = usePageAskClover();
   usePageAskScope({page:"budgeting",title:selected?.name || "Budgeting",budgetId:selected?.id,currency:selected?.currency});
   const [tab, setTab] = useState("Overview");
   const [editor, setEditor] = useState<{
@@ -180,32 +180,19 @@ export default function Budgeting() {
           {tab === "Overview" ? (
             <>
               <Card>
-                <Text
-                  style={{
-                    fontFamily: "Poppins-SemiBold",
-                    fontSize: 24,
-                    color: colors.ink,
-                  }}
-                >
-                  {money(
-                    String(
-                      Math.abs(selected.targetAmount - selected.actualAmount),
-                    ),
-                    selected.currency,
-                  )}{" "}
-                  {selected.actualAmount > selected.targetAmount
-                    ? "over target"
-                    : "left"}
+                <PlanDonut label={selected.kind === "savings_target" ? "Savings target" : "Spending limit"}
+                  percent={selected.progressPercent}
+                  overLimit={selected.kind !== "savings_target" && selected.actualAmount > selected.targetAmount} />
+                <Text style={{textAlign: "center", fontFamily: "Poppins-SemiBold", fontSize: 22, color: colors.ink}}>
+                  {money(String(selected.actualAmount), selected.currency)}
                 </Text>
-                <Body>
-                  {money(String(selected.actualAmount), selected.currency)} of{" "}
-                  {money(String(selected.targetAmount), selected.currency)}
-                </Body>
-                <Progress value={selected.progressPercent} />
-                <Body>
-                  {Math.round(selected.progressPercent)}% ·{" "}
-                  {selected.statusLabel}
-                </Body>
+                <Text style={{textAlign: "center", color: colors.muted}}>
+                  of {money(String(selected.targetAmount), selected.currency)} {selected.kind === "savings_target" ? "savings target" : "spending limit"}
+                </Text>
+                <Text style={{ textAlign: "center", color: colors.muted }}>
+                  {selected.statusLabel} · {money(String(Math.abs(selected.targetAmount - selected.actualAmount)), selected.currency)}
+                  {selected.actualAmount > selected.targetAmount ? " over" : " left"}
+                </Text>
               </Card>
               <Body>
                 {selected.kind === "savings_target"
@@ -220,13 +207,6 @@ export default function Budgeting() {
                 title="Edit budget"
                 tone="edit"
                 onPress={() => setEditor({ budget: selected })}
-              />
-              <PlanAction
-                title="Ask Clover about this budget"
-                tone="ask"
-                onPress={() =>
-                  askClover({page:"budgeting",title:selected.name,budgetId:selected.id,prompt:"How is this budget tracking?"})
-                }
               />
               <PlanAction
                 title="Delete budget"

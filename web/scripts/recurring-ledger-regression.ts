@@ -27,7 +27,9 @@ assert.match(dashboardSource, /new Map<string,number>/, "Totals must separate cu
 assert.match(createSource, /Payments already made/, "Installment creation includes progress.");
 assert.match(createSource, /parseRecurringTracking/, "Creation validates schedule data before saving.");
 assert.match(createSource, /Tracking only. No money moves when you save./);
-assert.match(clientSource, /aria-label=\{tab\.label\}/);
+assert.match(clientSource, /<ProductTabs activeKey=\{activeTab\}/);
+assert.match(clientSource, /key: id, label/);
+assert.match(readFileSync(join(webRoot, "components", "animated-tabs.tsx"), "utf8"), /aria-label=\{premium .*tab\.ariaLabel \?\? tab\.label/);
 assert.match(calendarSource, /Previous month[\s\S]{0,1600}Next month/);
 for (const field of ["kind", "recurrence", "status", "accountId", "categoryName", "currency"]) {
   assert.match(detailSource, new RegExp(`renderSelect\\("${field}"`));

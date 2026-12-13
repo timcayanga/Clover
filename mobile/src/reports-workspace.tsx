@@ -1,3 +1,4 @@
+import { summaryAccent, SummaryHighlight } from "./account-summary-grid";
 import { spendingPaceComparisonColor } from "../../shared/reports/outlook";
 import { useReportValueView } from "./product-value-view";
 import { hasReportValue } from "../../shared/product-value-view";
@@ -630,6 +631,7 @@ function NativeReportPanels({
 }) {
   const askClover = usePageAskClover();
   const { colors, dark } = useTheme();
+  const accent = summaryAccent(dark);
   const a = r.analysis,
     c = r.currency,
     format = (n: number) => money(String(n), c),
@@ -729,10 +731,10 @@ function NativeReportPanels({
               flexDirection: "row",
               flexWrap: "wrap",
               borderWidth: 1,
-              borderColor: dark ? "#29384A" : "#D8E7E3",
+              borderColor: accent.border,
               borderRadius: 22,
               overflow: "hidden",
-              backgroundColor: dark ? "#0E1725" : "#FCFEFC",
+              backgroundColor: accent.surface,
             }}
           >
             {[
@@ -769,20 +771,15 @@ function NativeReportPanels({
                   gap: 5,
                   borderRightWidth: index % 2 === 0 ? 1 : 0,
                   borderTopWidth: index > 1 ? 1 : 0,
-                  borderColor: dark ? "#29384A" : "#E1ECE8",
-                  backgroundColor:
-                    index === 0
-                      ? dark
-                        ? "#15382F"
-                        : "#E9F8EF"
-                      : "transparent",
+                  borderColor: accent.divider,
                 }}
               >
+                {index === 0 && <SummaryHighlight dark={dark} />}
                 <Text
                   style={{
                     fontSize: 11,
                     fontFamily: "Poppins-Medium",
-                    color: colors.muted,
+                    color: index === 0 ? accent.label : colors.muted,
                   }}
                 >
                   {item.title}
@@ -792,7 +789,7 @@ function NativeReportPanels({
                     fontSize: 18,
                     fontFamily: "Poppins-SemiBold",
                     color:
-                      index === 0 ? (dark ? "#86E9D1" : "#12614E") : colors.ink,
+                      index === 0 ? accent.ink : colors.ink,
                   }}
                 >
                   {item.value}
@@ -800,7 +797,7 @@ function NativeReportPanels({
                 {item.delta !== null ? (
                   <Text
                     accessibilityLabel={`Change from previous period: ${format(item.delta)}`}
-                    style={{ fontSize: 11, color: colors.muted }}
+                    style={{ fontSize: 11, color: index === 0 ? accent.label : colors.muted }}
                   >
                     {item.delta > 0 ? "+" : ""}
                     {format(item.delta)}

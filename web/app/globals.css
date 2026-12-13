@@ -1492,8 +1492,7 @@
 }
 
 .recurring-calendar-detail__header span,
-.recurring-calendar-detail__notes span,
-.recurring-calendar-detail__facts dt {
+.recurring-calendar-detail__notes span {
   color: var(--muted);
   font-size: 0.68rem;
   letter-spacing: 0.055em;
@@ -1589,55 +1588,12 @@
   line-height: 1;
 }
 
-.recurring-calendar-detail__hero {
-  background: linear-gradient(135deg, rgba(0, 178, 205, 0.13), rgba(82, 206, 190, 0.1));
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--stroke));
-  border-radius: 18px;
-  display: grid;
-  gap: 5px;
-  padding: 18px;
-}
-
-.recurring-calendar-detail__hero span,
-.recurring-calendar-detail__hero small {
-  color: var(--muted);
-}
-
-.recurring-calendar-detail__hero span {
-  font-size: 0.78rem;
-}
-
-.recurring-calendar-detail__hero strong {
-  color: var(--text);
-  font-size: 1.65rem;
-  letter-spacing: -0.04em;
-}
-
-.recurring-calendar-detail__facts {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
-}
-
-.recurring-calendar-detail__facts > div,
 .recurring-calendar-detail__notes {
   background: color-mix(in srgb, var(--surface-muted) 58%, transparent);
   border: 1px solid var(--stroke);
   border-radius: 14px;
   min-width: 0;
   padding: 12px;
-}
-
-.recurring-calendar-detail__facts > div.is-editing {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--stroke));
-}
-
-.recurring-calendar-detail__facts dd {
-  color: var(--text);
-  font-size: 0.82rem;
-  margin: 5px 0 0;
-  overflow-wrap: anywhere;
 }
 
 .recurring-calendar-detail__notes p {
@@ -1660,7 +1616,6 @@ html[data-theme="dark"] .recurring-calendar-detail__card {
 
 html[data-theme="dark"] .recurring-calendar__weekday,
 html[data-theme="dark"] .recurring-calendar__day--outside,
-html[data-theme="dark"] .recurring-calendar-detail__facts > div,
 html[data-theme="dark"] .recurring-calendar-detail__notes {
   background-color: rgba(21, 35, 53, 0.86);
 }
@@ -1841,14 +1796,6 @@ html[data-theme="dark"] .recurring-calendar__event[data-kind="reminder"] {
 
   .recurring-calendar-detail__close {
     visibility: hidden;
-  }
-
-  .recurring-calendar-detail__hero {
-    padding: 17px;
-  }
-
-  .recurring-calendar-detail__facts {
-    grid-template-columns: 1fr;
   }
 
   body[data-recurring-calendar-detail="true"] .quick-add,
@@ -51010,12 +50957,6 @@ html[data-theme="dark"] .goals-editor__purpose-chip {
   gap: 8px;
 }
 
-.split-bill-detail-modal__editor-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .split-bill-detail-modal__section-head {
   display: flex;
   align-items: center;
@@ -51729,7 +51670,6 @@ body[data-split-bill-modal-open="true"] .split-bill-page-actions {
   .split-bill-form-grid,
   .split-bill-pulse,
   .split-bill-balance-dashboard,
-  .split-bill-detail-modal__editor-grid,
   .split-bill-editor__allocation-grid,
   .split-bill-editor__summary-grid,
   .split-bill-editor__totals,
@@ -66545,21 +66485,33 @@ input.transaction-inline-edit[aria-invalid="true"] { box-shadow: inset 0 -1px va
 }
 
 /* Approved Accounts: mint porcelain summary, institution satin and shared wallets. */
+/* My Balance gradient at summary-card intensity. */
+:root {
+  --summary-accent: linear-gradient(90deg, #03a8c024, #34d3d01a), #fff;
+  --summary-ink: #006479;
+  --summary-label: #365f6a;
+}
+html[data-theme="dark"] {
+  --summary-accent: linear-gradient(90deg, #03a8c03d, #34d3d02e), #0e1725;
+  --summary-ink: #76e5f4;
+  --summary-label: #b0dbe3;
+}
+
 .content--accounts .accounts-overview-grid {
   display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; padding:0;
-  border:1px solid #d8e7e3; border-radius:22px;
-  background:linear-gradient(120deg,#fff,#fcfefc 50%,#f0f8f5);
+  border:1px solid #d4e8ed; border-radius:22px;
+  background:linear-gradient(120deg,#fff,#fcfeff 50%,#f0fafc);
 }
 .content--accounts .accounts-overview-grid::before { display:none; }
 .content--accounts .accounts-page .accounts-overview-card {
   min-width:0; min-height:102px; padding:22px; gap:8px; border:0; border-radius:0;
   background:transparent; box-shadow:none; text-align:left; align-items:start;
 }
-.content--accounts .accounts-overview-card + .accounts-overview-card { border-left:1px solid #e1ece8; }
-.content--accounts .accounts-overview-card:first-child { background:linear-gradient(120deg,#e4f6ef,#f2fcf7,#e9f8f1); border-radius:21px 0 0 21px; }
+.content--accounts .accounts-overview-card + .accounts-overview-card { border-left:1px solid #dfeef1; }
+.content--accounts .accounts-overview-card:first-child { background:var(--summary-accent); border-radius:21px 0 0 21px; }
 .content--accounts .accounts-overview-card .eyebrow { color:#6b7280; font-size:12px; font-weight:500; text-transform:none; letter-spacing:0; padding-right:20px; }
 .content--accounts .accounts-overview-card__amount { font-size:clamp(16px,1.6vw,24px); font-weight:600; line-height:1.5; color:#1f2933; overflow-wrap:anywhere; }
-.content--accounts .accounts-overview-card:first-child .accounts-overview-card__amount:not(.is-danger) { color:#12614e; }
+.content--accounts .accounts-overview-card:first-child .accounts-overview-card__amount:not(.is-danger) { color:var(--summary-ink); }
 .content--accounts .accounts-overview-card__amount.is-danger { color:#d82f59; }
 .content--accounts .accounts-overview-card__info { top:18px; right:16px; }
 .content--accounts .accounts-overview-card__info-tooltip { z-index:12; }
@@ -66579,10 +66531,9 @@ input.transaction-inline-edit[aria-invalid="true"] { box-shadow: inset 0 -1px va
 .content--accounts .financial-account-card[data-brand-label="Maya"] .financial-account-card__amount { color:#2af098; }
 html[data-theme="dark"] .content--accounts .accounts-overview-grid { background:#0e1725; border-color:#29384a; }
 html[data-theme="dark"] .content--accounts .accounts-overview-card + .accounts-overview-card { border-color:#29384a; }
-html[data-theme="dark"] .content--accounts .accounts-overview-card:first-child { background:linear-gradient(120deg,#15382f,#163e36); }
 html[data-theme="dark"] .content--accounts .accounts-overview-card .eyebrow { color:#9aa9bc; }
 html[data-theme="dark"] .content--accounts .accounts-overview-card__amount { color:#e7eef7; }
-html[data-theme="dark"] .content--accounts .accounts-overview-card:first-child .accounts-overview-card__amount:not(.is-danger) { color:#86e9d1; }
+html[data-theme="dark"] .content--accounts .accounts-overview-card:first-child .accounts-overview-card__amount:not(.is-danger) { color:var(--summary-ink); }
 html[data-theme="dark"] .content--accounts .accounts-overview-card__amount.is-danger { color:#f87171; }
 .accounts-wallet__stitch { display:none; }
 @media (max-width:1100px) {
@@ -66590,7 +66541,7 @@ html[data-theme="dark"] .content--accounts .accounts-overview-card__amount.is-da
   .content--accounts .accounts-page .accounts-overview-card { min-height:81px; padding:16px; gap:5px; }
   .content--accounts .accounts-overview-card:first-child { border-radius:21px 0 0 0; }
   .content--accounts .accounts-overview-card:nth-child(3) { border-left:0; }
-  .content--accounts .accounts-overview-card:nth-child(n+3) { border-top:1px solid #e1ece8; }
+  .content--accounts .accounts-overview-card:nth-child(n+3) { border-top:1px solid #dfeef1; }
   .content--accounts .accounts-overview-card .eyebrow { font-size:11px; }
   .content--accounts .accounts-overview-card__amount { font-size:18px; }
   .content--accounts .accounts-overview-card__info { top:14px; right:12px; }
@@ -66648,7 +66599,7 @@ html[data-theme="dark"] .content--accounts .accounts-overview-card__amount.is-da
 .content--accounts .financial-account-card__content { display:flex; flex-direction:column; width:100%; padding:0; }
 .content--accounts .accounts-group + .accounts-group { border-top:0!important; }
 html[data-theme="dark"] .content--accounts .accounts-overview-grid { background:#0e1725!important; }
-html[data-theme="dark"] .content--accounts .accounts-overview-card:first-child { background:linear-gradient(120deg,#15382f,#163e36)!important; }
+html[data-theme="dark"] .content--accounts .accounts-overview-card:first-child { background:var(--summary-accent)!important; }
 @media(max-width:1100px) {
   .content--accounts .accounts-overview-card:nth-child(2) { border-radius:0 21px 0 0; }
   .content--accounts .accounts-overview-card:last-child { border-radius:0 0 21px 0; }
@@ -67356,23 +67307,23 @@ html[data-theme="dark"] .home-quick-add__income{background:#18382b;color:#a0eac2
 @media(max-width:1100px){.direct-bill-backdrop{align-items:flex-end!important}.direct-bill-entry{border-radius:24px 24px 0 0!important;max-height:calc(100dvh - 90px);padding-bottom:100px}.split-bill-detail-tabs.clover-tabs>button:not([aria-selected="true"]) .animated-tabs__label{display:none!important}.split-bill-detail-tabs.clover-tabs{display:flex!important;flex-flow:row nowrap!important}.split-entry-toolbar{gap:8px}}
 
 /* Reports Overview uses the same joined summary treatment as Accounts. */
-.report-v2-summary--accounts{gap:0;border:1px solid #d8e7e3;border-radius:22px;overflow:hidden;background:#fcfefc}
-.report-v2-summary--accounts .report-v2-summary__cell{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;min-width:0;min-height:100px;padding:20px;border-left:1px solid #e1ece8}
-.report-v2-summary--accounts .report-v2-summary__cell:first-child{border-left:0;background:#e9f8ef}
+.report-v2-summary--accounts{gap:0;border:1px solid #d4e8ed;border-radius:22px;overflow:hidden;background:#fcfeff}
+.report-v2-summary--accounts .report-v2-summary__cell{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;min-width:0;min-height:100px;padding:20px;border-left:1px solid #dfeef1}
+.report-v2-summary--accounts .report-v2-summary__cell:first-child{border-left:0;background:var(--summary-accent)}
 .report-v2-summary--accounts .report-v2-summary__label{font-size:12px;font-weight:500;color:var(--muted)}
 .report-v2-summary--accounts strong{font-size:22px;line-height:1.4;overflow-wrap:anywhere;color:#1f2933;font-variant-numeric:tabular-nums}
-.report-v2-summary--accounts .report-v2-summary__cell:first-child strong{color:#12614e}
+.report-v2-summary--accounts .report-v2-summary__cell:first-child strong{color:var(--summary-ink)}
 .report-v2-summary--accounts small{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 html[data-theme="dark"] .report-v2-summary--accounts{border-color:#29384a;background:#0e1725}
 html[data-theme="dark"] .report-v2-summary--accounts .report-v2-summary__cell{border-color:#29384a}
 html[data-theme="dark"] .report-v2-summary--accounts strong{color:#e7eef7}
-html[data-theme="dark"] .report-v2-summary--accounts .report-v2-summary__cell:first-child{background:#15382f}
-html[data-theme="dark"] .report-v2-summary--accounts .report-v2-summary__cell:first-child strong{color:#86e9d1}
+html[data-theme="dark"] .report-v2-summary--accounts .report-v2-summary__cell:first-child{background:var(--summary-accent)}
+html[data-theme="dark"] .report-v2-summary--accounts .report-v2-summary__cell:first-child strong{color:var(--summary-ink)}
 @media(max-width:900px){
   .report-v2-summary--accounts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .report-v2-summary--accounts .report-v2-summary__cell{min-height:81px;padding:16px}
   .report-v2-summary--accounts .report-v2-summary__cell:nth-child(3){border-left:0}
-  .report-v2-summary--accounts .report-v2-summary__cell:nth-child(n+3){border-top:1px solid #e1ece8}
+  .report-v2-summary--accounts .report-v2-summary__cell:nth-child(n+3){border-top:1px solid #dfeef1}
   .report-v2-summary--accounts .report-v2-summary__label{font-size:11px}
   .report-v2-summary--accounts strong{font-size:18px}
 }
@@ -67712,7 +67663,9 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
   font-weight: 400;
 }
 
-.transaction-detail-value {
+.transaction-drawer .transaction-detail-value,
+.transaction-detail-page .transaction-detail-value,
+.record-drawer .transaction-drawer-view__facts .transaction-detail-value {
   appearance: none;
   background: transparent;
   border: 0;
@@ -67805,3 +67758,18 @@ button.dashboard-home__insight-strip-action { background: none; border: 0; paddi
 @keyframes clover-finverse-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .finverse-button-spinner { animation: none; } }
 @media (max-width: 550px) { .accounts-detail__header-reports span { display: none; } }
+
+
+/* The shared shell takes its heading color from the featured cell. */
+:is(.content--accounts .accounts-overview-grid, .circles-metric-grid, .split-bill-pulse__metrics) > article:first-child {
+  --app-section-heading-color: var(--summary-label);
+}
+.app-shell .circles-metric-grid > .summary-aligned-card:first-child {
+  background: var(--summary-accent) !important;
+}
+.app-shell .circles-metric-grid > .summary-aligned-card:first-child .accounts-overview-card__amount.is-good {
+  color: var(--summary-ink);
+}
+.report-v2-summary--accounts .report-v2-summary__cell:first-child :is(.report-v2-summary__label, small) {
+  color: var(--summary-label);
+}

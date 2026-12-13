@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "578ace89502e90c37f383040194a0396da73016323ddcbc036124ce4b3f16675",
-    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
-    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
-    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
+    "digest": "8bc8929f59856e0d0955205ea552b34245cbea9051b6497aa6f856c56c554132",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test. Compared Home / Balance gradient stops #03A8C0 and #34D3D0 with Split Bills 4285:4929 mint summary and Accounts 2465:591398. Use tinted stops and contrast-adjusted text in the first metric. Chromium CSS fixtures for Accounts, Reports, Split Bills, Circles and Investments at 390, 820 and 1440px in both themes. No signed-in QA.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -132,10 +132,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "web/components/circle-detail-workspace.tsx": {
-    "digest": "debd3858872f08847d59a89d593cc8b104e016e08da2420529ef3e97f6a08e26",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-2003",
-    "matchesDesign": true,
-    "check": "Uses the approved shared merchant row mark in the existing 32px Circles transaction picker slot, including the category fallback."
+    "digest": "1fb6f1accfae3bd5ace55afacb89e677e8a39fb9faa2a1f32e1339c5b116e723",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Checked a single heading and separate date and payer name in expense rows. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). Group name was duplicated. the Transaction rows look too big vs the Transactions page. have another column for the Payer, and just include the name for that person"
   },
   "web/components/split-bill-entry.tsx": {
     "digest": "8ca2c3bedfe5f746e1f6577634d610c44dab8add703655093136b17f188d1efc",
@@ -144,10 +144,10 @@
     "check": "Native source preview provides separate Manual and Upload entry choices in the Bills empty state. Web explicit entry modes activate those same tabs. Receipt-guided and context-driven entry keep their existing defaults."
   },
   "web/components/split-bill-workspace.tsx": {
-    "digest": "211b389cbc7245322135cb7ebab31f05560f71be714cd00913c8403214111fa7",
-    "check": "Compared against compact layout commit. Uses the same SplitItemGrid and allocation handlers. Joined receipt product evidence at data mapping and editing only.",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "matchesDesign": true
+    "digest": "4f688f0559a9fdb2d1aa148b4c395f3a7a5a6620067a9ecf0ffa66263d6da2f0",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
   },
   "web/components/split-item-grid.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
@@ -156,10 +156,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "web/components/reports-workspace.tsx": {
-    "digest": "20edcb7d8bea9d717a35b89ef70af5627a63bd532ab1df07e1df076a1ccec966",
-    "check": "Same responsive Reports render as reviewed in parity branch. Six added lines measure use of populated reports, without markup, layout or style changes.",
-    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
-    "matchesDesign": true
+    "digest": "d75a9e5facc78bfc38d9d5931efec9d9206a5c8882185107184df1995151aafc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/components/admin-analytics-workspace.tsx": {
     "digest": "f36c9eae50536a2d169f118c6ed12504420e8c7b720966ee63d841a484fb52fd",
@@ -246,10 +246,10 @@
     "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Full-screen detail follows Name, Type, Date, Account, Category, Amount, Tags and Notes order. Tap a value to edit that field. The edit deep link still activates the full form."
   },
   "web/components/home-transaction-review-card.tsx": {
-    "digest": "834a3430901f3189904e636b02bf6e50dc6986f58550d9579dca54d93c5b20a0",
+    "digest": "e9840aaafa9613c3019fa5570c03893aaeda550a5b05c7e69014b0b3dd1017cb",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
-    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
-    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Home review drawer shares flat values and amount typography. Amounts retain Home privacy handling and keyboard activation focuses the selected field."
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
   },
   "web/components/transaction-review-controls.tsx": {
     "digest": "2ab47e40268318f74f7664c50c8c593ec6cfbad0dedf51a18c2a0f9e446ac66f",
@@ -276,28 +276,28 @@
     "check": "Compared Accounts Add bank against the Manage Money frame and current React Native source preview. Compact layout uses one Add Account title and the shared Back button. Desktop still retains its labeled dialog and close action. Previously checked empty and currency-specific branches are unchanged."
   },
   "web/app/collection-layouts.css": {
-    "digest": "54052a3edc24eda3f333af26865311771bbd245e385aeaf344aabcaef1cb44ea",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Compared the responsive Circles directory and the current native PlanHeader source. Mobile web exposes Add Circle again and reserves separate space for the Circle title and trailing tools. Long-title and currency-menu checks use a populated synthetic Circle at phone widths."
+    "digest": "5fcbb3f625b113140be4844a3e86faa827b309101aa59e56e762a203d56c6b83",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/app/goals/page.tsx": {
-    "digest": "1396477566e308797819abbc1c6d753a3c0f574dd4781d5b8ef098c5cab7a261",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-33455",
-    "ownerRequest": "Goals header looks wrong, icons in the wrong places",
-    "check": "Compared the light and dark Goals directory frames with native PlanHeader. The directory uses the shared menu and centered title, with the mascot and create action in the trailing group. The Goals detail routes were source-reviewed."
+    "digest": "bcac8e9ceab40e201196e6a6a869801fdd0964da5a8f36b0f6e93c817c39a574",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
   },
   "web/app/investments/page.tsx": {
-    "digest": "6f374244e133be7f105c75a5fde8290010d01128e736ffd1a8948f2a73d2ffb2",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Compared the Investments header and Planner tabs in light and dark with Plan Ahead and the existing React Native source preview. The compact Add form has a dedicated title and Back action. Locked tabs use the existing upgrade preview. Existing portfolio empty states and plan access checks remain."
+    "digest": "26d95839810e5f4e21158ff4c4a268b895a90f95376f97eca0f904673c54d5ed",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/app/mobile-refinement.css": {
-    "digest": "f266ac1b778aa91b7d92ed8d3a1a057ab3a693015618f7f039b73a90d19182d2",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
-    "matchesDesign": true,
-    "check": "Compared the Bills reference in both themes with the native source preview. The summary is joined with a dark mint treatment, and the mobile filter and empty action rows remain within the viewport. Both browser engines exercise Add and Upload. The container check includes nested card bounds so a clipped filter cannot pass a page-overflow check. Compared the method row with the Manage Money Upload frame. On compact Accounts, Transactions and Investments Add routes, the sheet starts below the title and stays at the same vertical position as the method changes. Applies an opaque backdrop behind the app navigation. Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. Compact field values use start alignment and no longer inherit the old trailing edit icon or field boxes. Compact detail chrome reserves one control on each side so Transaction Details fits at narrow widths."
+    "digest": "88e2b5c83cb7baec9f84bf2ec7f6dbaff28eb4f9eac3689f97e211ab4c42123f",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=1241-59000",
+    "check": "Compared Home / Balance gradient stops #03A8C0 and #34D3D0 with Split Bills 4285:4929 mint summary and Accounts 2465:591398. Use tinted stops and contrast-adjusted text in the first metric. Chromium CSS fixtures for Accounts, Reports, Split Bills, Circles and Investments at 390, 820 and 1440px in both themes. No signed-in QA.",
+    "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "web/app/review/page.tsx": {
     "digest": "5dd89bf2c554dba43c686ae7b3e53132ef2635221f9cbf83406f4b7191b434da",
@@ -306,16 +306,16 @@
     "check": "Reviewed the Transactions and Review entry points. The no-review-rows state keeps its heading, art and actions. No uncertain-row logic or confirmed data writes were changed."
   },
   "web/components/budgeting-workspace.tsx": {
-    "digest": "ba57f205e64137467cdcf8e8a4abc3e3be9819a047dac352eb05b10a58e214b8",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-26914",
-    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags. blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "Compared responsive Budget add frames and native editor against Transactions field patterns. Verified the Budget blank-state heading and mascot CTA, category and account scope, currency selection, control heights and the one-title editor in light and dark. Chromium and WebKit verified the local fixture submission after choosing scope and currency."
+    "digest": "9c22637d33deed94f9680fb5d474ade15904dddcc8eaf7bd7ff10d715a1c69e0",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
   },
   "web/components/circles-workspace.tsx": {
-    "digest": "2ef7bd19c31ece227f710a17e203603c0a06d2d30e069af60304650d4a41a50b",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=2465-655927",
-    "ownerRequest": "blank states should just have the title only like \"Start with a budget that fits your life\" and no other words below. Plan with Clover should have the Clover icon in it",
-    "check": "Circles directory reference and source branch reviewed. Empty heading and creation actions remain. Circle membership, details and expense regressions passed."
+    "digest": "702c8ab3c674c4365844dd5d43ed4472fbc637f66c0c7d975095b2190a4aa479",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Checked a single heading and separate date and payer name in expense rows. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). Group name was duplicated. the Transaction rows look too big vs the Transactions page. have another column for the Payer, and just include the name for that person"
   },
   "web/components/dashboard-top-actions.tsx": {
     "digest": "d2f19ac7130aa3af7e0f01784bbe783fd05f5600cca8edd2d9c8b994487de51c",
@@ -366,10 +366,10 @@
     "check": "Compared the Add Recurring mobile frame with the manual and upload paths in the source preview. The mobile page reuses the shared entry form field and has one heading and a guarded Back action. Recurring ledger regressions check saved values and data handling."
   },
   "web/components/recurring-page-client.tsx": {
-    "digest": "a6da50cffcae973f292a1173b814d2325bfa42198c941f6487c45f2ac32a2789",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1245-529882",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs. ensure parity.",
-    "check": "Mobile creation replaces product subtabs with the Add Recurring title and returns to the selected debt subtab on Back. The browser fixture checked both Chromium and WebKit. Desktop keeps its dialog title and section navigation."
+    "digest": "8abd96d96820588d8bb97fec659f4ba740d003192020de9268f4d1ab763b1ae3",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/components/split-bill-page-actions.tsx": {
     "digest": "2bf2787000b4766484d6dae36b857d2996f4c572ec2b4ed49722d8b064157476",
@@ -378,10 +378,10 @@
     "check": "Verified explicit Manual and Upload tabs through the existing entry sheet in Chromium and WebKit. Header Add retains its device-based initial choice. Context clears when an entry closes."
   },
   "web/components/animated-tabs.tsx": {
-    "digest": "c4cde87fb5ea79890668da7a26b50bf3b4881d76b45f40615a09ad6bdeaece7f",
-    "frame": "https://www.figma.com/design/HAdrDKjLH5IzY85hoyBuf0/?node-id=2465-54567",
-    "matchesDesign": true,
-    "check": "Keeps the rendered tabs and lock styling. Locked tabs remain available to keyboard and assistive technology because they open a preview, while truly disabled tabs still use the disabled attribute. Compared the Investments tabs in the Plan Ahead light and dark frame."
+    "digest": "bf190a3ee847d6a0a9d00f539221cfc9dbdb5815d07c583d5c66957f6199c93c",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/components/add-entry-methods.css": {
     "digest": "d7af4bf3eacdb7f134ed00d09d18dcdf6d73dbfe7adfd1e3b63dd87b175c3adf",
@@ -460,5 +460,59 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4448-15872",
     "ownerRequest": "i find that i am unable to drag a PDF into Clover desktop anymore, where it's supposed to trigger the upload flow. please reenable this",
     "check": "The existing overlay now recognizes file items and defers to open dialogs. Overlay markup, typography and styles are unchanged. Reviewed the WebKit upload reference and compared the source diff. Desktop Chromium and WebKit shell tests passed for PDF, repeat drop, modal and text drag. The reference covers the upload UI only. Desktop drag overlay pixel parity was not measured."
+  },
+  "web/app/investments/overview.module.css": {
+    "digest": "02b15d7c209bad9bafa49e6e6e059edb67dd0ca47d5805dafe2b2cea87eeff45",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=1241-59000",
+    "check": "Compared Home / Balance gradient stops #03A8C0 and #34D3D0 with Split Bills 4285:4929 mint summary and Accounts 2465:591398. Use tinted stops and contrast-adjusted text in the first metric. Chromium CSS fixtures for Accounts, Reports, Split Bills, Circles and Investments at 390, 820 and 1440px in both themes. No signed-in QA.",
+    "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
+  },
+  "web/app/shared-app-styles.css": {
+    "digest": "ddd6edf4b437ad4d0f41fec5037759c684ce4de90dad0974352b42c56de6341e",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
+  },
+  "web/components/recurring-calendar-detail.tsx": {
+    "digest": "1b5a09735841f34de83d11ef74cdef33e580339fed90b89bd6d8af581854d144",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
+  },
+  "web/components/transaction-detail-label.tsx": {
+    "digest": "1282ecd2be2b69bd1274f5e916a0c978b38d700ec4e193b05d4429ccf038bb6b",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
+    "check": "Compared desktop owner reference and mobile web Transaction Details frame inventory. Chromium fixtures for bill header/fields and Recurring drawer at 320,390,820,1440 light and dark, no horizontal overflow. Tested title/date inputs. Home review, investment and account investment rows source checked only. No live records, keyboard or sync test.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
+  },
+  "web/components/circles-page-client.tsx": {
+    "digest": "bab830522a332d671b7343501ed73f5ca63f0bfd4f049752ebe5685997077501",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Checked a single heading and separate date and payer name in expense rows. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). Group name was duplicated. the Transaction rows look too big vs the Transactions page. have another column for the Payer, and just include the name for that person"
+  },
+  "web/components/plan-progress.tsx": {
+    "digest": "c3334959d678a36fd750244690385f4f13faab41443bb001afd58d810b95352c",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
+  },
+  "web/components/plan-tabs.tsx": {
+    "digest": "11f9df22d8090d918ea188c07ed8fba2afd401f5e5c9a0c722e50516f5a714ed",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
+  },
+  "web/components/product-tabs.tsx": {
+    "digest": "2c2a2bba0bca3ca826d5beca4b1fc2dd3bb24d466f734775d31755d1669e8930",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
+  },
+  "web/components/reports-tabs.tsx": {
+    "digest": "58ec05f3e9a0d5c667491bd637daf9d3070e581a64ed693039647a60091bfb65",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. Chromium component fixtures with app CSS in light and dark from 320 to 1440 px including long payer and group names, End key navigation and desktop row alignment. No signed-in, offline or sync tests.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   }
 }

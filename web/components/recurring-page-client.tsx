@@ -1,4 +1,5 @@
 "use client";
+import { ProductTabs } from "./product-tabs";
 import { useMobileCreationRoute } from "@/lib/use-mobile-creation-route";
 
 import { useEffect, useState } from "react";
@@ -25,21 +26,13 @@ type RecurringPageClientProps = {
 export type RecurringTab = "overview" | "planned" | "debt" | "owed" | "installments";
 type RecurringAddKind = "planned_payment" | "debt" | "receivable" | "reminder";
 
-const recurringTabs: Array<{ id: RecurringTab; label: string; mobileLabel: string }> = [
-  { id: "overview", label: "Overview", mobileLabel: "Overview" },
-  { id: "planned", label: "Planned Payments", mobileLabel: "Planned" },
-  { id: "debt", label: "Debt & Loans", mobileLabel: "Debts" },
-  { id: "owed", label: "Money Owed", mobileLabel: "Owed" },
-  { id: "installments", label: "Installments", mobileLabel: "Installments" },
+const recurringTabs: Array<{ id: RecurringTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "planned", label: "Planned Payments" },
+  { id: "debt", label: "Debt & Loans" },
+  { id: "owed", label: "Money Owed" },
+  { id: "installments", label: "Installments" },
 ];
-
-function RecurringTabIcon({ tab }: { tab: RecurringTab }) {
-  if (tab === "planned") return <svg viewBox="0 0 24 24" fill="none"><path d="M6 4v3m12-3v3M5 9h14M6 6h12a2 2 0 0 1 2 2v11H4V8a2 2 0 0 1 2-2Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  if (tab === "debt") return <svg viewBox="0 0 24 24" fill="none"><path d="M4 8h16v11H4zM7 8V5h10v3m-9 5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  if (tab === "owed") return <svg viewBox="0 0 24 24" fill="none"><path d="M4 12h16m-4-4 4 4-4 4M8 8l-4 4 4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  if (tab === "installments") return <svg viewBox="0 0 24 24" fill="none"><path d="M6 6h12M6 12h12M6 18h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="4" cy="6" r="1" fill="currentColor" /><circle cx="4" cy="12" r="1" fill="currentColor" /><circle cx="4" cy="18" r="1" fill="currentColor" /></svg>;
-  return <svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /></svg>;
-}
 
 const addKindForTab = (tab: RecurringTab): RecurringAddKind => {
   switch (tab) {
@@ -145,34 +138,16 @@ export function RecurringPageClient({
     }
   };
 
-  const renderRecurringTabs = (mobile = false) => (
-    <nav
-      className={`clover-tabs compact-product-tabs investments-tabs recurring-tabs--top${mobile ? " recurring-tabs--mobile" : " mobile-icon-tabs"}`}
-      aria-label="Recurring sections"
-    >
-      {recurringTabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className={`investments-tab${activeTab === tab.id ? " is-active" : ""}`}
-          aria-label={tab.label}
-          aria-current={activeTab === tab.id ? "page" : undefined}
-          onClick={() => selectTab(tab.id)}
-        >
-          <span className="recurring-tab-icon" aria-hidden="true"><RecurringTabIcon tab={tab.id} /></span>
-          <span className="recurring-tab-label recurring-tab-label--desktop">{tab.label}</span>
-          <span className="recurring-tab-label recurring-tab-label--mobile">{tab.mobileLabel}</span>
-        </button>
-      ))}
-    </nav>
-  );
+  const recurringHeader = <ProductTabs activeKey={activeTab}
+    onChange={key => selectTab(key as RecurringTab)}
+    tabs={recurringTabs.map(({ id, label }) => ({ key: id, label }))} />;
 
   return (
     <CloverShell
       active="recurring"
       title={mobileCreation ? "Add Recurring" : "Recurring"}
-      titleAddon={mobileCreation ? undefined : renderRecurringTabs()}
-      mobileSubheader={mobileCreation ? undefined : renderRecurringTabs(true)}
+      titleAddon={mobileCreation ? undefined : recurringHeader}
+      mobileSubheader={mobileCreation ? undefined : recurringHeader}
       mobileLeadingAction={<ContextualAskClover context="recurring" planTier={planTier} />}
       actions={!mobileCreation ? (
         <div className="recurring-shell-actions">

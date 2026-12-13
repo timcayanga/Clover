@@ -1,7 +1,9 @@
+import { CollectionTabs } from "@/components/product-tabs";
 import { needsTransactionCategory } from "@/lib/transaction-category-status";
 import { mobileHomePeriods, homeDateKey } from "@/lib/mobile-home-periods";
 import { GoalDeleteButton } from "@/components/goal-delete-button";
 import { mobileGoals, loadGoalActivity } from "@/lib/mobile-goals";
+import { PlanProgress } from "@/components/plan-progress";
 import { PlanTabs } from "@/components/plan-tabs";
 import { CategoryBrandMark } from "@/components/category-brand-mark";
 import { cookies } from "next/headers";
@@ -438,7 +440,6 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
   const playbook = getGoalPlaybook(selectedGoalKey);
   const experienceProfile = getFinancialExperienceProfile(user.financialExperience);
   const goalTargetAmount = savedGoal ? Number(savedGoal.targetAmount) : user.goalTargetAmount ? Number(user.goalTargetAmount) : null;
-  const goalTargetSource = savedGoal ? "goals" : user.goalTargetSource ?? null;
   const hasGoalSelection = Boolean(selectedGoalKey);
   const hasGoalTarget = goalTargetAmount !== null && goalTargetAmount > 0;
   const isBeginnerMode = user.financialExperience === "beginner";
@@ -572,23 +573,13 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
   const dragPenalty = clamp(Math.round(recurringShare * 100 * 0.35 + Math.max(0, recurringMerchants.length - 1) * 4), 0, 22);
   const goalScore = hasGoalTarget ? clamp(Math.round(savingsScore + trendScore + consistencyScore + cleanlinessScore * 0.2 - dragPenalty), 12, 98) : 0;
   const onboardingDate = user.onboardingCompletedAt ? new Date(user.onboardingCompletedAt) : null;
-  const goalDialProgress = hasGoalTarget && goalProgress.progressPercent !== null ? clamp(goalProgress.progressPercent, 0, 100) : 0;
-  const goalDialRadius = 42;
-  const goalDialCircumference = 2 * Math.PI * goalDialRadius;
-  const goalDialOffset = goalDialCircumference - (goalDialProgress / 100) * goalDialCircumference;
-
-  const progressRingPercent = goalDialProgress;
-
+  const progressRingPercent = hasGoalTarget ? clamp(goalProgress.progressPercent ?? 0, 0, 100) : 0;
   const currentTargetValue =
     savedGoal ? formatCurrency(Number(savedGoal.targetAmount), goalCurrency) : hasGoalTarget && goalProgress.targetAmount !== null
       ? formatCurrency(goalProgress.targetAmount, goalCurrency)
       : suggestedGoalTarget !== null
         ? formatCurrency(suggestedGoalTarget, goalCurrency)
         : "Set it now";
-  const currentTargetNote =
-    hasGoalTarget && currentGoalPlan !== null
-      ? `${goalTargetSource ?? "Saved goal"} · ${currentGoalPlan.targetMode === "percent" ? "Percent of salary" : currentGoalPlan.cadence === "annual" ? "Annual target" : "Monthly target"}`
-      : "";
   const goalStatusLabel = !hasGoalTarget
     ? "Not set"
     : goalProgress.achieved
@@ -608,7 +599,6 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
           ? "Keep an eye on it."
           : "The month needs a reset.";
   const goalNextAction = hasGoalTarget ? goalProgress.nextAction : "Set a target so Clover can coach the month.";
-  const goalNextActionNote = hasGoalTarget ? "One useful move is enough for now." : "";
   const weeklyChangeCards = [
     {
       label: "Spending pressure",
@@ -670,14 +660,6 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
   const paydayDay = getMostCommonDayOfMonth(recentIncomeDays);
   const paydayHint = paydayDay !== null ? `Recent income tends to arrive around the ${formatOrdinalDay(paydayDay)}.` : null;
 
-  const goalEmojis: Record<string, string> = {
-    save_more: "🌱",
-    pay_down_debt: "🧭",
-    track_spending: "🔎",
-    build_emergency_fund: "🛡️",
-    invest_better: "📈",
-  };
-  const goalEmoji = selectedGoalKey ? goalEmojis[selectedGoalKey] ?? "🎯" : "🎯";
   const supportDestination = selectedGoalKey === "invest_better"
     ? { href: "/investments", label: "Open Investments" }
     : selectedGoalKey === "pay_down_debt"
@@ -695,13 +677,14 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
     <RouteSplash label="goals">
       <CloverShell
         active="goals"
+        titleAddon={<CollectionTabs product="goals" />}
+        mobileSubheader={<CollectionTabs product="goals" />}
         title={currentGoalPlan?.purpose || selectedGoal.title}
         mobileBackHref="/goals"
-        actions={<Link href="/goals" className="button button-secondary plan-back">Back to Goals</Link>}
+        actions={<Link href="/goals" className="collection-back" aria-label="Back to Goals"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12 4 6 10l6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg><span>Goals</span></Link>}
       >
         <section className="goals-page">
-          <p className="muted">Progress uses this Profile’s activity in {goalCurrency} from {homeDateKey(goalPeriod.from)} to {homeDateKey(new Date(+goalPeriod.to - 1))}. It is not money reserved separately for this goal. Annual targets are shown as a monthly pace.</p>
-<PlanTabs title={<h2 className="collection-detail-name">{currentGoalPlan?.purpose || selectedGoal.title}</h2>} tabs={[{key:"overview",label:"Overview",content:<>          {!hasGoalSelection ? (
+          <PlanTabs tabs={[{key:"overview",label:"Overview",content:<>          {!hasGoalSelection ? (
             <section className="goals-blank-state glass">
               <span className="goals-blank-state__emoji" aria-hidden="true">🎯</span>
               <h3>What do you want your money to help you do?</h3>
@@ -709,21 +692,18 @@ async function GoalsPageStream({ goalId }: { goalId?: string }) {
             </section>
           ) : (
             <section className="goals-section goals-section--summary">
-              <div className="goals-overview__cards">
-                <article className="goals-overview__card goals-overview__card--current glass">
-                  <span>Goal</span>
-                  <strong><span aria-hidden="true">{goalEmoji}</span> {selectedGoal.title}</strong>
-                  <small>{currentTargetValue}{currentTargetNote ? ` · ${currentTargetNote}` : ""}</small>
+              <div className="goal-overview">
+                <article className="glass">
+                  <PlanProgress label={goalProgress.currentLabel || "Goal progress"} percent={hasGoalTarget ? goalProgress.progressPercent : null}>
+                    <strong>{hasGoalTarget ? formatCurrency(goalProgress.currentAmount, goalCurrency) : "Set a target"}</strong>
+                    {hasGoalTarget && <span>of {formatCurrency(goalProgress.targetAmount ?? 0, goalCurrency)}{currentGoalPlan?.cadence === "annual" ? " monthly pace" : " monthly target"}</span>}
+                    {hasGoalTarget && currentGoalPlan?.cadence === "annual" && <small>Annual target · {currentTargetValue}</small>}
+                    {hasGoalTarget && <small>{goalStatusLabel}</small>}
+                  </PlanProgress>
                 </article>
-                <article className="goals-overview__card glass">
-                  <span>Goal progress</span>
-                  <strong>{hasGoalTarget && goalProgress.progressPercent !== null ? `${Math.round(goalProgress.progressPercent)}%` : "Set target"}</strong>
-                  <small>{hasGoalTarget ? `${formatCurrency(goalProgress.currentAmount, goalCurrency)} of ${formatCurrency(goalProgress.targetAmount ?? 0, goalCurrency)}` : "Add a target to unlock the roadmap"}</small>
-                </article>
-                <article className="goals-overview__card glass">
+                <article className="glass">
                   <span>Suggested action</span>
                   <strong>{hasGoalTarget ? goalNextAction : "Set a target to begin"}</strong>
-                  {goalNextActionNote ? <small>{goalNextActionNote}</small> : null}
                 </article>
               </div>
             </section>

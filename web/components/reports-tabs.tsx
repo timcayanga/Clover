@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { AnimatedTabs } from "@/components/animated-tabs";
+import { ProductTabs } from "@/components/product-tabs";
 import { BETA_FULL_ACCESS_ENABLED } from "@/lib/beta-access";
 
 type ReportsSection = "overview" | "spending" | "trends" | "advanced";
@@ -102,14 +102,12 @@ export function ReportsTopTabs() {
   const { activeSection, setActiveSection, availableSections, lockedSections } = useReportsTabs();
 
   return (
-    <AnimatedTabs
-      className="reports-top-tabs mobile-icon-tabs"
+    <ProductTabs
       activeKey={activeSection}
       onChange={(key) => setActiveSection(key as ReportsSection)}
       tabs={availableSections.map((section) => ({
         key: section,
         label: reportsSectionLabels[section],
-        icon: <ReportsTabIcon section={section} />,
         badge: section === "advanced" ? "Plus" : null,
         locked: lockedSections.includes(section),
       }))}

@@ -265,10 +265,10 @@
 .split-bill-home .split-bill-pulse__metrics article + article {
   border-inline-start: 1px solid var(--stroke);
 }
-.split-bill-home .split-bill-pulse__metrics article:first-child { background: #e9f8ef; }
-.split-bill-home .split-bill-pulse__metrics article:first-child strong { color: #12614e; }
-html[data-theme="dark"] .split-bill-home .split-bill-pulse__metrics article:first-child { background: #15382f; }
-html[data-theme="dark"] .split-bill-home .split-bill-pulse__metrics article:first-child strong { color: #86e9d1; }
+.split-bill-home .split-bill-pulse__metrics article:first-child { background: var(--summary-accent); }
+.split-bill-home .split-bill-pulse__metrics article:first-child strong { color: var(--summary-ink); }
+html[data-theme="dark"] .split-bill-home .split-bill-pulse__metrics article:first-child { background: var(--summary-accent); }
+html[data-theme="dark"] .split-bill-home .split-bill-pulse__metrics article:first-child strong { color: var(--summary-ink); }
 .split-bill-empty-cta__entry {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -515,7 +515,7 @@ async function main() {
   );
   assert.match(
     investmentsSource,
-    /mobileSubheader=\{mobileCreation \? undefined : renderInvestmentTabs\(true\)\}[\s\S]{0,1200}ariaLabel="Select investment currency"/,
+    /mobileSubheader=\{mobileCreation \? undefined : renderInvestmentTabs\(\)\}[\s\S]{0,1200}ariaLabel="Select investment currency"/,
     "The shared Investments mobile header must keep an accessible currency selector and a separate sub-header."
   );
   assert.match(

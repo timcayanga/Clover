@@ -20,19 +20,18 @@ async function main() {
   assert.match(adviserStyles, /--clover-adviser-action-size: 40px/, "Desktop Ask Clover icons must remain compact.");
   assert.match(adviserStyles, /@media \(max-width: 1100px\) \{\s*\.content \{ --clover-adviser-action-size: 44px;/, "Mobile Adviser icons must match Transactions.");
   assert.match(adviserStyles, /\.content \.contextual-ask-clover__trigger \{\s*padding: 0 !important;\s*border: 0 !important;\s*background: transparent !important;\s*box-shadow: none !important;/, "Shared Adviser actions must remain container-free.");
-  const overviewIcons = await Promise.all([
-    ["components/recurring-page-client.tsx", "RecurringTabIcon"],
-    ["components/reports-tabs.tsx", "ReportsTabIcon"],
-    ["app/investments/page.tsx", "InvestmentTabIcon"],
-  ].map(async ([file, component]) => {
+  const productTabs = await readFile(path.join(root, "components/product-tabs.tsx"), "utf8");
+  assert.match(productTabs, /Overview: "home"/);
+  assert.match(productTabs, /getNavigationIconSrc\(icons\[tab.label\]/);
+  for (const file of ["components/recurring-page-client.tsx", "components/reports-tabs.tsx", "components/reports-workspace.tsx", "app/investments/page.tsx"]) {
+    assert.match(await readFile(path.join(root, file), "utf8"), /<ProductTabs\b/, file);
+  }
+  for (const file of ["components/circles-page-client.tsx", "components/budgeting-workspace.tsx", "app/goals/page.tsx"]) {
     const source = await readFile(path.join(root, file), "utf8");
-    const body = source.split(`function ${component}(`)[1]?.split("\n}")[0];
-    const icons = body?.match(/return <svg[^\n]+<\/svg>;/g);
-    assert.ok(icons?.length, `${component} must render its tab icons.`);
-    return icons.at(-1);
-  }));
-  assert.equal(overviewIcons[0], overviewIcons[1], "Recurring and Reports must use the same Overview icon.");
-  assert.equal(overviewIcons[0], overviewIcons[2], "Recurring and Investments must use the same Overview icon.");
+    for (const slot of ["titleAddon", "mobileSubheader"]) {
+      assert.ok(source.split(slot + "={")[1]?.split("\n")[0].includes("<CollectionTabs"), file);
+    }
+  }
 
   for (const [name, sourceFile] of Object.entries(NAVIGATION_ICON_SOURCE_FILES)) {
     const iconName = name as NavigationIconName;

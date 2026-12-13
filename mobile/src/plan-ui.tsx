@@ -108,15 +108,16 @@ export function PlanHeader({
 PlanHeader.screenHeader = true;
 
 const tabIcons: Record<string, ComponentProps<typeof Icon>["name"]> = {
-  Recurring: "repeat-outline", Expenses: "receipt-outline", Budgets: "wallet-outline", Goals: "flag-outline", Commitments: "calendar-outline", Contributions: "gift-outline", Reports: "bar-chart-outline", Transactions: "swap-horizontal-outline", Roadmap: "map-outline", Progress: "trending-up-outline",
-  Overview: "apps-outline", Bills: "receipt-outline", Groups: "people-outline",
-  People: "person-outline", Payments: "card-outline", Spending: "bar-chart-outline",
-  Trends: "trending-up-outline", Insights: "sparkles-outline", Portfolio: "briefcase-outline",
-  Planner: "calendar-outline", Markets: "trending-up-outline", Analysis: "analytics-outline",
-  "Planned Payments": "calendar-outline", "Debt & Loans": "briefcase-outline",
-  "Money Owed": "swap-horizontal-outline", Installments: "list-outline",
-  Settle: "swap-horizontal-outline", Receipts: "documents-outline", Activity: "time-outline",
-  History: "time-outline", "Payment options": "card-outline",
+  Overview: "home-outline", Expenses: "receipt-outline", Budgets: "wallet-outline", Goals: "flag-outline",
+  Recurring: "repeat-outline", Contributions: "business-outline", Activity: "swap-horizontal-outline",
+  Reports: "pie-chart-outline", Transactions: "swap-horizontal-outline", Roadmap: "globe-outline",
+  Progress: "trending-up-outline", History: "document-text-outline", Bills: "receipt-outline",
+  Groups: "people-circle-outline", People: "person-outline", Payments: "business-outline",
+  Spending: "wallet-outline", Trends: "pie-chart-outline", Insights: "chatbubble-ellipses-outline",
+  Portfolio: "business-outline", Planner: "flag-outline", Markets: "trending-up-outline", Analysis: "search-outline",
+  "Planned Payments": "repeat-outline", "Debt & Loans": "business-outline", "Money Owed": "swap-horizontal-outline",
+  Installments: "document-text-outline", "Payment options": "business-outline", Settle: "swap-horizontal-outline",
+  Receipts: "receipt-outline", Commitments: "repeat-outline",
 };
 
 /** Compact page subtabs with the selected label on one line. */
@@ -154,7 +155,7 @@ export function PlanTabs({
               borderTopLeftRadius: 10, borderTopRightRadius: 10,
               backgroundColor: selected ? colors.white : "transparent",
             }}>
-            <Icon line name={tabIcons[label] ?? (index === 0 ? "apps-outline" : /history|activity/i.test(label) ? "time-outline" : /goal/i.test(label) ? "flag-outline" : "list-outline")} size={17} color={color} />
+            <Icon name={tabIcons[label] ?? (index === 0 ? "apps-outline" : /history|activity/i.test(label) ? "time-outline" : /goal/i.test(label) ? "flag-outline" : "list-outline")} size={18} color={color} />
             {selected ? <Text numberOfLines={1} style={{ fontSize: 12, fontFamily: "Poppins-Medium", color }}>{label}</Text> : null}
           </Pressable>
         );

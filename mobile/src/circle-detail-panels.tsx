@@ -392,11 +392,14 @@ export function CircleDetailPanels({
     const splittable = expenses.filter(e => e.kind === "shared_transaction" && e.visibility !== "summary" && canEdit && e.canEditSplit !== false);
     return <>
       {expenses.map(e => <Pressable key={e.id} accessibilityRole="button" onPress={() => openExpense(e)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderColor: colors.line }}>
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingVertical: 6, borderBottomWidth: 1, borderColor: colors.line }}>
         <ExpenseMark expense={e}/>
-        <View style={{flex: 1}}><Body muted={false}>{e.title}</Body>
-          <Text style={{color: colors.muted, fontSize: 11}}>{displayDate(e.date, format)}{e.paidByName ? ` · Paid by ${e.paidByName}` : ""}</Text></View>
-        <Text style={{color: colors.ink}}>{money(String(e.amount), e.currency)}</Text>
+        <View style={{flex: 1}}>
+          <Text style={{color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 13}}>{e.title}</Text>
+          <Text style={{color: colors.muted, fontSize: 11}}>{displayDate(e.date, format)}</Text>
+        </View>
+        <Text accessibilityLabel={`Payer: ${e.paidByName || "Not recorded"}`} style={{color: colors.muted, fontSize: 12, width: "22%"}}>{e.paidByName || "—"}</Text>
+        <Text style={{color: colors.ink, fontSize: 13, maxWidth: "32%", textAlign: "right"}}>{money(String(e.amount), e.currency)}</Text>
       </Pressable>)}
       {!expenses.length && <CloverEmptyState pose="circles">No matching expenses</CloverEmptyState>}
       {canEdit && action("+ Share Transaction", () => onEdit({action: "share_transaction"}))}

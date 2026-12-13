@@ -10,7 +10,7 @@ import { useMobileCreationRoute } from "@/lib/use-mobile-creation-route";
 
 import Link from "next/link";
 import overviewStyles from "./overview.module.css";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { fetchJsonOnce } from "@/lib/request-dedupe";
 import { useSearchParams } from "next/navigation";
 import { CloverLoadingScreen } from "@/components/clover-loading-screen";
@@ -18,7 +18,7 @@ import { CloverShell } from "@/components/clover-shell";
 import { EmptyDataCta } from "@/components/empty-data-cta";
 import { getAccountBrand } from "@/lib/account-brand";
 import { AccountBrandMark } from "@/components/account-brand-mark";
-import { AnimatedTabs } from "@/components/animated-tabs";
+import { ProductTabs } from "@/components/product-tabs";
 import { AdviserChat } from "@/components/adviser-chat";
 import { PremiumPreview } from "@/components/contextual-upgrade";
 import { CloverMascot } from "@/components/clover-mascot";
@@ -725,49 +725,28 @@ type InvestmentHoldingEditDraft = {
 
 type InvestmentTab = "overview" | "portfolio" | "planner" | "market" | "analysis";
 
-function InvestmentTabIcon({ tab }: { tab: InvestmentTab }) {
-  if (tab === "portfolio") {
-    return <svg viewBox="0 0 24 24" fill="none"><path d="M5 8h14v11H5zM8 8V5h8v3m-5 4h2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  }
-  if (tab === "planner") {
-    return <svg viewBox="0 0 24 24" fill="none"><path d="M6 4v3m12-3v3M5 9h14M6 6h12a2 2 0 0 1 2 2v11H4V8a2 2 0 0 1 2-2Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /><path d="m8 15 2 2 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  }
-  if (tab === "market") {
-    return <svg viewBox="0 0 24 24" fill="none"><path d="M4 19h16M6 16l4-5 3 3 5-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  }
-  if (tab === "analysis") {
-    return <svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6" stroke="currentColor" strokeWidth="1.8" /><path d="m16 16 4 4M8 12l2-2 2 2 3-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-  }
-  return <svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="4" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="4" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="14" width="6" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.8" /></svg>;
-}
-
-const INVESTMENT_TABS: Array<{ key: InvestmentTab; label: string; icon: ReactNode; proOnly?: boolean }> = [
+const INVESTMENT_TABS: Array<{ key: InvestmentTab; label: string; proOnly?: boolean }> = [
   {
     key: "overview",
     label: "Overview",
-    icon: <InvestmentTabIcon tab="overview" />,
   },
   {
     key: "portfolio",
     label: "Portfolio",
-    icon: <InvestmentTabIcon tab="portfolio" />,
   },
   {
     key: "planner",
     label: "Planner",
-    icon: <InvestmentTabIcon tab="planner" />,
     proOnly: true,
   },
   {
     key: "market",
     label: "Markets",
-    icon: <InvestmentTabIcon tab="market" />,
     proOnly: true,
   },
   {
     key: "analysis",
     label: "Analysis",
-    icon: <InvestmentTabIcon tab="analysis" />,
     proOnly: true,
   },
 ];
@@ -2935,15 +2914,13 @@ export default function InvestmentsPage() {
     return <CloverLoadingScreen label="investments" />;
   }
 
-  const renderInvestmentTabs = (mobile = false) => (
-    <AnimatedTabs
-      className={`investments-tabs${mobile ? " investments-tabs--mobile" : " mobile-icon-tabs"}`}
+  const renderInvestmentTabs = () => (
+    <ProductTabs
       activeKey={selectedTab}
       onChange={(key) => selectInvestmentTab(key as InvestmentTab)}
       tabs={visibleInvestmentTabs.map((tab) => ({
         key: tab.key,
         label: tab.label,
-        icon: tab.icon,
         disabled: false,
         badge: tab.proOnly ? "PRO" : null,
         locked: tab.proOnly && !canUseProTabs,
@@ -2958,7 +2935,7 @@ export default function InvestmentsPage() {
       title={mobileCreation ? "Add Investment" : "Investments"}
       mobileBackAction={mobileCreation ? () => { if (!isSaving) setAddOpen(false); } : undefined}
       titleAddon={mobileCreation ? undefined : renderInvestmentTabs()}
-      mobileSubheader={mobileCreation ? undefined : renderInvestmentTabs(true)}
+      mobileSubheader={mobileCreation ? undefined : renderInvestmentTabs()}
       mobileLeadingAction={mobileCreation ? undefined : <span id="investment-header-filter" />}
       mobileTrailingAction={<AdviserHeaderLink />}
       actions={mobileCreation ? undefined : (

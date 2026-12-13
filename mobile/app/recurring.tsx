@@ -5,7 +5,7 @@ import { SwipeDeleteRow } from "../src/swipe-delete-row";
 
 import { CloverEmptyState } from "../src/clover-mascot";
 import { createScreenDataLoader, registerScreenRefresh } from "../src/screen-refresh";
-import { InlineDetailRow } from "../src/inline-detail-row";
+import { DetailRows, InlineDetailRow, RecordSummary } from "../src/inline-detail-row";
 import { PlanHeader } from "../src/plan-ui";
 import { EntryOverlay } from "../src/entry-overlay";
 import { recurringDueLabel } from "../src/recurring-due-label";
@@ -237,10 +237,16 @@ function Recurring() {
   ) : null;
   if (selected) return (
     <Screen key={selected.id}>
-      <PlanHeader title={selected.title} back={()=>{setSelected(null);setConfirmDelete(false);}}/>
+      <PlanHeader title="Recurring Details" back={()=>{setSelected(null);setConfirmDelete(false);}}/>
       {entryOverlay}
       {error ? <Notice>{error}</Notice> : null}
-        <Card style={{gap:0}}>
+      <RecordSummary
+        icon={<MerchantLogo transaction={{ merchantRaw: selected.title, merchantClean: selected.title, categoryName: selected.categoryName, merchantLogoUrl: selected.merchantLogoUrl, merchantLogoNameKey: selected.merchantLogoNameKey }} size={32} />}
+        title={selected.title}
+        subtitle={selected.dueDate?.slice(0,10) || selected.date?.slice(0,10) || "No due date"}
+        amount={amount(selected)}
+      />
+      <DetailRows>
           {[
             {label:"Name",key:"title",value:selected.title},
             {label:"Type",key:"kind",value:selected.kind,display:kinds.find(k=>k.value===selected.kind)?.label,options:kinds.filter(k=>k.value)},
@@ -258,8 +264,10 @@ function Recurring() {
             setSelected(current=>current?{...current,...patch}:current);
             setData(current=>current?{...current,items:current.items.map(item=>item.id===selected.id?{...item,...patch}:item)}:current);
           }}/>) }
-          {selected.tracking ? <View style={{marginTop:16}}>
+      </DetailRows>
+      {selected.tracking ? <>
             <Heading>Payment Details</Heading>
+            <DetailRows>
             {([
               {key:"paymentAmount",label:"Payment",numeric:true},
               {key:"totalPayments",label:"Payments",numeric:true},
@@ -274,7 +282,9 @@ function Recurring() {
               setSelected(current=>current?{...current,tracking}:current);
               setData(current=>current?{...current,items:current.items.map(item=>item.id===selected.id?{...item,tracking}:item)}:current);
             }}/>) }
-          </View> : null}
+            </DetailRows>
+      </> : null}
+      <Card>
           {occurrences
             .filter((o) => o.id === selected.id)
             .map((o) => (
