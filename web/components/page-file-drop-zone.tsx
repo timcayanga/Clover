@@ -12,18 +12,24 @@ type PageFileDropZoneProps = {
 };
 
 const isFileDrag = (event: DragEvent) => {
-  const types = Array.from(event.dataTransfer?.types ?? []);
-  return types.includes("Files");
+  const transfer = event.dataTransfer;
+  return Boolean(transfer && (
+    transfer.files.length > 0 ||
+    Array.from(transfer.types).includes("Files") ||
+    Array.from(transfer.items ?? []).some((item) => item.kind === "file")
+  ));
 };
 
-const isImportModalActive = () => {
+const isModalActive = () => {
   if (typeof document === "undefined") {
     return false;
   }
 
   return (
     document.body.hasAttribute("data-clover-import-modal-visible") ||
-    document.body.hasAttribute("data-clover-import-modal-open")
+    document.body.hasAttribute("data-clover-import-modal-open") ||
+    document.body.hasAttribute("data-clover-page-modal") ||
+    Boolean(document.querySelector('.modal-backdrop--import-fullscreen, [role="dialog"][aria-modal="true"], dialog[open]'))
   );
 };
 
@@ -69,7 +75,7 @@ export function PageFileDropZone({
     let dragDepth = 0;
 
     const handleDragEnter = (event: DragEvent) => {
-      if (isImportModalActive()) {
+      if (isModalActive()) {
         return;
       }
 
@@ -83,7 +89,7 @@ export function PageFileDropZone({
     };
 
     const handleDragOver = (event: DragEvent) => {
-      if (isImportModalActive()) {
+      if (isModalActive()) {
         return;
       }
 
@@ -96,15 +102,14 @@ export function PageFileDropZone({
     };
 
     const handleDragLeave = (event: DragEvent) => {
-      if (isImportModalActive()) {
+      if (isModalActive()) {
         dragDepth = 0;
         setDragging(false);
         return;
       }
 
-      if (!isFileDrag(event)) {
-        return;
-      }
+      // Some browsers clear the transfer data as the pointer leaves the window.
+      if (!dragDepth && !isFileDrag(event)) return;
 
       dragDepth = Math.max(0, dragDepth - 1);
       if (dragDepth === 0) {
@@ -114,7 +119,7 @@ export function PageFileDropZone({
     };
 
     const handleDrop = (event: DragEvent) => {
-      if (isImportModalActive()) {
+      if (isModalActive()) {
         dragDepth = 0;
         setDragging(false);
         return;
