@@ -11,10 +11,11 @@ export async function GET(request: Request) {
     const workspaceId = new URL(request.url).searchParams.get("workspaceId");
     if (!workspaceId) return NextResponse.json({ error: "Choose a Profile first." }, { status: 400 });
     const workspace = await assertWorkspaceAccess(userId, workspaceId);
-    if ((await getProAccess(workspace.userId)).planTier === "free") return NextResponse.json({ banks: [], available: false, upgradeRequired: true }, { headers: { "Cache-Control": "private, no-store" } });
+    const upgradeRequired = (await getProAccess(workspace.userId)).planTier === "free";
+    if (upgradeRequired && new URL(request.url).searchParams.get("view") !== "picker") return NextResponse.json({ banks: [], available: false, upgradeRequired: true }, { headers: { "Cache-Control": "private, no-store" } });
     if (!isFinverseEnabled()) return NextResponse.json({ banks: [], available: false, message: "Bank connections are not available yet. You can still use Manual or Upload." });
     const result = await getFinverseBanks();
-    return NextResponse.json({ ...result, banks: result.banks.map(bank => ({ ...bank, ...finverseBankPresentation(bank) })), available: true }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ ...result, banks: result.banks.map(bank => ({ ...bank, ...finverseBankPresentation(bank) })), available: true, ...(upgradeRequired ? { upgradeRequired: true } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const status = message === "UNAUTHORIZED" ? 401 : message === "WORKSPACE_NOT_FOUND" ? 404 : 503;

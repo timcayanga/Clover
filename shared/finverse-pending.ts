@@ -1,1 +1,1 @@
-export type PendingBankConnection = { id: string; name: string; logoUrl?: string; status?: string };
+export type PendingBankConnection = { id: string; name: string; institutionId?: string; logoUrl?: string; status?: string };

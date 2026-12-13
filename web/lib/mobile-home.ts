@@ -38,6 +38,7 @@ export async function mobileHome(workspaceId: string, selectedCurrency: string, 
     recentEntry,
     allSuggestions,
     bankSnapshots,
+    linkedBank,
   ] = await Promise.all([
     prisma.account.findMany({
       where: { workspaceId },
@@ -121,6 +122,7 @@ export async function mobileHome(workspaceId: string, selectedCurrency: string, 
     }),
     overviewOnly ? Promise.resolve([]) : import("./planned-payment-suggestions").then(module => module.getPlannedPaymentSuggestions(workspaceId)),
     finverseBalances(workspaceId),
+    prisma.finverseAccountLink.findFirst({ where: { workspaceId, accountId: { not: null }, unlinkedAt: null, connection: { disconnectRequestedAt: null, status: { not: "disconnected" } } }, select: { id: true } }).catch(() => null),
   ]);
   const suggestions = allSuggestions.filter(s => allCurrencies || s.currency === currency);
   const spendable = accounts.filter((a) => isSpendableAccountType(a.type) && (allCurrencies || a.currency === currency));
@@ -275,9 +277,10 @@ export async function mobileHome(workspaceId: string, selectedCurrency: string, 
       backfilledDate: recentEntry && recentEntry.date < rolling(30).from ? recentEntry.date.toISOString().slice(0,10) : undefined,
       reportEntries: reportEntries.length, importedEntries: reportEntries.filter(t => t.importFileId).length,
       currency,
-      hasRecentTransactionActivity: Boolean(recentEntry) || transactions.some(t => t.date >= rolling(7).from),
+      hasRecentTransactionActivity: transactions.some(t => t.date >= rolling(30).from),
+      hasLinkedBank: Boolean(linkedBank),
       categorySpike: spike,
-      paymentTitles: suggestions.filter((s) => s.dueDate && +new Date(s.dueDate) <= Date.now() + 7 * 86400000).map((s) => s.title),
+      paymentTitles: suggestions.filter((s) => s.dueDate && +new Date(s.dueDate) >= +day && +new Date(s.dueDate) <= Date.now() + 7 * 86400000).map((s) => s.title),
       recurringCount,
       weekly,
       previousWeeklyExpense: weekly.previous.expense,
@@ -327,9 +330,11 @@ export async function mobileHomeDetails(workspaceId: string, selectedCurrency: s
     import("./planned-payment-suggestions").then(module => module.getPlannedPaymentSuggestions(workspaceId)),
   ]);
   const suggestions = allSuggestions.filter(s => allCurrencies || s.currency === currency);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
   const recurringCount = suggestions.filter(s => s.sourceKind === "recurring_transaction" || s.sourceKind === "installment").length;
   return {
-    paymentTitles: suggestions.filter(s => s.dueDate && +new Date(s.dueDate) <= Date.now() + 7 * 86400000).map(s => s.title),
+    paymentTitles: suggestions.filter(s => s.dueDate && +new Date(s.dueDate) >= +today && +new Date(s.dueDate) <= Date.now() + 7 * 86400000).map(s => s.title),
     recurringCount,
     nextSteps: buildHomeNextSteps({ transactionCount: 0, recurringCount, statementCount: suggestions.filter(s => s.sourceKind === "statement_reminder").length }),
     budgets: budgetData.overview.budgets.filter(b => allCurrencies || b.currency === currency).map(b => ({

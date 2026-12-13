@@ -652,6 +652,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
         where: { id: accountId },
         data, select: getCompatibleAccountSelect(compatibleColumns),
       });
+      if (payload.balance !== undefined) {
+        // Keep the bank's balance separate. The next provider sync replaces this manual display override.
+        const override = saved.balance?.toString() ?? null;
+        await tx.$executeRaw`UPDATE "FinverseAccountLink"
+          SET "normalizedPayload" = jsonb_set(COALESCE("normalizedPayload", '{}'::jsonb), '{manualBalance}', ${JSON.stringify(override)}::jsonb)
+          WHERE "accountId" = ${saved.id} AND "workspaceId" = ${saved.workspaceId} AND "unlinkedAt" IS NULL`;
+      }
       await enqueueLearningJob({ workspaceId: saved.workspaceId, source: "manual_account_update", sourceId: saved.id, actions: [{ kind: "account", input: {
         workspaceId: saved.workspaceId, accountId: saved.id, accountName: saved.name, institution: saved.institution, accountType: saved.type, source: "manual_account_update", confidence: 100,
       } }] }, tx);

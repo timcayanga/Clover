@@ -12,9 +12,6 @@ export function HomeQuickAccess() {
   return (
     <>
       <View accessibilityLabel="Quick Access" style={{ gap: 4 }}>
-        <Text accessibilityRole="header" style={{ fontFamily: "Poppins-SemiBold", fontSize: 17, color: colors.ink }}>
-          Quick Access
-        </Text>
         {quickAccessRows.map((items) => (
           <View key={items[0].key} style={{ flexDirection: "row" }}>
             {items.map((item) => (

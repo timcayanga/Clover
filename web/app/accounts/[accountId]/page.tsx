@@ -1,6 +1,7 @@
 "use client";
 import { TransactionReviewContext } from "@/components/transaction-review-controls";
 import { AccountDetailActions } from "@/components/account-detail-actions";
+import { getNavigationIconSrc } from "@/lib/navigation-icons";
 import { CardReplacementPanel } from "@/components/card-replacement-panel";
 import { supportsCardReplacement, type PublicCardReplacement } from "../../../../shared/card-replacement";
 import { FinverseConnectButton } from "@/components/finverse-connect-button";
@@ -4049,6 +4050,14 @@ function AccountDetailPageContent() {
       showTopbar={false}
     >
       <section className="accounts-detail__panel" style={accountBrandStyles}>
+        {account.type !== "investment" ? <div className="accounts-detail__header-reports">
+          <Link className="button button-secondary button-small accounts-detail__reports-link"
+            href={`/reports?accountId=${encodeURIComponent(account.id)}&currency=${encodeURIComponent(account.currency)}`} prefetch={false}
+            aria-label="View Account Reports">
+            <img src={getNavigationIconSrc("reports")} width={22} height={22} alt="" />
+            <span>View Account Reports</span>
+          </Link>
+        </div> : null}
         {account ? (
           <div className="accounts-detail__hero" aria-busy={isPendingBalance} data-account-balance-ready={!isPendingBalance}>
             {isPendingBalance ? (
@@ -4075,15 +4084,14 @@ function AccountDetailPageContent() {
                   editableAmount={Math.abs(parseAmount(displayBalance)).toFixed(2)}
                   onNameCommit={account.type === "investment" ? undefined : (value) => saveInlineCardIdentity("name", value)}
                   onAccountNumberCommit={account.type === "investment" || supportsCardReplacement(account.type) ? undefined : (value) => saveInlineCardIdentity("accountNumber", value)}
-                  onAmountCommit={isPendingBalance || account.bankBalance != null ? undefined : saveInlineCardBalance}
+                  onAmountCommit={isPendingBalance ? undefined : saveInlineCardBalance}
+                  onAccountNumberClick={supportsCardReplacement(account.type) ? () => setReplaceCardSignal(value => value + 1) : undefined}
                   logoUrl={account.logoUrl}
                   onLogoCommit={saveAccountLogo}
                   showChevron={false}
-                  showEditAction
                 />
 
-                <CardReplacementPanel readOnly key={`replacement-${account.id}`} account={account} onChanged={next=>{setAccount(next);setAccountEditDraft({name:next.name,accountNumber:next.accountNumber??""});}} />
-
+                <div className="accounts-detail__connection-row">
                 <FinverseConnectButton key={`${account.workspaceId}:${account.id}`} mode="sync" accountId={account.id} workspaceId={account.workspaceId} />
 
                 <div className="accounts-detail__card-text-actions">
@@ -4098,11 +4106,7 @@ function AccountDetailPageContent() {
                   >
                     Edit Type
                   </button>
-                  {account.type === "bank" ? (
-                    <Link className="button button-secondary button-small accounts-detail__reports-link" href={`/reports?accountId=${encodeURIComponent(account.id)}&currency=${encodeURIComponent(account.currency)}`} prefetch={false}>
-                      View Account Reports
-                    </Link>
-                  ) : null}
+                </div>
                 </div>
 
                 {accountTypeEditorOpen ? (
