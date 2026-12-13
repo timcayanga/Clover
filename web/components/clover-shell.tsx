@@ -785,7 +785,8 @@ export function CloverShell({
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [notificationsPopoverStyle, setNotificationsPopoverStyle] = useState<{ left: number; bottom: number } | null>(null);
   const [quickTransactionType,setQuickTransactionType]=useState<"debit"|"credit">("debit");
-  useEffect(()=>{const open=(event:Event)=>{const type=(event as CustomEvent).detail?.type;setQuickTransactionType(type==="income"?"credit":"debit");void loadDashboardManualTransactionModal();setQuickAddModal("transaction");};window.addEventListener("clover:open-quick-transaction",open);return()=>window.removeEventListener("clover:open-quick-transaction",open);},[]);
+  const [quickTransactionEntry, setQuickTransactionEntry] = useState<"manual" | "upload" | "sync">("manual");
+  useEffect(()=>{const open=(event:Event)=>{const { type, entry }=(event as CustomEvent).detail ?? {};setQuickTransactionEntry(entry==="upload"||entry==="sync"?entry:"manual");setQuickTransactionType(type==="income"?"credit":"debit");void loadDashboardManualTransactionModal();setQuickAddModal("transaction");};window.addEventListener("clover:open-quick-transaction",open);return()=>window.removeEventListener("clover:open-quick-transaction",open);},[]);
   const [quickAddModal, setQuickAddModal] = useState<"transaction" | "import" | null>(null);
   const [quickAddSeedFiles, setQuickAddSeedFiles] = useState<File[] | null>(null);
   const [quickAddImportMode, setQuickAddImportMode] = useState<ImportImageMode>("statement");
@@ -1852,7 +1853,7 @@ export function CloverShell({
     if (window.matchMedia("(max-width: 1100px)").matches) {
       setIsQuickAddOpen(false);
       void loadDashboardManualTransactionModal();
-      setQuickTransactionType("debit");setQuickAddModal("transaction");
+      setQuickTransactionType("debit");setQuickTransactionEntry("manual");setQuickAddModal("transaction");
       return;
     }
     if (pathname?.startsWith("/accounts/institutions/")) {
@@ -1885,7 +1886,7 @@ export function CloverShell({
     void loadDashboardManualTransactionModal();
     void loadImportFilesModal();
     setIsQuickAddOpen(false);
-    setQuickTransactionType("debit");setQuickAddModal("transaction");
+    setQuickTransactionType("debit");setQuickTransactionEntry("manual");setQuickAddModal("transaction");
   };
 
   const closeQuickAddModal = () => {
@@ -2473,7 +2474,7 @@ export function CloverShell({
             role="menuitem"
             onClick={() => {
               setIsQuickAddOpen(false);
-              setQuickTransactionType("debit");setQuickAddModal("transaction");
+              setQuickTransactionType("debit");setQuickTransactionEntry("manual");setQuickAddModal("transaction");
             }}
           >
             <MenuIcon name="plus" />
@@ -2483,7 +2484,7 @@ export function CloverShell({
       ) : null}
 
       {quickAddModal === "transaction" && searchWorkspaceId ? (
-        <DashboardManualTransactionModal initialType={quickTransactionType} workspaceId={searchWorkspaceId} accounts={quickAddAccounts} onClose={closeQuickAddModal} />
+        <DashboardManualTransactionModal initialEntry={quickTransactionEntry} initialType={quickTransactionType} workspaceId={searchWorkspaceId} accounts={quickAddAccounts} onClose={closeQuickAddModal} />
       ) : null}
 
       {quickAddModal === "import" && searchWorkspaceId ? (

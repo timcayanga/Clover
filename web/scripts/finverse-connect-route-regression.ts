@@ -13,6 +13,9 @@ export function setDiscoveryReady(value){discoveryReady=value;}
 export function setDiscoveryError(value){discoveryError=value;}
 let linkCalls=0;let claimed=false, exchanges=0, created=0, bankCalls=0, refreshCalls=0, updates=[], planTier='pro';
 export function setPlan(value){planTier=value;}
+let used=0;export function setUsed(value){used=value;}
+export const readBankLinkUsage=async()=>({used,limit:planTier==='premium'?10:2});
+export class FinverseApiError extends Error {}
 export const getAccountBrand=()=>({logoSrc:null,logoSrcs:["/assets/banks/philippines/bpi.png"],fallbackIconSrc:"/assets/account-types/bank.png"});
 export const getAccountWalletBrand=getAccountBrand;
 export const accountBrandPalette=()=>({colors:["#123456","#234567"],foreground:"#ffffff"});
@@ -66,7 +69,7 @@ export const prisma={user:{findUnique:async()=>({clerkUserId:"owner"}),findUniqu
  update:async({data})=>{updates.push(data);return{};}
 }};
 `;
-  const bundled = await build({ stdin: { contents: `export {observeFinverseDiscovery} from './lib/finverse-discovery-progress'; export {GET as catalog} from './app/api/admin/finverse/catalog/route'; export {POST as sync} from './app/api/integrations/finverse/sync/route'; export {GET as connections} from './app/api/integrations/finverse/connections/route'; export {GET as institutions} from './app/api/integrations/finverse/institutions/route'; export {POST as link} from './app/api/integrations/finverse/link/route'; export {GET as callback} from './app/api/integrations/finverse/callback/route'; export {reset,stats,setPlan,setRefreshLimit,setDiscoveryReady,setDiscoveryError,setVerified} from 'fixture';`, resolveDir: process.cwd() }, bundle: true, platform: "node", format: "cjs", packages: "external", write: false, plugins: [{ name: "finverse-boundaries", setup(b) { b.onResolve({filter:/^(fixture|@\/lib\/(bank-journey-monitor|bank-link-journey|admin|auth|finverse-refresh-limit|finverse-access-token|bank-link-usage|user-limits|account-limit-count|account-brand|finverse-lifecycle|workspace-access|finverse|prisma|plan-quota|pro-access|mobile-request-context))$/},()=>({path:"fixture",namespace:"test"})); b.onLoad({filter:/.*/,namespace:"test"},()=>({contents:fixture,loader:"ts",resolveDir:process.cwd()})); }}] });
+  const bundled = await build({ stdin: { contents: `export {observeFinverseDiscovery} from './lib/finverse-discovery-progress'; export {GET as catalog} from './app/api/admin/finverse/catalog/route'; export {POST as sync} from './app/api/integrations/finverse/sync/route'; export {GET as connections} from './app/api/integrations/finverse/connections/route'; export {GET as institutions} from './app/api/integrations/finverse/institutions/route'; export {POST as link} from './app/api/integrations/finverse/link/route'; export {GET as callback} from './app/api/integrations/finverse/callback/route'; export {reset,stats,setPlan,setRefreshLimit,setDiscoveryReady,setDiscoveryError,setVerified,setUsed} from 'fixture';`, resolveDir: process.cwd() }, bundle: true, platform: "node", format: "cjs", packages: "external", write: false, plugins: [{ name: "finverse-boundaries", setup(b) { b.onResolve({filter:/^(fixture|@\/lib\/(bank-journey-monitor|bank-link-journey|admin|auth|finverse-refresh-limit|finverse-access-token|bank-link-usage|user-limits|account-limit-count|account-brand|finverse-lifecycle|workspace-access|finverse|prisma|plan-quota|pro-access|mobile-request-context))$/},()=>({path:"fixture",namespace:"test"})); b.onLoad({filter:/.*/,namespace:"test"},()=>({contents:fixture,loader:"ts",resolveDir:process.cwd()})); }}] });
   const Module = requireFixture("node:module"), mod = new Module(resolve("finverse-test.cjs")); mod.filename=resolve("finverse-test.cjs");mod.paths=Module._nodeModulePaths(process.cwd());mod._compile(bundled.outputFiles[0].text,mod.filename);
   const api=mod.exports;
   api.setVerified(false);
@@ -99,7 +102,7 @@ export const prisma={user:{findUnique:async()=>({clerkUserId:"owner"}),findUniqu
   const connections=await api.connections(new Request('https://clover.test/api?workspaceId=profile'));
   assert.equal(connections.headers.get('cache-control'),'private, no-store');
   const linkedData=await connections.json();
-  assert.deepEqual(linkedData.pending,[{id:'pending',workspaceId:'profile',createdAt:new Date(0).toISOString(),name:'RCBC',logoUrl:'/assets/banks/philippines/rcbc.png',status:'awaiting_selection'}], 'Discard abandoned attempts and preserve authorized account selection');
+  assert.deepEqual(linkedData.pending,[{id:'pending',institutionId:'rcbc',workspaceId:'profile',createdAt:new Date(0).toISOString(),name:'RCBC',logoUrl:'/assets/banks/philippines/rcbc.png',status:'awaiting_selection'}], 'Discard abandoned attempts and preserve authorized account selection');
   assert.equal(linkedData.accounts[0].last4,'7890');
   assert.equal(linkedData.accounts[0].logoUrl,'/assets/banks/philippines/bpi.png','variant-only bank branding must not use the generic icon');
   assert.equal(linkedData.accounts[0].lastSyncedAt,'2026-09-24T00:00:00.000Z');
@@ -132,6 +135,19 @@ export const prisma={user:{findUnique:async()=>({clerkUserId:"owner"}),findUniqu
   assert.equal((await freeLink.json()).upgradeRequired,true);
   assert.equal(api.stats().bankCalls,0,'Free users must not retrieve Finverse banks');
   assert.equal(api.stats().created,0,'Free users must not create connections');
+  const freePicker=await (await api.institutions(new Request('https://clover.test/api?view=picker&workspaceId=profile'))).json();
+  assert.equal(freePicker.banks.length,1);
+  assert.equal(freePicker.upgradeRequired,true);
+  api.setPlan('pro'); api.setUsed(2);
+  const cappedPlus = await link({workspaceId:'profile',institutionId:'bank'});
+  assert.equal(cappedPlus.status,403);
+  assert.equal((await cappedPlus.json()).upgradeTier,'premium');
+  api.setPlan('premium'); api.setUsed(10);
+  const cappedPro = await link({workspaceId:'profile',institutionId:'bank'});
+  assert.equal(cappedPro.status,403);
+  assert.equal((await cappedPro.json()).upgradeRequired,false);
+  assert.equal(api.stats().created,0,'Capped plans must not start an authorization');
+  api.setUsed(0);
   for (const tier of ['plus','pro']) {
     api.setPlan(tier);
     const paidList=await api.institutions(new Request('https://clover.test/api?workspaceId=profile'));

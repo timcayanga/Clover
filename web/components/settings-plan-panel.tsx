@@ -108,6 +108,60 @@ export function SettingsPlanPanel({
   const [retention, setRetention] = useState<RetentionSnapshot | null>(null);
   const [campaignActive, setCampaignActive] = useState(false);
   const [dialog, setDialog] = useState<"usage" | "terms-of-service" | "privacy-policy" | "free" | "pro" | "premium" | null>(null);
+  const [pendingBank, setPendingBank] = useState<{ workspaceId: string; institutionId: string; tier: "pro" | "premium"; returnPath: string } | null>(null);
+  const [bankNotice, setBankNotice] = useState("");
+  const [openingBank, setOpeningBank] = useState(false);
+  useEffect(() => {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem("clover:bank-after-upgrade") || "null");
+      if (!pending || typeof pending.workspaceId !== "string" || typeof pending.institutionId !== "string" ||
+          !["pro", "premium"].includes(pending.tier) || typeof pending.returnPath !== "string" ||
+          !/^\/(accounts|transactions|home)(?:\/|$)/.test(pending.returnPath)) return;
+      setPendingBank(pending);
+      if (new URLSearchParams(window.location.search).has("upgrade")) setDialog(pending.tier);
+    } catch { /* Storage is optional. */ }
+  }, []);
+  useEffect(() => {
+    if (!pendingBank) return;
+    const controller = new AbortController();
+    let remaining = 15;
+    const loadPlan = () => {
+      void fetch("/api/billing/retention", { signal: controller.signal, cache: "no-store" })
+        .then(response => response.ok ? response.json() : null)
+        .then(value => { if (value && !controller.signal.aborted) setRetention(value); }).catch(() => {});
+    };
+    const timer = window.setInterval(() => {
+      if (--remaining === 0) window.clearInterval(timer);
+      loadPlan();
+    }, 4000);
+    window.addEventListener("focus", loadPlan);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", loadPlan); controller.abort(); };
+  }, [pendingBank]);
+  const activeTier = retention?.planTier ?? planTier;
+  const canResumeBank = pendingBank && (activeTier === "premium" || (activeTier === "pro" && pendingBank.tier === "pro"));
+  async function resumeBank() {
+    if (!pendingBank || openingBank) return;
+    setOpeningBank(true);
+    setBankNotice("");
+    try {
+      const response = await fetch("/api/integrations/finverse/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId: pendingBank.workspaceId, institutionId: pendingBank.institutionId, setup: true }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.linkUrl) throw new Error(result.error || "Couldn’t open bank linking.");
+      try {
+        sessionStorage.setItem(`finverse-return:${result.connectionId}`, pendingBank.returnPath);
+        sessionStorage.setItem(`finverse-bank:${result.connectionId}`, pendingBank.institutionId);
+        sessionStorage.removeItem("clover:bank-after-upgrade");
+      } catch { /* Storage is optional. */ }
+      window.location.assign(result.linkUrl);
+    } catch (error) {
+      setBankNotice(error instanceof Error ? error.message : "Couldn’t open bank linking.");
+      setOpeningBank(false);
+    }
+  }
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/billing/retention", { signal: controller.signal, cache: "no-store" }).then(r => r.ok ? r.json() : null).then(value => { if (!controller.signal.aborted) setRetention(value); }).catch(() => {});
@@ -248,6 +302,8 @@ export function SettingsPlanPanel({
     <section className="settings-section settings-section--plan settings-section--swap" role="tabpanel">
       <div className="settings-section__intro settings-section__intro--single">
         <h4>Clover {planName(planTier)}</h4>
+        {canResumeBank ? <button type="button" className="button button-primary" disabled={openingBank} onClick={() => void resumeBank()}>Continue bank linking</button> : null}
+        {bankNotice ? <p role="status">{bankNotice}</p> : null}
       </div>
 
       <SignupTrialSummary trial={retention?.trial} purchase />

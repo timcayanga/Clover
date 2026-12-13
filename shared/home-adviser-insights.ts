@@ -4,7 +4,7 @@ export type HomeInsight = {
   parts: Array<string | { amount: number; currency: string }>;
   href: string;
   actionLabel: string;
-  kind?: "reminder";
+  kind?: "sync" | "upload";
   tone: "neutral" | "positive" | "warning";
 };
 
@@ -16,6 +16,7 @@ export function buildHomeAdviserInsights(input: {
   reportEntries?: number;
   importedEntries?: number;
   hasRecentTransactionActivity?: boolean;
+  hasLinkedBank?: boolean;
   categorySpike: { name: string; delta: number } | null;
   paymentTitles: string[];
   recurringCount: number;
@@ -80,10 +81,15 @@ export function buildHomeAdviserInsights(input: {
     items.push({ emoji: "🗓️", label: "Weekly summary", parts, href: "/adviser", actionLabel: "Open Ask Clover", tone: input.weekly.income >= input.weekly.expense ? "positive" : "warning" });
   }
   const insights = items.slice(0, 3);
+  if (input.hasLinkedBank) insights.push({
+    kind: "sync", emoji: "🔄", label: "Sync your bank", tone: "neutral",
+    parts: ["Bring in the latest transactions from your linked accounts."],
+    href: "/accounts", actionLabel: "Sync transactions",
+  });
   if (!input.hasRecentTransactionActivity && !input.hasRecentTransactions) insights.push({
-    kind: "reminder", emoji: "📝", label: "Add recent transactions", tone: "neutral",
-    parts: ["Add a transaction, upload a file, or sync a linked account to keep your insights up to date."],
-    href: "/transactions", actionLabel: "Add a transaction",
+    kind: "upload", emoji: "📄", label: "Refresh your transactions", tone: "neutral",
+    parts: ["Upload a recent statement, receipt, or screenshot to refresh your insights."],
+    href: "/transactions", actionLabel: "Upload files",
   });
   return insights;
 }

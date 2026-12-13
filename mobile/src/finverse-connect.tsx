@@ -14,13 +14,19 @@ import type { FinverseBankOption } from "../../shared/finverse-bank-options";
 import { FinversePendingChip } from "./finverse-pending-chip";
 import type { PendingBankConnection } from "../../shared/finverse-pending";
 import { BankLogo, FinverseBankPicker } from "./finverse-bank-picker";
-import { ActivityIndicator, Alert, Platform, Pressable, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, View } from "react-native";
 import { router, useIsFocused } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Text } from "./app-text";
 import { money, Body, Button, Field, Heading, Notice, useTheme } from "./ui";
 import { ApiError } from "./api";
 import { useSession } from "./session";
+
+function bankErrorMessage(error: unknown, fallback: string) {
+  const message = error instanceof Error ? error.message : fallback;
+  const code = error instanceof ApiError ? error.data?.code : undefined;
+  return typeof code === "string" ? `${message} Error code ${code}` : message;
+}
 
 type Bank = { id: string; name: string; reserved?: boolean; existingAccountName?: string | null; suggestedAccountId?:string|null; candidates?:{id:string;name:string;last4:string|null}[] };
 type SyncResult = { syncAttemptId?:string;attemptId?:string; status: string; message?: string; linkUrl?: string; connectionId?: string; remaining?: number; accounts?: Bank[]; transactions?: { imported: number }; preview?: BankLinkPreview | null; error?: string };
@@ -46,6 +52,7 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [unlinkId, setUnlinkId] = useState<string | null>(null);
   const [retrySync, setRetrySync] = useState<{ id?: string; accountIds?: string[]; refresh?:boolean } | null>(null);
   const [connection, setConnection] = useState(callbackConnection);
   const [cancelling, setCancelling] = useState(false);
@@ -65,7 +72,7 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
     setBanksLoaded(false);
     setBanks([]); setBankMessage("Loading banks…");
     if (session.demo) { setBankMessage("Sign in to connect your bank. Demo mode does not access bank accounts."); return; }
-    void requestRef.current<{ banks: FinverseBankOption[]; mode?: string; message?: string; upgradeRequired?: boolean }>(`finverse/institutions?workspaceId=${encodeURIComponent(session.profileId)}`, { signal: controller.signal })
+    void requestRef.current<{ banks: FinverseBankOption[]; mode?: string; message?: string; upgradeRequired?: boolean }>(`finverse/institutions?view=picker&workspaceId=${encodeURIComponent(session.profileId)}`, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) { setBanksLoaded(true); setBanks(data.banks); setBankMessage(data.message || (data.banks.length ? "" : "No banks are available right now. Use Manual or Upload.")); } })
       .catch(error => { if (!controller.signal.aborted) setBankMessage(error.message || "Unable to load banks."); });
     return () => controller.abort();
@@ -81,7 +88,7 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
     if (!allowed || action.current) return;
     setConnection(id);
     setPreview(null);
-    action.current = true; setBusy(true); setProgressOpen(true); setRetrySync(null); setReconnectRequired(false); setMessage(refresh ? "Syncing your bank transactions…" : accountIds?.length ? "Linking selected accounts and syncing transactions…" : "Bank authorized. Retrieving your accounts…");
+    action.current = true; setBusy(true); setProgressOpen(!refresh); setRetrySync(null); setReconnectRequired(false); setMessage(refresh ? "Syncing your bank transactions…" : accountIds?.length ? "Linking selected accounts and syncing transactions…" : "Bank authorized. Retrieving your accounts…");
     const syncRunId=Crypto.randomUUID();
     const requestedAt=performance.now();const visibleKey=selection?.attemptId?`${session.profileId}:${selection.connectionId}:${selection.syncAttemptId??selection.attemptId}`:undefined;
     const clientSelectionDurationMs=accountIds?.length&&selectionVisible.current?.key===visibleKey?bankElapsed(selectionVisible.current?.at,requestedAt):undefined;
@@ -115,7 +122,7 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
         setSelection(null); setPending(p=>p.filter(c=>c.id!==id)); setMessage(data.message || `${accountIds?.length ? `${accountIds.length} account${accountIds.length===1?"":"s"} linked. ` : ""}${data.transactions?.imported ? `${data.transactions.imported} new transactions added.` : "Already up to date."}`); setRevision(v=>v+1); refreshRef.current(); syncedRef.current(); return;
       }
       setMessage("Finverse is still retrieving your accounts. Return through Finish linking or Notifications to check progress.");
-    } catch (error) { if (active.current && !controller.signal.aborted) { setMessage(error instanceof Error ? error.message : "Unable to sync your bank."); setSelection(null); setRevision(v => v + 1); syncedRef.current(); setRetrySync({ id, accountIds, refresh }); setReconnectRequired(error instanceof ApiError && error.data?.reconnectRequired === true); } }
+    } catch (error) { if (active.current && !controller.signal.aborted) { setMessage(bankErrorMessage(error, "Unable to sync your bank.")); setSelection(null); setRevision(v => v + 1); syncedRef.current(); setRetrySync({ id, accountIds, refresh }); setReconnectRequired(error instanceof ApiError && error.data?.reconnectRequired === true); } }
     finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -143,19 +150,30 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
     } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to cancel setup."); }
     finally { action.current = false; if (active.current) { setBusy(false); setCancelling(false); } }
   }
-  function confirmUnlink(account: {id:string;name:string;connectionId:string}) {
-    Alert.alert(`Unlink ${account.name}?`, `These accounts share a bank login and will disconnect: ${linked.filter(a=>a.connectionId===account.connectionId).map(a=>`${a.name}${a.last4?` •••• ${a.last4}`:""}`).join(", ")}. Your Clover accounts and history stay. Reconnecting requires bank authorization. Unlinking does not free monthly slots.`, [
-      { text: "Keep linked", style: "cancel" },
-      { text: "Unlink", style: "destructive", onPress: () => { void (async () => {
-        if (action.current) return; action.current = true; setBusy(true);
-        try { const result=await requestRef.current<{message?:string}>("finverse/unlink", { method: "POST", body: JSON.stringify({ workspaceId: session.profileId, accountId: account.id }) }); setRevision(v => v + 1); setMessage(result.message || "Bank disconnected. Your account and history are preserved."); syncedRef.current(); }
-        catch (error) { setMessage(error instanceof Error ? error.message : "Unable to unlink."); }
-        finally { action.current = false; if (active.current) setBusy(false); }
-      })(); } },
-    ]);
+  async function confirmUnlink(account: {id:string;name:string;connectionId:string}) {
+    if (action.current) return;
+    if (unlinkId !== account.id) { setUnlinkId(account.id); return; }
+    action.current = true;
+    setBusy(true);
+    try {
+      const result = await requestRef.current<{ message: string }>("finverse/unlink", {
+        method: "POST",
+        body: JSON.stringify({ workspaceId: session.profileId, accountId: account.id }),
+      });
+      setLinked(current => current.filter(row => row.connectionId !== account.connectionId));
+      setUnlinkId(null);
+      setMessage(result.message);
+      setRevision(value => value + 1);
+      syncedRef.current();
+    } catch (error) {
+      setMessage(bankErrorMessage(error, "Unable to unlink."));
+    } finally {
+      action.current = false;
+      if (active.current) setBusy(false);
+    }
   }
   async function connect(bank: Bank) {
-    if (!allowed || action.current || session.demo) return;
+    if (action.current || session.demo) return;
     if (Platform.OS === "web") { setMessage("Use Clover’s mobile website or the iOS or Android app to connect a bank."); return; }
     telemetry("bank_link_stage", { stage: "picker_selection", surface: "bank_picker" });
     action.current = true; setBusy(true); setMessage(`Opening ${bank.name} with Finverse…`);
@@ -179,7 +197,9 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
       } else setMessage("Bank connection cancelled. You can try again when you’re ready.");
     } catch (error) {
       if (!linkCreated) telemetry("bank_link_stage", { stage: "link_request_failed", status: error instanceof ApiError ? error.status : 0, surface: "bank_picker" });
-      if (active.current) setMessage(error instanceof Error ? error.message : "Unable to connect your bank.");
+      if (error instanceof ApiError && (error.data?.code === "CLOVER_PLAN_REQUIRED" || error.data?.upgradeRequired === true)) {
+        router.push("/settings?section=plan");
+      } else if (active.current) setMessage(bankErrorMessage(error, "Unable to connect your bank."));
     }
     finally { action.current = false; if (active.current) setBusy(false); }
   }
@@ -188,7 +208,7 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
   const cancelId = progressId && progressBank && !linked.some(account => account.connectionId === progressId) ? progressId : undefined;
   const setupActions = (id?: string) => <View style={{ flexDirection: "row", gap: 8 }}>
     <Button secondary title="Back to Banks" disabled={cancelling} onPress={backToBanks} />
-    {id ? <Button secondary title="Cancel Linking" disabled={cancelling} onPress={() => void cancelSetup(id)} /> : null}
+    {id ? <Button secondary title="Cancel" danger disabled={cancelling} onPress={() => void cancelSetup(id)} /> : null}
   </View>;
   const visiblePreview = preview?.profileId === session.profileId ? preview : null;
   const previewKey=visiblePreview?`${visiblePreview.profileId}:${visiblePreview.connectionId}:${visiblePreview.syncAttemptId??visiblePreview.attemptId??'legacy'}`:null;
@@ -227,18 +247,14 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
   if (mode === "sync" && accountId && connectionsError) return <View style={{ gap: 12 }}><Body>{connectionsError}</Body><Button title="Retry bank connection status" secondary onPress={() => setRevision(v => v + 1)} /></View>;
   if (mode === "sync" && accountId && !connectionsLoaded) return <Body>Checking bank connection…</Body>;
   if (mode === "sync" && accountId && !linked.some(a => a.id === accountId)) return null;
-  if (access?.profileId === session.profileId && access.upgradeRequired && !linked.length) return <View style={{ gap: 16 }}>
-    <ResourceUpgradeNotice resource="linkedBanks" />
-    <Body muted>You can still add accounts with Manual or Upload on Free.</Body>
-  </View>;
-  if (!connectionsLoaded && !session.demo) return <View style={{ gap: 12 }}><Notice>{connectionsError || "Loading linked accounts…"}</Notice>{connectionsError ? <Button secondary title="Try again" onPress={() => setRevision(v => v + 1)} /> : null}</View>;
+  if (mode === "sync" && !connectionsLoaded && !session.demo) return <View style={{ gap: 12 }}><Notice>{connectionsError || "Loading linked accounts…"}</Notice>{connectionsError ? <Button secondary title="Try again" onPress={() => setRevision(v => v + 1)} /> : null}</View>;
   const syncAccounts=linked.filter(a=>!accountId||a.id===accountId);
   return <View style={{gap:16}}>
     <SignupTrialSummary trial={session.data?.entitlement.trial?.status === "active" ? session.data.entitlement.trial : null} />
     {mode === "connect" ? <ResourceUpgradeNotice resource="linkedBanks" /> : null}
 
     {pending.map(c=><FinversePendingChip key={c.id} connection={c} busy={busy} resumeDisabled={!allowed} onResume={()=>void sync(c.id)} onCancel={()=>void cancelSetup(c.id)}/>)}
-    {mode === "connect" ? <>{banksLoaded&&allowed ? <FinverseBankPicker banks={banks} busy={busy} onConnect={bank=>void connect(bank)}/> : <Notice>{bankMessage}</Notice>}</> : null}
+    {mode === "connect" ? <>{banksLoaded ? <FinverseBankPicker banks={banks} busy={busy} onConnect={bank=>void connect(bank)}/> : <Notice>{bankMessage}</Notice>}</> : null}
     {syncAccounts.length ? <Heading>Connected accounts</Heading> : null}
     {syncAccounts.length ? syncAccounts.map(account => {
       const palette = accountCardPalette({ ...account, type: account.type ?? "bank" });
@@ -260,10 +276,10 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
           {account.last4 ? <Text style={textStyle}>•••• {account.last4}</Text> : null}
           <Text style={textStyle}>Last synced · {bankSyncDate(account.lastSyncedAt) ?? "Not yet synced"}</Text>
           {presentation.label !== "Connected" ? <Text accessibilityLiveRegion="polite" style={textStyle}>{presentation.label}</Text> : null}
-          <View style={{ alignItems: "center", marginTop: 4 }}>
-            <Button secondary title={busy ? "Syncing…" : "Sync"} icon="sync" disabled={busy || !allowed || presentation.pending} onPress={() => void sync(account.connectionId, [], true)} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`Unlink ${account.name}`} disabled={busy || presentation.pending} onPress={() => confirmUnlink(account)} style={{ minHeight: 44, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", opacity: busy || presentation.pending ? 0.5 : 1 }}>
-              <Text style={textStyle}>Unlink</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+            <Button secondary title={busy && connection === account.connectionId ? "Syncing…" : "Sync"} icon={busy && connection === account.connectionId ? undefined : "sync"} leading={busy && connection === account.connectionId ? <ActivityIndicator color={colors.teal} size="small" /> : undefined} disabled={busy || !allowed || presentation.pending} onPress={() => void sync(account.connectionId, [], true)} />
+            <Pressable accessibilityRole="button" accessibilityLabel={unlinkId === account.id ? "Confirm unlinking" : `Unlink ${account.name}`} disabled={busy || presentation.pending} onPress={() => confirmUnlink(account)} style={{ minHeight: 44, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", opacity: busy || presentation.pending ? 0.5 : 1 }}>
+              <Text style={textStyle}>{unlinkId === account.id ? "Confirm unlinking" : "Unlink"}</Text>
             </Pressable>
           </View>
         </LinearGradient>
@@ -274,6 +290,6 @@ export function FinverseConnect({ onSynced, callbackConnection, mode = "connect"
     </> : null}
     {!banksLoaded && bankMessage !== "Loading banks…" && !session.demo ? <Button secondary title="Retry bank list" onPress={()=>setRevision(v=>v+1)}/> : null}
     {message?<Notice>{message}</Notice>:null}
-    {retrySync ? <Button secondary title="Try again" disabled={busy || !session.offlineStatus.online} onPress={() => void sync(retrySync.id, retrySync.accountIds, retrySync.refresh)} /> : null}
+    {retrySync ? <Button secondary title="Retry" disabled={busy || !session.offlineStatus.online} onPress={() => void sync(retrySync.id, retrySync.accountIds, retrySync.refresh)} /> : null}
   </View>;
 }

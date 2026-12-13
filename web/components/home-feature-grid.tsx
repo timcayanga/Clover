@@ -6,8 +6,7 @@ import { FreeHomeBanners } from "./free-home-banners";
 export function HomeFeatureGrid() {
   return (
     <section className="home-product-access">
-      <nav aria-labelledby="home-quick-access-title">
-        <h2 id="home-quick-access-title">Quick Access</h2>
+      <nav className="home-product-access__nav" aria-label="Quick access">
         <div className="home-product-access__grid">
           {quickAccessRows.flat().map((item) => (
             <Link href={item.href} key={item.key}>
@@ -50,9 +49,9 @@ export function HomeFeatureGrid() {
   );
 }
 
-export function HomeAddTransactionLink() {
-  return <button type="button" className="button button-ghost dashboard-home__insight-strip-action"
-    onClick={() => window.dispatchEvent(new CustomEvent("clover:open-quick-transaction", { detail: { type: "expense" } }))}>
-    Add a transaction
+export function HomeTransactionSource({ entry, label }: { entry: "sync" | "upload"; label: string }) {
+  return <button type="button" className="dashboard-home__insight-strip-action"
+    onClick={() => window.dispatchEvent(new CustomEvent("clover:open-quick-transaction", { detail: { entry } }))}>
+    {label}
   </button>;
 }

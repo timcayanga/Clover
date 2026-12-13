@@ -1,3 +1,4 @@
+import { bankProductEvidence } from "../../../../../../shared/bank-journey-monitor";
 import { bankClientDuration } from '../../../../../../shared/bank-stage-measurements';
 import { monitorBankSync, beginBankSync, bindBankMonitoring, bankProducts, bankJourney, bankJourneyFailure, bankAttemptId } from "@/lib/bank-journey-monitor";
 import { cardLastFour, matchesConfirmedCardNumber, readCardReplacements } from "../../../../../../shared/card-replacement";
@@ -222,7 +223,7 @@ async function handlePost(request: Request) {
       },
     });
     if (!updatedState.count) return NextResponse.json({ error: "This bank was unlinked." }, { status: 409 });
-    if (readiness.failed) { bankJourney("retrieval","failed",{error:{providerCode:"PRODUCT_RETRIEVAL_FAILED"},providerStatus:status}); await recordBankLinkStage(connection.id, "failed"); return NextResponse.json({ error: "Finverse could not retrieve data from this institution. Try connecting again or choose another bank.", status, reconnectRequired: true }, { status: 422 }); }
+    if (readiness.failed) { const code = bankProductEvidence(identity).find(product => product.outcome === "failed" && product.stage !== "product_statements")?.code ?? "PRODUCT_RETRIEVAL_FAILED"; bankJourney("retrieval","failed",{error:{providerCode:"PRODUCT_RETRIEVAL_FAILED"},providerStatus:status}); await recordBankLinkStage(connection.id, "failed"); return NextResponse.json({ error: "Finverse could not retrieve data from this institution.", code, attemptId: bankAttemptId(), status, reconnectRequired: true }, { status: 422 }); }
     if (!readiness.ready) {
       bankJourney("retrieval","pending",{providerStatus:status});
       console.info("[finverse-sync] retrieving", { connectionId: connection.id, providerStatus: status });
@@ -368,10 +369,10 @@ async function handlePost(request: Request) {
     if (attemptedConnection) await recordBankLinkStage(attemptedConnection, "failed");
     if (message === "FINVERSE_RELINK_REQUIRED" || (error instanceof Error && "status" in error && error.status === 401)) {
       if (attemptedConnection) await prisma.finverseConnection.updateMany({where:{id:attemptedConnection,disconnectRequestedAt:null},data:{syncError:"Bank authorization expired. Reconnect securely to sync again."}}).catch(()=>{});
-      return NextResponse.json({ error: "Bank authorization expired. Reconnect securely to sync again.", reconnectRequired: true }, { status: 409 });
+      return NextResponse.json({ error: "Bank authorization expired. Reconnect securely to sync again.", code: "FINVERSE_RELINK_REQUIRED", attemptId: bankAttemptId(), reconnectRequired: true }, { status: 409 });
     }
     if(attemptedConnection) await prisma.finverseConnection.updateMany({where:{id:attemptedConnection,disconnectRequestedAt:null,syncFailureSince:null},data:{syncFailureSince:new Date(),syncError:'Bank sync failed. Retry or reconnect; saved records are preserved.'}}).catch(()=>{});
     console.error("Finverse sync failed", error);
-    return NextResponse.json({ error: "Unable to sync the connected bank right now." }, { status: 502 });
+    return NextResponse.json({ error: "Unable to sync the connected bank right now.", code: "FINVERSE_SYNC_FAILED", attemptId: bankAttemptId() }, { status: 502 });
   }
 }

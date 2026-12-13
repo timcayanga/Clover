@@ -6,11 +6,11 @@ import { router } from "expo-router";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import type { HomeInsight } from "../../shared/home-adviser-insights";
 import { Text } from "./app-text";
-import { Body, Card, money, useTheme } from "./ui";
+import { Card, money, useTheme } from "./ui";
 
 function openInsight(item: HomeInsight, askClover: (context: AskPageContext) => void) {
-  if (item.kind === "reminder") {
-    router.push({ pathname: "/add-transaction", params: { entry: "manual" } });
+  if (item.kind) {
+    router.push({ pathname: "/(tabs)/add", params: { entry: item.kind === "sync" ? "sync" : "upload-home" } });
   } else if (item.href.startsWith("/reports?")) {
     const params = new URLSearchParams(item.href.split("?")[1]);
     router.navigate({pathname:"/reports",params:{section:"overview",range:params.get("range") || "30d",currency:params.get("currency") || "",
@@ -31,8 +31,7 @@ export function HomeAdviser({ insights, hidden }: { insights: HomeInsight[]; hid
   const { width } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState(0);
   const cardWidth = Math.min(340, Math.max(1, (containerWidth || width - 66) - 18));
-  const reminder = insights.find(item => item.kind === "reminder");
-  const advice = insights.filter(item => item.kind !== "reminder" && item.actionLabel !== "Upload now");
+  const advice = insights;
   return <Card>
     <Text style={styles.sectionTitle}>Ask Clover</Text>
     {advice.length ? <ScrollView onLayout={event => setContainerWidth(event.nativeEvent.layout.width)} horizontal showsHorizontalScrollIndicator={false} snapToInterval={cardWidth + 12} decelerationRate="fast" contentContainerStyle={{ gap: 12 }}>
@@ -45,12 +44,5 @@ export function HomeAdviser({ insights, hidden }: { insights: HomeInsight[]; hid
       </View>)}
     </ScrollView> : <CloverEmptyState compact pose="resting">No new suggestions right now. Clover will surface helpful next steps here.</CloverEmptyState>}
     {advice.length > 1 ? <Text style={{ color: colors.muted, fontSize: 11 }}>Swipe left or right for more advice</Text> : null}
-    {reminder ? <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 4 }}>
-      <Text style={{ color: colors.ink, fontFamily: "Poppins-SemiBold", fontSize: 13 }}>{reminder.emoji} {reminder.label}</Text>
-      <Body>{reminder.parts.join("")}</Body>
-      <Pressable accessibilityRole="button" onPress={() => openInsight(reminder, askClover)} style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}>
-        <Text style={{ color: colors.teal, fontFamily: "Poppins-SemiBold", fontSize: 13 }}>{reminder.actionLabel} →</Text>
-      </Pressable>
-    </View> : null}
   </Card>;
 }

@@ -77,7 +77,8 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
     else router.replace("/(tabs)");
   }), [sheet]));
   useEffect(() => {
-    setTab(entry?.startsWith("upload-") ? "upload" : "manual");
+    setTab(entry === "sync" ? "sync" : entry?.startsWith("upload-") ? "upload" : "manual");
+    if (entry === "sync") setSyncVisited(true);
     setDraft({ ...emptyTransaction(), type: type === "income" || type === "transfer" ? type : "expense",
       amount: typeof amount === "string" && /^\d{1,12}(\.\d{0,2})?$/.test(amount) ? amount : "",
       widgetAccountId: accountId, widgetCategory, widgetPanel });
