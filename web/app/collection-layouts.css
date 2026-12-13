@@ -56,7 +56,6 @@
   .content--circles.content--plain-title > :is(.topbar, .shell-compact-bar) .topbar__title-row > h1 { display: block !important; }
   :is(.content--circles, .content--budgeting) > :is(.topbar, .shell-compact-bar):has(.collection-back) .shell-mobile-more-link { display: none !important; }
   :is(.content--circles, .content--budgeting) > :is(.topbar, .shell-compact-bar) .shell-topbar-leading__actions:has(.collection-back) { display: inline-flex !important; }
-  .content--budgeting.content--has-title-addon > :is(.topbar, .shell-compact-bar) .topbar__title-row > h1 { display: none !important; }
   .content--budgeting > :is(.topbar, .shell-compact-bar) { grid-template-columns: 40px minmax(0, 1fr) 40px !important; }
   .content--budgeting .topbar__title-addon { min-width: 0; width: 100%; max-width: 100%; }
   .content--budgeting .collection-switcher { width: 100%; max-width: 100%; }
@@ -160,4 +159,68 @@
     min-width: 56px !important;
     padding-inline: 4px !important;
   }
+}
+
+/* The same compact strip lives beside the title or in the mobile subheader. */
+.topbar__title-addon:has(.product-tabs) { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+.topbar__title-addon .product-tabs { max-width: 100%; justify-content: flex-start; }
+.product-tabs .split-tab-icon { width: 18px; height: 18px; }
+.product-tabs .animated-tabs__tab { white-space: nowrap; }
+.shell-mobile-subheader .product-tabs { width: 100% !important; }
+.content--circles .topbar__title-addon:has(.product-tabs) { justify-content: flex-start; }
+.circle-detail .circle-expense-ledger > .circle-expense-entry { padding: 0; min-height: 0; }
+.circle-detail .circle-expense-entry > .circle-ledger__row {
+  min-height: 44px;
+  padding: 5px 8px;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.circle-detail .circle-expense-title { font-weight: 600; }
+.circle-payer { min-width: 0; overflow-wrap: anywhere; }
+.circle-detail .circle-expense-entry .circle-text-action { width: 32px; }
+@media (min-width: 1101px) {
+  .topbar__title-wrap:has(.product-tabs),
+  .topbar__title-row:has(.product-tabs) {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .topbar__title-row:has(.product-tabs) > h1 {
+    flex: none;
+    max-width: 32%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar__title-addon .product-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .topbar__title-addon .product-tabs .animated-tabs__tab { flex: none; }
+  .circle-detail .circle-expense-ledger .circle-ledger-head,
+  .circle-detail .circle-expense-entry > .circle-ledger__row {
+    grid-template-columns: 24px minmax(0, 1fr) 110px minmax(90px, 17%) 140px 32px;
+    gap: 8px;
+  }
+  .circle-expense-ledger .circle-ledger-head > :nth-child(5),
+  .circle-expense-entry .circle-ledger__amount { text-align: right; }
+}
+@media (max-width: 1100px) {
+  .circle-detail .circle-expense-entry > .circle-ledger__row { min-height: 48px; padding-inline: 0; }
+  .circle-payer { width: 22%; color: var(--muted); font-size: 12px; }
+  .circle-expense-entry .circle-ledger__amount { max-width: 32%; overflow-wrap: anywhere; white-space: normal !important; text-align: end; }
+}
+.goal-overview { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; }
+.goal-overview > article { padding: 20px; border-radius: 22px; border: 1px solid var(--stroke); display: grid; align-content: center; gap: 8px; }
+.plan-donut { display: flex; align-items: center; gap: clamp(16px, 3vw, 36px); }
+.plan-donut__ring { position: relative; width: clamp(110px, 15vw, 164px); flex: none; aspect-ratio: 1; display: grid; place-items: center; }
+.plan-donut__ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plan-donut__ring strong { font-size: clamp(16px, 1.6vw, 22px); font-variant-numeric: tabular-nums; }
+.plan-donut__copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.plan-donut__copy strong { font-size: clamp(20px, 2vw, 28px); line-height: 1.3; }
+.plan-donut__copy :is(span,small), .goal-overview > article > span { color: var(--muted); font-size: 13px; }
+@media (max-width: 900px) {
+  .goal-overview { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 480px) {
+  .plan-donut { flex-direction: column; text-align: center; gap: 12px; }
+  .plan-donut__ring { width: 140px; }
 }

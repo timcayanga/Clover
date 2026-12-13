@@ -7,6 +7,8 @@ function load(path,deps){const exports={};const code=ts.transpileModule(fs.readF
 const {PlanTabs}=load('../src/plan-ui.tsx',{'react/jsx-runtime':jsx,'react-native':{ScrollView:'ScrollView',Pressable:'Pressable'},'./ui':{useTheme:()=>({colors:{},dark:false}),Icon:'Icon'}});
 for(const selected of ['Overview','Expenses','Contributions']){
  const tree=PlanTabs({items:['Overview','Expenses','Contributions'],value:selected,onChange(){}});
+ assert.deepEqual(Array.from(tree.props.children, button => button.props.children[0].props.name), ['home-outline','receipt-outline','business-outline']);
+ assert.equal(tree.props.children.filter(button => button.props.children[1]).length, 1);
  assert.equal(tree.props.style.height,44);assert.equal(tree.props.style.flexGrow,0);assert.equal(tree.props.style.flexShrink,0);
  for(const button of tree.props.children){assert.equal(button.props.style.height,44);const label=button.props.children[1];if(label)assert.equal(label.props.numberOfLines,1);}
 }
@@ -21,3 +23,21 @@ find(render(),'Button')[0].props.onPress();await new Promise(setImmediate);
 assert.equal(calls.length,3);assert.equal(calls.filter(c=>c.path.includes('/first?')).length,1);assert.equal(saved.length,2);
 for(const call of calls){assert.match(call.path,/workspaceId=profile-qa$/);assert.deepEqual(call.patch,{type:'income',accountId:'cash',categoryId:'food',categoryCorrectionScope:'transaction',tags:['Reviewed'],tagAction:'add'});assert(!('amount' in call.patch));assert(!('date' in call.patch));}
 console.log('PASS explicit bulk edits retain amount/date, scope to Profile and skip saved rows on retry');
+
+const {PlanDonut}=load('../src/plan-donut.tsx',{
+  'react/jsx-runtime':jsx,'react-native':{View:'View'},'./app-text':{Text:'Text'},
+  'react-native-svg':{default:'Svg',Circle:'Circle'},
+  './ui':{useTheme:()=>({colors:{line:'stroke',danger:'red'}})}
+});
+for (const percent of [null,0,68,135]) {
+  const ring=PlanDonut({label:'Spending limit',percent,overLimit:percent>100});
+  const arc=find(ring,'Circle')[1];
+  assert.equal(find(ring,'Text')[0].props.children,percent===null?'—':percent+'%');
+  if (!percent) assert.equal(arc,undefined);
+  else {
+    assert.equal(arc.props.stroke,percent>100?'red':'#03a8c0');
+    const [filled,total]=arc.props.strokeDasharray;
+    assert.equal(Math.round(filled/total*100),Math.min(percent,100));
+  }
+}
+console.log('PASS plan donut for missing, zero, partial and over-limit targets');

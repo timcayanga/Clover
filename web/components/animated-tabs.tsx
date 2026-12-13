@@ -36,6 +36,13 @@ export function AnimatedTabs({ className, activeKey, onChange, tabs }: AnimatedT
       return;
     }
 
+    // Keep a newly selected tab visible when its label expands on narrow screens.
+    if (container.scrollWidth > container.clientWidth) {
+      const bounds = container.getBoundingClientRect();
+      const selected = activeButton.getBoundingClientRect();
+      if (selected.left < bounds.left) container.scrollLeft += selected.left - bounds.left;
+      else if (selected.right > bounds.right) container.scrollLeft += selected.right - bounds.right;
+    }
     const containerRect = container.getBoundingClientRect();
     const buttonRect = activeButton.getBoundingClientRect();
     setIndicator({
@@ -92,9 +99,20 @@ export function AnimatedTabs({ className, activeKey, onChange, tabs }: AnimatedT
                 onChange(tab.key);
               }
             }}
+            onKeyDown={event => {
+              const enabled = tabs.filter(item => !item.disabled);
+              const index = enabled.indexOf(tab);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? enabled.length - 1
+                : event.key === "ArrowRight" ? (index + 1) % enabled.length
+                : event.key === "ArrowLeft" ? (index + enabled.length - 1) % enabled.length : -1;
+              if (next < 0) return;
+              event.preventDefault();
+              tabRefs.current.get(enabled[next].key)?.focus();
+              onChange(enabled[next].key);
+            }}
             disabled={tab.disabled}
             aria-pressed={isActive}
-          aria-label={premium ? `${tab.ariaLabel ?? tab.label}, Plus and Pro` : tab.ariaLabel ?? tab.label}
+            aria-label={premium ? `${tab.ariaLabel ?? tab.label}, Plus and Pro` : tab.ariaLabel ?? tab.label}
         >
           {tab.icon ? <span className="animated-tabs__icon" aria-hidden="true">{tab.icon}</span> : null}
           {tab.label ? <span className="animated-tabs__label">{tab.label}</span> : null}

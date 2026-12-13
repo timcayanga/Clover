@@ -645,7 +645,6 @@ export function CirclesWorkspace({
         <div className="circles-layout">
           {selectedCircle ? (
             <main ref={workspaceRef} className="circles-workspace">
-              <h2 className="collection-detail-name">{selectedCircle.name}</h2>
               <CircleDetailWorkspace displayCurrency={displayCurrency} key={selectedCircle.id} circle={selectedCircle} onChanged={()=>refresh(selectedCircle.id)} />
             </main>
           ) : null}

@@ -20,8 +20,7 @@ import Link from "next/link";
 import { ReportsComparisonChart } from "./reports-comparison-chart";
 import { CloverShell } from "./clover-shell";
 import { CategoryBrandMark } from "./category-brand-mark";
-import { AnimatedTabs } from "./animated-tabs";
-import { ReportsTabIcon } from "./reports-tabs";
+import { ProductTabs } from "./product-tabs";
 import { ReportsMoneyOverTimeChart } from "./reports-money-over-time-chart";
 import { ReportsCashFlowMap } from "./reports-cash-flow-map";
 import { formatCurrencyAmount } from "@/lib/currency-format";
@@ -248,18 +247,16 @@ export function ReportsWorkspaceView({
   }
   const change = (key: keyof ReportView, value: ReportView[keyof ReportView]) =>
     setDraft((d) => ({ ...d, [key]: value }));
-  const renderTabs = (iconOnly = false) => (
-    <AnimatedTabs
-      className="reports-top-tabs mobile-icon-tabs"
+  const renderTabs = () => (
+    <ProductTabs
       activeKey={view.section}
       onChange={(section) =>
         setView((v) => ({ ...v, section: section as ReportView["section"] }))
       }
       tabs={tabs.map(([key, label]) => ({
         key,
-        label: iconOnly ? undefined : label,
+        label,
         ariaLabel: label,
-        icon: <ReportsTabIcon section={key} />,
         badge: key === "advanced" ? "Plus" : null,
       }))}
     />
@@ -269,7 +266,7 @@ export function ReportsWorkspaceView({
       active="reports"
       title="Reports"
       titleAddon={renderTabs()}
-      mobileSubheader={filters ? undefined : renderTabs(true)}
+      mobileSubheader={filters ? undefined : renderTabs()}
       actions={
         <button
           type="button"

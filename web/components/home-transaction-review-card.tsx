@@ -13,6 +13,7 @@ import { HomeSensitiveAmount } from "@/components/home-sensitive-amount";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { TransactionDetailLabel } from "@/components/transaction-detail-label";
 import { CategoryBrandMark } from "@/components/category-brand-mark";
 import { CurrencySelector } from "@/components/currency-selector";
 import { TransactionAccountPicker, type TransactionPickerAccount } from "@/components/transaction-account-picker";
@@ -358,7 +359,7 @@ export function HomeTransactionDetailModal({
                   </div>
                 ) : (
                   <dl className="transaction-drawer-view__facts">
-                    <div><dt>Original description</dt><dd>{detail.merchantRaw}</dd></div>
+                    <div><dt><TransactionDetailLabel label="Original description" /></dt><dd>{detail.merchantRaw}</dd></div>
                     {([
                       ["Name", draft.merchantClean || detail.merchantRaw],
                       ["Type", draft.type === "credit" ? "Income" : draft.type === "transfer" ? "Transfer" : "Expense"],
@@ -369,7 +370,7 @@ export function HomeTransactionDetailModal({
                       ["Tags", tags.length ? tags.join(", ") : "No tags"],
                       ["Notes", draft.description.trim() || "No notes"],
                     ] as const).map(([label, value]) => (
-                      <div key={label}><dt>{label}</dt><dd><button className="transaction-detail-value" type="button" aria-label={`Edit ${label}`} onClick={() => beginEdit(label.toLowerCase())}>{value}</button></dd></div>
+                      <div key={label}><dt><TransactionDetailLabel label={label} /></dt><dd><button className="transaction-detail-value" type="button" aria-label={`Edit ${label}`} onClick={() => beginEdit(label.toLowerCase())}>{value}</button></dd></div>
                     ))}
                   </dl>
                 )}

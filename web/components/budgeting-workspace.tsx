@@ -1,4 +1,5 @@
 "use client";
+import { CollectionTabs } from "@/components/product-tabs";
 import { ResourceUpgradeNotice } from "./contextual-upgrade";
 import { PlanEmptyState } from "@/components/plan-empty-state";
 import { EntryField } from "@/components/entry-field";
@@ -10,6 +11,7 @@ import { getCurrencyCatalogCodes } from "@/lib/currencies";
 import { registerPullRefresh } from "@/lib/pull-refresh";
 import { MobileSheetHandle } from "@/components/mobile-sheet-handle";
 
+import { PlanProgress } from "@/components/plan-progress";
 import { PlanTabs } from "@/components/plan-tabs";
 import { CategoryBrandMark } from "@/components/category-brand-mark";
 import { InterfaceIcon } from "@/components/interface-icon";
@@ -24,7 +26,6 @@ import { CollectionCard } from "@/components/collection-card";
 import { getBudgetAppearance, budgetIcons } from "@/lib/budget-appearance";
 import { formatCurrencyAmount } from "@/lib/currency-format";
 import { formatAccountOptionLabel } from "@/lib/account-option-label";
-import { ContextualAskClover } from "@/components/contextual-ask-clover";
 import type {
   BudgetProgress,
   BudgetOverview,
@@ -172,6 +173,8 @@ export function BudgetingWorkspace({
   return (
     <CloverShell
       active="budgeting"
+      titleAddon={selectedBudget && !mobileEditor ? <CollectionTabs product="budgeting" /> : undefined}
+      mobileSubheader={selectedBudget && !mobileEditor ? <CollectionTabs product="budgeting" /> : undefined}
       title={title}
       mobileBackAction={selectedBudget || editorOpen ? back : undefined}
 
@@ -314,22 +317,6 @@ export function BudgetingWorkspace({
           ) : (
             <>
               <PlanTabs
-                title={
-                  <div className="budget-single-view__head">
-                    <span className="budget-detail-emoji" aria-hidden="true">
-                      {getBudgetAppearance(selectedBudget).emoji}
-                    </span>
-                    <div>
-                      <h2>{selectedBudget.name}</h2>
-                      <p>
-                        {cadenceLabels[selectedBudget.cadence]} ·{" "}
-                        {selectedBudget.scopeLabel} ·{" "}
-                        {selectedBudget.periodLabel}
-                        {!selectedBudget.isActive ? " · Paused" : ""}
-                      </p>
-                    </div>
-                  </div>
-                }
                 tabs={[
                   {
                     key: "overview",
@@ -341,50 +328,15 @@ export function BudgetingWorkspace({
                           className="budgeting-section glass budget-single-view"
                           aria-label="Budget overview"
                         >
-                          <div className="budget-single-view__amount">
-                            <strong>
-                              {money(
-                                selectedBudget.actualAmount,
-                                selectedBudget.currency,
-                              )}
-                            </strong>
-                            <span>
-                              of{" "}
-                              {money(
-                                selectedBudget.targetAmount,
-                                selectedBudget.currency,
-                              )}{" "}
-                              {selectedBudget.kind === "savings_target"
-                                ? "savings target"
-                                : "spending limit"}
-                            </span>
-                          </div>
-                          <div
-                            className="budget-card__bar"
-                            role="meter"
-                            aria-label="Budget progress"
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={Math.min(
-                              100,
-                              Math.max(0, selectedBudget.progressPercent),
-                            )}
-                            aria-valuetext={percent(
-                              selectedBudget.progressPercent,
-                            )}
+                          <PlanProgress
+                            label={selectedBudget.kind === "savings_target" ? "Savings target" : "Spending limit"}
+                            percent={selectedBudget.progressPercent}
+                            overLimit={selectedBudget.kind !== "savings_target" && selectedBudget.actualAmount > selectedBudget.targetAmount}
                           >
-                            <span
-                              className={`budget-card__bar-fill budget-card__bar-fill--${selectedBudget.kind === "savings_target" ? "safe" : selectedBudget.stage}`}
-                              style={{
-                                width: barWidth(selectedBudget.progressPercent),
-                              }}
-                            />
-                          </div>
-                          <p>
-                            {percent(selectedBudget.progressPercent)} ·{" "}
-                            {selectedBudget.statusLabel}.{" "}
-                            {selectedBudget.statusDetail}
-                          </p>
+                            <strong>{money(selectedBudget.actualAmount, selectedBudget.currency)}</strong>
+                            <span>of {money(selectedBudget.targetAmount, selectedBudget.currency)} · {cadenceLabels[selectedBudget.cadence]}</span>
+                            <small>{selectedBudget.periodLabel}{!selectedBudget.isActive ? " · Paused" : ""} · {selectedBudget.statusLabel}</small>
+                          </PlanProgress>
                           {selectedBudget.plannedCount > 0 ? (
                             <p>
                               {money(
@@ -423,9 +375,6 @@ export function BudgetingWorkspace({
                           >
                             Edit budget
                           </button>
-                          <span className="plan-action-ask">
-                            <ContextualAskClover context="budgeting" />
-                          </span>
                           <button
                             className="button plan-action-delete"
                             onClick={() => {

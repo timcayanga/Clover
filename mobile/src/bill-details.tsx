@@ -3,7 +3,7 @@ import { billWriter } from "./bill-autosave";
 import {Alert} from "react-native";
 import {issue,needsApproval,type PendingBill,type SplitReceiptQueue} from "./offline/split-receipts";
 import {status as syncStatus} from "./pending-split-bills";
-import { DetailRows, InlineDetailRow } from "./inline-detail-row";
+import { DetailRows, InlineDetailRow, RecordSummary } from "./inline-detail-row";
 import { ChoiceField } from "./transaction-entry";
 import { PersonAvatar } from "./person-avatar";
 import { ScrollView } from "react-native";
@@ -404,6 +404,12 @@ export function BillDetails({
   const people = [...(bill.participants ?? []), ...addedParticipants];
   return (
     <>
+      <RecordSummary
+        icon={<CategoryMark name={bill.categoryName} size={32} />}
+        title={title}
+        subtitle={dateLabel(bill.billDate)}
+        amount={Number(bill.total) ? money(bill.total, currency) : "Not set"}
+      />
       <DetailRows>
         <InlineDetailRow editInPlace label="Name" value={title} onSave={value => saveField({title:value})}/>
         <InlineDetailRow editInPlace label="Amount" value={bill.total || ""} numeric displayValue={Number(bill.total) ? money(bill.total, currency) : "Not set"} onSave={value => saveField({total:value})}/>

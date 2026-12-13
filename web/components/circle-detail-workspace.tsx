@@ -6,9 +6,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useExchangeRates } from "@/lib/use-exchange-rates";
 import { circleConvertedTotal } from "../../shared/circle-overview";
-import { AnimatedTabs } from "./animated-tabs";
+import { useCollectionTab } from "./product-tabs";
 import {
-  CircleTabIcon,
   CircleEmpty,
   CircleOverviewReports,
   CirclePlanningCard,
@@ -79,8 +78,8 @@ export function CircleDetailWorkspace({
   circle: CircleSummary;
   onChanged: () => Promise<void>;
 }) {
-  const [tab, setTab] = useState("Overview"),
-    [form, setForm] = useState<Form | null>(null),
+  const { active: tab, select: setTab } = useCollectionTab("circles");
+  const [form, setForm] = useState<Form | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [query, setQuery] = useState(""),
@@ -348,31 +347,9 @@ export function CircleDetailWorkspace({
       )}
     </span>
   );
-  const tabs = [
-    "Overview",
-    "Expenses",
-    "Budgets",
-    "Goals",
-    "Recurring",
-    "Contributions",
-    "Activity",
-    "People",
-  ];
+  useEffect(() => { setForm(null); }, [tab]);
   return (
     <div className="circles-panel-stack circle-detail">
-      <AnimatedTabs
-        className="circles-section-tabs circle-product-tabs"
-        activeKey={tab}
-        onChange={(key) => {
-          setTab(key);
-          setForm(null);
-        }}
-        tabs={tabs.map((t) => ({
-          key: t,
-          label: t,
-          icon: <CircleTabIcon name={t} />,
-        }))}
-      />
       {addingBill ? <SplitBillEntry currentUserName={circle.members.find(m=>m.isMe)?.displayName||"You"} context={{circleId:circle.id,currency:circle.currency,group:{id:circle.splitBillGroupId || "",name:circle.name,members:circleBillMembers(circle.members)}}} onClose={()=>setAddingBill(false)} onSaved={()=>{setAddingBill(false);void onChanged();}}/> : null}
       {tab==="Expenses" ? <div className="split-entry-toolbar"><input type="search" aria-label="Search Circle expenses" placeholder="Search expenses" value={billSearch} onChange={e=>setBillSearch(e.target.value)}/>{canEdit?<button className="button button-primary" onClick={()=>setAddingBill(true)}>Add Bill</button>:null}</div>:null}
       {error ? <p role="alert">{error}</p> : null}
@@ -888,6 +865,7 @@ export function CircleDetailWorkspace({
                   <span />
                   <span>Name</span>
                   <span>Date</span>
+                  <span>Payer</span>
                   <span>Amount</span>
                   <span />
                 </div>
@@ -1217,7 +1195,8 @@ function Expense({
   return (
     <article ref={detailRef} className="circle-expense-entry">
       <div className="circle-ledger__row">
-        <CategoryBrandMark categoryName={e.categoryName ?? "Other"} size={32} />
+        <MerchantLogo size={24} transaction={{merchantRaw: e.title, merchantClean: null, merchantLogoUrl: e.merchantLogoUrl, merchantLogoNameKey: JSON.stringify([e.title, null])}}
+          fallback={<CategoryBrandMark categoryName={e.categoryName ?? "Other"} size={24} />} />
         <div className="circle-expense-body">
           {e.kind === "split_bill" ? (
             <Link className="circle-expense-title" href={e.href}>
@@ -1234,9 +1213,10 @@ function Expense({
             </button>
           )}
           <small style={{ display: "block" }}>
-            {displayDate(e.date, format)}{e.kind === "shared_transaction" && ` · Paid by ${e.paidByName ?? "not recorded"}`}
+            {displayDate(e.date, format)}
           </small>
         </div>
+        <span className="circle-payer" aria-label={`Payer: ${e.paidByName || "Not recorded"}`}>{e.paidByName || "—"}</span>
         <span
           className="circle-ledger__amount"
           style={{ whiteSpace: "nowrap" }}

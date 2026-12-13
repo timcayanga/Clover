@@ -1,3 +1,4 @@
+import { PlanDonut } from "../src/plan-donut";
 import { usePageAskClover, usePageAskScope } from "../src/page-ask-context";
 import { ResourceUpgradeNotice } from "../src/contextual-upgrade";
 import { AdaptiveGrid } from "../src/adaptive";
@@ -147,41 +148,25 @@ export default function Goals() {
           {tab === "Overview" ? (
             <>
               <Card>
-                <Body>{selected.cadence[0].toUpperCase() + selected.cadence.slice(1)} Target</Body>
-                <Body muted={false}>
-                  {selected.targetAmount === null
-                    ? "Set a target"
-                    : money(String(selected.targetAmount), selected.currency)}
-                </Body>
-                {selected.progress ? (
+                <PlanDonut label="Goal progress" percent={selected.progress?.progressPercent ?? null} />
+                {selected.progress && selected.progress.targetAmount !== null ? (
                   <>
-                    <Body muted={false}>
-                      {money(
-                        String(selected.progress.currentAmount),
-                        selected.currency,
-                      )}
-                    </Body>
-                    <Body>{selected.progress.currentLabel}</Body>
-                    <Progress value={selected.progress.progressPercent ?? 0} />
-                    <Body>
-                      {Math.round(selected.progress.progressPercent ?? 0)}% of{" "}
-                      {selected.cadence === "annual"
-                        ? "monthly pace"
-                        : "target"}
-                    </Body>
+                    <Text style={{ textAlign: "center", color: colors.muted }}>{selected.progress.currentLabel}</Text>
+                    <Text style={{ textAlign: "center", fontSize: 22, fontFamily: "Poppins-SemiBold", color: colors.ink }}>
+                      {money(String(selected.progress.currentAmount), selected.currency)}
+                    </Text>
+                    <Text style={{ textAlign: "center", color: colors.muted }}>
+                      of {money(String(selected.progress.targetAmount), selected.currency)} {selected.cadence === "annual" ? "monthly pace" : "monthly target"}
+                    </Text>
                   </>
-                ) : (
-                  <Body>
-                    Existing account goal. Progress is not available in this
-                    native view yet.
-                  </Body>
-                )}
+                ) : null}
+                {selected.cadence === "annual" || selected.progress?.targetAmount == null ? (
+                  <Text style={{ textAlign: "center", color: colors.muted }}>
+                    {selected.targetAmount === null ? "Set a target" :
+                      (selected.cadence === "annual" ? "Annual target" : "Target") + " · " + money(String(selected.targetAmount), selected.currency)}
+                  </Text>
+                ) : null}
               </Card>
-              <Body>
-                Progress reflects the last 30 days in this Profile and currency.
-                It is not money reserved separately. Annual targets are shown as
-                a monthly pace.
-              </Body>
               {selected.legacy ? (
                 <>
                   <Body>

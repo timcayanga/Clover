@@ -91,4 +91,10 @@ assert.match(signIn, /mode === "sign-in" \? "\*{8}"/);
 assert.match(signIn, /<span>Stay signed in<\/span>/);
 assert.doesNotMatch(signIn, /New to Clover\?/);
 
+for (const component of ["split-bill-workspace", "recurring-calendar-detail", "home-transaction-review-card"]) {
+  const source = readFileSync(new URL(`../components/${component}.tsx`, import.meta.url), "utf8");
+  for (const marker of ["transaction-drawer-view__amount", "transaction-detail-amount", "transaction-drawer-view__facts", "<TransactionDetailLabel"]) {
+    assert.ok(source.includes(marker), `${component} must use ${marker}`);
+  }
+}
 console.log("Transaction detail page regression passed.");

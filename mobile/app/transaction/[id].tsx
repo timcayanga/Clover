@@ -4,7 +4,7 @@ import type { TransactionSourceMatchAction } from "../../../shared/transaction-s
 import { TransactionConversion, QuickAddLineItem } from "../../src/transaction-detail-extras";
 import { MerchantLogo } from "../../src/merchant-logo";
 import { transactionReviewReasons } from "../../src/transaction-review";
-import { DetailRows, InlineDetailRow } from "../../src/inline-detail-row";
+import { DetailRows, InlineDetailRow, RecordSummary } from "../../src/inline-detail-row";
 import { TransactionRelatedActions } from "../../src/transaction-related-actions";
 import { Text } from "../../src/app-text";
 import { ChoiceField } from "../../src/transaction-entry";
@@ -250,34 +250,13 @@ export default function TransactionDetail() {
           <>
             {!editing ? (
               <>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                    paddingVertical: 16,
-                  }}
-                >
-                  <MerchantLogo transaction={row} size={32} />
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text
-                      style={{
-                        fontSize: 15,
-                        fontFamily: "Poppins-SemiBold",
-                        color: colors.ink,
-                      }}
-                    >
-                      {row.merchantClean || row.merchantRaw}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: colors.muted }}>
-                      {dateLabel(row.date)}
-                    </Text>
-                  </View>
-                  <View style={{ alignItems: "flex-end", alignSelf: "flex-start", gap: 4, maxWidth: "42%" }}>
-                    <Text style={{ fontSize: 15, fontFamily: "Poppins-SemiBold", color: row.type === "expense" ? colors.danger : row.type === "income" ? colors.positive : colors.ink }}>{formatTransactionRecordAmount(row)}</Text>
-
-                  </View>
-                </View>
+                <RecordSummary
+                  icon={<MerchantLogo transaction={row} size={32} />}
+                  title={row.merchantClean || row.merchantRaw}
+                  subtitle={dateLabel(row.date)}
+                  amount={formatTransactionRecordAmount(row)}
+                  color={row.type === "expense" ? colors.danger : row.type === "income" ? colors.positive : colors.ink}
+                />
                 <TransactionConversion amount={row.amount} currency={row.currency} />
                 <DetailRows>
                   {[

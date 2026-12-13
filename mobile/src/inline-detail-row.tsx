@@ -10,6 +10,36 @@ export function DetailRows({ children }: { children: ReactNode }) {
   return <Card style={{ padding: 0, gap: 0, overflow: "hidden", borderRadius: 16 }}>{children}</Card>;
 }
 
+export function RecordSummary({ icon, title, subtitle, amount, color }: {
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  amount: string;
+  color?: string;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16 }}>
+      {icon}
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text style={{ fontSize: 15, fontFamily: "Poppins-SemiBold", color: colors.ink }}>{title}</Text>
+        <Text style={{ fontSize: 12, color: colors.muted }}>{subtitle}</Text>
+      </View>
+      <Text style={{ maxWidth: "42%", alignSelf: "flex-start", textAlign: "right", fontSize: 15, fontFamily: "Poppins-SemiBold", color: color ?? colors.ink }}>{amount}</Text>
+    </View>
+  );
+}
+
+export function RecordFact({ label, value, color }: { label: string; value: string; color?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+      <Text style={{ color: colors.muted, fontSize: 12, width: "35%" }}>{label}</Text>
+      <Text style={{ flex: 1, color: color ?? colors.ink, fontSize: 13, textAlign: "right" }}>{value}</Text>
+    </View>
+  );
+}
+
 export function InlineDetailRow({
   label,
   value,

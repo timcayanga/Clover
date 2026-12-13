@@ -15,7 +15,8 @@ import {
   recordedPortfolioSeries,
 } from "../../shared/investment-portfolio";
 import { Body, Card, Screen, money, useTheme } from "./ui";
-import { PlanAction, PlanHeader, SummaryCard } from "./plan-ui";
+import { DetailRows, RecordFact, RecordSummary } from "./inline-detail-row";
+import { PlanAction, PlanHeader } from "./plan-ui";
 import { Choices } from "./transaction-entry";
 import { investmentIcons } from "./investment-icons";
 import { ReportLineChart } from "./report-line-chart";
@@ -234,37 +235,18 @@ export function InstitutionDetails({
         stackedTitle={width < 360}
         back={onBack}
       />
+      <RecordSummary
+        icon={<Image source={investmentIcons.institution} style={{ width: 32, height: 32, borderRadius: 10 }} />}
+        title={name}
+        subtitle={currency}
+        amount={total === null ? "—" : money(String(total), currency)}
+      />
+      <DetailRows>
+        <RecordFact label="Holdings" value={String(holdings.length)} />
+        <RecordFact label="Gain/loss" value={known.length ? money(String(gain), currency) : "—"}
+          color={gain > 0 ? colors.positive : gain < 0 ? colors.danger : colors.ink} />
+      </DetailRows>
       <Card>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          <Image
-            source={investmentIcons.institution}
-            style={{ width: 44, height: 44, borderRadius: 12 }}
-          />
-          <Text
-            style={{
-              flex: 1,
-              fontFamily: "Poppins-SemiBold",
-              fontSize: 18,
-              color: colors.ink,
-            }}
-          >
-            {name}
-          </Text>
-        </View>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <SummaryCard
-            title="Value"
-            value={total === null ? "—" : money(String(total), currency)}
-          />
-          <SummaryCard title="Holdings" value={String(holdings.length)} />
-          <SummaryCard
-            title="Gain/loss"
-            value={known.length ? money(String(gain), currency) : "—"}
-            color={
-              gain > 0 ? colors.positive : gain < 0 ? colors.danger : colors.ink
-            }
-          />
-        </View>
         <Body>
           {currency} · Recorded estimates
           {known.length < holdings.length
@@ -343,39 +325,21 @@ export function SnapshotHoldingDetails({
   return (
     <Screen>
       <PlanHeader title="Asset Details" titleInset={52} back={onBack} />
+      <RecordSummary
+        icon={<HoldingLogo key={holding.id} holding={holding}/>}
+        title={holding.name}
+        subtitle={estimatedValue === undefined ? "Recorded value" : "Estimated current value"}
+        amount={estimatedValue !== undefined ? money(String(estimatedValue), holding.currency) : holding.value === null ? "Not recorded" : money(holding.value, holding.currency)}
+      />
+      <DetailRows>
+        <RecordFact label="Institution" value={holding.institution || "—"} />
+        <RecordFact label="Asset" value={holding.symbol || investmentTypeLabel(holding.subtype)} />
+        <RecordFact label="Units" value={String(holding.quantity ?? "Not recorded")} />
+        <RecordFact label="Currency" value={holding.currency} />
+        <RecordFact label="Purchase value" value={holding.cost === null ? "Not recorded" : money(holding.cost, holding.currency)} />
+        <RecordFact label="Recorded" value={holding.date?.slice(0, 10) || "Date unavailable"} />
+      </DetailRows>
       <Card>
-        <HoldingLogo key={holding.id} holding={holding}/>
-        <Text
-          style={{
-            fontFamily: "Poppins-SemiBold",
-            fontSize: 18,
-            color: colors.ink,
-          }}
-        >
-          {holding.name}
-        </Text>
-        <Body>
-          {holding.institution} ·{" "}
-          {holding.symbol || investmentTypeLabel(holding.subtype)}
-        </Body>
-        <SummaryCard
-          title={estimatedValue === undefined ? "Recorded value" : "Estimated current value"}
-          value={
-            estimatedValue !== undefined ? money(String(estimatedValue), holding.currency) : holding.value === null
-              ? "Not recorded"
-              : money(holding.value, holding.currency)
-          }
-        />
-        <Body>
-          {holding.quantity ?? "Not recorded"} units · {holding.currency}
-        </Body>
-        <Body>
-          Purchase Value:{" "}
-          {holding.cost === null
-            ? "Not recorded"
-            : money(holding.cost, holding.currency)}
-        </Body>
-        <Body>Recorded {holding.date?.slice(0, 10) || "date unavailable"}</Body>
         <PlanAction title="Edit asset" onPress={()=>setEditing(true)}/>
         <PlanAction title="Open linked account" onPress={onAccount} />
       </Card>

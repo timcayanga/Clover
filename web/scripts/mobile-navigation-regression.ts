@@ -234,8 +234,8 @@ async function main() {
   assert.match(shell, /mobileSubheader\?: ReactNode/);
   assert.match(shell, /className="shell-mobile-subheader"/);
   assert.match(reportsPage, /mobileSubheader=\{<ReportsTopTabs \/>\}/);
-  assert.match(recurringPage, /mobileSubheader=\{mobileCreation \? undefined : renderRecurringTabs\(true\)\}/);
-  assert.match(investmentsPage, /mobileSubheader=\{mobileCreation \? undefined : renderInvestmentTabs\(true\)\}/);
+  assert.match(recurringPage, /mobileSubheader=\{mobileCreation \? undefined : recurringHeader\}/);
+  assert.match(investmentsPage, /mobileSubheader=\{mobileCreation \? undefined : renderInvestmentTabs\(\)\}/);
   assert.match(
     animatedTabs,
     /buttonRect\.left - containerRect\.left \+ container\.scrollLeft/,

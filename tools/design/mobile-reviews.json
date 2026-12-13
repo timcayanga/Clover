@@ -6,10 +6,10 @@
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Uses the same allocation controls for saved and pending bills. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "296cd59f90a813b4e54946183e5b25c3b891d72b784594400bc277e302de6cf9",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "digest": "de8ac0d9f4b8361206a7fa890b40af5e377582a99b52bac83f8bc114893e11b0",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -36,10 +36,10 @@
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "mobile/src/inline-detail-row.tsx": {
-    "check": "Compared allocation frame 4285:5301 and shared Bill Details source. Existing grid retained. Shared row tests cover offline and saved states. Native visual verification pending.",
-    "digest": "0773214b9ce57852594e5bc6245bf7a81d641af65e9a72d7c62d0e699d91c01b",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
+    "digest": "8fae099b64c4cbb656230ed8620d47668a064d606faaba52d2229413e63ef28d",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
   },
   "mobile/app/(tabs)/_layout.tsx": {
     "digest": "096feac79cbef9357bb9d8bc04c8a3835034482f78987d3bf84c756f52f5e5cc",
@@ -270,10 +270,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "mobile/src/circle-detail-panels.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Enables instructions for a whole expense in the shared allocation grid. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "96ceac8011dad2f1b2b3a8a72156a4f1d0f5e254699745e21ff65688e1d6ae9c",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "digest": "e03f84d3d6582b775e7a7db7366aedb6ba5a9a57bffbc9efcbecf727ca42cd43",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Checked a single heading and separate date and payer name in expense rows. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). Group name was duplicated. the Transaction rows look too big vs the Transactions page. have another column for the Payer, and just include the name for that person"
   },
   "mobile/src/direct-bill-editor.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Reuses the item grid and payer selector. Native editor harness checks scoped review before save. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
@@ -294,10 +294,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "mobile/src/reports-workspace.tsx": {
-    "digest": "91156dd8c2fa0033e5ab0568a840597cfc9379e35165cbaaf9ca8669c319ee02",
-    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2043-165454",
-    "matchesDesign": true,
-    "check": "Telemetry only: diff against deployed 0833b11ca adds imports and one nonvisual hook, with no JSX, layout, text, assets or action changes. Existing light/dark Reports reference retained (docs/reports-workspace-release.md). Lifecycle doubles cover focused foreground paint, empty/error/demo/locked content guards and repeated visits. No new browser or physical-device pixel comparison claimed; native event requires a rebuilt package."
+    "digest": "40a5353b658f5d9eee63136016d7169287960f0a0b442b53e7ce04003e5896e6",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=1241-59000",
+    "check": "Compared Home / Balance gradient stops #03A8C0 and #34D3D0 with Split Bills 4285:4929 mint summary and Accounts 2465:591398. Use tinted stops and contrast-adjusted text in the first metric. Shared iOS and Android grid and Reports source checked in both themes. Negative amounts retain danger tone. Typechecked only, no simulator run.",
+    "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "mobile/src/group-payment-request.tsx": {
     "digest": "0a92d101385bbfc720d37a02209e37e505e9d950fb8b9817614ae3d33709a756",
@@ -342,10 +342,10 @@
     "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "mobile/app/transaction/[id].tsx": {
-    "digest": "bf0f21287eade28f3411b8ff2240dc97d5d73f5b6e107fccd6555ef19895fb13",
+    "digest": "d3849a1453bcddfbe4a07acdbe069e4b2f8fb0cbfbe2a0fd6349dc4e1be745b6",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
-    "check": "Compared the approved native detail and inline control references. Removed the generic review edit button while retaining inline fields and line-item editing. Native source and typecheck only.",
-    "matchesDesign": true
+    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
   },
   "mobile/modules/clover-local-ai/android/src/main/java/ph/clover/localai/CloverLocalAIModule.kt": {
     "digest": "708433e45ae8bcae90e209c711a8acf5d049fab3aed5b429d67553b5dda410a8",
@@ -394,5 +394,47 @@
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
     "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
     "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
+  },
+  "mobile/src/account-summary-grid.tsx": {
+    "digest": "b3dd599aa5423736baa92b9b6df133cb9242e3270dd14aa71b82d4ad1c63e4df",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=1241-59000",
+    "check": "Compared Home / Balance gradient stops #03A8C0 and #34D3D0 with Split Bills 4285:4929 mint summary and Accounts 2465:591398. Use tinted stops and contrast-adjusted text in the first metric. Shared iOS and Android grid and Reports source checked in both themes. Negative amounts retain danger tone. Typechecked only, no simulator run.",
+    "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
+  },
+  "mobile/app/recurring.tsx": {
+    "digest": "8423775de2fe5f322ec81f8c27e2984770bec0bde0b1331aedf81f85fb448e9e",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
+  },
+  "mobile/src/investment-views.tsx": {
+    "digest": "7c26d1e7066b1d59349bff9b9a1e271704a905407566fcae94c139ac404b19d1",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
+    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
+    "ownerRequest": "the style of details should be the same, following Transaction Details"
+  },
+  "mobile/app/budgeting.tsx": {
+    "digest": "bafad658a6c7347f22b156d010f0dccfdad8b73193a35412023111747e0077bc",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
+  },
+  "mobile/app/goals.tsx": {
+    "digest": "8885868e7c89bdd87716dd155da9a94f5080192175aaf98529dd6177232409ec",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
+  },
+  "mobile/src/plan-donut.tsx": {
+    "digest": "0eb0e445a67e868641bc753143e48f57480b100fe7cf7728f9a60bd7c7ee185d",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed progress ring, target, zero and over-limit states. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile). make Spending Limit more visual like with a donut chart. make everything more visual like with a donut chart for the goal"
+  },
+  "mobile/src/plan-ui.tsx": {
+    "digest": "139f56bc0b958d472099b1835d63a02e2c2c6be3ceec97e5b34f467f4a6634c1",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
+    "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
+    "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   }
 }

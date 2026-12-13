@@ -12,6 +12,9 @@ import { getParticipantOutstandingBalance } from "@/lib/split-bill-view-models";
 
 import { hasSplitBillAllocationChanges } from "@/lib/split-bill";
 import { getNavigationIconSrc } from "@/lib/navigation-icons";
+import { TransactionDetailLabel } from "@/components/transaction-detail-label";
+import { CategoryBrandMark } from "@/components/category-brand-mark";
+import { suggestBillCategory } from "../../shared/split-bill-experience";
 import { InterfaceIcon } from "@/components/interface-icon";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1258,8 +1261,8 @@ export function SplitBillWorkspace({
       />
 
       {selected && typeof document !== "undefined" ? createPortal(
-        <div className="split-bill-modal split-bill-detail-backdrop" role="presentation" onClick={closeDetail}>
-          <section className="split-bill-modal__card glass split-bill-detail-modal" role="dialog" aria-modal="true" aria-label={selectedDetailLabel}
+        <div className="split-bill-modal split-bill-detail-backdrop record-overlay" role="presentation" onClick={closeDetail}>
+          <section className="split-bill-modal__card glass split-bill-detail-modal record-drawer" role="dialog" aria-modal="true" aria-label={selectedDetailLabel}
             data-ask-page-context={askBill ? JSON.stringify({ billId: askBill.id, currency: askBill.currency }) : undefined}
             data-ask-page-title={askBill?.title}
             onClick={(event) => event.stopPropagation()}
@@ -1282,17 +1285,10 @@ export function SplitBillWorkspace({
 
             {selectedBill ? (
               <div className="split-bill-detail-modal__body">
-                <div className="split-bill-detail-modal__summary">
-                  <span>Total</span>
-                  <strong>{selectedBill.total ? formatSplitBillAmount(Number(selectedBill.total), selectedBill.currency) : "No total"}</strong>
-                </div>
-                <div className="split-bill-detail-modal__summary-actions">
-                  <button className="button button-primary button-small" type="button" onClick={() => void saveSelectedBillDraft()} disabled={isSavingBillEdit}>
-                    {isSavingBillEdit ? "Saving..." : "Save changes"}
-                  </button>
-                  <button className="button button-secondary button-small" type="button" onClick={cancelEditingSelectedBill}>
-                    Reset changes
-                  </button>
+                <div className="transaction-drawer-view__amount">
+                  <CategoryBrandMark categoryName={selectedBill.transaction?.category?.name ?? suggestBillCategory(selectedBill.title, selectedBill.items.map(item => item.description))?.name ?? "Uncategorized"} size={34} radius={11} />
+                  <strong className="transaction-detail-amount">{selectedBill.total ? formatSplitBillAmount(Number(selectedBill.total), selectedBill.currency) : "No total"}</strong>
+                  <em>Bill total</em>
                 </div>
                 {selectedBill.receiptText || selectedBill.receiptStorageKey ? <a className="button button-secondary" href={`/split-bill/${encodeURIComponent(selectedBill.id)}?source=1`}>View source details</a> : null}
                 {selectedBill.sourceType === "receipt" && (selectedBill.receiptConfidence < 80 || !selectedBill.total) ? (
@@ -1306,17 +1302,17 @@ export function SplitBillWorkspace({
                 ) : null}
                 {isEditingBill && selectedBillDraft ? (
                   <>
-                    <div className="split-bill-detail-modal__editor-grid">
-                      <label className="settings-field">
-                        <span>Title</span>
+                    <div className="transaction-drawer-view__facts record-fields">
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Name" />
                         <input
                           className="settings-input"
                           value={selectedBillDraft.title}
                           onChange={(event) => setSelectedBillDraft((current) => (current ? { ...current, title: event.target.value } : current))}
                         />
                       </label>
-                      <label className="settings-field">
-                        <span>Date</span>
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Date" />
                         <input
                           className="settings-input"
                           type="date"
@@ -1324,8 +1320,8 @@ export function SplitBillWorkspace({
                           onChange={(event) => setSelectedBillDraft((current) => (current ? { ...current, billDate: event.target.value } : current))}
                         />
                       </label>
-                      <label className="settings-field">
-                        <span>Currency</span>
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Currency" />
                         <input
                           className="settings-input"
                           value={selectedBillDraft.currency}
@@ -1334,8 +1330,8 @@ export function SplitBillWorkspace({
                           }
                         />
                       </label>
-                      <label className="settings-field">
-                        <span>Group</span>
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Group" />
                         <select
                           className="settings-input"
                           value={selectedBillDraft.groupId ?? ""}
@@ -1349,24 +1345,33 @@ export function SplitBillWorkspace({
                           ))}
                         </select>
                       </label>
-                      <label className="settings-field">
-                        <span>Merchant</span>
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Merchant" />
                         <input
                           className="settings-input"
+                          placeholder="Add merchant"
                           value={selectedBillDraft.merchantName ?? ""}
                           onChange={(event) => setSelectedBillDraft((current) => (current ? { ...current, merchantName: event.target.value } : current))}
                         />
                       </label>
-                      <label className="settings-field">
-                        <span>Note</span>
+                      <label className="record-field">
+                        <TransactionDetailLabel label="Notes" />
                         <textarea
-                          className="settings-input split-bill-editor__textarea"
+                          rows={1} placeholder="Add a note" className="settings-input"
                           value={selectedBillDraft.note ?? ""}
                           onChange={(event) => setSelectedBillDraft((current) => (current ? { ...current, note: event.target.value } : current))}
                         />
                       </label>
                     </div>
 
+                    <div className="split-bill-detail-modal__summary-actions">
+                      <button className="button button-primary button-small" type="button" onClick={() => void saveSelectedBillDraft()} disabled={isSavingBillEdit}>
+                        {isSavingBillEdit ? "Saving..." : "Save changes"}
+                      </button>
+                      <button className="button button-secondary button-small" type="button" onClick={cancelEditingSelectedBill}>
+                        Reset changes
+                      </button>
+                    </div>
                     <div className="split-bill-detail-modal__section-head">
                       <strong>People</strong>
                       <button className="button button-secondary button-small" type="button" onClick={addBillEditorParticipant}>

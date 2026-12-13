@@ -1,5 +1,6 @@
 "use client";
 
+import { CollectionTabs } from "@/components/product-tabs";
 import { AdviserHeaderLink } from "./adviser-header-link";
 import { CurrencySelector } from "./currency-selector";
 import { getCurrencyCatalogCodes } from "@/lib/currencies";
@@ -320,6 +321,8 @@ export function CirclesPageClient({
   return (
     <CloverShell
       active="circles"
+      titleAddon={selectedCircleId ? <CollectionTabs product="circles" /> : undefined}
+      mobileSubheader={selectedCircleId ? <CollectionTabs product="circles" /> : undefined}
       mobileLeadingAction={
         selectedCircleId ? (
           <span className="circle-header-currency-tools">
