@@ -314,7 +314,12 @@ assert.match(
 );
 assert.match(
   cloverShellSource,
-  /handleQuickAddFileChange[\s\S]{0,420}?setQuickAddImportMode\("statement"\)[\s\S]{0,120}?setQuickAddModal\("import"\)/,
+  /handleQuickAddFileChange[\s\S]{0,300}?openStatementFiles\(files\)/,
+  "The mixed-file picker must share the statement uploader with desktop drops."
+);
+assert.match(
+  cloverShellSource,
+  /const openStatementFiles = [\s\S]{0,420}?setQuickAddImportMode\("statement"\)[\s\S]{0,120}?setQuickAddModal\("import"\)/,
   "The mixed-file picker must remain conservative for statement screenshots."
 );
 assert.match(

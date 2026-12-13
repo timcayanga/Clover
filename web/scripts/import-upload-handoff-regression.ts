@@ -948,6 +948,17 @@ const main = async () => {
   );
   assert.match(processRouteSource, /canonicalImportFileId: canonicalImport\.id/);
   assert.match(processRouteSource, /candidateIndex < currentCandidateIndex/);
+  const shellSource = await readFile(join(webRoot, "components/clover-shell.tsx"), "utf8");
+  assert.match(
+    shellSource,
+    /pathname !== "\/accounts" && pathname !== "\/transactions"[\s\S]{0,300}onFilesDropped=\{openStatementFiles\}/,
+    "The shell must accept desktop drops while leaving Accounts and Transactions to their own queues."
+  );
+  assert.match(
+    section(shellSource, "const handleQuickAddFileChange", "const handleQuickAddPhotoChange"),
+    /openStatementFiles\(files\)/,
+    "File picker and desktop drops must use the same statement upload flow."
+  );
   assert.doesNotMatch(
     pageDropSource,
     /window\.addEventListener\("drop", handleDrop/,

@@ -42,10 +42,10 @@
     "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
   },
   "web/components/clover-shell.tsx": {
-    "digest": "08906e657687ba0bad9a96e4bc95792ec9096243ec705e2bb46944d60e8a45d1",
+    "digest": "387b312a0ae2ed9dca65faf5499f89248b8a1e8c2014e3765d768133611df04e",
     "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
-    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
-    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons / i find that i am unable to drag a PDF into Clover desktop anymore, where it's supposed to trigger the upload flow. please reenable this",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified. The shell forwards dropped files to the existing Choose Files handler. Accounts and Transactions retain their own drop targets. Reviewed the WebKit upload reference and compared the source diff. Desktop Chromium and WebKit shell tests passed for PDF, repeat drop, modal and text drag. The reference covers the upload UI only. Desktop drag overlay pixel parity was not measured. https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4448-15872"
   },
   "web/components/home-feature-grid.tsx": {
     "digest": "7b4b4d9fc16716d17e8086ed4e9f7eab8b65b74c37aa41396f7588b1fc0b2fa8",
@@ -454,5 +454,11 @@
     "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2548-68189",
     "ownerRequest": "if i click on a bank, then i should be immediately led to the Finverse screen rather than an intermediary Clover screen",
     "check": "Compared source changes with the revised Finverse light and dark desktop and compact design. Link eligibility, provider handoff, recovery actions and error-code presentation. Real provider sign-in and a paid checkout are outside the automated regression."
+  },
+  "web/components/page-file-drop-zone.tsx": {
+    "digest": "f2beabcf378cd96e574ba2aef0ee61ee5f1e31206daea52e5e0ae0c3fcacabbe",
+    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4448-15872",
+    "ownerRequest": "i find that i am unable to drag a PDF into Clover desktop anymore, where it's supposed to trigger the upload flow. please reenable this",
+    "check": "The existing overlay now recognizes file items and defers to open dialogs. Overlay markup, typography and styles are unchanged. Reviewed the WebKit upload reference and compared the source diff. Desktop Chromium and WebKit shell tests passed for PDF, repeat drop, modal and text drag. The reference covers the upload UI only. Desktop drag overlay pixel parity was not measured."
   }
 }

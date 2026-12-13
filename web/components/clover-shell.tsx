@@ -18,6 +18,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
+import { PageFileDropZone } from "@/components/page-file-drop-zone";
 import { AmountPasteHandler } from "@/components/amount-paste-handler";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -1926,17 +1927,20 @@ export function CloverShell({
     else input.click();
   };
 
-  const handleQuickAddFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
-    if (files.length === 0) {
-      return;
-    }
+  const openStatementFiles = (files: File[]) => {
+    if (files.length === 0) return;
 
+    closeChrome();
     setIsQuickAddOpen(false);
     setQuickAddSeedFiles(files);
     setQuickAddImportMode("statement");
     setQuickAddModal("import");
+  };
+
+  const handleQuickAddFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    openStatementFiles(files);
   };
 
   const handleQuickAddPhotoChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1971,6 +1975,14 @@ export function CloverShell({
   return (
     <CloverChromeContext.Provider value={{ closeChrome, setMobileOverlayChrome }}>
       <AmountPasteHandler />
+      {/* Accounts and Transactions own their background import queues. */}
+      {active !== "admin" && pathname !== "/accounts" && pathname !== "/transactions" && (
+        <PageFileDropZone
+          enabled={Boolean(searchWorkspaceId) && quickAddModal === null}
+          title="Drop statement files anywhere"
+          onFilesDropped={openStatementFiles}
+        />
+      )}
       <RegionalPreferencesSync />
       <MobileReturnGreeting waitForHome={active === "dashboard"} />
       <div className={`app-shell ${isSidebarOpen ? "is-sidebar-open" : ""}`} ref={shellRef}>
