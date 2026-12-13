@@ -448,7 +448,18 @@ const persistSplitBill = async (
       if(input.transactionId)throw Error("An existing transaction cannot also create a new expense.");
       const key=`direct-bill:${userId}`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
-      const prior=await tx.splitBill.findFirst({where:{userId,rawPayload:{path:["directEntryAttemptId"],equals:input.expense.attemptId}},include:getBillInclude});
+      // Keep the lookup inside the same per-user lock. A literal JSON key
+      // lets PostgreSQL use the expression index even with a generic plan.
+      const [existing] = await tx.$queryRaw<{id:string}[]>`
+        SELECT id FROM "SplitBill"
+        WHERE "userId" = ${userId}
+          AND ("rawPayload" -> 'directEntryAttemptId') = to_jsonb(${input.expense.attemptId}::text)
+        LIMIT 1
+      `;
+      const prior = existing ? await tx.splitBill.findFirstOrThrow({
+        where: {id:existing.id, userId, rawPayload:{path:["directEntryAttemptId"],equals:input.expense.attemptId}},
+        include:getBillInclude,
+      }) : null;
       if(prior){if((prior.rawPayload as Record<string,unknown>|null)?.directEntryWorkspaceId!==input.expense.workspaceId)throw Error("This save attempt belongs to another Profile.");return prior;}
       if (input.expense.splitOnly) {
         const { workspaceId, accountId, categoryId } = input.expense;
@@ -655,10 +666,17 @@ export async function GET(request: Request) {
       const attempt = z.string().uuid().safeParse(query.get("receiptAttempt"));
       const workspaceId = query.get("workspaceId");
       if (!attempt.success || !workspaceId) return NextResponse.json({error:"Invalid receipt lookup."},{status:400});
-      const bill = await prisma.splitBill.findFirst({where:{userId:user.id,sourceType:"receipt",AND:[
+      const [existing] = await prisma.$queryRaw<{id:string}[]>`
+        SELECT id FROM "SplitBill"
+        WHERE "userId" = ${user.id} AND "sourceType" = 'receipt'
+          AND ("rawPayload" -> 'directEntryAttemptId') = to_jsonb(${attempt.data}::text)
+          AND ("rawPayload" -> 'directEntryWorkspaceId') = to_jsonb(${workspaceId}::text)
+        LIMIT 1
+      `;
+      const bill = existing ? await prisma.splitBill.findFirst({where:{id:existing.id,userId:user.id,sourceType:"receipt",AND:[
         {rawPayload:{path:["directEntryAttemptId"],equals:attempt.data}},
         {rawPayload:{path:["directEntryWorkspaceId"],equals:workspaceId}},
-      ]},include:getBillInclude});
+      ]},include:getBillInclude}) : null;
       const transferSettlements = bill ? await loadSplitBillTransferSettlementsForBill(bill.id) : [];
       return NextResponse.json({bill:bill ? serializeSplitBillRecord({...bill,transferSettlements,rawPayload:bill.rawPayload && typeof bill.rawPayload === "object" && !Array.isArray(bill.rawPayload) ? bill.rawPayload : null}) : null},
         {headers:{"Cache-Control":"private, no-store"}});

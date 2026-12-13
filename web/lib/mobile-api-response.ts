@@ -88,7 +88,7 @@ const splitDetail = (value: unknown) => {
     payments: rows(bill.payments, ["id", "participantId", "amount", "note"]),
     transferSettlements: rows(bill.transferSettlements,["id","fromParticipantId","toParticipantId","fromParticipantName","toParticipantName","amount","createdAt"]),
     participants: rows(bill.participants, ["id", "name"]),
-    items: rows(bill.items, ["id", "description", "amount", "participantIds", "splitMethod", "allocations"]),
+    items: rows(bill.items, ["id", "description", "pricedDescription", "amount", "participantIds", "splitMethod", "allocations"]),
     settlement: {
       ...pick(settlement, ["totalSpent", "totalPaid", "totalOwed"]),
       participants: rows(settlement.participants, ["id", "name", "paid", "owed", "balance"]),
@@ -152,12 +152,15 @@ export function mobileApiResponse(operation: string, value: unknown) {
   if (operation === "split-bill" || operation === "transfer-settlements" || operation === "resolution") return data.bill ? { bill: splitDetail(data.bill) } : pick(data,["deleted","ok"]);
   if (operation === "payment-profile-delete") return pick(data,["deleted","ok"]);
   if (operation === "group-payment-requests") return {
-    ...pick(data, ["snapshot", "group", "bankDetails", "hasAdjustedRequests"]),
+    ...pick(data, ["snapshot", "group", "groupPath", "bankDetails", "hasAdjustedRequests"]),
     people: Array.isArray(data.people) ? data.people.map((person) => ({
-      ...pick(person, ["key", "name"]),
+      ...pick(person, ["key", "name", "avatarUrl"]),
       totals: rows(record(person).totals, ["currency", "cents"]),
     })) : [],
-    ...(Array.isArray(data.profiles) ? { profiles: rows(data.profiles, ["id", "label", "provider", "currency", "isDefault"]) } : {}),
+    ...(Array.isArray(data.profiles) ? { profiles: rows(data.profiles, ["id", "label", "provider", "currency", "isDefault", "brandLogoUrl", "brandPalette"]) } : {}),
+    ...(Array.isArray(data.paymentOptions) ? {
+      paymentOptions: rows(data.paymentOptions, ["id", "label", "provider", "currency", "isDefault", "brandLogoUrl", "brandPalette", "accountName", "accountNumber", "routingCode", "qrImageData", "qrPayload"]),
+    } : {}),
     ...(Array.isArray(data.links) ? { links: rows(data.links, ["person", "paths"]) } : {}),
   };
   if (operation === "payment-requests") return { ...pick(data,["shareUrl"]), request: pick(data.request,["id","amount","currency","billAmount","billCurrency","status","shareUrl","bankDetails","payeeName"]), requests: rows(data.requests,["id","amount","currency","status","shareUrl","recipientName","note"]) };

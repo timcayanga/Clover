@@ -11,8 +11,8 @@ function Harness() {
     <h1>Transaction Details</h1><p>Fixture transfer · PHP500</p>
     <TransactionReviewControls transaction={row} editing={editing}
       onToggle={() => setRow(current => ({ ...current, isExcluded: !current.isExcluded, reviewStatus: "edited" }))}
-      onReview={() => setRow(current => ({ ...current, reviewStatus: "confirmed" }))}
-      onEdit={() => setEditing(true)} />
+      onReview={() => setRow(current => ({ ...current, reviewStatus: "confirmed" }))} />
+    <button className="transaction-detail-value" type="button" onClick={() => setEditing(true)}>Food</button>
     <output aria-label="Review state">{JSON.stringify({ needsReview: transactionNeedsReview(row), ignored: row.isExcluded, transfer: row.isTransfer, editing })}</output>
     <button type="button" onClick={() => { setRow(fixture); setEditing(false); }}>Reset fixture</button>
   </main>;

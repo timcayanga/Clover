@@ -27,6 +27,21 @@ export function recordReceiptTableCrop(source: string, original: string, replace
   return encodeLocalReceiptOcr({ ...metadata, [kind]: { original, bounds, crop }, text: text.replace(original, () => replacement) });
 }
 
+/** Restore normalized geometry to the source photo after a horizontal band read. */
+export function restoreReceiptBand(source: string, top: number, height: number) {
+  const end = source.indexOf(SEPARATOR, PREFIX.length);
+  if (!source.startsWith(PREFIX) || end < 0) return source;
+  const metadata = JSON.parse(source.slice(PREFIX.length, end));
+  const remap = (line: OpticalTextLine) => {
+    const [x,y,r,b] = line.box;
+    return {...line, box:[x, top + height*y, r, top + height*b]};
+  };
+  return encodeLocalReceiptOcr({...metadata,
+    opticalLines: normalizeOpticalTextLines(metadata.opticalLines).map(remap),
+    ...(metadata.wordRows ? {wordRows: normalizeOpticalTextLines(metadata.wordRows).map(remap)} : {}),
+    sourceBand:{top,height}, text:source.slice(end + SEPARATOR.length)});
+}
+
 /** Edit the reading text without replacing the original optical evidence. */
 export function replaceLocalReceiptOcrText(source: string, text: string) {
   if (!source.startsWith(PREFIX)) return text;
@@ -44,6 +59,38 @@ export function readReceiptOpticalEvidence(source: string): OpticalTextLine[] {
     return normalizeOpticalTextLines(evidence?.opticalLines);
   } catch {
     return [];
+  }
+}
+
+export function headingWitness(
+  source: string,
+  original: string,
+): string | undefined {
+  if (!source.startsWith(PREFIX) || !source.includes('"headingWitnesses":'))
+    return;
+  const end = source.indexOf(SEPARATOR, PREFIX.length);
+  if (end < 0) return;
+  try {
+    const evidence = JSON.parse(source.slice(PREFIX.length, end));
+    const rows = evidence.headingWitnesses;
+    if (
+      evidence.engine !== "ppocr-v5-local" ||
+      !Array.isArray(rows) ||
+      rows.length > 6
+    )
+      return;
+    const matches = rows.filter((row) => row?.original === original);
+    const row = matches[0];
+    if (
+      matches.length === 1 &&
+      Number.isFinite(row.confidence) &&
+      row.confidence >= 0.9 &&
+      typeof row.text === "string" &&
+      row.text.length <= 65
+    )
+      return row.text;
+  } catch {
+    return;
   }
 }
 
@@ -113,7 +160,9 @@ export function hasConflictingReceiptTotalReading(lines: OpticalTextLine[]) {
     // DUE is part of an amount label and can also look like a currency code.
     if (!total.test(label) && !total.test(label.replace(/(?:\b[A-Z]{3}\b|[₱$£€¥₩원])$/u, "").trim())) continue;
     if (line.alternatives?.some(candidate => {
-      const alternate = candidate.text.match(money);
+      // OCR can insert a space after the decimal separator. Reading only
+      // the trailing cents creates a fictitious competing whole amount.
+      const alternate = candidate.text.replace(/(\d[.,])[ \u00a0\u202f]+(?=\d{2}(?!\d))/gu, "$1").match(money);
       return alternate && cents(alternate[0]) !== cents(primary[0]) &&
         (line.confidence === undefined || candidate.confidence === undefined || line.confidence - candidate.confidence <= 0.2);
     })) return true;
@@ -166,6 +215,10 @@ export function receiptWordReplacements(source: string) {
     // Conflicting suggestions for the same printed phrase must go to review.
     replacements.set(entry.original, replacements.has(entry.original) && replacements.get(entry.original) !== entry.corrected ? "" : entry.corrected);
   }
+  // A later reconciliation can revisit a rebuilt list. Never allow a
+  // proposed spelling to become the source of a second substitution.
+  const targets = new Set(replacements.values());
+  for (const phrase of targets) replacements.delete(phrase);
   return replacements;
 }
 
@@ -233,5 +286,60 @@ export function applyVerifiedMarginReadings<T extends {description:string; amoun
     });
   } catch {
     return items;
+  }
+}
+
+// Only consume the server worker's suggestion alongside the original text.
+export function reviewedCalendarDay(source: string, previous: string | null) {
+  const text = readLocalReceiptOcrText(source);
+  if (!text || !previous) return previous;
+  try {
+    const hint = JSON.parse(
+      source.slice(PREFIX.length, source.indexOf(SEPARATOR)),
+    ).calendarReview;
+    if (
+      !hint ||
+      !(hint.fullConfidence >= 0.9 && hint.cropConfidence >= 0.94) ||
+      typeof hint.original !== "string" ||
+      typeof hint.day !== "string"
+    )
+      return previous;
+    const [m, d, y] = hint.original.split("/").map(Number);
+    const proposed = new Date(hint.day);
+    if (
+      d <= 12 ||
+      !/^\d{1,2}\/\d{2}\/20\d\d$/.test(hint.original) ||
+      !text.includes(hint.original) ||
+      new Set(text.match(/\b\d{1,2}\/\d{1,2}\/20\d\d\b/g)).size !== 1 ||
+      new Date(Date.UTC(y, m - 1, d)).getUTCDate() !== d ||
+      proposed.getTime() > Date.now() + 86400000 ||
+      (Math.floor(d / 10) !== Math.floor(proposed.getUTCDate() / 10) &&
+        d % 10 !== proposed.getUTCDate() % 10) ||
+      !previous.startsWith(
+        new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10),
+      ) ||
+      proposed.getUTCFullYear() !== y ||
+      proposed.getUTCMonth() !== m - 1 ||
+      proposed.getUTCDate() <= 12 ||
+      proposed.toISOString() !== hint.day
+    )
+      return previous;
+    return hint.day;
+  } catch {
+    return previous;
+  }
+}
+
+// Preserve the original transcript and all existing evidence, including
+// crop and date provenance, when a second local view fills a gap.
+export function attachDetail(source: string, detailOpticalLines: OpticalTextLine[]) {
+  if (!source.startsWith(PREFIX)) return source;
+  const index = source.indexOf(SEPARATOR, PREFIX.length);
+  if (index < 0) return source;
+  try {
+    const original = JSON.parse(source.slice(PREFIX.length, index));
+    return encodeLocalReceiptOcr({ ...original, detailOpticalLines, text: source.slice(index + SEPARATOR.length) });
+  } catch {
+    return source;
   }
 }

@@ -41,6 +41,7 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/*": [
       "./lib/receipt-ocr-worker.cjs",
+      "./lib/receipt-dense-register.cjs",
       "./lib/receipt-ocr-models.cjs",
       "./.receipt-ocr-models/*.onnx",
       "./node_modules/onnxruntime-node/dist/**/*",

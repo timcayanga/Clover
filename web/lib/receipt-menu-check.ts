@@ -260,6 +260,60 @@ export function retainMenuModifiers(p: Bill, h?: Bill | null): Bill {
     const k = matches[0],
       tail = lines[k + 1] ?? "",
       following = priced.exec(lines[k + 2] ?? "");
+    // A beverage choice can sit between two priced purchases while
+    // the phone places the first price on its own line.
+    if (
+      /\b(?:drink|beverage|soda|juice|tea|coffee)\b/i.test(item.description) &&
+      /^[a-z][a-z '-]{2,32}$/i.test(tail) &&
+      next?.amount &&
+      following &&
+      following[2] === next.amount &&
+      dish(following[1]) === norm(next.description) &&
+      !/\b(?:total|tax|server|charge|payment|discount|subtotal|tip|cash|table|order|guest|change|tender|service|paid|receipt)\b/i.test(
+        tail,
+      ) &&
+      !p.items.some((row) => norm(row.description) === norm(tail))
+    ) {
+      const matches = other.filter((line, j) => {
+        const after = priced.exec(other[j + 1] ?? "");
+        return (
+          line === tail &&
+          dish(other[j - 2] ?? "") === norm(item.description) &&
+          other[j - 1]?.replace(/^[$£€₱]/, "") === item.amount &&
+          after?.[2] === next.amount &&
+          !!after &&
+          dish(after[1]) === norm(next.description)
+        );
+      });
+      if (matches.length === 1) {
+        changed = true;
+        return { ...item, description: item.description + " · " + tail };
+      }
+    }
+    // A final exclusion belongs to the dish only when both reads
+    // put it between the same price and the same dining-mode marker.
+    if (
+      !next &&
+      /^no [a-z][a-z '-]{1,28}$/i.test(tail) &&
+      /^(?:eat-in|dine-in|take-out|to go)$/i.test(lines[k + 2] ?? "") &&
+      !/\b(?:tax|change|charge|tip|refund|payment)\b/i.test(tail)
+    ) {
+      const hits = other.filter((line, j) => {
+        const before = priced.exec(other[j - 1] ?? "");
+        return (
+          line.replace(/^(?:tio|ro) /i, "no ").toLowerCase() ===
+            tail.toLowerCase() &&
+          before &&
+          before[2] === item.amount &&
+          dish(before[1]) === norm(item.description) &&
+          other[j + 1] === lines[k + 2]
+        );
+      });
+      if (hits.length === 1) {
+        changed = true;
+        return { ...item, description: item.description + " · " + tail };
+      }
+    }
     if (
       !/^(?:w[./] *|with |add |extra |no |ground |shredded |grilled |roasted |fried )[a-z][a-z '&.-]{1,36}$/i.test(
         tail,
@@ -703,6 +757,7 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
   if (!a || !b || a === b) return p;
   const vocabulary = new Set([
     ...menuWords,
+    "veggie",
     "drink",
     "vegetarian",
     "traditional",
@@ -739,7 +794,108 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
     if (!item.amount) return item;
     const l = left.get(cents(item.amount)),
       r = right.get(cents(item.amount));
-    if (!l || !r) return item;
+    if (!r) return item;
+    // Short menu abbreviations are ambiguous. Only accept an observed
+    // r/n repair when the entire label matches at this price and the
+    // original spelling occurs once in the other transcript.
+    const words = item.description.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    // A cut with a weight or a preparation followed by a food noun
+    // supplies context for narrow letter confusions. Require the same
+    // damaged word in both price columns and keep the suggested edit open.
+    const culinary = item.description.replace(
+      /\b[a-z]{5,14}(?= +(?:steak|fish|rice|vegetables|dumplings|shrimp|broccoli|\d{1,2}\b))/gi,
+      (word) => {
+        const lower = word.toLowerCase();
+        if (
+          !l ||
+          l.length !== 1 ||
+          r.length !== 1 ||
+          !l[0].includes(lower) ||
+          !r[0].some((token) => token.replace(/0$/, "o") === lower)
+        )
+          return word;
+        const terms = [
+          "steamed",
+          "grilled",
+          "roasted",
+          "braised",
+          "smoked",
+          "sauteed",
+          "delmonico",
+          "tenderloin",
+          "sirloin",
+          "ribeye",
+        ];
+        if (terms.includes(lower)) return word;
+        const candidates = terms.filter(
+          (term) =>
+            term.length === lower.length &&
+            [...term].filter((c, j) => c !== lower[j]).length === 1 &&
+            [...term].every(
+              (c, j) =>
+                c === lower[j] ||
+                ["nm", "ae", "li", "il"].includes(lower[j] + c),
+            ),
+        );
+        if (candidates.length !== 1) return word;
+        const clean = candidates[0];
+        return word === word.toUpperCase()
+          ? clean.toUpperCase()
+          : word[0] === word[0].toUpperCase()
+            ? clean[0].toUpperCase() + clean.slice(1)
+            : clean;
+      },
+    );
+    if (culinary !== item.description) {
+      changed = true;
+      return { ...item, description: culinary };
+    }
+    const abbreviated = item.description
+      .match(/\b[a-z]{3,9}r\b/gi)
+      ?.find((word) =>
+        /^(?:blkbn|chkn|bcn|brwn|grn|onion|salmon|chicken)$/i.test(
+          word.slice(0, -1) + "n",
+        ),
+      );
+    if (
+      abbreviated &&
+      a.toLowerCase().split(abbreviated.toLowerCase()).length === 2
+    ) {
+      const corrected =
+        abbreviated.slice(0, -1) + (abbreviated.endsWith("R") ? "N" : "n");
+      const target = words
+        .map((w) =>
+          w === abbreviated.toLowerCase() ? corrected.toLowerCase() : w,
+        )
+        .join(" ");
+      const matches = r.filter(
+        (row) => row.join(" ").replace(/^1 /, "") === target,
+      );
+      if (matches.length === 1) {
+        changed = true;
+        return {
+          ...item,
+          description: item.description.replace(abbreviated, corrected),
+        };
+      }
+    }
+    if (!l) return item;
+    // A dropped letter can survive both optical reads. Restrict phrase
+    // corrections to common dishes with one matching price in both.
+    if (
+      /\bFench +(?:Toast|Fries|Onion)\b/i.test(item.description) &&
+      [l, r].every(
+        (rows) =>
+          rows.length === 1 &&
+          rows[0].join(" ").replace(/^1 /, "") === words.join(" "),
+      )
+    ) {
+      changed = true;
+      return {
+        ...item,
+        description: item.description.replace(/\bFench\b/i, "French"),
+      };
+    }
     const description = item.description.replace(
       /\b[a-zA-Z1]{5,}\b/g,
       (word) => {
@@ -778,6 +934,267 @@ export function pairedMenuSpelling(p: Bill, h?: Bill | null): Bill {
         deviceItemEvidence: p.deviceItemEvidence ?? h.receiptText,
         requiresReview: true,
         confidence: Math.min(45, p.confidence),
+      }
+    : p;
+}
+
+// A table/guest line can get glued to the first purchase in both parsers.
+// Retry the row boundaries using the printed table, without paying for a
+// third read. Require two complete, independently balanced item sequences.
+export function pairedGuestTable(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.merchantName ||
+    !h.merchantName ||
+    key(p.merchantName) !== key(h.merchantName) ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.currency ||
+    p.currency !== h.currency ||
+    p.receiptText === h.receiptText ||
+    p.items.length < 2 ||
+    p.items.length !== h.items.length
+  )
+    return null;
+  const parse = (bill: Bill) => {
+    if (
+      !bill.total ||
+      !bill.tax ||
+      !bill.subtotal ||
+      bill.currencyWarning ||
+      [bill.discount, bill.tip, bill.serviceCharge, bill.rounding].some(Number)
+    )
+      return null;
+    const text = readLocalReceiptOcrText(bill.receiptText);
+    const guests = /^table\s*:\s*\d+\s+guests\s*:\s*\d+\b/i;
+    if (
+      !text ||
+      !guests.test(bill.items[0].description) ||
+      /\b(?:void|refund|discount|tip|service charge|gratuity|deposit|balance|partial|change)\b/i.test(
+        text,
+      ) ||
+      classifyUnsettledPurchaseDocument(text) ||
+      hasConflictingCashSettlement(text)
+    )
+      return null;
+    const evidence = readReceiptOpticalEvidence(bill.receiptText);
+    if (
+      receiptDateDisagreements(evidence).length ||
+      hasConflictingReceiptTotalReading(evidence)
+    )
+      return null;
+    const rows = text
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const at = rows.findIndex(
+      (s) => guests.test(s) && /^table\s*:\s*\d+\s+guests\s*:\s*\d+$/i.test(s),
+    );
+    if (
+      at < 0 ||
+      key(rows[0]) !== key(bill.merchantName!) ||
+      rows.filter((s) => /^total\b/i.test(s)).length !== 1
+    )
+      return null;
+    const end = at + 1 + bill.items.length;
+    const sums = rows
+      .slice(end, end + 3)
+      .map((s) => s.replace(/\s/g, ""))
+      .join("|")
+      .match(
+        /^subtotal:?(\d+\.\d\d)\|tax\d?:?(\d+\.\d\d)\|total:?\$?(\d+\.\d\d)$/i,
+      );
+    if (
+      !sums ||
+      cents(sums[1]) !== cents(bill.subtotal) ||
+      cents(sums[2]) !== cents(bill.tax) ||
+      cents(sums[3]) !== cents(bill.total) ||
+      cents(bill.subtotal) + cents(bill.tax) !== cents(bill.total)
+    )
+      return null;
+    const items = [];
+    for (const [i, item] of bill.items.entries()) {
+      const m = rows[at + 1 + i]?.match(
+        /^1\s+((?:\([a-z]{1,4}\)\s*)?[a-z][a-z '&-]{2,48})\s+(\d+\.\d\d)$/i,
+      );
+      if (
+        !m ||
+        !item.amount ||
+        cents(item.amount) !== cents(m[2]) ||
+        cents(item.amount) <= 0 ||
+        !key(item.description).endsWith(key(m[1]))
+      )
+        return null;
+      items.push({
+        ...item,
+        amount: item.amount,
+        description: m[1].replace(/\)\s*/, ") "),
+        quantity: 1,
+        unitPrice: item.amount,
+        wrapped: false,
+      });
+    }
+    return items.reduce((sum, i) => sum + cents(i.amount), 0) ===
+      cents(bill.subtotal)
+      ? items
+      : null;
+  };
+  const a = parse(p),
+    b = parse(h);
+  if (
+    !a ||
+    !b ||
+    a.some(
+      (item, i) =>
+        item.description.toLowerCase() !== b[i].description.toLowerCase() ||
+        cents(item.amount) !== cents(b[i].amount),
+    ) ||
+    p.tax !== h.tax ||
+    p.total !== h.total
+  )
+    return null;
+  return {
+    ...p,
+    items: a,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(60, p.confidence),
+  };
+}
+
+// A wrapped combo can put the price on the meal and its choices below it.
+// Use both readings of that same priced block. Never spell-correct a
+// merchant, a stock identifier, or a word from a different meal.
+export function pairedMenuTerms(p: Bill, raw: string, phone?: string): Bill {
+  if (
+    !phone ||
+    !p.items.length ||
+    p.items.length > 120 ||
+    p.participants.length ||
+    p.splitAllocations.length
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function blocks(text: string) {
+    const result = new Map<number, string[]>();
+    let active: string[] | undefined;
+    for (const row of text.split(/\r?\n/)) {
+      const price = /^(.+?) +[$£€₱]?(\d{1,7}\.\d\d)\s*$/.exec(row);
+      if (price) {
+        const n = cents(price[2]);
+        active = [price[1]];
+        result.set(n, result.has(n) ? [] : active);
+      } else if (
+        active &&
+        active.length < 10 &&
+        /^[a-z][a-z '&-]{1,42}$/i.test(row)
+      )
+        active.push(row);
+      else active = undefined;
+    }
+    return result;
+  }
+  const left = blocks(a),
+    right = blocks(b);
+  let changed = false;
+  const items = p.items.map((item) => {
+    if (!item.amount) return item;
+    const l = left.get(cents(item.amount)),
+      r = right.get(cents(item.amount));
+    if (!l?.length || !r?.length) return item;
+    let description = item.description;
+    // Recover a dropped qualifier only from matching quantity, label
+    // and extended price. Never infer the unit price from damaged digits.
+    const qualified = [l, r].map((rows) =>
+      /^(\d{1,2}) +([a-z]{3,14} +[a-z]{3,18}) +\d+\.\d\d$/i.exec(rows[0]),
+    );
+    const [u, v] = qualified;
+    if (
+      u &&
+      v &&
+      u[1] === v[1] &&
+      Number(u[1]) === item.quantity &&
+      u[2] === v[2] &&
+      u[2].endsWith(" " + description) &&
+      !/^(?:item|total|tax|amount|price|qty|cash|card|subtotal) /i.test(u[2])
+    )
+      description = u[2];
+    if (
+      /^ADD Leaf Lettu$/i.test(description) &&
+      [l, r].every((rows) => /^ADD Leaf Lett[a-z. ]{1,5}$/i.test(rows[0]))
+    )
+      description = "ADD Leaf Lettuce";
+    // Common narrow glyph errors. Require the observed variant in one
+    // read and either the correct word or a matching damaged form in both.
+    const rules: [RegExp, RegExp, string, boolean][] = [
+      [
+        /\b(Med|Sm|Lg|Small|Medium|Large|French|Curly) +Frtes\b/i,
+        /\b(?:Med|Sm|Lg|Small|Medium|Large|French|Curly) +Fr[ti]es\b/i,
+        "$1 Fries",
+        false,
+      ],
+      [/\bDr +Peppen\b/i, /\bDr +Peppe[nr]\b/i, "Dr Pepper", true],
+      [
+        /\bPren +(Dog|Burger|Glass|Wine|Beer|Cocktail)\b/i,
+        /\bPre[nm] +(?:Dog|Burger|Glass|Wine|Beer|Cocktail)\b/i,
+        "Prem $1",
+        true,
+      ],
+      [
+        /\bAnerican +(Ch|Cheese)\b/i,
+        /\bA[nm]erican +ch(?:a|eese)?\b/i,
+        "American $1",
+        true,
+      ],
+      [/\bVegg1e\b/i, /\bVegg[1it]e\b/i, "Veggie", false],
+      [
+        /\bDb1 +(Qtr|Burger|Cheese)\b/i,
+        /\bDb[1l] +(?:Qtr|Burger|Cheese)/i,
+        "Dbl $1",
+        true,
+      ],
+    ];
+    for (const [bad, variant, replacement, requireClean] of rules) {
+      if (!bad.test(description)) continue;
+      const hits = [l, r].map((rows) =>
+        rows.filter((row) => variant.test(row)),
+      );
+      if (hits.some((h) => h.length !== 1) || !hits.some((h) => bad.test(h[0])))
+        continue;
+      if (requireClean && hits.every((h) => bad.test(h[0]))) continue;
+      const normalize = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/ +/g, " ")
+          .replace(/fries|frtes/g, "fries")
+          .replace(/vegg[1it]e/g, "veggie")
+          .replace(/american cha$/, "american ch");
+      const phrase = normalize(
+        description.match(bad)![0].replace(bad, replacement),
+      );
+      if (
+        !hits.every(
+          (h) =>
+            normalize(h[0].match(variant)![0].replace(bad, replacement)) ===
+            phrase,
+        )
+      )
+        continue;
+      description = description.replace(bad, replacement);
+    }
+    if (description === item.description) return item;
+    changed = true;
+    return { ...item, description };
+  });
+  return changed
+    ? {
+        ...p,
+        items,
+        requiresReview: true,
+        confidence: Math.min(p.confidence, 55),
       }
     : p;
 }

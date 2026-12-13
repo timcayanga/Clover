@@ -265,3 +265,265 @@ for (const [input, alternate, confidence, expected] of [
   const primary = { ...best, text:input };
   assert.equal(corroborateWords(primary, primary, {text:alternate,confidence}, new Map()).text, expected);
 }
+
+// A same-page font substitution needs optical support for this exact item.
+{
+  const {
+    pageInitialConfusions,
+    supportedInitial,
+  } = require("../lib/receipt-ocr-worker.cjs");
+  const read = (text: string, confidence = 0.97) => ({
+    text,
+    confidence,
+    box: [],
+  });
+  const pairs = pageInitialConfusions(
+    [
+      [read("PARTITA IUA 12345678901")],
+      [read("UIA Roma")],
+      [read("Harina"), read("Marina"), read("Marina")],
+    ],
+    new Map([["marina", new Set([{}])]]),
+  );
+  const change = (first: string, alt: string, confidence = 0.97) =>
+    supportedInitial(read(first), [read(alt, confidence)], pairs).text;
+  assert.equal(change("Uerdure fresche", "Verdure fresche"), "Verdure fresche");
+  assert.equal(change("Hozzarella", "Mozza rella"), "Mozzarella");
+  assert.equal(change("Uerdure fresche", "Verdure fritte"), "Uerdure fresche");
+  assert.equal(change("Uerdure 2", "Verdure 2"), "Uerdure 2");
+  assert.equal(change("Hozzarella", "Mozzarella", 0.6), "Hozzarella");
+  assert.equal(change("Harina", "Marina"), "Marina");
+  assert.equal(
+    supportedInitial(read("Harina"), [read("Marina")], new Set()).text,
+    "Harina",
+  );
+}
+
+{
+  const source = encodeLocalReceiptOcr({
+    engine: "ppocr-v5-local",
+    text: "Soup",
+    itemWordCorrections: [
+      { original: "Soup", corrected: "Soap" },
+      { original: "Soap", corrected: "Soak" },
+    ],
+  });
+  const once = refineReceiptItemWords(source, [{ description: "Soup" }]);
+  assert.deepEqual(refineReceiptItemWords(source, once), once);
+}
+{
+  const {
+    balancedRegisterBoxes,
+    recurringRegisterBoxes,
+    repeatedTaxFlags,
+    narrowDensePage, widerColumn, inclusiveRegisterBoxes,
+    mirroredRegisterLabels,
+    redundantUnitBoxes,
+    parallelRegisterBoxes,
+    denseRegisterBoxes,
+  } = require("../lib/receipt-ocr-worker.cjs");
+  const rows = Array.from({ length: 5 }, (_, i) => ({
+    text: "2.50 E",
+    box: [i],
+    minConfidence: 0.99,
+  }));
+  const products = rows.map((row, i) => ({
+    ...row,
+    text: "12345 ORGANIC MILK",
+    box: [10 + i],
+  }));
+  const flags = rows.map((row, i) => ({ ...row, text: "E", box: [30 + i] }));
+  const cell = (text: string, x: number, y: number) => ({
+    text,
+    minConfidence: 0.999,
+    box: [
+      [x, y],
+      [x + 5, y],
+      [x + 5, y + 1],
+      [x, y + 1],
+    ],
+  });
+  const imageSize = {width:720,height:960};
+  const centered = Array.from({length:90},(_,i)=>cell("x",300,i*8).box);
+  assert.equal(narrowDensePage(centered,imageSize),true);
+  assert.equal(narrowDensePage(centered.slice(0,15),imageSize),false);
+  assert.equal(narrowDensePage(centered,{width:360,height:960}),false);
+  assert.equal(widerColumn(centered,centered,imageSize),false);
+  assert.equal(widerColumn(centered,[...centered,...Array.from({length:18},(_,i)=>cell("x",450,i*8).box)],imageSize),true);
+  const copies = Array.from({length:5}, (_,i)=>[
+    cell(String(10000+i)+" APPLES",0,i*2),cell(String(10000+i),30,i*2)
+  ]).flat();
+  const context = ["TOTAL","TAX","04/05/2019 15:24",...Array(48).fill("OTHER")].map((t,i)=>cell(t,0,20+i));
+  const paired = [...copies,...context,{...cell("4.50",20,10),weakDigits:[0]}];
+  assert.deepEqual(parallelRegisterBoxes(paired),copies.map(c=>c.box));
+  assert.deepEqual(parallelRegisterBoxes(paired.slice(1)),[]);
+  assert.deepEqual(parallelRegisterBoxes(paired.map(c=>cell(c.text,0,0))),[]);
+  const gst = [...context,cell("TAX INVOICE",0,0),cell("TOTAL(INCL GST)",0,1),
+    ...Array.from({length:6},(_,i)=>[cell(i+".99",1,i),cell(i+".99-Z",2,i)]).flat(),
+    cell("1×",0,0),{...cell("123456",0,0),weakDigits:[0]}];
+  assert.equal(inclusiveRegisterBoxes(gst).length,13);
+  const mirrored = ["TAX","SUBTOTAL","CHANGE","APPLES","RED PEARS","123456 BREAD",
+    "01/05/2023","7.99"].flatMap((t,i)=>[cell(t,5,i*5),cell(t,55,i*5)]);
+  const padding = Array(50).fill(cell("OTHER",0,0));
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored],100,100),mirrored.slice(0,12).map(x=>x.box));
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored.slice(1)],100,100),[]);
+  assert.deepEqual(mirroredRegisterLabels([...padding,...mirrored],200,100),[]);
+  const qty = cell("1x",0,0), unit = cell("7.49",20,0), ext = cell("7.49 Z",50,0);
+  const redundant = (row: typeof gst) => redundantUnitBoxes(row,row.map(x=>x.box));
+  assert.deepEqual(redundant([qty,unit,ext]),[unit.box,qty.box]);
+  assert.deepEqual(redundantUnitBoxes([qty,unit,ext],[]),[]);
+  for (const other of [cell("7.49-Z",50,0),cell("7.48 Z",50,0),cell("7.49 Z",50,20),{...ext,minConfidence:.8}])
+    assert.deepEqual(redundant([qty,unit,other]),[]);
+  assert.deepEqual(redundant([cell("2x",0,0),unit,ext]),[]);
+
+  assert.deepEqual(inclusiveRegisterBoxes(gst.slice(0,-3)),[]);
+  const column = Array.from({ length: 20 }, (_, i) =>
+    cell(i === 0 ? "1.00-A" : "1.00 A", 50, i * 2),
+  );
+  const summary = [
+    cell("SUBTOTAL", 1, 50),
+    cell("18.00", 50, 50),
+    cell("TAX", 1, 52),
+    cell("1.00", 50, 52),
+    cell("TOTAL", 1, 54),
+    cell("19.00", 50, 54),
+  ];
+  assert.deepEqual(
+    balancedRegisterBoxes([...summary, ...column]),
+    column.map((c) => c.box),
+  );
+  assert.deepEqual(
+    balancedRegisterBoxes([
+      ...summary.slice(0, -1),
+      cell("19.01", 50, 54),
+      ...column,
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      cell("1.00 A", 50, 0),
+    ]),
+    [],
+  );
+  assert.equal(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      { ...column[0], weakDigits: [0] },
+    ]).length,
+    19,
+  );
+  assert.equal(
+    balancedRegisterBoxes([
+      ...summary,
+      ...column.slice(1),
+      { ...column[0], minConfidence: 0.95 },
+    ]).length,
+    19,
+  );
+  const clearSku = cell("123456 GREEN BEANS", 1, 2);
+  assert.ok(balancedRegisterBoxes([...summary, ...column, clearSku]).includes(clearSku.box));
+  assert.ok(!balancedRegisterBoxes([...summary, ...column, {...clearSku,minConfidence:0.8}]).includes(clearSku.box));
+  const date = cell("11/19/26", 1, 3);
+  assert.ok(!balancedRegisterBoxes([...summary, ...column, date]).includes(date.box));
+  const register = [
+    ...["TOTAL", "SUBTOTAL", "TAX", "12/04/26"].map((text) => ({
+      text,
+      minConfidence: 1,
+    })),
+    ...Array(20).fill(rows[0]),
+    ...Array(10).fill(products[0]),
+    { ...products[0], weakDigits: [1] },
+  ];
+  const gstPrices = Array.from({length:20},(_,i)=>cell(i % 2 ? "2.99G" : "1.00-G",2,i));
+  const gstCodes = Array.from({length:10},(_,i)=>cell((100000+i)+" SOAP 4PK",1,i));
+  const gstTable = [...register.slice(0,4), ...gstPrices, ...gstCodes];
+  assert.deepEqual(denseRegisterBoxes(gstTable),gstPrices.map(l=>l.box));
+  assert.deepEqual(denseRegisterBoxes(gstTable.slice(0,-1)),[]);
+  assert.deepEqual(denseRegisterBoxes(gstTable.slice(1)),[]);
+  assert.ok(!denseRegisterBoxes([...gstTable,{...date,text:"1.00G",weakDigits:[0]}]).includes(date.box));
+  assert.equal(denseRegisterBoxes(register).length, 30);
+  assert.deepEqual(denseRegisterBoxes(register.slice(1)), []);
+  const dense = [
+    ...rows,
+    ...rows,
+    ...flags,
+    ...products,
+    { ...flags[0], box: [50], minConfidence: 0.4 },
+  ];
+  assert.deepEqual(
+    repeatedTaxFlags(dense, new Set(recurringRegisterBoxes(dense))),
+    flags,
+  );
+  assert.equal(recurringRegisterBoxes([...rows, ...rows, ...flags]).length, 15);
+  assert.equal(recurringRegisterBoxes([...rows, ...flags]).length, 5);
+  const weak = { ...products[0], minConfidence: 0.5, box: [22] };
+  assert.equal(recurringRegisterBoxes([...rows, ...products]).length, 5);
+  assert.equal(
+    recurringRegisterBoxes([...rows, ...rows, ...products, weak]).length,
+    15,
+  );
+  for (const flag of ["G","Z"]) {
+    const tagged = Array.from({length:5},(_,i)=>cell("4.25"+flag,20,i));
+    assert.equal(recurringRegisterBoxes(tagged).length,5);
+    assert.deepEqual(recurringRegisterBoxes(tagged.slice(1)),[]);
+  }
+  assert.deepEqual(recurringRegisterBoxes(rows.slice(1)), []);
+  assert.deepEqual(
+    recurringRegisterBoxes([
+      ...rows,
+      { text: "1.00 E", box: [8], minConfidence: 0.65 },
+      { text: "2026-02-01", box: [9], minConfidence: 1 },
+    ]),
+    rows.map((x) => x.box),
+  );
+}
+
+async function checkStripeRouting() {
+  const { receiptInkPreview } = await import("../lib/receipt-stripe.server");
+  const width = 180,
+    height = 300,
+    data = Buffer.alloc(width * height * 3, 230);
+  const image = { width, height, data };
+  assert.equal(await receiptInkPreview(image), image);
+  for (let y = 30; y < 260; y++)
+    for (let x = 132; x < 138; x++) {
+      const i = (y * width + x) * 3;
+      data[i] = 210;
+      data[i + 1] = data[i + 2] = 40;
+    }
+  const before = Buffer.from(data),
+    result = await receiptInkPreview(image);
+  assert.equal(result.height, 1200);
+  assert.deepEqual(data, before);
+  assert.equal(result.data.length, result.width * result.height * 3);
+  for (let y = 30; y < 260; y++)
+    data.copyWithin(
+      y * width * 3,
+      (y * width + 132) * 3,
+      (y * width + 138) * 3,
+    );
+  assert.equal(await receiptInkPreview(image), image);
+}
+checkStripeRouting().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+{
+  const { reversedDateCrop } = require("../lib/receipt-ocr-worker.cjs");
+  for (const slope of [0, 0.55]) {
+    const width = 500,
+      data = Buffer.alloc(width * 48 * 3, 255);
+    for (let y = 12; y < 40; y++) {
+      data.fill(0, 3 * (y * width + 10), 3 * (y * width + 170));
+      for (const slot of [2, 5]) {
+        const x = Math.round((183 * (slot + 0.5)) / 10 + (25 - y) * slope);
+        data.fill(255, 3 * (y * width + x - 2), 3 * (y * width + x + 2));
+      }
+    }
+    assert.equal(Boolean(reversedDateCrop({ width, data })), slope > 0);
+  }
+}

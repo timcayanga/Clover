@@ -217,8 +217,8 @@ export function recoverInclusiveFee(
     !phone ||
     phone === p ||
     !p.backupParser?.schemaValidated ||
-    (p.backupParser.confidence ?? 0) < 90 ||
-    visual.currency !== "USD" ||
+    (p.backupParser.confidence ?? 0) < 85 ||
+    (visual.currency != null && visual.currency !== "USD") ||
     visual.tip ||
     visual.discount ||
     visual.rounding ||
@@ -289,6 +289,34 @@ export function recoverInclusiveFee(
   )
     return p;
   const priced = visual.line_items.filter((i) => i?.amount != null);
+  // A truncated visual answer may end partway through the menu. Recover
+  // only an ordered suffix present in both optical tables. Never infer a
+  // price by subtraction. The same single-digit and total checks below apply.
+  const partial = priced.length >= 2 && priced.length < a.rows.length;
+  if (!partial && (p.backupParser.confidence ?? 0) < 90) return p;
+  if (partial) {
+    // An unpriced visual row may contradict the inferred suffix.
+    if (visual.line_items.length !== priced.length) return p;
+    const normalize = (t: string) =>
+      t
+        .replace(/^1 *(?=\*| )/, "")
+        .replace(/\*/g, "")
+        .trim();
+    for (let i = priced.length; i < a.rows.length; i++) {
+      const label = normalize(a.rows[i][1]),
+        alt = normalize(b.rows[i][1]);
+      const l = key(label),
+        r = key(alt);
+      if (
+        l.length < 5 ||
+        l.length !== r.length ||
+        l.replace(/\D/g, "") !== r.replace(/\D/g, "") ||
+        [...l].filter((c, j) => c !== r[j]).length > 1
+      )
+        return p;
+      priced.push({ description: label, amount: Number(a.rows[i][2]) });
+    }
+  }
   if (
     !priced.length ||
     priced.length !== a.rows.length ||
@@ -304,7 +332,12 @@ export function recoverInclusiveFee(
   const items: Bill["items"] = [];
   let disputed = 0,
     sum = 0;
-  const clean = (s: string) => s.replace(/\*/g, "").replace(/^1 +/, "").trim();
+  const clean = (s: string) =>
+    s
+      .replace(/^1(?=\*)/, "")
+      .replace(/\*/g, "")
+      .replace(/^1 +/, "")
+      .trim();
   function sameLabel(raw: string, label: string) {
     const observed = key(clean(raw)),
       expected = key(label);
@@ -333,7 +366,7 @@ export function recoverInclusiveFee(
         label,
       ) ||
       !sameLabel(a.rows[i][1], label) ||
-      cents(row.amount) !== left ||
+      (cents(row.amount) !== left && cents(row.amount) !== right) ||
       !(right > 0 && left > 0)
     )
       return p;
@@ -347,8 +380,8 @@ export function recoverInclusiveFee(
         return p;
       disputed++;
     }
-    // The visual and server readings already agree. Use a different phone
-    // price only when their basket fails and this is the sole disagreement.
+    // The visual price must be observed. Only accept the phone price when
+    // it uniquely reconciles the basket and both names match.
     items.push({ description: label, amount: format(right), quantity: 1 });
     sum += right;
   }

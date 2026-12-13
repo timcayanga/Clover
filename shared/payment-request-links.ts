@@ -11,10 +11,17 @@ export function paymentRequestPath(token: string): string {
   return `/split-bill/request/${encodeURIComponent(token)}`;
 }
 
+export const GROUP_PAYMENT_TOKEN = /^group_[a-f0-9]{32}$/;
+
+export function groupPaymentRequestPath(token: string): string {
+  if (!GROUP_PAYMENT_TOKEN.test(token)) throw new Error("Invalid group payment request link");
+  return `/split-bill/group-payment/${token}`;
+}
+
 export function paymentAppLink(token: string, origin: string, android = false): string {
   const trustedOrigin = paymentOrigin(origin);
   if (!trustedOrigin) throw new Error("Unrecognized payment request site");
-  const path = paymentRequestPath(token);
+  const path = GROUP_PAYMENT_TOKEN.test(token) ? groupPaymentRequestPath(token) : paymentRequestPath(token);
   const query = `token=${encodeURIComponent(token)}&origin=${encodeURIComponent(trustedOrigin)}`;
   if (!android) return `clover://payment-request?${query}`;
   return `intent://payment-request?${query}#Intent;scheme=clover;package=ph.clover.app;S.browser_fallback_url=${encodeURIComponent(`${trustedOrigin}${path}?browser=1`)};end`;
@@ -25,6 +32,8 @@ export function parsePaymentAppLink(path: string): { token: string; origin: stri
     const url = new URL(path.startsWith("/") ? `https://clover.ph${path}` : path);
     if (url.username || url.password || url.port) return null;
     const match = url.pathname.match(/^\/split-bill\/request\/([a-zA-Z0-9_-]{20,100})\/?$/);
+    const group = url.pathname.match(/^\/split-bill\/group-payment\/(group_[a-f0-9]{32})\/?$/);
+    if (url.protocol === "https:" && paymentOrigin(url.origin) && group) return { token: group[1], origin: url.origin };
     if (url.protocol === "https:" && paymentOrigin(url.origin) && match)
       return { token: match[1], origin: url.origin };
     if ((url.protocol === "clover:" || url.protocol === "clover-preview:") &&

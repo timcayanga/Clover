@@ -4,7 +4,11 @@ type RecordAmount = {
   type: string | null | undefined;
 };
 
-export function formatTransactionRecordAmount({ amount, currency, type }: RecordAmount, locale?: string) {
+export function formatTransactionRecordAmount(
+  { amount, currency, type }: RecordAmount,
+  locale?: string,
+  presentation: "record" | "detail-total" = "record",
+) {
   if (amount === null || amount === undefined || !String(amount).trim() || !Number.isFinite(Number(amount)))
     return "Amount needs review";
   if (!currency || !/^[A-Z]{3}$/i.test(currency)) return "Currency needs review";
@@ -15,10 +19,10 @@ export function formatTransactionRecordAmount({ amount, currency, type }: Record
     : value < 0 ? "−" : "";
   const code = currency.toUpperCase();
   const magnitude = new Intl.NumberFormat(locale, {
-    style: "currency", currency: code, currencyDisplay: "code",
+    style: "currency", currency: code, currencyDisplay: presentation === "detail-total" ? "symbol" : "code",
     minimumFractionDigits: code === "KRW" ? 0 : 2, maximumFractionDigits: 2,
   }).format(Math.abs(value));
-  return `${value === 0 ? "" : direction}${magnitude}`;
+  return `${value === 0 || presentation === "detail-total" ? "" : direction}${magnitude}`;
 }
 
 export function formatTransactionRecordDate(value: string | null | undefined, locale?: string) {

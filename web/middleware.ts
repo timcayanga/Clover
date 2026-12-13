@@ -50,7 +50,8 @@ export default clerkMiddleware(async (auth, request) => {
       signIn.searchParams.set("campaign", "switch-to-clover");
     }
   const isPublicPaymentRequest = request.nextUrl.pathname === "/split-bill/request/bills" || /^\/split-bill\/request\/[a-zA-Z0-9_-]{20,100}\/?$/.test(request.nextUrl.pathname);
-  if (isProtectedAppRoute(request) && !isPublicPaymentRequest) {
+  const isPublicGroupPayment = /^\/split-bill\/group-payment\/group_[a-f0-9]{32}\/?$/.test(request.nextUrl.pathname);
+  if (isProtectedAppRoute(request) && !isPublicPaymentRequest && !isPublicGroupPayment) {
     await auth.protect({
       unauthenticatedUrl: signIn.toString(),
     });

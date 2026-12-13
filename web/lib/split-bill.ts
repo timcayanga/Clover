@@ -1,10 +1,11 @@
+import { receiptLabels } from "../../shared/receipt-product";
 import { recoverPrintedColumns } from "./receipt-column-proof";
 import { containsPrintedAmount } from "./printed-payable";
 import { contradictsLocalizedTotal, localizedPhotoTotal } from "./localized-photo-total";
 import { readReviewedMenuPhoto } from "./reviewed-menu-photo";
 import { hasConflictingCashSettlement, readServiceRecapTable } from "./receipt-item-table";
-import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
-import { inferReceiptLocationCurrency, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
+import { classifyUnsettledPurchaseDocument, isCardAuthorizationHold } from "./purchase-document-payment";
+import { inferReceiptLocationCurrency, qualifiedReceiptCurrencyMark, readPrintedReceiptCurrency } from "./receipt-currency-evidence";
 import { hasPrintedQuantityConflict, readRinggitNettTable, readCountedGrossTable, receiptNameFirstPriceHeader, readPartialPriceColumn, hasUnpricedItemBody, readOpticalItemQuantities, readChargedReceiptTable, readReconciledItemTable, readSubtotalItems } from "./receipt-item-table";
 import { detectMultipleReceipts } from "./receipt-image-region";
 import { receiptReconciliationIssues } from "./receipt-reconciliation";
@@ -121,6 +122,15 @@ export type ReceiptPreviewAccountMatch = {
 };
 
 export type ReceiptPreviewResult = {
+  sectionEvidence?: import("../../shared/receipt-section-evidence").SectionEvidence;
+  // Recomputed from optical evidence. Only for resolving conflicting review suggestions.
+  pairedItemLabels?: Array<{description:string; amount:string}>;
+  checkedLayout?: "reconciled" | "suggestion";
+  deviceCardTable?: boolean;
+  reviewedSectionEvidence?: "scoped-tax" | "paired-columns" | "paired-price-mark";
+  invoiceSuggestion?: {currency:string;total:string;items:{description:string;amount:string}[]};
+  disputedSaleDate?: boolean;
+  alternateOpticalDate?: string;
   deviceItemEvidence?: string;
   discountParts?: string[];
   reviewOnlyItems?: {description:string;amount:string}[];
@@ -273,6 +283,7 @@ export type SplitBillSerializedBill = {
   items: Array<{
     id: string;
     description: string;
+    pricedDescription?: string;
     amount: string;
     sortOrder: number;
     participantIds: string[];
@@ -409,6 +420,9 @@ export const normalizeCurrencyCode = (value?: string | null) => {
   if (!value) {
     return "PHP";
   }
+
+  const qualified = qualifiedReceiptCurrencyMark(value);
+  if (qualified) return qualified;
 
   if (value.includes("₱")) {
     return "PHP";
@@ -571,10 +585,10 @@ export const parseBillDateFromText = (text: string) => {
   text = normalizePrintedMonth(text);
   const datePatterns = [
     /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
-    /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/,
+    /\b(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})\b/,
     /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/,
     /\b([A-Za-z]{3,9})[ \t]+(\d{1,2}),?[ \t]+(\d{4})\b/,
-    /\b(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{2,4})\b/,
+    /\b(\d{1,2})[ \t]+([A-Za-z]{3,9})[ \t]+(\d{4}|\d{2})\b/,
   ];
 
   // Reading order matters: the purchase date near the receipt header must
@@ -655,8 +669,15 @@ const tableCheckLine = /^(?:tbl|table)\s*[:#]?\s*\d+(?:\/\d+)?\s+(?:chk|check)\s
 export const isReceiptPromotionOrHeading = (line: string) =>
   /^(?:visit\s+\S*(?:feedback|survey)\S*|please help us serve you better\b|get free\s+.+!$|suggested (?:gratuity|tips?)\b|quan(?:tity)? +descr(?:iption|ipt) +cost\b|give us feedback\b|see back of rece[i1l]pt\b)/i.test(line.trim());
 
+const receiptRegistrationField = /^(?:(?:tax|gst|vat)(?:\s+card)?(?:\s+reg(?:istration)?\.?)?|cr)\s+(?:no\.?|number|id)\s*[:=#]?\s*(?:\d|$)/i;
+
 const isReceiptAdministrativeLine = (line: string) =>
   isReceiptPromotionOrHeading(line) ||
+  // Register contact, tax registration and card identifiers may sit directly
+  // above the item table. A missing decimal in one must never create a price.
+  /^(?:tel(?:ephone)?|fax|phone)\s*[.:#]+\s*\+?[\d(]/i.test(line) ||
+  receiptRegistrationField.test(line) || /^card\s+(?:no\.?|number)\s*[:=#]+/i.test(line) ||
+  /^\d{12,19}[*#]?$/.test(line.trim()) ||
   postalAddressLine.test(line) ||
   tableCheckLine.test(line) ||
   /^(?:check\s*#\s*:?\s*\d+\s+guests?\s*:|your guest number is\b|(?:sales tax|sbtl w\/tax)\s*[:$]|(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\s+(?:happy hour|to\s+\w+day)\b)/i.test(line) ||
@@ -895,7 +916,11 @@ const parseAmountFromLine = (line: string) => {
       .reverse()
       .map((match) => match[0] ?? null)
       .find((token) => token !== null && (/(?:\.\d{1,2}|-\d{2})$/.test(token) || /^\d{3,}$/.test(token))) ?? null;
-  return parseReceiptAmountToken(amountToken);
+  // A payment reference or card identifier can occupy the price column
+  // when OCR merges rows. Receipts store money in integer minor units.
+  // Do not turn an unrepresentable identifier into a rounded item price.
+  const value = parseReceiptAmountToken(amountToken);
+  return value !== null && Number.isSafeInteger(Math.round(value * 100)) ? value : null;
 };
 
 const parseSummaryAmountFromLine = (line: string, options?: { keywordPattern?: RegExp; standaloneAmount?: boolean }) => {
@@ -1386,7 +1411,17 @@ const extractReceiptItemFromLine = (line: string, pendingDescription?: string | 
       continue;
     }
 
+    // A bare leading UPC/EAN occupies the same column as a quantity on
+    // many registers. Multiplying the next printed price by that identifier
+    // can turn an ordinary purchase into a trillion-unit charge. Keep the
+    // original row for the ordinary description/price parser below.
+    if (/^\d{8,14}\s+/.test(combinedText) &&
+        explicitQuantityMatch.groups.quantity === combinedText.split(/\s+/, 1)[0]) continue;
+
     const description = cleanReceiptDescription(explicitQuantityMatch.groups.description, true);
+    // Unmarked UPC/EAN codes occupy the same column as a quantity on some tills.
+    // A bare 8–14 digit code supplies no evidence for multiplying a unit price.
+    if (/^\d{8,14}$/.test(explicitQuantityMatch.groups.quantity ?? "")) continue;
     const quantity = Number(explicitQuantityMatch.groups.quantity ?? NaN);
     const unitPrice = explicitQuantityMatch.groups.unitPrice ?? null;
     const amount = explicitQuantityMatch.groups.amount ?? null;
@@ -2922,6 +2957,14 @@ export function parseReceiptPhotoText(source: string, defaultCurrency?: string, 
           : "Confirm the currency against the receipt.", requiresReview: true };
     }
   }
+  if (isCardAuthorizationHold(optical)) {
+    // Authorization and card identifiers can look like prices. Retain the
+    // original slip as evidence without creating any payable purchase rows.
+    return { ...parsed, items: [], subtotal: null, total: null, tip: null,
+      serviceCharge: null, tax: null, discount: null, rounding: null,
+      splitAllocations: [], requiresReview: true, itemAmountsNeedReview: true,
+      confidence: Math.min(parsed.confidence, 40) };
+  }
   if (optical && parsed.merchantName && parsed.receiptType !== "wallet_transfer" && parsed.receiptType !== "travel_ticket") {
     const seller = cleanSettlementSeller(parsed.merchantName, optical);
     if (seller) parsed = { ...parsed, merchantName: seller };
@@ -3093,7 +3136,7 @@ const parseReceiptTextCore = (
     (line) => /\b(?:service\s*ch[a-z]{2,8}|servicecharge|charge)\b/i.test(line) && parseSummaryAmountFromLine(line) !== null
   );
   const taxLine = [...lines].reverse().find(
-    (line) => /^[+\-*•]?\s*(tax|vat|\d{2,3}\s*va[tr])\b/i.test(line) && !/\b(?:exempt|zero|sales|sale|vatable|ustable)\b/i.test(line)
+    (line) => /^[+\-*•]?\s*(tax|vat|\d{2,3}\s*va[tr])\b/i.test(line) && !receiptRegistrationField.test(line) && !/\b(?:exempt|zero|sales|sale|vatable|ustable)\b/i.test(line)
   );
   const tipLine = lines.find((line) => /^[+\-*•]?\s*tip\b/i.test(line));
   const discountLine = lines.find((line) => /^[+\-*•]?\s*discount\b/i.test(line));
@@ -4066,6 +4109,7 @@ export const serializeSplitBillRecord = (bill: {
   } | null;
 }): SplitBillSerializedBill => {
   const transferSettlements = bill.transferSettlements ?? [];
+  const label = receiptLabels(bill.rawPayload);
   const itemSplitMetadata = getSplitBillItemSplitMetadata(bill.rawPayload);
   const getItemSplitMethod = (itemId: string): SplitBillSplitMethod => {
     const splitMethod = itemSplitMetadata[itemId]?.splitMethod;
@@ -4147,6 +4191,7 @@ export const serializeSplitBillRecord = (bill: {
       .map((item) => ({
         id: item.id,
         description: item.description,
+        pricedDescription: label(item.description,item.amount.toString()),
         amount: item.amount.toString(),
         sortOrder: item.sortOrder,
         participantIds: item.participants.map((entry) => entry.participantId),

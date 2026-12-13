@@ -237,6 +237,7 @@
     "ioredis": "5.10.1",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
+    "libphonenumber-js": "1.13.18",
     "next": "^15.5.28",
     "nodemailer": "10.1.4",
     "onnxruntime-node": "1.30.0",
@@ -244,6 +245,7 @@
     "pdfjs-serverless": "^1.2.2",
     "pg": "^8.20.0",
     "posthog-node": "5.61.2",
+    "qrcode": "1.5.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "sharp": "0.35.5",
@@ -269,6 +271,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
+    "@types/qrcode": "1.5.6",
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
     "prisma": "7.9.1",

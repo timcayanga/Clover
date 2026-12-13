@@ -391,6 +391,7 @@ model User {
   workspaces                       Workspace[]
   goalSettings                     GoalSetting[]
   splitBillGroups                  SplitBillGroup[]
+  splitBillGroupPaymentShares      SplitBillGroupPaymentShare[]
   splitBillGroupCollaborations     SplitBillGroupCollaborator[]
   splitBillPeople                  SplitBillPerson[]
   splitBills                       SplitBill[]
@@ -1859,9 +1860,25 @@ model SplitBillGroup {
   members       SplitBillGroupMember[]
   collaborators SplitBillGroupCollaborator[]
   bills         SplitBill[]
+  paymentShares SplitBillGroupPaymentShare[]
 
   @@index([userId])
   @@index([circleId])
+}
+
+model SplitBillGroupPaymentShare {
+  token             String         @id
+  scopeKey          String         @unique
+  groupId           String
+  userId            String
+  audience          Json
+  paymentProfileIds String[]
+  createdAt         DateTime       @default(now())
+  group             SplitBillGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+  @@index([userId])
 }
 
 model SplitBillGroupCollaborator {
@@ -1906,6 +1923,7 @@ model SplitBillGroupMember {
   @@index([groupId])
 }
 
+/// SplitBill_user_attempt_idx is a PostgreSQL JSON expression index maintained by migration.
 model SplitBill {
   id                  String                        @id @default(cuid())
   userId              String

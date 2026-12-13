@@ -31,3 +31,12 @@ export function splitReceiptPromotionalFooter(text: string): { body: string; foo
   }
   return { body: text, footer: null };
 }
+
+// Sweepstakes boilerplate following a closed sale does not void the sale.
+// Ignore only that complete sentence. A real void or refund anywhere else
+// in the transcript must continue to block the automatic route.
+export function withoutSurveyDisclaimer(text:string){
+ const closed=text.search(/\border closed\b/i);
+ if(closed<0||!/\bsurvey\b/i.test(text.slice(closed)))return text;
+ return text.slice(0,closed)+text.slice(closed).replace(/^[ \t]*void where prohibited\.?[ \t]*\r?$/gim,"");
+}

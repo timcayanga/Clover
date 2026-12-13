@@ -594,7 +594,6 @@ export function CirclesWorkspace({
     <section className="circles-page">
       {!selectedCircle ? (
         <>
-        {data.circles.length === 0 ? <div className="collection-directory-heading"><p>Split bills, coordinate shared expenses, track commitments, and work toward budgets and goals together—while keeping personal accounts private.</p></div> : null}
         <div className="collection-card-grid" aria-label="Your Circles">
           {data.circles.map(circle => <CollectionCard key={circle.id} kind="circle" color={circle.type === "household" ? "#63cdbb" : "#b19be8"} name={circle.name} subtitle="" editable={circle.role === "organizer"} icon={<img className="collection-custom-photo" src={getCircleAvatarUrl(circle)} alt="" width={64} height={64}/>} onOpen={() => onSelectedCircleChange(circle.id)} onSave={(name, _emoji, photo) => updateCardIdentity(circle, name, photo)}>
             <div className="split-bill-avatars">{circle.members.filter(m => m.status === "active").slice(0,5).map(member => <span key={member.id} className="circles-avatar" title={member.displayName}><MemberPhoto member={member} /></span>)}{circle.memberCount > 5 ? <span>+{circle.memberCount - 5}</span> : null}</div>
@@ -610,7 +609,6 @@ export function CirclesWorkspace({
             width={120}
             height={120}
           />
-          <p className="eyebrow">Your first Circle</p>
           <h2>Manage money together, without sharing everything.</h2>
           <div className="circles-empty__chips" aria-label="Circle ideas">
             {emptyStateCircleTypes.map(([emoji, label, type]) => (

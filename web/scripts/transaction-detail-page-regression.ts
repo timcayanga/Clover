@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildTransactionDetailDraft, detailDraftTypeToTransactionType } from "../lib/transaction-detail-draft";
+import { formatTransactionRecordAmount } from "../../shared/transaction-record-display";
 import { buildTransactionUpdatePayload } from "../lib/transaction-update-payload";
 
 const sourceTransaction = {
@@ -30,6 +31,11 @@ assert.deepEqual(
   { type: "transfer", isTransfer: true },
   "saving the details editor must persist Transfer consistently"
 );
+
+const expense = { amount: "-29600", currency: "KRW", type: "expense" };
+assert.match(formatTransactionRecordAmount(expense, "en-PH"), /^−KRW\s29,600$/);
+assert.equal(formatTransactionRecordAmount(expense, "en-PH", "detail-total"), "₩29,600");
+assert.equal(formatTransactionRecordAmount({ ...expense, amount: "" }, "en-PH", "detail-total"), "Amount needs review");
 
 const transactionsPage = readFileSync(new URL("../app/transactions/page.tsx", import.meta.url), "utf8");
 const accountDetailPage = readFileSync(new URL("../app/accounts/[accountId]/page.tsx", import.meta.url), "utf8");
@@ -69,5 +75,20 @@ assert.match(globalStyles, /@media \(min-width: 768px\)[\s\S]*?transaction-cross
 assert.match(detailRoute, /export async function GET/);
 assert.match(detailRoute, /assertWorkspaceAccess\(userId, transaction\.workspaceId\)/);
 assert.match(detailRoute, /type: \{ not: "investment" \}/, "Investment holdings must not be returned as transaction accounts.");
+
+const reviewControls = readFileSync(new URL("../components/transaction-review-controls.tsx", import.meta.url), "utf8");
+const signIn = readFileSync(new URL("../components/clerk-auth-screen.tsx", import.meta.url), "utf8");
+for (const screen of [transactionsPage, detailPage]) {
+  assert.match(screen, /className="transaction-detail-value"/);
+  assert.doesNotMatch(screen, /className="[^"]*transaction-(?:drawer|detail-page)__edit-button/);
+  assert.doesNotMatch(screen, /selectedTransactionPrimaryReviewChips|confidenceLabel/);
+}
+assert.doesNotMatch(reviewControls, />Edit details</);
+assert.match(globalStyles, /\.transaction-drawer \.transaction-detail-value,[\s\S]*?background: transparent;[\s\S]*?font: 400 13px/);
+assert.match(transactionsPage, /transaction-detail-amount">\{formatTransactionRecordAmount/);
+assert.match(signIn, /mode === "sign-in" \? "alex@example\.com"/);
+assert.match(signIn, /mode === "sign-in" \? "\*{8}"/);
+assert.match(signIn, /<span>Stay signed in<\/span>/);
+assert.doesNotMatch(signIn, /New to Clover\?/);
 
 console.log("Transaction detail page regression passed.");

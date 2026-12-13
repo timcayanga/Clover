@@ -12,7 +12,6 @@ import {useExchangeRates} from "@/lib/use-exchange-rates";
 import { directoryPersonBalances, splitBillBalanceSummary, isSameSplitBillPerson as isSamePersonName } from "@/lib/split-bill-balance-summary";
 import { useMemo, useState } from "react";
 import { useUser } from "@clerk/nextjs";
-import { SplitBillActionButtons } from "@/components/split-bill-action-buttons";
 import {
   formatSplitBillAmount,
   formatSplitBillSettlementStatus,
@@ -93,6 +92,10 @@ const addCurrencyTotal = (
 ) => {
   totals.set(currency, (totals.get(currency) ?? 0) + amount);
 };
+
+function openEmptyBillEntry(mode: "manual" | "upload") {
+  window.dispatchEvent(new CustomEvent("clover:open-split-bill-add", { detail: { mode } }));
+}
 
 export function SplitBillHome({
   tab,
@@ -376,16 +379,23 @@ export function SplitBillHome({
           {isBlankState ? (
             <section className="split-bill-empty-cta">
               <CloverMascot pose="circles" /><h2>No bills yet</h2>
-              <p>Upload a receipt or add a split bill.</p>
-              <SplitBillActionButtons
-                onAddBill={() =>
-                  window.dispatchEvent(
-                    new CustomEvent("clover:open-split-bill-add", {
-                      detail: { mode: "manual" },
-                    }),
-                  )
-                }
-              />
+              <div className="split-bill-empty-cta__entry">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => openEmptyBillEntry("manual")}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => openEmptyBillEntry("upload")}
+                >
+                  <InterfaceIcon name="upload" size={16} />
+                  Upload
+                </button>
+              </div>
             </section>
           ) : (
             <div className="split-bill-table-scroll">

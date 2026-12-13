@@ -106,3 +106,9 @@ assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("OTY ITEM", "Qty D
 assert.equal(readPrintedReceiptCurrency(ringgitColumn.replace("Total 6.50", "Total SGD 6.50"))?.currency, "SGD");
 assert.equal(readPrintedReceiptCurrency("Room RM\nCoffee 6.50\nTotal 6.50"), null);
 assert.equal(readPrintedReceiptCurrency("QTY ITEM RM\nTotal 6.50"), null);
+
+const ringgitColumns = "Item/Desc. Qty U.Price RM(TOTAL)\nSoap\n1 20.00 20.00\nSub Total : 20.00";
+assert.equal(readPrintedReceiptCurrency(ringgitColumns)?.currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumns.replace("RM(TOTAL)", "TOTAL (MYR)"))?.currency, "MYR");
+assert.equal(readPrintedReceiptCurrency(ringgitColumns + "\nCurrency: SGD")?.currency, "SGD");
+assert.equal(readPrintedReceiptCurrency("RM(TOTAL)\nSub Total : 20.00"), null);

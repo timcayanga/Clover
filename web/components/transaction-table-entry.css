@@ -165,12 +165,6 @@ html[data-theme="dark"] .table-entry {
     flex-basis: 100%;
   }
 }
-@media (min-width: 768px) {
-  .transactions-entry--figma .organize-upload-choice--camera,
-  .transactions-entry--figma .organize-upload-choice--library {
-    display: none !important;
-  }
-}
 /* A single connected spreadsheet for desktop and touch screens. */
 .table-entry__desktop { display:block; border-radius:0; max-width:100%; overscroll-behavior-x:contain; }
 .table-entry table { min-width:900px; border-collapse:collapse; }
@@ -181,4 +175,3 @@ html[data-theme="dark"] .table-entry {
 .table-entry__columns { padding:12px; gap:16px; }
 .table-entry__columns label { display:flex; align-items:center; gap:8px; font:inherit; }
 .table-entry__columns input[type="checkbox"] { appearance:auto; width:18px!important; height:18px!important; min-width:18px!important; min-height:18px!important; margin:0; }
-.transactions-entry--figma .organize-upload-choice--camera,.transactions-entry--figma .organize-upload-choice--library { display:flex!important; }

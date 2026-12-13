@@ -376,6 +376,10 @@ console.log('PASS iOS and Android binary receipt transfer using bounded file ran
 
 const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/split-receipts.ts', {
   '../../../shared/native-upload': limits,
+  '../../../shared/receipt-printed-bundle': load('../../shared/receipt-printed-bundle.ts', {}),
+  '../../../shared/receipt-section-evidence': load('../../shared/receipt-section-evidence.ts', {}),
+  '../../../shared/receipt-printed-brand': load('../../shared/receipt-printed-brand.ts', {}),
+  '../../../shared/receipt-product': load('../../shared/receipt-product.ts', {}),
   '../../../shared/split-bill-experience': load('../../shared/split-bill-experience.ts', {}),
 });
 {
@@ -417,6 +421,21 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     },
     saved:(_,bill)=>{assert.equal(bill.id,'one');saved++;},
   };
+  for (const [source, expected] of [["user_default", "EGP"], ["receipt_location", "USD"]]) {
+    let savedCurrency;
+    const device = {...preview, currency:"EGP", currencySource:"receipt_location", receiptText:"Paid in EGP"};
+    const sync = new SplitReceiptQueue(store, {...services, changed:()=>{}, saved:()=>{},
+      read:async()=>({preview:device,evidence:null}),
+      upload:async()=>({attemptId:"sync",receiptStorageKey:"receipt",preview:{...device,currency:"USD",currencySource:source,receiptText:"Cafe"}}),
+      save:async(_,body)=>{savedCurrency=body.currency;return {...body,id:"test",items:body.reviewedItems}}});
+    await sync.add({...seed,currency:"USD"},async()=>"photo");
+    await settle();
+    sync.connect(true);
+    await settle();
+    assert.equal(savedCurrency,expected);
+    await sync.close();
+    records.clear();
+  }
   // Hold recognition open and prove transfer starts, but final processing
   // cannot run until the exact read has been saved. No second upload on success.
   {
@@ -440,6 +459,24 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     assert.deepEqual([starts,finishes,records.size],[1,1,0]);
     await parallel.close();
     console.log("PASS fresh transfer overlaps recognition and finalizes once with durable evidence");
+  }
+  for (const alternate of [false,true]) for (const edited of [false,true]) {
+    let savedDate;
+    const disputed = new SplitReceiptQueue(store,{
+      ...services, changed:()=>{}, saved:()=>{},
+      read:async()=>({preview,evidence:null}),
+      upload:async()=>({attemptId:"date",receiptStorageKey:"source",preview:{
+        ...preview,billDate:alternate?"2026-10-15":null,alternateOpticalDate:alternate?"2026-11-19":undefined,requiresReview:true,disputedSaleDate:true,receiptText:"11/19/26"
+      }}),
+      save:async(_,body)=>{savedDate=body.billDate;return {id:"date"};},
+    });
+    await disputed.add(seed,async()=>"photo");
+    await settle();
+    if(edited) await disputed.update("scan",{date:"2026-11-20"});
+    disputed.connect(true);
+    await settle();
+    assert.equal(savedDate,edited?"2026-11-20":alternate?"2026-10-15":seed.date);
+    await disputed.close();
   }
   let queue=new SplitReceiptQueue(store,services);
   await queue.add(seed,async()=>'photo');
@@ -555,6 +592,27 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
   assert.equal(issue({...assigned,participants:seed.participants,fields:{...assigned.fields,total:"",items:[]}}),"Enter the receipt amount");
   assert.equal(needsApproval(assigned),true);
   const disputedCurrency={...assigned,participants:[{name:"A"}],edited:{},inferredFee:false,remote:{...assigned.remote,preview:{...assigned.remote.preview,currencyWarning:"Check the currency"}}};
+  const invoice={...disputedCurrency,remote:{...assigned.remote,preview:{...assigned.remote.preview,invoiceSuggestion:{currency:"USD",total:"8.00",items:[]}}}};
+  const held={...invoice,devicePreview:invoice.remote.preview,fields:{...invoice.fields,title:"Corner Cafe",total:"8.00",currency:"USD",items:[]}};
+  const weak={...held.devicePreview,invoiceSuggestion:undefined,merchantName:"Street",currencyWarning:null,total:null,items:[{description:"Telephone",amount:"8900.00"}]};
+  assert.deepEqual(queue.accept(held,weak).fields,held.fields);
+  assert.deepEqual(queue.accept(held,{...weak,total:"8.00"}).fields,held.fields);
+  const stronger={...weak,currency:"USD",total:"8.00",merchantName:"Corner Cafe",items:[{description:"Lunch",amount:"8.00"}]};
+  assert.equal(queue.accept({...held,edited:{}},stronger).fields.items[0].description,"Lunch");
+  const separateTax={...disputedCurrency,approved:false,devicePreview:{deviceCardTable:true,currency:"USD",total:"5.50",items:[{description:"Soup",amount:"5.00"},{description:"Taxes",amount:"0.50"}]},remote:{preview:{currency:"USD",billDate:"2024-01-25",total:"5.50",items:[{description:"1 Soup",amount:"5.00"}],tax:"0.50"}}};
+  assert.equal(needsApproval(separateTax),false);
+  for(const conflict of [{currency:"CAD"},{billDate:null},{tax:"0.60"},{items:[{description:"Cake",amount:"5.00"}]}]){
+    assert.equal(needsApproval({...separateTax,remote:{preview:{...separateTax.remote.preview,...conflict}}}),true);
+  }
+  assert.equal(needsApproval(invoice),true);
+  assert.throws(() => saveBody(invoice), /confirm/i);
+  assert.equal(needsApproval({...invoice,approved:true}),false);
+  const weakerSync={...assigned,participants:["Only"],devicePreview:invoice.remote.preview,approved:false};
+  assert.equal(needsApproval(weakerSync),true);
+  assert.throws(()=>saveBody(weakerSync),/confirm/i);
+  const uncertainCard={...assigned,approved:false,devicePreview:{...assigned.remote.preview,deviceCardTable:true},remote:{...assigned.remote,preview:{...assigned.remote.preview,billDate:null}}};
+  assert.equal(needsApproval(uncertainCard),true);
+  assert.throws(()=>saveBody(uncertainCard),/confirm/i);
   assert.equal(needsApproval(disputedCurrency),true);
   assert.equal(needsApproval({...disputedCurrency,approved:true}),false);
   assert.equal(needsApproval({...disputedCurrency,edited:{currency:true}}),false);
@@ -577,6 +635,12 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     await queue.close();records.clear();
   }
   console.log("PASS December screenshot, fee evidence and uncertainty, scoped allocations after restart");
+  queue=new SplitReceiptQueue(store,{...services,read:async()=>({preview:{...capture,
+    receiptText:"RETURNS WITH RECEIPT THRU\n05/31/2016\nAPRIL 1, 2016\n05/31/2016",
+    billDate:"2016-04-01"},evidence:null})});
+  await queue.add(seed,async()=>"photo");await settle();
+  assert.equal(rows[0].fields.date,"2016-04-01");
+  await queue.close();records.clear();
   // Simulate the pre-upgrade screenshot row, then a weaker network read.
   await store.set("split-draft:scan",{...seed,edited:{},evidence:{primary:{text:"11/19/26"}},
     fields:{title:capture.merchantName,total:capture.total,items:screenshot,date:seed.date,currency:"USD"}});

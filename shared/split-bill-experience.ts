@@ -78,6 +78,83 @@ function resemblesPurchase(prefix:string,price:string,item:ReceiptPrice) {
   return prev[right.length]<=limit;
 }
 
+// Discard footer instructions and slogans as merchant candidates before
+// routing. Keep the underlying optical text for review.
+export function receiptBoilerplate(name?: string | null) {
+  return /^(?:we look forward to (?:seeing|serving|your)\b|(?:card |payment )?processing fees? (?:will|may|are|is)\b|(?:in support )?of (?:the )?increases? to (?:min|minimum) wage\b|always low prices[.! ]*$|credit sale$|debit sale$|closed to (?:credit|debit) card$|scan with .{3,32} app to (?:save|view) receipts|thank you for (?:dining|shopping|visiting|your)\b)/i.test(
+    name?.trim() ?? "",
+  );
+}
+
+// A repeated register ID and a thank-you slogan sometimes survive even
+// a visual fallback. Reject only when the receipt explains the label.
+export function receiptNonMerchantText(name: string | null, text: string) {
+  if (!name) return false;
+  if (/^(?:di\s*ne[ -]?in|take[ -]?out|carry[ -]?out)(?:\s+table\s*[:#-]?\s*\d+)?$/i.test(name.trim())) return true;
+  if (/\b(?:hear ab[o0]ut your vis[i1]t|take (?:our|a) (?:short )?survey|tell us about your visit)\b/i.test(name)) return true;
+  // Document headings are placeholders even when OCR repeats them verbatim.
+  if (/^(?:(?:customer|sales|payment|tax|guest|duplicate|original|credit card)\s+)?receipt[.:# -]*$/i.test(name.trim())) return true;
+  if (/^[a-z .'-]+, +[a-z]{2} +[\dO]{5}(?:-\d{4})?$/i.test(name.trim()) ||
+      /^\(?\d{3}\)?[ .-]+\d{3}[ .-]+\d{4} +\d[\d-]* +.+\b(?:st|street|ave|road|rd|drive)\.?$/i.test(name.trim()))return true;
+  const station =
+    /^(\d{2,8}) +(?:BAR|SERVER|CASHIER|REGISTER) +[A-Z0-9]{1,3}$/i.exec(
+      name,
+    );
+  if (!text) return false;
+  const rows = text.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+  const key=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  const wanted=key(name);
+  if(!wanted)return false;
+  // A menu behind the slip may contribute long priced sentences.
+  // Match the actual phrase and require check/settlement evidence.
+  if(name.trim().split(/\s+/).length>=5&&rows.some(row=>/\bcheck closed\b/i.test(row))&&
+     rows.some(row=>key(row.replace(/ +[$£€₱]?\d+[.,]\d\d$/,""))===wanted&&/ +[$£€₱]?\d+[.,]\d\d$/.test(row)))return true;
+  if (
+    /^[\p{L}][\p{M}\s:.,-]*$/u.test(name) &&
+    /[:]/.test(name)
+  )
+    return true;
+  // On a cropped check a dish below a quantity and price can be the
+  // first legible uppercase line. Never use it as the restaurant.
+  const index = rows.findIndex((row) => key(row) === key(name));
+  if (
+    index > 2 &&
+    /^\d+ +[$£€₱]\d+\.\d\d$/.test(rows[index - 1]) &&
+    rows.slice(0, index).some((row) => /^table *:/i.test(row)) &&
+    rows.slice(index + 1).some((row) => /^subtotal\b/i.test(row))
+  )
+    return true;
+  if (station) {
+    const id = station[1];
+    const at = rows.findIndex((row) =>
+      new RegExp(
+        "^" + id + " +(?:BAR|SERVER|CASHIER|REGISTER) +[A-Z0-9]{1,3}$",
+        "i",
+      ).test(row),
+    );
+    return (
+      at >= 0 &&
+      rows
+        .slice(at + 1, at + 3)
+        .some((row) => /\b(?:Chk|Check) +\d+/i.test(row)) &&
+      rows
+        .slice(at + 2)
+        .some((row) => new RegExp("^-*" + id + " +Check Closed", "i").test(row))
+    );
+  }
+  const footer = rows
+    .join("\n")
+    .replace(/(thank you for (?:tasting|trying|enjoying))\nour /gi, "$1 our ")
+    .match(
+      /\bthank you for (?:tasting|trying|enjoying) our +["“']([^"”'\n]{3,50})(?:["”']|$)/im,
+    );
+  return (
+    !!footer &&
+    key(footer[1]) === key(name) &&
+    !rows.slice(0, 5).some((row) => key(row).includes(key(name)))
+  );
+}
+
 export function isPricedItemTitle(title:string|null, items:readonly {description:string;amount:string|null}[]) {
   if (!title) return false;
   const normalize = (s:string) => s.trim().toLowerCase().replace(/\s+/g," ");
@@ -107,14 +184,61 @@ export function isPricedItemTitle(title:string|null, items:readonly {description
 /** Add printed adjustments only when they explain the entire gap. Tax
  * already included in the item prices must never be added again. */
 // Preserve a printed rate only when it explains the exact adjustment.
+// Keep the printed tax caption only when the complete summary agrees.
+export function reconciledTaxCaption(body:string, base:number, tax:number) {
+  const matches = [...body.matchAll(/^sub-?total *: *([$]?) *(\d+\.\d\d)\r?\n(?:[a-z] )?(Taxes|Sales) *: *[$]? *(\d+\.\d\d)\r?\nTotal(?: Due)? *: *[$]? *(\d+\.\d\d) *\r?$/gim)];
+  if (matches.length!==1 || base<=0 || tax<=0) return null;
+  const [, ,net,label,fee,gross]=matches[0];
+  const cents=(s:string)=>Number(s.replace(".",""));
+  return cents(net)===base && cents(fee)===tax && cents(gross)===base+tax ? label : null;
+}
+
 function printedChargeLabel(kind:string, amount:string, base:number, text?:string|null) {
   if (!text || (kind!=="Tax" && kind!=="Service Charge" && kind!=="Tip") || !Number.isSafeInteger(base) || base<=0) return kind;
   const marker="\n[[OCR_TEXT]]\n";
   const offset=text.indexOf(marker);
   if (offset<0 && text.startsWith("[[CLOVER_LOCAL_RECEIPT_OCR")) return kind;
   const body=offset<0 ? text : text.slice(offset+marker.length);
+  if (kind === "Service Charge" || kind === "Tip") {
+    const printedRates = [...body.matchAll(/^[ \t]*((\d{1,2}(?:\.\d{1,2})?)%[ \t]+(?:gratuity|service charge))[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (printedRates.length === 1) {
+      const row = printedRates[0];
+      const cents = Math.round(Number(amount)*100);
+      const beforeTotal = body.slice(0,row.index);
+      if (Math.round(Number(row[3])*100)===cents && Math.round(base*Number(row[2])/100)===cents &&
+          !/^(?:grand +)?total(?: due)?\s*:?\s*[$£€₱]?\d/im.test(beforeTotal) &&
+          /^(?:grand +)?total(?: due)?\s*:?\s*[$£€₱]?\d/im.test(body.slice(row.index)) &&
+          !/suggested (?:tip|gratuity)/i.test(beforeTotal)) return row[1];
+    }
+    // A charged gratuity appears before the subtotal. Suggested percentages
+    // and blank tip lines below the payable are not additional charges.
+    const gratuities=[...body.matchAll(/^(?:1 +)?(?:\d+(?:\.\d+)?% +)?Gratuity\.? *(?:Thanks? *)?\$?(\d+\.\d\d)\r?\nSub[ -]?Total *\$?(\d+\.\d\d)/gim)];
+    if(gratuities.length===1 && Number(gratuities[0][1])===Number(amount) &&
+       Math.round(Number(gratuities[0][2])*100)===base+Math.round(Number(amount)*100))return "Gratuity";
+  }
+  if (kind === "Service Charge") {
+    const fees = [...body.matchAll(/^[ \t]*(Carry Out|Take Out|Delivery Fee|Packing Fee|Packaging Fee)[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (fees.length === 1 && Number(fees[0][2]) === Number(amount) &&
+        !/^[ \t]*(?:service charge|gratuity|tip)\b/im.test(body) &&
+        /^sub[ -]?total\b/im.test(body.slice(0,fees[0].index)) &&
+        /^total\b/im.test(body.slice(fees[0].index))) return fees[0][1];
+  }
+  if (kind === "Tax") {
+    const caption = reconciledTaxCaption(body,base,Math.round(Number(amount)*100));
+    if (caption) return caption;
+    const sales = [...body.matchAll(/^\s*Sales[ \t]+Tax[ \t]*:?[ \t]*[$£€₱]?[ \t]*(\d+\.\d{2})[ \t]*\r?$/gim)];
+    if (sales.length === 1 && Number(sales[0][1]) === Number(amount) &&
+        !/^\s*(?:total taxes|(?:city|county|state|liquor|resort) tax)\b/im.test(body)) {
+      return "Sales Tax";
+    }
+  }
   // Preserve explicit aggregate tax and gratuity labels only for a
   // unique printed amount. Suggested percentages are not actual charges.
+  if (kind === "Tax") {
+    const totals = [...body.matchAll(/^\s*Total Tax\s*:?\s*[$£€₱]?(\d+\.\d\d)[ \t]*\r?$/gim)];
+    if (totals.length === 1 && Number(totals[0][1]) === Number(amount)
+        && !/^\s*(?:Total Taxes|Sales Tax|Tax)\b/im.test(body)) return "Total Tax";
+  }
   const named = kind==="Tax" ? "Total Taxes" : kind==="Tip" ? "Gratuity" : null;
   if(kind==="Tip"){
     const included=/^(\d{1,2}(?:\.\d+)?)% +GRATUITY\s+IS INCLUDED!?$/im.exec(body);
@@ -126,7 +250,7 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
     if(exact.length===1 && Number(exact[0].match(/\d+\.\d\d$/)?.[0])===Number(amount))return named;
     if(kind==="Tip")return kind;
   }
-  const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Dine[ -]In Charge)\b/i;
+  const prefix=kind==="Tax" ? /^(?:(?:[A-Z]{2} )?Sales Tax|<?VAT)\b/i : /^(?:(?:Suggested |Optional )?Service(?: Charge)?|Serv\. *Charge|Dine[ -]In Charge)\b/i;
   const rows=body.split(/\r?\n/).map(s=>s.trim());
   const lines=rows.flatMap((s,i)=>{
     if(!prefix.test(s)) return [];
@@ -138,7 +262,7 @@ function printedChargeLabel(kind:string, amount:string, base:number, text?:strin
   // Some registers omit the percent sign on decimal sales tax rates.
   const bare = kind==="Tax" && /^Sales Tax +\d{1,2}\.\d{1,3} +[$£€₱]? *\d+\.\d\d$/i.test(lines[0]);
   if (kind==="Tax" && /^Sales Tax/i.test(lines[0]) && !bare) return kind;
-  const rateText = bare ? suffix.replace(/^( +[\d.]+)/,"$1%") : suffix;
+  const rateText = /^Serv\. *Charge\(/i.test(lines[0]) ? " "+suffix : bare ? suffix.replace(/^( +[\d.]+)/,"$1%") : suffix;
   const match=/^ +(?:@ *)?(\()?([0-9]{1,2}(?:\.\d{1,3})?)%(\))?( +[$£€₱]? *(\d+\.\d\d))$/.exec(rateText);
   if (!match || !!match[1]!==!!match[3] || match[5]!==amount) return kind;
   const milliPercent=Math.round(Number(match[2])*1000);
@@ -155,10 +279,10 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   const gap = cents(p.total) - items.reduce((sum,item)=>sum+cents(item.amount),0);
   if (!items.length || !Number.isSafeInteger(gap) || gap <= 0) return [];
   const charges = [
-    ["Service Charge",p.serviceCharge,/service charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
+    ["Service Charge",p.serviceCharge,/service charge|serv\. *charge|gratuity|^(?:optional service|dine[ -]in charge)\b/i],
     ["Rounding",p.rounding,/^(?:rounding|pembulatan)$/i],
     ["Tip",p.tip,/^tip$|gratuity/i],
-    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|total taxes|vat|gst|ppn|pb1)$)/i],
+    ["Tax",p.tax,/^(?:(?:[a-z]{2} )?sales tax\b|(?:tax|total taxes|total tax|vat|gst|ppn|pb1)$)/i],
   ] as const;
   const extra = charges.flatMap(([description,value,pattern]) =>
     cents(value)>0 && !items.some(item=>pattern.test(item.description))
@@ -166,10 +290,46 @@ export function receiptAdjustmentItems(items: readonly {description:string; amou
   for (const rows of [extra,extra.filter(item=>item.description!=="Tax")]) {
     if (rows.reduce((sum,item)=>sum+cents(item.amount),0)!==gap) continue;
     const base=cents(p.total)-gap-Math.abs(Math.round(Number(p.discount ?? 0)*100));
-    return rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
+    const named = rows.map(row=>({...row,description:printedChargeLabel(row.description,row.amount,base,p.receiptText)}));
+    if (named.some((row,index)=>rows[index].description==="Service Charge" &&
+        row.description!=="Service Charge" && items.some(item=>item.description.trim().toLowerCase()===row.description.toLowerCase()))) continue;
+    return named.flatMap(row=>row.description==="Tax" ? splitPrintedTaxes(p.receiptText,base,row) : [row]);
   }
   return [];
 }
+// A tax ledger can show the taxable base, sales tax, their running sum
+// and a second local levy. Keep the combined tax when any check disagrees.
+function splitPrintedTaxes(
+  text: string | null | undefined,
+  base: number,
+  row: { description: string; amount: string },
+) {
+  const body = (text ?? "").split("\n[[OCR_TEXT]]\n").at(-1) ?? "";
+  const parts = [
+    ...body.matchAll(
+      /^SALES TAX [\d%Z/. ]+? (\d+\.\d\d) (\d+\.\d\d) (\d+\.\d\d)\r?\n(RESORT|LOCAL|CITY|STATE) TAX[\d%Z/. ]* (\d+\.\d\d)\r?$/gim,
+    ),
+  ];
+  if (parts.length !== 1) return [row];
+  const [, before, sales, after, kind, local] = parts[0];
+  const cents = (v: string) => Math.round(Number(v) * 100);
+  if (
+    cents(before) !== base ||
+    cents(sales) <= 0 ||
+    cents(local) <= 0 ||
+    base + cents(sales) !== cents(after) ||
+    cents(sales) + cents(local) !== cents(row.amount)
+  )
+    return [row];
+  return [
+    { description: "Sales Tax", amount: sales },
+    {
+      description: kind[0].toUpperCase() + kind.slice(1).toLowerCase() + " Tax",
+      amount: local,
+    },
+  ];
+}
+
 // Use only the primary transcript. A matching price alone is insufficient:
 // require an explicit negative row and a unique, non-payment description.
 function printedCreditNames(source?: string | null) {
@@ -181,7 +341,18 @@ function printedCreditNames(source?: string | null) {
   const body = offset < 0 ? source : source.slice(offset + marker.length);
   for (const raw of body.split(/\r?\n/)) {
     if (raw.length > 160) continue;
-    const m = /^(?:1\s+)?(.+?)\s+(?:\([$£€₱]?(\d+\.\d\d)\)|-[$£€₱]?(\d+\.\d\d)|[$£€₱]?(\d+\.\d\d)-)$/.exec(raw.trim());
+    // Some registers print the unit price, offer, negative quantity and
+    // unsigned extension. Require the percentage and signed fraction to
+    // independently explain the same credit before using its name.
+    const offer = /^(\d{1,7}\.\d\d) +(\d{1,2})% *OFF +([\p{L}][\p{L} &'’-]{1,48}) +-0\.(\d\d) +-?(\d{1,7}\.\d\d)$/iu.exec(raw.trim());
+    let row = raw.trim();
+    if (offer) {
+      const [,unit,rate,name,fraction,credit] = offer;
+      if (!Number(rate) || Number(rate)!==Number(fraction) ||
+          Math.round(Math.round(Number(unit)*100)*Number(rate)/100)!==Math.round(Number(credit)*100)) continue;
+      row = rate+"% OFF "+name.trim()+" -"+credit;
+    }
+    const m = /^(?:1\s+)?(.+?)\s+(?:\([$£€₱]?(\d+\.\d\d)\)|-[$£€₱]?(\d+\.\d\d)|[$£€₱]?(\d+\.\d\d)-)$/.exec(row);
     if (!m) continue;
     const value = Math.round(Number(m[2] ?? m[3] ?? m[4]) * 100);
     let label = m[1].trim();
@@ -191,6 +362,18 @@ function printedCreditNames(source?: string | null) {
         !/\p{L}/u.test(label) || /\b(?:cash|gcash|paypal|card|visa|mastercard|tender|payment|paid|change|total|subtotal|tax|balance|refund|void|deposit|rounding)(?![a-z])/i.test(label)) {
       names.set(value, null);
     } else names.set(value, label);
+  }
+  // A comp is a separate reversal. Only name it when the same dish and
+  // price appear above the gross subtotal and the credit is unambiguous.
+  const comp = /^COMPLIMENTARY\r?\nITEM COMPS:?\r?\n1 ([\p{L}\d][\p{L}\d &'’./-]{1,78})\r?\n-(\d+\.\d\d)\r?\nSub-?total\b/gimu;
+  for (const match of body.matchAll(comp)) {
+    const value = Math.round(Number(match[2]) * 100);
+    const purchase = "1 " + match[1] + " " + match[2];
+    const prior = body.slice(0, match.index).split(/\r?\n/);
+    if (names.has(value)) names.set(value, null);
+    else if (prior.filter(line => line.trim() === purchase).length === 1 &&
+             !/\b(?:payment|tax|cash|total|balance|refund|deposit)\b/i.test(match[1]))
+      names.set(value, match[1] + " (Complimentary)");
   }
   return names;
 }
@@ -633,4 +816,126 @@ export function pendingReceiptLines<
     );
   });
   return kept.length === items.length ? items : kept;
+}
+// Filter only scanned suggestions. A printed date, terminal reference or
+// address can end in digits that OCR mistakes for a price.
+export function receiptMetadataLine(
+  description: string,
+  source = "",
+  amount?: string | null,
+) {
+  const s = description.trim().replace(/\s+/g, " ");
+  if (/^ST[A-Z#]* *\d+ +OP#? *\d+ +(?:TE|TC|TR)#? *\d+ +TR#?$/i.test(s))return true;
+  if (/^WAS +[$£€₱]?\d+\.\d\d +YOU SAVED$/i.test(s))return true;
+  if(amount && /^\d{6,}\.\d\d$/.test(amount) && !source.includes(amount) &&
+     s.split(/\s+/).some(token=>/^0\d{10,13}$/.test(token) && token.replace(/^0+/,"")===amount.replace(".","")))return true;
+  // A US postal code in a captured address can acquire a decimal.
+  const zip=/\b[A-Z]{2} +(\d{5})\b/.exec(s)?.[1];
+  if(zip && /,\s*[A-Z]{2} +\d{5}\b/.test(s) && source.includes(zip) &&
+      Math.round(Number(amount)*100)===Number(zip) && !source.includes(Number(amount).toFixed(2)))return true;
+  // Masked card identifiers and bank footers sometimes acquire a price.
+  if (/^(?:credit |debit )?card (?:no\.?|number|#)\s*:?\s*[\d*x -]{4,30}$/i.test(s)) return true;
+  if (/\bbank\b.{0,50}\btotal$/i.test(s) && /\bcard (?:no\.?|number)\s*:?\s*\d/i.test(source)) return true;
+  // Long, zero-padded stock numbers can acquire a fictitious decimal
+  // point. Require the exact digits next to this product and no price
+  // on that printed line. A high price alone is never a rejection.
+  if (amount && /^\d{6,}\.\d\d$/.test(amount)) {
+    const digits = amount.replace(".", "");
+    const label = s.toUpperCase().replace(/^X(?=[A-Z])/, "");
+    if (
+      label.length >= 4 &&
+      source.split(/\r?\n/).some((row) => {
+        const code = /^(.+?) +0+(\d{8,14})$/.exec(row.trim());
+        return code && code[2] === digits && code[1].toUpperCase() === label;
+      })
+    )
+      return true;
+  }
+  return (
+    (/^(?:a[il]d|sale +[xok*]{5,}|in[vy] #.*a[po]pr code|f?for pu[rft]:?chases under|\d{3,6} high[wh]ay)$/i.test(
+      s,
+    ) &&
+      /\b(?:auth|appr code|card entry|credit sale|entry method)\b/i.test(
+        source,
+      )) ||
+    (/^\d+ +.+\bstate r[od]ad$/i.test(s) &&
+      /\b[A-Z]{2} +\d{5}\b/.test(source)) ||
+    /^(?:credit sale ref|uid:.*\bauth|tc *- *[a-z0-9]{7,}|seq *#.*\bapp|x{5,}\d{2,4}|remaining balance|sub w\/tax|amt due|(?:visa|mastercard) emv|auth code|f?for pur:chases under|\d{3,6} highway|st[e#] \d+ op#.*\btr)$/i.test(
+      s,
+    ) ||
+    (/^(?:aid|batch|check|tota)$/i.test(s) &&
+      /\b(?:auth(?:orization)?|appr code|card entry|credit sale|entry method)\b/i.test(
+        source,
+      )) ||
+    (/^(?:tel(?:ephone)?|phone|fax) *[:.#-]*$/i.test(s) &&
+      /\b(?:tel(?:ephone)?|phone|fax) *[:.#-]* *\(?\d{2,4}[ )-]+\d{3,}/i.test(
+        source,
+      )) ||
+    /^(?:date(?:\/time)?|table opened) *:? +(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|[a-z]{3} *\d{1,2}['’]\d\d)\b/i.test(
+      s,
+    ) ||
+    /^(?:card type *:|batch *#.*\bauth\b|inv *#.*\bappr(?:oval)? code\b|abn no *:|to win +\$\d+ +id\b)/i.test(
+      s,
+    ) ||
+    /^\d{1,6} +.{2,55}\b(?:pkwy|road|rd|street|st|ave|avenue|blvd|drive|dr) *[-,]? *(?:ste|suite|unit) *#?$/i.test(
+      s,
+    )
+  );
+}
+
+// Correct only from the original server transcript. Never synthesize a
+// registration number or replace a different well-formed identifier.
+export function reconcilePrintedLabels<T extends {description:string;amount:string|null}>(p:{currency:string;total:string;items:T[]},raw:string,phone:string):T[]{
+  const minor=(v:string|null)=>v&&/^\d{1,9}(?:\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):0;
+  const money=(n:number)=>(n/100).toFixed(2);
+  if(!phone||!raw||!minor(p.total)||p.items.some(i=>!minor(i.amount))||p.items.reduce((s,i)=>s+minor(i.amount),0)!==minor(p.total))return p.items;
+  const quebec =
+    p.currency === "CAD" &&
+    /Québec/iu.test(raw) &&
+    /Québec/iu.test(phone) &&
+    [raw, phone].every((s) => s.split("\n").includes("TOTAL $" + p.total));
+  const counter =
+    p.currency === "USD" &&
+    [raw, phone].every(
+      (s) =>
+        /^Counter-(?:Eat In|Take Out) /im.test(s) &&
+        s.includes("Tender $" + p.total),
+    );
+  if (!quebec && !counter) return p.items;
+  const items = p.items.map((i) => {
+    if (quebec) {
+      const old = i.description.match(/^(TPS|TVQ) \(([A-Z0-9]+)\)$/);
+      if (!old) return i;
+      const valid = old[1] === "TPS" ? /^\d{9}RT\d{4}$/ : /^\d{10}TQ\d{4}$/;
+      if (valid.test(old[2])) return i;
+      const candidates = raw
+        .split("\n")
+        .filter((l) => l.startsWith(old[1] + " ("));
+      if (candidates.length !== 1) return i;
+      const printed = candidates[0].match(
+        /^(TPS|TVQ) \(([A-Z0-9]+)\) \$(\d+\.\d\d)$/,
+      );
+      const fold = (s: string) => s.replace(/[OQ]/g, "0");
+      if (
+        !printed ||
+        !valid.test(printed[2]) ||
+        fold(printed[2]) !== fold(old[2]) ||
+        minor(printed[3]) !== minor(i.amount) ||
+        !phone.split("\n").includes(i.description + " $" + printed[3])
+      )
+        return i;
+      return { ...i, description: printed[1] + " (" + printed[2] + ")" };
+    }
+    // A damaged small-size abbreviation can look like Sn. Require an
+    // otherwise identical priced row in each read.
+    if (!/^Sn [A-Za-z]/.test(i.description)) return i;
+    const description = "Sm " + i.description.slice(3);
+    const matches = (s: string, label: string) =>
+      s.split("\n").filter((l) => l === label + " " + money(minor(i.amount)!))
+        .length === 1;
+    return matches(raw, description) && matches(phone, i.description)
+      ? { ...i, description }
+      : i;
+  });
+  return items;
 }

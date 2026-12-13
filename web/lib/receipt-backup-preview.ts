@@ -1,3 +1,6 @@
+import { rateTableWithCharges } from "./receipt-extended-price-tables";
+import { printedMeterCharge } from "./receipt-unit-extensions";
+import {inclusiveCashProof} from "./receipt-register-proof";
 import { reconcileRepeatedUnitPrices } from "./receipt-column-corroboration";
 import { taxIncludedBasket, singleGuestRecap, includedVatRecap, cashMenuPurchase, printedPayableForReview, witnessedPriceColumn, adjustedBasket, combinedRegisterTax, repeatedPayable, verifiedTaxBasket } from "./receipt-ordered-lines";
 import { corroboratesCashFooter } from "./receipt-tax-columns";
@@ -12,7 +15,7 @@ import { classifyUnsettledPurchaseDocument } from "./purchase-document-payment";
 import { hasConflictingCashSettlement } from "./receipt-item-table";
 import { pricedCodeRegister, stockCodeRegister, matchesExactCashExtension, groupedPayableForReview, matchesCountedTaxTable, matchesExtendedRegister, matchesPrintedCashTable } from "./receipt-printed-table";
 import { hasConflictingReceiptTotalReading, readLocalReceiptOcrText, readReceiptOpticalEvidence, readReceiptOpticalLayout } from "./local-receipt-ocr-envelope";
-import { readPrintedReceiptCurrency, stockLabelIndexes } from "./receipt-currency-evidence";
+import { inferReceiptLocationCurrency, readPrintedReceiptCurrency, stockLabelIndexes } from "./receipt-currency-evidence";
 import { receiptReconciliationIssues, receiptSummaryReconciles } from "./receipt-reconciliation";
 import { isReceiptPromotionOrHeading, assessReceiptPreviewQuality, normalizeCurrencyCode, parseAmountValue, type ReceiptPreviewResult } from "./split-bill";
 
@@ -757,7 +760,9 @@ const mergeBackupFields = (
   }
   if (
     backupAudit.schemaValidated &&
-    backupConfidence >= 90 &&
+    (backupConfidence >= 90 ||
+      (backupConfidence >= 85 && !backupAllocations.length && asAmount(backup.tip) &&
+        /^gratuity[.:]? +\$?\d+\.\d\d$/im.test(discountText))) &&
     currency === "USD" &&
     (!reportedCurrency || reportedCurrency === currency) &&
     !localPreview.currencyWarning &&
@@ -768,6 +773,7 @@ const mergeBackupFields = (
     !backupItems.some((item) => isReceiptTenderLabel(item.description))
   ) {
     if (
+      backupConfidence >= 90 &&
       !conflictingAmounts &&
       !discount &&
       !tip &&
@@ -1073,7 +1079,7 @@ const mergeBackupFields = (
   // Require the nonzero department, tax, payable, tender and each item price.
   if (
     backupAudit.schemaValidated &&
-    backupConfidence >= 90 &&
+    (backupConfidence >= 90 || (backupConfidence >= 85 && /^paid +cash *$/im.test(discountText))) &&
     currency === "USD" &&
     (!reportedCurrency || reportedCurrency === currency) &&
     !localPreview.currencyWarning &&
@@ -1653,6 +1659,35 @@ export const mergeReceiptBackup: typeof mergeBackupFields = (
   if (!audit.schemaValidated || (p.backupParser?.confidence ?? 0) < 85)
     return p;
   const text = readLocalReceiptOcrText(local.receiptText) ?? local.receiptText;
+  if (!classifyUnsettledPurchaseDocument(text) && !hasConflictingCashSettlement(text) &&
+      !hasConflictingReceiptTotalReading(readReceiptOpticalEvidence(local.receiptText)) &&
+      !/^(?:void|refund|cancelled|unpaid|return)\b/im.test(text) &&
+      (!local.total || local.total === p.total) && !p.reviewOnlyItems?.length) {
+    const included = inclusiveCashProof(p, text, backup);
+    if (included) return included;
+    const table = rateTableWithCharges(p, text);
+    const visualItems = backup.line_items;
+    if (table && Number(table.total) === backup.total && Number(table.tax) === backup.tax &&
+        Number(table.serviceCharge) === backup.service_charge && Array.isArray(visualItems) &&
+        table.items.length === visualItems.length &&
+        table.items.every((item, index) => {
+          const row = visualItems[index];
+          return row && item.description.toLowerCase() === String(row.description).trim().toLowerCase() &&
+            Number(item.amount) === row.amount && Number(item.quantity) === row.quantity;
+        })) {
+      const currency = asText(backup.currency) || readPrintedReceiptCurrency(text)?.currency;
+      if (currency && table.currency !== currency) return p;
+      const location = !currency && !table.currencyMentions?.length ? inferReceiptLocationCurrency(text) : null;
+      if (location) return {...table, currency: location.currency, currencySource: "receipt_location"};
+      // If the scan has no currency or location evidence, keep the amount
+      // editable and ask for confirmation before allocating the bill.
+      return currency || table.currencySource === "receipt_location" ? table : {
+        ...table, currencyWarning: table.currencyWarning || "Check the receipt currency.",
+      };
+    }
+    const measured = printedMeterCharge(p, text.split(/\r?\n/), backup);
+    if (measured) return measured;
+  }
   const printed = asText(backup.merchant_raw);
   // Only repair an incomplete basket. Preserve any already balanced interpretation.
   const visualTotal = asAmount(backup.total);

@@ -1,3 +1,4 @@
+import { summarizeMerchantText } from "./merchant-labels";
 import { pendingReceiptLines } from "../../shared/split-bill-experience";
 import type { ReceiptPreviewResult as Bill } from "./split-bill";
 import {
@@ -708,5 +709,347 @@ export function pairedMenuChoices(p: Bill, h?: Bill | null): Bill | null {
     requiresReview: true,
     itemAmountsNeedReview: true,
     confidence: Math.min(35, p.confidence),
+  };
+}
+
+// Keep the full store heading in receiptText. Use Clover’s established
+// display name only when the entire difference is a numeric branch suffix.
+export function receiptChainName(shop: string) {
+  const branch = /^(.{3,64}?) +#\d{2,8}$/.exec(shop);
+  if (!branch) return shop;
+  const brand = summarizeMerchantText(shop);
+  return brand.toLowerCase() === branch[1].toLowerCase() ? brand : shop;
+}
+
+// Counter-service checks often print the price beside a choice instead of
+// its parent meal in one transcript. Compare labels and prices in order,
+// independently of line breaks. Preserve repeated servings and choices.
+export function pairedMealBundles(p: Bill, h?: Bill | null): Bill | null {
+  if (
+    !h ||
+    !p.billDate ||
+    p.billDate !== h.billDate ||
+    !p.currency ||
+    p.currency !== h.currency ||
+    !p.total ||
+    (h.total && h.total !== p.total) ||
+    !p.subtotal ||
+    p.subtotal !== h.subtotal ||
+    !p.tax ||
+    p.tax !== h.tax ||
+    cents(p.tax) + cents(p.subtotal) !== cents(p.total) ||
+    [p, h].some(
+      (x) =>
+        x.currencyWarning ||
+        [x.tip, x.discount, x.serviceCharge, x.rounding].some(Number),
+    )
+  )
+    return null;
+  const a = readLocalReceiptOcrText(p.receiptText),
+    b = readLocalReceiptOcrText(h.receiptText);
+  if (!a || !b || a === b || !/^server:/im.test(a)) return null;
+  const norm = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f\s]/g, "")
+      .toLowerCase();
+  const similar = (x: string, y: string) => {
+    const l = norm(x),
+      r = norm(y);
+    return (
+      l === r ||
+      (l.length >= 9 &&
+        l.length === r.length &&
+        l.replace(/[a-z]/g, "") === r.replace(/[a-z]/g, "") &&
+        [...l].filter((c, i) => c !== r[i]).length === 1)
+    );
+  };
+  const read = (text: string, source: string) => {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(?:refund|void|change|discount|gratuity|tip|deposit|balance|partial)\b/i.test(
+        text,
+      )
+    )
+      return;
+    const evidence = readReceiptOpticalEvidence(source);
+    if (
+      receiptDateDisagreements(evidence).length ||
+      hasConflictingReceiptTotalReading(evidence)
+    )
+      return;
+    const rows = text
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const shops = rows
+      .slice(0, 5)
+      .filter((s) => /^[a-z][a-z '&.-]{3,45} #\d{2,8}$/i.test(s));
+    const start = rows.findIndex((s) => /^server:/i.test(s)),
+      end = rows.findIndex((s) => /^subtotal\b/i.test(s));
+    if (shops.length !== 1 || start < 1 || end <= start || end - start > 100)
+      return;
+    const names: string[] = [],
+      prices: string[] = [],
+      owners: number[] = [],
+      starts: number[] = [];
+    let group = 0;
+    for (const row of rows.slice(start + 1, end)) {
+      if (/^1 +[a-z]/i.test(row)) {
+        group++;
+        starts.push(names.length);
+      }
+      const label = row
+        .replace(/(?:^|\s)(\d+)[.,] *(\d\d)$/, (_, d, c) => {
+          owners.push(group);
+          prices.push(d + "." + c);
+          return "";
+        })
+        .trim();
+      if (label) names.push(label);
+    }
+    return {
+      shop: shops[0],
+      names,
+      prices,
+      owners,
+      starts,
+      summary: rows.slice(end),
+      evidence,
+    };
+  };
+  const l = read(a, p.receiptText),
+    r = read(b, h.receiptText);
+  if (
+    !l ||
+    !r ||
+    l.starts.join() !== r.starts.join() ||
+    l.owners.some((owner, i) => owner !== i + 1) ||
+    !similar(l.shop, r.shop) ||
+    l.names.length !== r.names.length ||
+    !l.names.every((s, i) => similar(s, r.names[i])) ||
+    l.prices.join("|") !== r.prices.join("|") ||
+    l.prices.length !== p.items.length ||
+    !l.prices.every((v, i) => cents(v) > 0 && v === p.items[i].amount) ||
+    l.prices.reduce((n, v) => n + cents(v), 0) !== cents(p.subtotal)
+  )
+    return null;
+  if (
+    l.shop !== r.shop &&
+    !l.evidence.some((x) => x.text === l.shop && (x.confidence ?? 0) >= 0.97)
+  )
+    return null;
+  for (const x of [l, r]) {
+    const summary = x.summary.join(" ");
+    if (
+      !summary
+        .toLowerCase()
+        .startsWith("subtotal " + p.subtotal + " tax " + p.tax + " ") ||
+      x.summary.filter((line) => /^(subtotal|tax)\b/i.test(line)).length !== 2
+    )
+      return null;
+  }
+  const total = l.summary.filter((s) => /^total /i.test(s)),
+    paid = l.summary.filter((s) => /^(?:visa|mastercard|amex) /i.test(s));
+  if (
+    total.length !== 1 ||
+    paid.length !== 1 ||
+    ![...total, ...paid].every((s) => s.split(/ +/)[1] === p.total)
+  )
+    return null;
+  // A truncated phone total is usable only as a prefix of the independently
+  // balanced payable. Reject conflicting tenders or extra total rows.
+  if (
+    [l, r].some(
+      (x) =>
+        x.summary.filter((row) =>
+          /^(?:[lt]otal|visa|mastercard|amex)\b/i.test(row),
+        ).length !== 2,
+    )
+  )
+    return null;
+  const tail = r.summary
+    .join("\n")
+    .match(/^(?:total|lotal|visa|mastercard|amex) +\d+\.\d{1,2}$/gim);
+  if (
+    !tail ||
+    tail.length !== 2 ||
+    !/^([lt]otal) /i.test(tail[0]) ||
+    !/^(visa|mastercard|amex) /i.test(tail[1]) ||
+    !tail.every((s) => p.total!.startsWith(s.split(/ +/)[1]))
+  )
+    return null;
+  const groups: { name: string; choices: string[] }[] = [];
+  for (const row of l.names) {
+    const m = /^1 +([a-z][a-z0-9 &'/-]{1,45})$/i.exec(row);
+    if (m) groups.push({ name: m[1], choices: [] });
+    else if (groups.length && /^[a-z][a-z0-9 &'/-]{1,45}$/i.test(row))
+      groups[groups.length - 1].choices.push(row);
+    else return null;
+  }
+  if (
+    groups.length !== l.prices.length ||
+    !groups.some((g) => g.choices.length >= 2)
+  )
+    return null;
+  const items = groups.map(({ name, choices }, i) => {
+    // Resolve an ounce suffix only when a repeated drink of the same size
+    // and price has the complementary O/0 or Z/2 reading.
+    const oz = /^(.+?) (\d{1,2}) ([O0][Z2])$/i.exec(name);
+    if (
+      oz &&
+      groups.some(
+        (g, j) =>
+          j !== i &&
+          l.prices[j] === l.prices[i] &&
+          g.name.startsWith(oz[1] + " " + oz[2] + " ") &&
+          / [O0][Z2]$/i.test(g.name) &&
+          (/Z$/i.test(g.name) || /Z$/i.test(name)),
+      )
+    )
+      name = oz[1] + " " + oz[2] + " OZ";
+    const description =
+      name +
+      (choices.length > 1
+        ? " (" + choices.join(", ") + ")"
+        : choices.length
+          ? " " + choices[0]
+          : "");
+    return { description, amount: l.prices[i] };
+  });
+  return {
+    ...p,
+    merchantName: receiptChainName(l.shop),
+    items,
+    deviceItemEvidence: h.receiptText,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(55, p.confidence),
+  };
+}
+
+// Abbreviated counter checks print TXTL (tax) and TOTL below the meal
+// choices. A detached price belongs to the preceding product. Never
+// charge again for a side without its own price.
+export function recoverCounterChoices(
+  p: Bill,
+  raw: string,
+  phone?: string,
+): Bill {
+  if (
+    !phone ||
+    p.total ||
+    p.currencyWarning ||
+    p.participants.length ||
+    p.splitAllocations.length ||
+    [p.tip, p.serviceCharge, p.rounding, p.discount].some(Number)
+  )
+    return p;
+  const a = readLocalReceiptOcrText(raw),
+    b = readLocalReceiptOcrText(phone);
+  if (!a || !b || a === b) return p;
+  function read(text: string) {
+    if (
+      classifyUnsettledPurchaseDocument(text) ||
+      /\b(refund|void|discount|deposit|balance|partial|tip)\b/i.test(text)
+    )
+      return;
+    const match =
+      /^TXTL\s+(\d+\.\d\d)\s+TOTL\s+(\d+\.\d\d)\s+CASH\s+(?:CHNG\s+)?(\d+\.\d\d)(?:\s+CHNG)?\s*$/im.exec(
+        text.trim(),
+      );
+    if (
+      !match ||
+      match.index + match[0].length !== text.trim().length ||
+      cents(match[3]) < cents(match[2])
+    )
+      return;
+    const rows = text
+      .trim()
+      .slice(0, match.index)
+      .trim()
+      .replace(/\r?\n(?=\d+\.\d\d$)/gm, " ")
+      .split(/\r?\n/);
+    const items: { name: string; amount: string; choices: string[] }[] = [];
+    for (const source of rows) {
+      const row = source.trim().replace(/^\d{1,3}p'? +/i, "");
+      const priced = /^1 +([#a-z][a-z\d# &'-]{2,50}) +(\d+\.\d\d)$/i.exec(row);
+      if (priced) {
+        items.push({ name: priced[1], amount: priced[2], choices: [] });
+        continue;
+      }
+      if (/\d+\.\d\d|\b(?:total|subtotal|tax|cash)\b/i.test(row)) return;
+      if (!items.length) continue;
+      if (/^(?:\d+ +)?1 +SUB FIXN$/i.test(row)) continue;
+      if (!/^[a-z][a-z &/'-]{1,35}$/i.test(row)) return;
+      items[items.length - 1].choices.push(row);
+    }
+    const sum = items.reduce((s, i) => s + cents(i.amount), 0);
+    if (
+      !items.some((i) => /^#\d+ /.test(i.name) && i.choices.length) ||
+      sum + cents(match[1]) !== cents(match[2])
+    )
+      return;
+    return {
+      items,
+      subtotal: (sum / 100).toFixed(2),
+      tax: match[1],
+      total: match[2],
+      cash: match[3],
+    };
+  }
+  const l = read(a),
+    r = read(b);
+  if (
+    !l ||
+    !r ||
+    l.items.length !== r.items.length ||
+    l.tax !== r.tax ||
+    l.total !== r.total ||
+    l.cash !== r.cash ||
+    (p.tax && p.tax !== l.tax)
+  )
+    return p;
+  const items = [];
+  for (const [j, x] of l.items.entries()) {
+    const y = r.items[j];
+    if (
+      x.amount !== y.amount ||
+      JSON.stringify(x.choices) !== JSON.stringify(y.choices)
+    )
+      return p;
+    if (x.name !== y.name) {
+      // A damaged letter is recoverable only from another identical meal
+      // with the same extension in both transcripts.
+      const diff = [...x.name].filter((c, i) => c !== y.name[i]);
+      if (
+        x.name.length !== y.name.length ||
+        diff.length !== 1 ||
+        !/[a-z]/i.test(diff[0]) ||
+        y.name[[...x.name].findIndex((c, i) => c !== y.name[i])] !== "#" ||
+        !l.items.some(
+          (z, k) =>
+            z.name === x.name &&
+            z.amount === x.amount &&
+            r.items[k].name === x.name,
+        )
+      )
+        return p;
+    }
+    items.push({
+      description: [x.name, ...x.choices].join(" · "),
+      amount: x.amount,
+    });
+  }
+  return {
+    ...p,
+    items,
+    subtotal: l.subtotal,
+    tax: l.tax,
+    total: l.total,
+    deviceItemEvidence: phone,
+    requiresReview: true,
+    itemAmountsNeedReview: true,
+    confidence: Math.min(p.confidence, 40),
   };
 }

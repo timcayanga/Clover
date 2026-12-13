@@ -769,6 +769,16 @@ export function adjustedBasket(
       compact,
     );
   if (!footer || footer[1] !== subtotal || footer[2] !== tax) return null;
+  // A reader can include the printed gratuity both in the item array and
+  // in the tip field. Remove that duplicate only when the printed footer,
+  // every purchase and the resulting payable all reconcile below.
+  const last = items.at(-1);
+  if (tip && !discount && !serviceCharge && last?.amount === tip &&
+      /^gratuity[.:]?$/i.test(last.description.trim()) &&
+      /^gratuity[.:]? +\$?\d+\.\d\d$/im.test(compact.slice(0,footer.index))) {
+    items = items.slice(0,-1);
+    if (!items.length) return null;
+  }
   const gross = items.reduce((sum, i) => sum + cents(i.amount ?? "NaN"), 0);
   const due = cents(subtotal) + cents(tax);
   let body = compact.slice(0, footer.index).trim();
@@ -819,7 +829,8 @@ export function adjustedBasket(
   } else return null;
   const prices = [...body.matchAll(/^.+? +\$?(\d+\.\d\d)$/gm)];
   if (prices.length !== items.length) return null;
-  const normalize = (s: string) => key(s).replace(/0/g, "o");
+  // A standalone dine-in marker can be omitted by the visual reader.
+  const normalize = (s: string) => key(s.replace(/\bdine in\b/gi,"")).replace(/0/g, "o");
   let cursor = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];

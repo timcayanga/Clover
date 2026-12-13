@@ -4357,11 +4357,12 @@ function AccountsPageContent() {
   return (
     <CloverShell
       active="accounts"
-      title="Accounts"
-      mobileLeadingAction={<CurrencySelector value={selectedCurrency} onChange={next => { const code = next.toLowerCase() === "all" ? "" : formatCurrencyCode(next); setSelectedCurrency(code); persistSelectedCurrency(selectedWorkspaceId, code); }} options={availableCurrencies} includeAllOption={availableCurrencies.length > 1} allLabel="All currencies" ariaLabel="Select account currency" showCurrencyCode showChevron={false} portalMenu menuAlignment="start" buttonClassName="accounts-mobile-currency-button" />}
+      title={mobileCreation ? "Add Account" : "Accounts"}
+      mobileBackAction={mobileCreation ? () => setAddOpen(false) : undefined}
+      mobileLeadingAction={mobileCreation ? undefined : <CurrencySelector value={selectedCurrency} onChange={next => { const code = next.toLowerCase() === "all" ? "" : formatCurrencyCode(next); setSelectedCurrency(code); persistSelectedCurrency(selectedWorkspaceId, code); }} options={availableCurrencies} includeAllOption={availableCurrencies.length > 1} allLabel="All currencies" ariaLabel="Select account currency" showCurrencyCode showChevron={false} portalMenu menuAlignment="start" buttonClassName="accounts-mobile-currency-button" />}
       desktopTitleAction={<ContextualAskClover context="accounts" planTier={planTier} />}
-      mobileTrailingAction={<><ContextualAskClover context="accounts" planTier={planTier} /><button className="icon-button" type="button" aria-label="Add account" onClick={openAddAccount}><ActionIcon name="plus" /></button></>}
-      actions={<div className="accounts-desktop-tools">{accountsShellActions}</div>}
+      mobileTrailingAction={<><ContextualAskClover context="accounts" planTier={planTier} />{!mobileCreation ? <button className="icon-button" type="button" aria-label="Add account" onClick={openAddAccount}><ActionIcon name="plus" /></button> : null}</>}
+      actions={mobileCreation ? undefined : <div className="accounts-desktop-tools">{accountsShellActions}</div>}
       >
       <div className="accounts-page">
         {selectedWorkspaceId ? <FinversePendingAccounts workspaceId={selectedWorkspaceId} /> : null}
@@ -4510,13 +4511,8 @@ function AccountsPageContent() {
               ) : (
                 accounts.length > 0 ? (
                   <EmptyDataCta
-                    eyebrow={selectedCurrency}
+                    eyebrow=""
                     title={`No ${formatCurrencySymbol(selectedCurrency)} accounts yet`}
-                    copy={`This view is focused on ${formatCurrencySymbol(selectedCurrency)} accounts only. Add or import one to compare balances here, or switch currencies to see the rest of your workspace.`}
-                    highlights={[
-                      "Keep each currency separate when you want a cleaner balance view.",
-                      "Import another statement to let Clover detect the matching account automatically.",
-                    ]}
                     accountHref="/accounts"
                     transactionHref="/transactions?manual=1"
                     actions={
@@ -4530,14 +4526,8 @@ function AccountsPageContent() {
                 ) : (
                   <EmptyDataCta
                     className="empty-state--illustrated"
-                    eyebrow="Accounts"
+                    eyebrow=""
                     title="Build your financial picture here"
-                    copy="This page becomes your account map. Add accounts, upload statements, and Clover organizes each balance into cards you can scan at a glance."
-                    highlights={[
-                      "Create manual accounts for cash, wallets, and balances you want to track today.",
-                      "Upload statements when you want Clover to populate cards for you.",
-                      "Open each card later to review account-specific transactions and details.",
-                    ]}
                     illustration="/assets/mascots/velvet-statement.webp"
                     illustrationAlt="A 3D Clover dashboard illustration"
                     importHref="/accounts?import=1"
@@ -4973,20 +4963,23 @@ function AccountsPageContent() {
             className="modal-card modal-card--wide accounts-add-modal glass"
             role={mobileCreation ? "region" : "dialog"}
             aria-modal={mobileCreation ? undefined : true}
-            aria-labelledby="add-account-title"
+            aria-label={mobileCreation ? "Add Account" : undefined}
+            aria-labelledby={mobileCreation ? undefined : "add-account-title"}
             ref={addRef}
             onClick={(event) => event.stopPropagation()}
           >
             <MobileSheetHandle onClose={() => setAddOpen(false)} />
-            <div className="modal-head">
-              <div>
-                <p className="eyebrow">Accounts</p>
-                <h4 id="add-account-title">Add account</h4>
+            {!mobileCreation ? (
+              <div className="modal-head">
+                <div>
+                  <p className="eyebrow">Accounts</p>
+                  <h4 id="add-account-title">Add account</h4>
+                </div>
+                <button className="icon-button" type="button" onClick={() => setAddOpen(false)} aria-label="Close add account">
+                  <InterfaceIcon name="close" />
+                </button>
               </div>
-              <button className="icon-button" type="button" onClick={() => setAddOpen(false)} aria-label="Close add account">
-                <InterfaceIcon name="close" />
-              </button>
-            </div>
+            ) : null}
 
             <AddEntryMethods key={selectedWorkspaceId} kind="accounts" workspaceId={selectedWorkspaceId} accounts={accounts} onUploadFiles={(files) => openImportFiles(files)} onboarding={Boolean(searchParams?.get("onboarding"))} initialMethod={searchParams?.get("finverse") || searchParams?.get("onboarding") === "connect" ? "connect" : "manual"} onAccountsSynced={() => loadWorkspaceData(selectedWorkspaceId, { silent: true, awaitHydration: true })}>
             <div className="accounts-add-grid">

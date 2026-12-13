@@ -7,7 +7,7 @@ import { manualTransactionCategoryId, manualTransactionName, manualTransactionPl
 import { useDraftCategorySuggestion } from "@/lib/use-draft-category-suggestion";
 import { CloverMascot } from "@/components/clover-mascot";
 import { getEntryMethodIconSrc } from "@/lib/entry-method-icons";
-import { TransactionReviewControls } from "@/components/transaction-review-controls";
+import { TransactionReviewContext, TransactionReviewControls } from "@/components/transaction-review-controls";
 import { mostUsedTransactionAccount } from "../../../shared/default-transaction-account";
 import { usePullRefresh } from "@/lib/pull-refresh";
 import { MobileSheetHandle } from "@/components/mobile-sheet-handle";
@@ -577,11 +577,6 @@ type TransactionConfidenceSignal = {
   label: string;
   value: number;
   note: string;
-};
-
-type TransactionReviewChip = {
-  label: string;
-  tone: "clear" | "warn" | "danger" | "neutral";
 };
 
 type MerchantRenameSuggestion = {
@@ -1684,18 +1679,6 @@ const normalizeMerchantGroupKey = (value: string) =>
 const summarizeTransactionMerchantText = (value: string, institution?: string | null) =>
   summarizeMerchantText(value, institution);
 
-const getConfidenceLabel = (value: number) => {
-  if (value >= 85) {
-    return "High";
-  }
-
-  if (value >= 65) {
-    return "Medium";
-  }
-
-  return "Low confidence";
-};
-
 const inferTransactionConfidenceSignals = (transaction: Transaction, warningReason: string | null): TransactionConfidenceSignal[] => {
   const source = transaction.source ?? "upload";
   const hasWarning = Boolean(warningReason);
@@ -1751,36 +1734,6 @@ const getTransactionConfidenceScore = (transaction: Transaction, warningReason: 
 };
 
 const getTransactionReviewReasonsForDisplay = (transaction: Transaction) => getTransactionReviewReasons(transaction);
-
-const getTransactionReviewChips = (transaction: Transaction, warningReason: string | null): TransactionReviewChip[] => {
-  const confidenceScore = getTransactionConfidenceScore(transaction, warningReason);
-  const reviewReasons = getTransactionReviewReasonsForDisplay(transaction);
-  const hasReviewSignal = reviewReasons.length > 0;
-
-  const chips: TransactionReviewChip[] = [];
-
-  if (confidenceScore >= 85 && !hasReviewSignal) {
-    chips.push({ label: "High confidence", tone: "clear" });
-  }
-
-  for (const reason of reviewReasons) {
-    const tone =
-      reason === "Review similar transaction"
-        ? "danger"
-        : reason === "Ignored from totals"
-          ? "neutral"
-          : reason === "Could not identify merchant"
-            ? "neutral"
-            : "warn";
-    chips.push({ label: reason, tone });
-  }
-
-  if (chips.length === 0) {
-    chips.push({ label: getConfidenceLabel(confidenceScore), tone: confidenceScore >= 85 ? "clear" : "neutral" });
-  }
-
-  return chips;
-};
 
 const summarizeTransactionChange = (before: Transaction, after: Transaction, accountNames: Map<string, string>, categoryNames: Map<string, string>) => {
   const changes: string[] = [];
@@ -2366,6 +2319,7 @@ function TransactionsPageContent() {
   const [detailDraft, setDetailDraft] = useState<TransactionDetailDraft | null>(null);
   const [detailTags, setDetailTags] = useState<string[]>([]);
   const [detailEditing, setDetailEditing] = useState(false);
+  const [detailEditField, setDetailEditField] = useState<string | null>(null);
   const [detailActionMenuOpen, setDetailActionMenuOpen] = useState(false);
   const [transactionDeleteConfirmOpen, setTransactionDeleteConfirmOpen] = useState(false);
   const [transactionSplitBillOpen, setTransactionSplitBillOpen] = useState(false);
@@ -5116,11 +5070,6 @@ function TransactionsPageContent() {
   const selectedTransactionConfidenceScore = selectedTransaction
     ? getTransactionConfidenceScore(selectedTransaction, selectedTransactionWarningReason)
     : null;
-  const selectedTransactionReviewChips = selectedTransaction
-    ? getTransactionReviewChips(selectedTransaction, selectedTransactionWarningReason)
-    : [];
-  const selectedTransactionPrimaryReviewChips = selectedTransactionReviewChips.filter((chip) => chip.label !== "High confidence");
-  const selectedTransactionConfidenceChips = selectedTransactionReviewChips.filter((chip) => chip.label === "High confidence");
   const getDisplayCategoryIdForTransaction = useCallback(
     (transaction: Transaction) => {
       const displayCategoryName = getDisplayCategoryNameForTransaction(transaction);
@@ -5328,6 +5277,7 @@ function TransactionsPageContent() {
     setSelectedTransaction(transaction);
     setDetailTags((transaction.tags ?? []).map((tag) => tag.name));
     setDetailEditing(false);
+    setDetailEditField(null);
     setDetailActionMenuOpen(false);
     setTransactionDeleteConfirmOpen(false);
     setTransactionSplitBillOpen(false);
@@ -5449,6 +5399,7 @@ function TransactionsPageContent() {
     setSelectedTransaction(null);
     setDetailDraft(null);
     setDetailEditing(false);
+    setDetailEditField(null);
     setDetailActionMenuOpen(false);
     setTransactionDeleteConfirmOpen(false);
     setTransactionSplitBillOpen(false);
@@ -5487,13 +5438,15 @@ function TransactionsPageContent() {
   }, [bulkDeleteConfirmOpen]);
 
   const beginDrawerEdit = (label: string) => {
-    setDetailTags((selectedTransaction?.tags ?? []).map((tag) => tag.name));
+    if (!detailEditing) setDetailTags((selectedTransaction?.tags ?? []).map((tag) => tag.name));
+    setDetailEditField(label);
     setDetailEditing(true);
     requestAnimationFrame(() => {
       const root = document.querySelector(".transaction-drawer");
-      root?.querySelectorAll("details").forEach((element) => { element.open = true; });
       const field = Array.from(root?.querySelectorAll("[data-detail-field]") ?? []).find((element) => element.getAttribute("data-detail-field") === label);
-      (field?.querySelector("input, textarea, button, select") as HTMLElement | null)?.focus();
+      const control = field?.querySelector<HTMLElement>(label === "Amount" ? "input" : "input, textarea, button, select");
+      control?.focus();
+      if ((label === "Account" || label === "Category") && control instanceof HTMLButtonElement) control.click();
     });
   };
 
@@ -5513,6 +5466,7 @@ function TransactionsPageContent() {
       }),
     });
     setDetailEditing(false);
+    setDetailEditField(null);
     setDetailActionMenuOpen(false);
   };
 
@@ -6989,6 +6943,7 @@ function TransactionsPageContent() {
         closeTransactionDetail();
       } else {
         setDetailEditing(false);
+        setDetailEditField(null);
         setMessage(
           categoryChange.categoryChanged
             ? buildTransactionCategoryUpdatedMessage({
@@ -7734,7 +7689,6 @@ function TransactionsPageContent() {
       <strong className="transactions-empty-state__title">
         No transactions yet
       </strong>
-      <p>Add a transaction or upload files to build your history.</p>
       <div className="transactions-empty-state__actions">
         <button className="button button-primary button-small transactions-action-button transactions-toolbar-add" type="button" onClick={() => void openManualAdd()} aria-label="Add transaction">
           <span className="button-icon" aria-hidden="true"><ActionIcon name="plus" /></span>
@@ -7853,7 +7807,8 @@ function TransactionsPageContent() {
   return (
     <CloverShell
       active="transactions"
-      title="Transactions"
+      title={mobileCreation ? "Add Transaction" : "Transactions"}
+      mobileBackAction={mobileCreation ? () => { if (!isSaving && !tableLocked) setManualOpen(false); } : undefined}
       desktopTitleAction={<ContextualAskClover context="transactions" planTier={planTier} />}
       mobileLeadingAction={
         <div className="transactions-mobile-leading-actions">
@@ -7861,8 +7816,8 @@ function TransactionsPageContent() {
         </div>
       }
 
-      mobileTrailingAction={<button className="icon-button" type="button" aria-label="Add transaction" onClick={() => void openManualAdd()}><ActionIcon name="plus" /></button>}
-      actions={transactionsShellActions}
+      mobileTrailingAction={mobileCreation ? undefined : <button className="icon-button" type="button" aria-label="Add transaction" onClick={() => void openManualAdd()}><ActionIcon name="plus" /></button>}
+      actions={mobileCreation ? undefined : transactionsShellActions}
     >
       {selectedWorkspaceId ? <FirstUseActivation key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} resultOnly /> : null}
       <ImportFileInput
@@ -8838,19 +8793,22 @@ function TransactionsPageContent() {
             style={manualModalStyle}
             role={mobileCreation ? "region" : "dialog"}
             aria-modal={mobileCreation ? undefined : true}
-            aria-labelledby="add-transaction-title"
+            aria-label={mobileCreation ? "Add Transaction" : undefined}
+            aria-labelledby={mobileCreation ? undefined : "add-transaction-title"}
             onClick={(event) => event.stopPropagation()}
           >
             <MobileSheetHandle onClose={() => setManualOpen(false)} disabled={isSaving || tableLocked} />
-            <div className="modal-head">
-              <div>
-                <p className="eyebrow">Transactions</p>
-                <h4 id="add-transaction-title">Add transaction</h4>
+            {!mobileCreation ? (
+              <div className="modal-head">
+                <div>
+                  <p className="eyebrow">Transactions</p>
+                  <h4 id="add-transaction-title">Add transaction</h4>
+                </div>
+                <button className="icon-button" type="button" onClick={() => { if (!isSaving && !tableLocked) setManualOpen(false); }} disabled={isSaving || tableLocked} aria-label="Close add transaction dialog">
+                  <InterfaceIcon name="close" />
+                </button>
               </div>
-              <button className="icon-button" type="button" onClick={() => { if (!isSaving && !tableLocked) setManualOpen(false); }} disabled={isSaving || tableLocked} aria-label="Close add transaction dialog">
-                <InterfaceIcon name="close" />
-              </button>
-            </div>
+            ) : null}
 
             {(
               <div className="transaction-creation-tabs" style={{ "--entry-tab-index": ["manual", "ask", "upload", "sync"].indexOf(creationTab) } as React.CSSProperties} role="tablist" aria-label="How to add transactions">
@@ -9303,7 +9261,7 @@ function TransactionsPageContent() {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="transaction-drawer__mobile-header"><button className="icon-button" type="button" aria-label="Back to transactions" onClick={closeTransactionDetail}><span aria-hidden="true">‹</span></button><h4>Transaction Details</h4><ContextualAskClover context="transactions" planTier={planTier} /></div>
-            <div className="modal-head transaction-drawer__head">
+            <div className={`modal-head transaction-drawer__head${detailEditing ? "" : " transaction-drawer__head--read-only"}`}>
               <div className="transaction-drawer__head-title">
                 <button
                   className="icon-button transaction-drawer__back-button"
@@ -9324,32 +9282,17 @@ function TransactionsPageContent() {
                   <button className="button button-ghost button-small" type="button" onClick={cancelTransactionDetailEdit} disabled={isSaving}>
                     Cancel
                   </button>
-                ) : (
-                  <button className="button button-secondary button-small transaction-drawer__edit-button" type="button" onClick={() => setDetailEditing(true)}>
-                    Edit
-                  </button>
-                )}
+                ) : null}
                 <button className="icon-button transaction-drawer__close-button" type="button" onClick={closeTransactionDetail} aria-label="Close transaction details"><InterfaceIcon name="close" /></button>
               </div>
             </div>
 
-            {selectedTransactionPrimaryReviewChips.length > 0 ? (
-              <div className="transaction-drawer-review-status" aria-label="Transaction review context">
-                {selectedTransactionPrimaryReviewChips.map((chip) => (
-                  <span
-                    key={chip.label}
-                    className={`transaction-drawer-review-status__chip transaction-drawer-review-status__chip--${chip.tone}`}
-                  >
-                    {chip.label}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+            <TransactionReviewContext reasons={selectedTransactionReviewReasons} />
 
               <div className="transaction-drawer-view">
                 <div className={`transaction-drawer-view__amount is-${detailDraft?.type ?? "debit"}`}>
-                  <span>{detailDraft?.type === "credit" ? "+" : detailDraft?.type === "transfer" ? "↔" : "−"}</span>
-                  <strong>{formatTransactionAmount(Number(detailDraft?.amount ?? selectedTransaction.amount), detailDraft?.currency ?? selectedTransaction.currency)}</strong>
+                  <CategoryBrandMark categoryName={detailSelectedCategory?.name ?? selectedTransaction.categoryName ?? "Other"} size={34} radius={11} />
+                  <strong className="transaction-detail-amount">{formatTransactionRecordAmount(detailDraft ?? selectedTransaction, "en-PH", "detail-total")}</strong>
                   <em>{detailDraft?.type === "credit" ? "Income" : detailDraft?.type === "transfer" ? "Transfer" : "Expense"}</em>
                 </div>
                 <TransactionConversion amount={detailDraft?.amount ?? selectedTransaction.amount} currency={detailDraft?.currency ?? selectedTransaction.currency} />
@@ -9361,9 +9304,9 @@ function TransactionsPageContent() {
                     ["Account", detailSelectedAccount ? formatTransactionAccountName(detailSelectedAccount) : selectedTransaction.accountName],
                     ["Category", detailSelectedCategory?.name ?? selectedTransaction.categoryName ?? "Other"],
                     ["Amount", formatTransactionRecordAmount(detailDraft ?? selectedTransaction, "en-PH")],
-                    ["Tags", (selectedTransaction.tags ?? []).map((tag) => tag.name).join(", ") || "Add tags"],
+                    ["Tags", (detailEditing ? detailTags : (selectedTransaction.tags ?? []).map((tag) => tag.name)).join(", ") || "Add tags"],
                     ["Notes", detailDraft?.description.trim() || "Add a note"],
-                  ].map(([label, value]) => <div key={label} data-detail-field={label}><dt>{label === "Account" && detailSelectedAccountBrand ? <><span className="transaction-detail-brand"><AccountBrandMark accountBrand={detailSelectedAccountBrand} label="" /></span><span>Account</span></> : label === "Category" ? <><CategoryBrandMark categoryName={detailSelectedCategory?.name ?? selectedTransaction.categoryName ?? "Other"} size={24} /><span>Category</span></> : <TransactionDetailLabel label={label} />}</dt><dd>{detailEditing ? (
+                  ].map(([label, value]) => <div key={label} data-detail-field={label}><dt>{label === "Account" && detailSelectedAccountBrand ? <><span className="transaction-detail-brand"><AccountBrandMark accountBrand={detailSelectedAccountBrand} label="" /></span><span>Account</span></> : label === "Category" ? <><CategoryBrandMark categoryName={detailSelectedCategory?.name ?? selectedTransaction.categoryName ?? "Other"} size={24} /><span>Category</span></> : <TransactionDetailLabel label={label} />}</dt><dd>{detailEditing && (!detailEditField || detailEditField === label) ? (
                     label === "Account" ? <TransactionAccountPicker accounts={transactionAccountPickerOptions} selectedId={detailDraft?.accountId ?? ""} onSelect={account => setDetailDraft(current => current ? {...current,accountId:account.id} : current)} ariaLabel="Choose transaction account" /> :
                     label === "Category" ? <TransactionCategoryPicker categories={categories} selectedId={detailDraft?.categoryId ?? otherCategoryId} onSelect={category => setDetailDraft(current => current ? {...current,categoryId:category.id} : current)} ariaLabel="Choose transaction category" /> :
                     label === "Type" ? <select aria-label="Transaction type" value={detailDraft?.type} onChange={event => setDetailDraft(current => current ? {...current,type:event.target.value as "credit" | "debit" | "transfer",isTransfer:event.target.value === "transfer"} : current)}>{amountTypeOptions.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select> :
@@ -9371,7 +9314,7 @@ function TransactionsPageContent() {
                     label === "Tags" ? <TransactionTagsEditor tags={detailTags} onChange={setDetailTags} suggestions={tagSuggestions} /> :
                     label === "Notes" ? <textarea aria-label="Notes" value={detailDraft?.description ?? ""} onChange={event => setDetailDraft(current => current ? {...current,description:event.target.value} : current)} /> :
                     <input aria-label={label} type={label === "Date" ? "date" : label === "Amount" ? "number" : "text"} step={label === "Amount" ? "0.01" : undefined} value={label === "Date" ? detailDraft?.date ?? todayIso : label === "Amount" ? detailDraft?.amount ?? "" : detailDraft?.merchantClean ?? ""} onChange={event => setDetailDraft(current => current ? {...current,[label === "Date" ? "date" : label === "Amount" ? "amount" : "merchantClean"]:event.target.value} : current)} />
-                  ) : <button type="button" onClick={() => beginDrawerEdit(label)}>{value}</button>}</dd></div>)}
+                  ) : <button className="transaction-detail-value" type="button" aria-label={`Edit ${label}: ${value}`} onClick={() => beginDrawerEdit(label)}>{value}</button>}</dd></div>)}
                 </dl>
                 <details className="transaction-line-items-accordion" open>
                   <summary>Line Items <span>{detailReceiptLineItems.length}</span></summary>
@@ -9412,7 +9355,6 @@ function TransactionsPageContent() {
                 isTransfer: selectedTransaction.isTransfer,
                 reviewStatus: "confirmed",
               }, "", "accepted")}
-              onEdit={() => beginDrawerEdit("Category")}
             />
 
             {detailEditing ? (
@@ -9486,14 +9428,6 @@ function TransactionsPageContent() {
                 <div className="transaction-drawer-more__row">
                   <span>Confidence score</span>
                   <span className="transaction-drawer-more__confidence">
-                    {selectedTransactionConfidenceChips.map((chip) => (
-                      <span
-                        key={chip.label}
-                        className={`transaction-drawer-review-status__chip transaction-drawer-review-status__chip--${chip.tone}`}
-                      >
-                        {chip.label}
-                      </span>
-                    ))}
                     <strong>{selectedTransactionConfidenceScore ?? 0}%</strong>
                   </span>
                 </div>
@@ -9512,11 +9446,6 @@ function TransactionsPageContent() {
                   <div className="transaction-drawer-more__row">
                     <span>Confidence score</span>
                     <span className="transaction-drawer-more__confidence">
-                      {selectedTransactionConfidenceChips.map((chip) => (
-                        <span key={chip.label} className={`transaction-drawer-review-status__chip transaction-drawer-review-status__chip--${chip.tone}`}>
-                          {chip.label}
-                        </span>
-                      ))}
                       <strong>{selectedTransactionConfidenceScore ?? 0}%</strong>
                     </span>
                   </div>

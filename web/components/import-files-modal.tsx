@@ -9,7 +9,7 @@ import { captureReceiptLocation, receiptLocationCountryLabel, type ReceiptCaptur
 import { ReceiptDraftEditor } from "./receipt-draft-editor";
 import { publishWorkspaceDataChange } from "@/lib/workspace-data-sync";
 import { requestAiConsent } from "./ai-consent";
-import { UploadSourceButtons } from "@/components/upload-source-buttons";
+import { UploadSecurityCopy, UploadSourceButtons } from "@/components/upload-source-buttons";
 import { PUBLIC_IMPORT_ACCEPT } from "@/lib/import-format-policies";
 
 import { InterfaceIcon } from "@/components/interface-icon";
@@ -8610,7 +8610,7 @@ export function ImportFilesModal({
     ) : (
     <div className="modal-backdrop modal-backdrop--import-fullscreen">
       <section
-        className="modal-card modal-card--wide accounts-import-modal glass"
+        className="modal-card modal-card--wide accounts-import-modal accounts-import-modal--chooser glass"
         ref={uploadDialogRef}
         role="dialog"
         aria-modal="true"
@@ -8620,8 +8620,7 @@ export function ImportFilesModal({
         <div className="accounts-import-modal__toolbar">
           <div className="accounts-import-modal__heading">
 
-            <h2>Add financial files</h2>
-            <p>Take a photo or choose statements, receipts, spreadsheets, and screenshots.</p>
+            <h2>Upload files</h2>
           </div>
           <button className="accounts-import-close" type="button" onClick={onClose} aria-label="Close upload files"><InterfaceIcon name="close" /></button>
         </div>
@@ -8670,16 +8669,26 @@ export function ImportFilesModal({
             capture="environment"
             onChange={handleInputChange}
           />
-          <strong>Drop files anywhere on this page</strong>
+          <p className="accounts-import-desktop-hint">Drop files here</p>
 
           <input ref={photoLibraryInputRef} className="hidden-file-input" type="file" accept="image/*" multiple onChange={handleInputChange} />
-          <UploadSourceButtons onFiles={openFilePicker} onCamera={() => cameraInputRef.current?.click()} onLibrary={() => photoLibraryInputRef.current?.click()} />
-          <button type="button" className="text-button" disabled={locationBusy}
-            onClick={() => { if (locationFix) { setLocationFix(null); setLocationNotice(""); } else void enableReceiptLocation(); }}>
-            {locationBusy ? "Finding country…" : locationFix ? `Next photo: ${receiptLocationCountryLabel(locationFix.countryCode)} · Clear` : "Use location for next receipt photo"}
-          </button>
-
-          {locationNotice ? <p role="status">{locationNotice}</p> : null}
+          <UploadSourceButtons
+            onFiles={openFilePicker}
+            onCamera={() => cameraInputRef.current?.click()}
+            onLibrary={() => photoLibraryInputRef.current?.click()}
+            photoSettings={(
+              <details className="upload-file-information">
+                <summary>{locationFix ? `Photo location: ${receiptLocationCountryLabel(locationFix.countryCode)}` : "Receipt photo settings"}</summary>
+                <div>
+                  <button type="button" className="text-button" disabled={locationBusy}
+                    onClick={() => { if (locationFix) { setLocationFix(null); setLocationNotice(""); } else void enableReceiptLocation(); }}>
+                    {locationBusy ? "Finding country…" : locationFix ? "Clear location" : "Use location for the next photo"}
+                  </button>
+                  {locationNotice ? <p role="status">{locationNotice}</p> : null}
+                </div>
+              </details>
+            )}
+          />
         </div>
 
         <div className="accounts-import-footer-copy">
@@ -8687,18 +8696,10 @@ export function ImportFilesModal({
           {message ? <p className="accounts-import-footer-copy__status">{message}</p> : null}
           {showWeeklyUploadPrivacyReminder ? (
             <p className="accounts-import-footer-copy__privacy">
-              Your upload is used to create your Clover records. Source files are marked for deletion after 72 hours,
-              and Clover never sells your data. <Link href="/privacy-policy#automation">Learn more</Link>
+              Uploads create your Clover records. Source files are marked for deletion after 72 hours. Clover never sells your data. <Link href="/privacy-policy#automation">Privacy policy</Link>
             </p>
           ) : null}
-          <p>
-            Accepted files: PDF, CSV, TSV, XLSX, XLS, XLSM, XLSB, ODS, JPG, JPEG, PNG, WEBP, HEIC, and HEIF.
-            <br />
-          </p>
-          <p className="accounts-import-footer-copy__security">Your files are protected with encrypted connections and restricted access. Clover never sells your data.</p>
-          <p>
-            Password-protected PDFs are supported.
-          </p>
+          <UploadSecurityCopy />
         </div>
 
         {showImportHelp ? (

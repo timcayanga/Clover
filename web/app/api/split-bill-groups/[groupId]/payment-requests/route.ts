@@ -7,6 +7,10 @@ import { splitBillRecordInclude } from "@/lib/split-bill-loaders";
 import { serializeSplitBillRecord } from "@/lib/split-bill";
 import { prisma } from "@/lib/prisma";
 import { getUserDisplayName } from "@/lib/user-display-name";
+import { paymentOptionBrand } from "@/lib/payment-option-brand";
+import { groupPaymentOption, groupPaymentOptionSelect } from "@/lib/group-payment-options";
+import { personKey } from "../../../../../../shared/split-debts";
+import { groupPaymentRequestPath } from "../../../../../../shared/payment-request-links";
 import {
   groupPaymentPeople,
   groupPaymentShares,
@@ -34,17 +38,6 @@ function isWriteConflict(error: unknown) {
     error.code === "P2034"
   );
 }
-
-const profileSelect = {
-  id: true,
-  label: true,
-  provider: true,
-  currency: true,
-  isDefault: true,
-  accountName: true,
-  accountNumber: true,
-  routingCode: true,
-} satisfies Prisma.SplitBillPaymentProfileSelect;
 
 async function loadPreview(
   db: Prisma.TransactionClient,
@@ -84,7 +77,16 @@ async function loadPreview(
   const profiles = await db.splitBillPaymentProfile.findMany({
     where: { userId: user.id },
     orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }, { id: "asc" }],
-    select: profileSelect,
+    select: {
+      id: true,
+      label: true,
+      provider: true,
+      currency: true,
+      isDefault: true,
+      accountName: true,
+      accountNumber: true,
+      routingCode: true,
+    },
   });
 
   const viewer = getUserDisplayName(user);
@@ -129,10 +131,18 @@ export async function GET(_request: Request, { params }: Params) {
     const preview = await loadPreview(prisma, user, groupId);
     if (!preview)
       return NextResponse.json({ error: "Group not found." }, { status: 404 });
+    const people = groupPaymentPeople(preview.shares);
+    const contacts = people.length ? await prisma.splitBillPerson.findMany({
+      where: { userId: user.id, avatarUrl: { not: null } },
+      select: { name: true, displayName: true, avatarUrl: true },
+    }) : [];
+    const avatarByName = new Map(contacts.filter(({ avatarUrl }) =>
+      avatarUrl && /^data:image\/(?:jpeg|png|webp);base64,/i.test(avatarUrl),
+    ).map((contact) => [personKey(contact.displayName || contact.name), contact.avatarUrl]));
     return NextResponse.json(
       {
         snapshot: preview.snapshot,
-        people: groupPaymentPeople(preview.shares),
+        people: people.map((person) => ({ ...person, avatarUrl: avatarByName.get(person.key) ?? null })),
         profiles: preview.profiles.map(
           ({ id, label, provider, currency, isDefault }) => ({
             id,
@@ -140,6 +150,7 @@ export async function GET(_request: Request, { params }: Params) {
             provider,
             currency,
             isDefault,
+            ...paymentOptionBrand(provider, label),
           }),
         ),
         hasAdjustedRequests: preview.hasAdjustedRequests,
@@ -161,7 +172,7 @@ export async function POST(request: Request, { params }: Params) {
     const input = bodySchema.parse(await request.json());
     const prepare = () =>
       prisma.$transaction(
-        async (tx): Promise<GroupPaymentMessage | null> => {
+        async (tx) => {
           // Individual requests acquire the same bill lock before reserving a share.
           // One ordering lets overlapping group requests retry without deadlocks.
           await tx.$queryRaw`SELECT id FROM "SplitBill" WHERE "groupId" = ${groupId} AND "userId" = ${user.id} ORDER BY id FOR UPDATE`;
@@ -187,7 +198,7 @@ export async function POST(request: Request, { params }: Params) {
             }
           >();
           for (const currency of currencies) {
-            const ids = [...new Set(input.methods[currency])].sort();
+            const ids = [...new Set(input.methods[currency] ?? [])].sort();
             const profiles = preview.profiles.filter(
               (profile) =>
                 ids.includes(profile.id) && profile.currency === currency,
@@ -216,6 +227,7 @@ export async function POST(request: Request, { params }: Params) {
           }
 
           const links = new Map<string, string[]>();
+          const requestsByPerson = new Map<string, string[]>();
           const newRequests: Prisma.SplitBillPaymentRequestCreateManyInput[] =
             [];
           for (const share of shares) {
@@ -226,6 +238,8 @@ export async function POST(request: Request, { params }: Params) {
               );
             const { paymentProfileId, additionalProfileIds } = paymentOptions;
             const paths = links.get(share.key) ?? [];
+            const requestIds = requestsByPerson.get(share.key) ?? [];
+            requestsByPerson.set(share.key, requestIds);
             for (const existing of share.reusable) {
               if (
                 existing.paymentProfileId !== paymentProfileId ||
@@ -235,12 +249,16 @@ export async function POST(request: Request, { params }: Params) {
                 paymentOptions.updateIds.push(existing.id);
               }
               paths.push(`/split-bill/request/${existing.shareToken}`);
+              requestIds.push(existing.id);
             }
 
             if (share.newCents > 0) {
               const amount = (share.newCents / 100).toFixed(2);
               const shareToken = randomUUID().replaceAll("-", "");
+              const id = randomUUID();
+              requestIds.push(id);
               newRequests.push({
+                id,
                 billId: share.billId,
                 recipientParticipantId: share.from,
                 payeeParticipantId: share.to,
@@ -270,10 +288,28 @@ export async function POST(request: Request, { params }: Params) {
           if (newRequests.length)
             await tx.splitBillPaymentRequest.createMany({ data: newRequests });
 
+          const paymentProfileIds = [...currencies].flatMap((currency) => input.methods[currency]);
+          const orderedProfileIds = [...new Set(paymentProfileIds)].sort();
+          const audience = people.map(({ key, name }) => ({ name, requestIds: (requestsByPerson.get(key) ?? []).sort() }));
+          const scopeKey = createHash("sha256")
+            .update(JSON.stringify([groupId, user.id, audience, orderedProfileIds]))
+            .digest("hex");
+          const shareLink = await tx.splitBillGroupPaymentShare.upsert({
+            where: { scopeKey },
+            create: {
+              scopeKey, groupId, userId: user.id, audience,
+              paymentProfileIds: orderedProfileIds,
+              token: `group_${randomUUID().replaceAll("-", "")}`,
+            },
+            update: {},
+            select: { token: true },
+          });
           return {
             group: preview.group.name,
             people,
             bankDetails: [...bankDetails],
+            groupPath: groupPaymentRequestPath(shareLink.token),
+            profileIds: orderedProfileIds,
             links: people.map(({ key, name }) => ({
               person: name,
               paths: links.get(key) ?? [],
@@ -289,7 +325,17 @@ export async function POST(request: Request, { params }: Params) {
     });
     if (!result)
       return NextResponse.json({ error: "Group not found." }, { status: 404 });
-    return NextResponse.json(result);
+    const { profileIds, ...message } = result;
+    const profiles = await prisma.splitBillPaymentProfile.findMany({
+      where: { id: { in: profileIds }, userId: user.id },
+      orderBy: [{ currency: "asc" }, { isDefault: "desc" }, { label: "asc" }],
+      select: groupPaymentOptionSelect,
+    });
+    const response: GroupPaymentMessage = {
+      ...message,
+      paymentOptions: await Promise.all(profiles.map(groupPaymentOption)),
+    };
+    return NextResponse.json(response, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof RequestChanged || isWriteConflict(error))
       return NextResponse.json(

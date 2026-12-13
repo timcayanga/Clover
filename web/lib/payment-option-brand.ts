@@ -13,7 +13,7 @@ export function paymentOptionBrand(provider: string, label: string) {
   return {
     brandLogoUrl: brand.logoSrc,
     brandPalette: {
-      colors: colors.length >= 2 ? colors : [brand.accent, brand.accent],
+      colors: [colors[0] ?? brand.accent, colors[1] ?? colors[0] ?? brand.accent, ...colors.slice(2)] as [string, string, ...string[]],
       foreground: brand.foreground,
     },
   };

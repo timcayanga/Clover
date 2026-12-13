@@ -28,6 +28,7 @@ type GroupBill = Parameters<typeof participantName>[0] & {
 export type GroupPaymentPerson = {
   key: string;
   name: string;
+  avatarUrl?: string | null;
   totals: { currency: string; cents: number }[];
 };
 
@@ -40,6 +41,8 @@ export type GroupPaymentPreview = {
     provider: string;
     currency: string;
     isDefault: boolean;
+    brandLogoUrl?: string | null;
+    brandPalette?: { colors: [string, string, ...string[]]; foreground: string };
   }[];
   hasAdjustedRequests: boolean;
 };
@@ -48,8 +51,71 @@ export type GroupPaymentMessage = {
   group: string;
   people: GroupPaymentPerson[];
   bankDetails: string[];
+  groupPath?: string;
+  paymentOptions?: GroupPaymentOption[];
   links: { person: string; paths: string[] }[];
 };
+
+export type GroupPaymentOption = GroupPaymentPreview["profiles"][number] & {
+  accountName: string | null;
+  accountNumber: string | null;
+  routingCode: string | null;
+  qrImageData: string | null;
+  qrPayload: string | null;
+};
+
+export type GroupPaymentBreakdown = {
+  group: string;
+  people: {
+    anchor: string;
+    name: string;
+    bills: {
+      billKey: string;
+      title: string;
+      currency: string;
+      amount: string;
+      status: string;
+      items: { description: string; amount: string }[];
+    }[];
+  }[];
+  paymentOptions: GroupPaymentOption[];
+};
+
+export function groupPaymentPersonAnchor(index: number) {
+  return `person-${index + 1}`;
+}
+
+export function groupPaymentTable(people: GroupPaymentBreakdown["people"]) {
+  const rows = new Map<string, {
+    key: string;
+    title: string;
+    items: Set<string>;
+    shares: Map<string, GroupPaymentBreakdown["people"][number]["bills"]>;
+  }>();
+  for (const person of people) {
+    for (const bill of person.bills) {
+      const row = rows.get(bill.billKey) ?? {
+        key: bill.billKey,
+        title: bill.title,
+        items: new Set<string>(),
+        shares: new Map(),
+      };
+      rows.set(bill.billKey, row);
+      for (const item of bill.items) row.items.add(item.description);
+      row.shares.set(person.anchor, [...(row.shares.get(person.anchor) ?? []), bill]);
+    }
+  }
+  return [...rows.values()];
+}
+
+export function groupOutstandingTotals(bills: GroupPaymentBreakdown["people"][number]["bills"]) {
+  const totals = new Map<string, number>();
+  for (const bill of bills) {
+    if (bill.status !== "requested") continue;
+    totals.set(bill.currency, (totals.get(bill.currency) ?? 0) + Math.round(Number(bill.amount) * 100));
+  }
+  return [...totals].map(([currency, cents]) => ({ currency, cents }));
+}
 
 const cents = (amount: number | string | { toString(): string }) =>
   Math.round(Number(amount.toString()) * 100);
@@ -160,6 +226,16 @@ export function groupPaymentMessage(
     (person) =>
       `${person.name} · ${person.totals.map((total) => format(total.cents / 100, total.currency)).join(" + ")}`,
   );
+  const sharedLink = request.groupPath ? new URL(request.groupPath, origin) : null;
+  if (sharedLink) {
+    return [
+      `Hi everyone! Here’s the split for ${request.group}:`,
+      rows.join("\n"),
+      `See the full breakdown and payment options here: ${sharedLink.href}`,
+      "Once you’ve sent your share, tap Paid next to your name on the page. Thanks!",
+    ].join("\n\n");
+  }
+
   const links = request.links.map(({ person, paths }) => {
     // Use the individual flow's multi-bill landing page for each person.
     const link =
@@ -180,7 +256,7 @@ export function groupPaymentMessage(
       : "",
     "You can check your breakdown and payment options below. Thanks!",
     links.join("\n"),
-    "Already paid? Let me know through your Clover link!",
+    "Once you’ve sent your share, open your link and tap I’ve paid. Thanks!",
   ]
     .filter(Boolean)
     .join("\n\n");

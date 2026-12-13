@@ -295,6 +295,9 @@ deps["./pending-split-bills"]=load("pending-split-bills");
 Object.assign(deps["../../shared/split-bill-experience"],{
   splitItemTotals:()=>({"0":88}),splitMethods:[{value:"equal",label:"Equally"}],
 });
+const product={};
+Function("exports",ts.transpileModule(source("../shared/receipt-product.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(product);
+deps["../../shared/receipt-product"]=product;
 deps["../../shared/conversational-split"]={};
 deps["./split-item-grid"]=load("split-item-grid");
 deps["./bill-autosave"]=load("bill-autosave");
