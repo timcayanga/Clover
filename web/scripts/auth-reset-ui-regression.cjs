@@ -13,7 +13,7 @@ const states=[],events=[],output={};
 const recovery=resetHelpers.createAuthResetRecovery(()=>clock);
 const clerk={id:undefined,supportedFirstFactors:[{strategy:'reset_password_email_code',emailAddressId:'verified-address-reference'}],
  create:async()=>{calls++;clerk.id='reset-a';return {};},
- prepareFirstFactor:async()=>{resends++;if(mode==='429')throw {status:429,retryAfter:120,errors:[{code:'too_many_requests'}]};if(mode==='504')throw {status:504};return {};},
+ prepareFirstFactor:async()=>{resends++;if(mode==='429')throw {status:429,retryAfter:120,errors:[{code:'too_many_requests'}]};if(mode==='504')throw {status:504,clerkTraceId:'550e8400-e29b-41d4-a716-446655440000'};return {};},
  attemptFirstFactor:async()=>({status:'needs_new_password'}),
 };
 vm.runInNewContext(compile('web/components/clerk-auth-screen.tsx')+'\nexports.Inner=ClerkAuthScreenInner;',{
@@ -55,6 +55,7 @@ const submit=()=>nodes().find(v=>v.type==='form').props.onSubmit({preventDefault
  assert(nodes().some(v=>v.type==='input'&&v.props.autoComplete==='one-time-code'));
  clock+=120_001;mode='504';await button('Resend code in 120s').props.onClick();await settle();
  assert.equal(resends,2);
+ assert(events.some(v=>v.stage==='reset_send_failed'&&v.status===504&&v.auth_request_id==='550e8400-e29b-41d4-a716-446655440000'),'Provider trace reaches the web failure event');
  assert(nodes().some(v=>v.type==='input'&&v.props.autoComplete==='one-time-code'),'Keep code entry after uncertain resend');
  nodes().find(v=>v.type==='input'&&v.props.autoComplete==='one-time-code').props.onChange({target:{value:'123456'}});
  await submit();

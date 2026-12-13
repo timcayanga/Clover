@@ -312,9 +312,10 @@ try {
   let uncertainSends=0;
   const uncertain=harness(false,false,false,'sign-in',undefined,{
     password: () => failures('compromised'),create: async () => ({error:null}),
-    resetPasswordEmailCode:{sendCode:async()=>{uncertainSends++;return {error:new ClerkAPIResponseError('fixture',{data:[],status:504})};},verifyCode:async()=>({error:null})},
+    resetPasswordEmailCode:{sendCode:async()=>{uncertainSends++;return {error:new ClerkAPIResponseError('fixture',{data:[],status:504,clerkTraceId:'550e8400-e29b-41d4-a716-446655440000'})};},verifyCode:async()=>({error:null})},
   });
   fill(uncertain,'compromised-fixture');await press(uncertain,'Sign In');await completeStep(uncertain,'Back to sign in');
+  assert.equal(uncertain.telemetry.find(event=>event.status===504)?.auth_request_id,'550e8400-e29b-41d4-a716-446655440000','Actual SDK error trace reaches the native failure event');
   find(uncertain,'label','Verification code').onChangeText('123456');await press(uncertain,'Continue');await completeStep(uncertain,'Back to sign in');
   assert(find(uncertain,'label','New password'));
   assert.equal(uncertainSends,1,'A late valid code can proceed without requesting a second email');

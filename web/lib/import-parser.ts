@@ -1175,12 +1175,21 @@ export const parseStructuredTransactionCsv = (
   fileType: string,
   context: ImportParseContext = {},
   skipMigrationAdapter = false
+): ParsedImportRow[] | null => parseStructuredTransactionCsvInternal(text, fileName, fileType, context, skipMigrationAdapter);
+
+const parseStructuredTransactionCsvInternal = (
+  text: string,
+  fileName: string,
+  fileType: string,
+  context: ImportParseContext,
+  skipMigrationAdapter: boolean,
+  sourceMigrationLabels = false
 ): ParsedImportRow[] | null => {
   const table = readStructuredDelimitedTable(text, fileName, fileType);
   if (!table) return null;
   if (!skipMigrationAdapter) {
     const migrationRows = parseAppMigrationTable(table, context, (canonical) =>
-      parseStructuredTransactionCsv(canonical, "migration.csv", "text/csv", context, true) ?? [],
+      parseStructuredTransactionCsvInternal(canonical, "migration.csv", "text/csv", context, true, true) ?? [],
       (value, currency) => readStructuredMoney({ ...table, headers: ["Amount", "Currency"], canonicalHeaders: ["amount", "currency"] }, [value, currency], "amount"));
     if (migrationRows) return migrationRows;
   }
@@ -1532,8 +1541,10 @@ export const parseStructuredTransactionCsv = (
       date: candidate.parsedDate.toISOString().slice(0, 10),
       amount: candidate.amountValue.toFixed(2),
       currency: candidate.currency,
-      merchantRaw: humanizeMerchantText(candidate.merchantRaw),
-      merchantClean: summarizeMerchantText(candidate.merchantRaw, candidate.institution),
+      // The migration adapter restores its reviewed source labels immediately.
+      // Keep every financial/review calculation above; avoid only discarded titles.
+      merchantRaw: sourceMigrationLabels ? candidate.merchantRaw : humanizeMerchantText(candidate.merchantRaw),
+      merchantClean: sourceMigrationLabels ? candidate.merchantRaw : summarizeMerchantText(candidate.merchantRaw, candidate.institution),
       description: candidate.description,
       categoryName,
       accountName: candidate.accountName || undefined,
