@@ -149,6 +149,8 @@ const BANK_ALIAS_MAP = new Map<string, string>(
 );
 
 const BANK_ALIAS_ENTRIES = Array.from(BANK_ALIAS_MAP.entries());
+// Normalize the constant search keys once; retain the original matching order.
+const BANK_PRIORITY_KEYS = BANK_PRIORITY.map((name) => ({ name, key: normalizeKey(name) }));
 
 export type BankSummaryItem = {
   bankName: string;
@@ -170,18 +172,19 @@ export const normalizeBankName = (value: string | null | undefined) => {
     return "Unknown";
   }
 
-  const alias = BANK_ALIAS_MAP.get(normalizeKey(trimmed));
+  const normalized = normalizeKey(trimmed);
+  const alias = BANK_ALIAS_MAP.get(normalized);
   if (alias) {
     return alias;
   }
 
   for (const [aliasKey, aliasValue] of BANK_ALIAS_ENTRIES) {
-    if (normalizeKey(trimmed).includes(aliasKey)) {
+    if (normalized.includes(aliasKey)) {
       return aliasValue;
     }
   }
 
-  const priorityMatch = BANK_PRIORITY.find((bankName) => normalizeKey(bankName) === normalizeKey(trimmed));
+  const priorityMatch = BANK_PRIORITY_KEYS.find((bank) => bank.key === normalized)?.name;
   if (priorityMatch) {
     return priorityMatch;
   }
@@ -208,7 +211,7 @@ export const inferBankNameFromText = (value: string | null | undefined) => {
     }
   }
 
-  const priorityMatch = BANK_PRIORITY.find((bankName) => normalized.includes(normalizeKey(bankName)));
+  const priorityMatch = BANK_PRIORITY_KEYS.find((bank) => normalized.includes(bank.key))?.name;
   if (priorityMatch) {
     return priorityMatch;
   }
@@ -220,13 +223,14 @@ export const getBankPriorityIndex = (bankName: string) => {
   const normalized = normalizeKey(bankName);
   const alias = BANK_ALIAS_MAP.get(normalized);
   if (alias) {
-    const aliasIndex = BANK_PRIORITY.findIndex((entry) => normalizeKey(entry) === normalizeKey(alias));
+    const aliasKey = normalizeKey(alias);
+    const aliasIndex = BANK_PRIORITY_KEYS.findIndex((entry) => entry.key === aliasKey);
     if (aliasIndex >= 0) {
       return aliasIndex;
     }
   }
 
-  return BANK_PRIORITY.findIndex((entry) => normalizeKey(entry) === normalized);
+  return BANK_PRIORITY_KEYS.findIndex((entry) => entry.key === normalized);
 };
 
 export const sortBanksByPriority = (banks: BankSummaryItem[]) =>

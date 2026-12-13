@@ -4,12 +4,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import * as XLSX from "xlsx";
-import { parseImportText } from "@/lib/import-parser";
+import { parseImportText, parseStructuredTransactionCsv } from "@/lib/import-parser";
 import { enrichParsedRowsWithTraining, resolveParsedTransactionCategoryName } from "@/lib/data-engine";
 import { decodeSpreadsheetWorkbookBytes } from "@/lib/spreadsheet-import.server";
 import { readAppMigration, createMigrationOverlapMatcher } from "@/lib/app-migration-import";
 import { persistMigrationTags } from "@/lib/app-migration-persistence";
 const parse = (text: string) => parseImportText(text, "export.csv", "text/csv", { currency: "PHP" });
+const benchmark = async (name: string, text: string) => {
+ const started=performance.now(),cpu=process.cpuUsage(),usage=process.resourceUsage();
+ const rows=parse(text),parsed=performance.now();
+ const ready=await enrichParsedRowsWithTraining({workspaceId:'offline-performance',rows});
+ const elapsed=performance.now()-started,used=process.cpuUsage(cpu),after=process.resourceUsage();
+ // Print before assertions so failures retain phase and scheduler evidence.
+ console.log('Migration benchmark diagnostics:',JSON.stringify({name,parseMs:Math.round(parsed-started),enrichMs:Math.round(performance.now()-parsed),totalMs:Math.round(elapsed),cpuMs:Math.round((used.user+used.system)/1000),involuntarySwitches:after.involuntaryContextSwitches-usage.involuntaryContextSwitches,majorPageFaults:after.majorPageFault-usage.majorPageFault,node:process.version,platform:process.platform}));
+ return {ready,elapsed};
+};
 const main = async () => {
  await runUploadFormatCoverageRegression();
  await runQifMigrationRegression();
@@ -63,9 +72,8 @@ const main = async () => {
    `Checking,2026-09-01,Shop ${i},(SPLIT 1 OF 2) Shirt,Living,Clothing,-30,0,Cleared,USD`,
    `Checking,2026-09-01,Shop ${i},(SPLIT 2 OF 2) Snacks,Living,Food,-20,0,Cleared,USD`,
  ].join('\n')).join('\n');
- const actualStart=performance.now();
- const actualLarge=await enrichParsedRowsWithTraining({workspaceId:'offline-actual-large',rows:parse(splitBenchmark)});
- const actualMs=Math.round(performance.now()-actualStart);
+ const {ready:actualLarge,elapsed:actualElapsed}=await benchmark('actual-9000',splitBenchmark);
+ const actualMs=Math.round(actualElapsed);
  assert.equal(actualLarge.length,6000);assert.equal(actualLarge.reduce((sum,r)=>sum+Number(r.amount),0),150000);
  assert(actualMs<10000,`Actual 9,000 source rows exceeded 10s: ${actualMs}`);
  console.log('Actual: 3,000 validated split groups (9,000 input / 6,000 saved rows):',actualMs,'ms');
@@ -179,6 +187,13 @@ const main = async () => {
  const ynabText = readFileSync("scripts/fixtures/app-migrations/ynab-register-synthetic.csv", "utf8");
  const monarchText = readFileSync("scripts/fixtures/app-migrations/monarch-transactions-synthetic.csv", "utf8");
  const ynab = parse(ynabText), monarch = parse(monarchText);
+ // Source payees are literal labels, even when Clover knows the merchant.
+ const sourceLabel=parse(ynabText.replace('Neighbourhood Market','POS JOLLIBEE 123'))[0];
+ assert.equal(sourceLabel.merchantRaw,'POS JOLLIBEE 123');
+ assert.equal(sourceLabel.merchantClean,'POS JOLLIBEE 123');
+ const genericLabel=parseStructuredTransactionCsv('Date,Description,Amount,Currency,Account,Category,Type\n2026-09-01,POS JOLLIBEE 123,-25,PHP,Cash,Food,Expense','generic.csv','text/csv')![0];
+ assert.equal(genericLabel.merchantRaw,'POS Jollibee 123');
+ assert.equal(genericLabel.merchantClean,'Jollibee','Ordinary CSVs retain merchant simplification');
  assert.equal(ynab.length, 7); assert.equal(monarch.length, 7);
  assert(ynab.every(r => readAppMigration(r.rawPayload)?.source === "ynab"));
  assert(monarch.every(r => readAppMigration(r.rawPayload)?.source === "monarch"));
@@ -234,8 +249,8 @@ const main = async () => {
  for(const source of ["ynab","monarch"]) {
    const text=source==="ynab" ? yh+"\n"+Array.from({length:10000},(_,i)=>yrow("2026-09-01").replace("Shop",`Shop ${i}`)).join("\n")
      : "Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Currency\n"+Array.from({length:10000},(_,i)=>`2026-09-01,Shop ${i},Food,Monarch,POS ${i},Receipt,-25,work,USD`).join("\n");
-   const start=performance.now();const ready=await enrichParsedRowsWithTraining({workspaceId:"offline-source-benchmark",rows:parse(text)});
-   sourceBenchmarks[source]=Math.round(performance.now()-start);
+   const {ready,elapsed}=await benchmark(`${source}-10000`,text);
+   sourceBenchmarks[source]=Math.round(elapsed);
    assert.equal(ready.length,10000);assert(ready.every(r=>r.amount==="25.00"&&r.type==="expense"&&r.currency==="USD"));
    assert(sourceBenchmarks[source]<10000,`${source} exceeded 10s: ${sourceBenchmarks[source]}`);
  }
@@ -253,7 +268,7 @@ const main = async () => {
  }
  const count=10000;
  const large=['Migration Source,Date,Description,Amount,Currency,Account,Type,Category', ...Array.from({length:count},(_,i)=>`spreadsheet,2026-09-01,Purchase ${i},125.50,PHP,Cash,Expense,My food`)].join('\n');
- const start=performance.now(); const rows=parse(large); const ready=await enrichParsedRowsWithTraining({workspaceId:'offline-performance',rows});const elapsed=performance.now()-start;
+ const {ready,elapsed}=await benchmark('spreadsheet-10000',large);
  assert.equal(ready.length,count);assert(ready.every(r=>r.amount==='125.50'&&r.categoryName==='My food'&&r.type==='expense'));
  assert(elapsed<10000, `10,000 deterministic migration rows exceeded 10s: ${elapsed}ms`);
  console.log(`PASS migrations: 8 CSV/workbook adapters plus QIF, official Bluecoins 9/9, fields/enrichment, workbook formats, invalid rows, duplicates, tags. 10,000 rows parsed+enriched in ${Math.round(elapsed)}ms.`);

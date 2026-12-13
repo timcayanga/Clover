@@ -1,0 +1,103 @@
+{
+  "baselineSource": "6c8ce5358",
+  "comparedToIntegratedSource": "1317be7cc332ab00a70ee98887d0f9b59f71d56a",
+  "financialEquivalence": {
+    "comparisons": 71,
+    "rows": 20247,
+    "bankComparisons": 249,
+    "networkCalls": 0,
+    "timings": [
+      {
+        "round": 0,
+        "name": "baseline",
+        "ms": 1971.9837919999998
+      },
+      {
+        "round": 0,
+        "name": "optimized",
+        "ms": 1091.3207080000002
+      },
+      {
+        "round": 1,
+        "name": "optimized",
+        "ms": 1153.0409170000003
+      },
+      {
+        "round": 1,
+        "name": "baseline",
+        "ms": 1930.5395420000004
+      },
+      {
+        "round": 2,
+        "name": "baseline",
+        "ms": 1883.4668330000004
+      },
+      {
+        "round": 2,
+        "name": "optimized",
+        "ms": 1106.153042
+      }
+    ]
+  },
+  "authSourceEquality": {
+    "shared/auth-reset-recovery.ts": {
+      "sha256": "4863761c7c9546ac202fe71657a8ed672a0e9a95e92b5a247b04f5c21c2dd269",
+      "matchesBuild94Source": true
+    },
+    "shared/auth-failure.ts": {
+      "sha256": "5db92568cb517fabde1a19787c03f54c8b366c552f742deb489b79efe19d3403",
+      "matchesBuild94Source": true
+    },
+    "mobile/app/auth.tsx": {
+      "sha256": "d91c5651b25e314ac82659ad3dcfc18a6aba6c1ef45547261a2133a045f34afd",
+      "matchesBuild94Source": true
+    },
+    "web/components/clerk-auth-screen.tsx": {
+      "sha256": "07a5aa14a8fb3ea8fb3caf91a094320b2c61892ce430a5d2d244937a41b95642",
+      "matchesBuild94Source": true
+    }
+  },
+  "packages": {
+    "ios": {
+      "artifactPath": "/Users/TimCayanga1/Documents/Clover/Releases/2026-12-12-integrated/build94/Clover-1.3.2-build94.ipa",
+      "artifactSha256": "249588027fa71c15936c3b81d0350c4b2ebe73317800e1aa2d5bd3c08d6ae41b",
+      "provenanceVerified": true,
+      "platform": "ios",
+      "version": "1.3.2",
+      "build": 94,
+      "appId": "ph.clover.app",
+      "nativeManifestVersionVerified": true,
+      "sourceCommit": "1317be7cc332ab00a70ee98887d0f9b59f71d56a",
+      "sourceFingerprint": "4d733a09dab22243a717ed3fe2ea6e38c48d007e4fae49abc7dc6f06a90296d8",
+      "apiUrl": "https://clover.ph"
+    },
+    "androidBundle": {
+      "artifactPath": "/Users/TimCayanga1/Documents/Clover/Releases/2026-12-12-integrated/build94/Clover-1.3.2-build94.aab",
+      "artifactSha256": "3c06b6c3ffb97cb2d2333f2fc26a57dd59dd1b87d8545a4ad4d01e0829d757f5",
+      "provenanceVerified": true,
+      "platform": "android",
+      "version": "1.3.2",
+      "build": 94,
+      "appId": "ph.clover.app",
+      "nativeManifestVersionVerified": false,
+      "sourceCommit": "1317be7cc332ab00a70ee98887d0f9b59f71d56a",
+      "sourceFingerprint": "4d733a09dab22243a717ed3fe2ea6e38c48d007e4fae49abc7dc6f06a90296d8",
+      "apiUrl": "https://clover.ph"
+    },
+    "playSignedApk": {
+      "artifactSha256": "78d1c40096185362d126f4eb06a608deef8643eacc4d3b61ceaebf96e2df2b4f",
+      "version": "1.3.2",
+      "build": 94,
+      "appId": "ph.clover.app",
+      "release": {
+        "sourceCommit": "1317be7cc332ab00a70ee98887d0f9b59f71d56a",
+        "sourceFingerprint": "4d733a09dab22243a717ed3fe2ea6e38c48d007e4fae49abc7dc6f06a90296d8",
+        "version": "1.3.2",
+        "build": 94,
+        "apiUrl": "https://clover.ph"
+      },
+      "nativeManifestVersionVerified": true
+    }
+  },
+  "retainedEvidence": "/Users/TimCayanga1/Documents/Clover Analytics Evidence/2026-12-13-priorities"
+}
