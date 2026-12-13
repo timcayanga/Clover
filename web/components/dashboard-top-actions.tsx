@@ -104,18 +104,20 @@ export function DashboardManualTransactionModal({
   accounts,
   initialAccountId,
   initialType = "debit",
+  initialEntry = "manual",
   onClose,
 }: DashboardTopActionsProps & {
   initialAccountId?: string;
   initialType?: ManualFormState["type"];
+  initialEntry?: "manual" | "upload" | "sync";
   onClose: () => void;
 }) {
   const router = useRouter();
   const initialAccount = accounts.find((account) => account.id === initialAccountId) ?? mostUsedTransactionAccount(accounts) ?? null;
   const [tableMode, setTableMode] = useState(false);
   const [tableLocked, setTableLocked] = useState(false);
-  const [entryTab, setEntryTab] = useState<"manual" | "ask" | "upload" | "sync">("manual");
-  const [syncVisited, setSyncVisited] = useState(false);
+  const [entryTab, setEntryTab] = useState<"manual" | "ask" | "upload" | "sync">(initialEntry);
+  const [syncVisited, setSyncVisited] = useState(initialEntry === "sync");
   const [askVisited, setAskVisited] = useState(false);
   const [isPro, setIsPro] = useState(false);
   const [entryUploadOpen, setEntryUploadOpen] = useState(false);

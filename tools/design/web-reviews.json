@@ -18,10 +18,10 @@
     "check": "Telemetry only. The new ready marker renders no visible UI."
   },
   "web/components/dashboard-page-content.tsx": {
-    "digest": "8637ce8f79a188886f114c156819e0c59dcf37330502ad28704dfa59348d66d1",
-    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=1241-59000",
-    "matchesDesign": true,
-    "check": "Home markup retains the existing balance layout. The added nonvisual marker waits for usable balance data."
+    "digest": "576e8c4758595bd5e77ccd9d2067fa42408ead083965920c547ca0b0abc86239",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
   },
   "web/app/split-bill/request/[token]/page.tsx": {
     "digest": "62257bb4e845a8b1ec6cb7a5d9c950e85a6933e71e8524ac626ceb3c15e645c3",
@@ -30,10 +30,10 @@
     "check": "Type-only route boundary. The default export is the identical PublicPaymentRequest component. No change to rendered elements, layout, assets or interactions."
   },
   "web/app/globals.css": {
-    "digest": "6fc7948ac5d31a2df5bfd5fe422b0925e6d3baef27ededec700827d99976ef75",
-    "check": "Integrated responsive transaction and upload styles from the Figma parity branch with the group-payment picker, identity and recipient CTA styles from split-group-share. Compared group message preview and transaction detail frame metadata. Combined runtime screenshots pending.",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4291-5219",
-    "matchesDesign": true
+    "digest": "578ace89502e90c37f383040194a0396da73016323ddcbc036124ce4b3f16675",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
   },
   "web/app/more/page.tsx": {
     "digest": "159fa021ae641ebd92bed6241c420c613ab8905a42babb7fb7535ed2a19946ed",
@@ -42,16 +42,16 @@
     "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
   },
   "web/components/clover-shell.tsx": {
-    "digest": "ec9b3f8187b67d03bf0163acb8240165d7a65d65724633b043a70520f292366b",
-    "frame": "https://www.figma.com/design/PVlqA8YoUwmUDRP3BfeeL1/?node-id=2465-12947",
-    "ownerRequest": "i think you need to take a drastic look at the mobile web build so that it matches the ios and android builds across all pages and flows and subtabs.",
-    "check": "The Reports frame and native header were reviewed. Browser fixtures verified the compact and wide headers use one Adviser and one filter control. Native navigation, desktop Investments Adviser ordering, and web navigation regressions passed."
+    "digest": "08906e657687ba0bad9a96e4bc95792ec9096243ec705e2bb46944d60e8a45d1",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
   },
   "web/components/home-feature-grid.tsx": {
-    "digest": "9faa649e9de425ee8a811d4f97bead6735d73744e0bde349670613852e6fc8cc",
-    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/Platform?node-id=4289-6111",
-    "matchesDesign": true,
-    "check": "Compared responsive Home, Menu, More and Settings source with the approved light and dark mockups. Verify deployment separately."
+    "digest": "7b4b4d9fc16716d17e8086ed4e9f7eab8b65b74c37aa41396f7588b1fc0b2fa8",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
   },
   "web/components/more-sign-out-button.tsx": {
     "digest": "13feee3654fdb70ea5208d1403ef47f32fe41ca3a63917e0c72e73a98ff8b691",
@@ -318,10 +318,10 @@
     "check": "Circles directory reference and source branch reviewed. Empty heading and creation actions remain. Circle membership, details and expense regressions passed."
   },
   "web/components/dashboard-top-actions.tsx": {
-    "digest": "eaaa382ef8c529875480fd75bc01413e3fcf02f66b1fc408e2ebf9432aa8e088",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-513957",
-    "ownerRequest": "Create Budget looks weird. no uniformity in field size, and it doesn't look the same like adding a transaction. no icons in the categories. remove \"only transactions in the categories are counted\". currency should have the flags.",
-    "check": "The transaction Add category block uses the same field wrapper as Budgeting and retains the existing Transactions labels, picker and suggestion. Manual entry regression passed."
+    "digest": "d2f19ac7130aa3af7e0f01784bbe783fd05f5600cca8edd2d9c8b994487de51c",
+    "frame": "https://www.figma.com/design/AxueeUiksrFSjsjGuxDg8O/?node-id=4289-6111",
+    "ownerRequest": "let’s remove the \"Quick Access\" statement, but keep the icons",
+    "check": "Compared source changes with compact and desktop Home references in light and dark. Compact shortcuts retain the freestanding grid, desktop uses its sidebar, and the common advice presentation handles sync and upload actions. Installed app behavior is unverified."
   },
   "web/components/entry-field.tsx": {
     "digest": "a20dde0f80ef0e2cf79cbdff70ff7c4272f299740f52b3a8f4ba78e2f5e78d89",
@@ -396,10 +396,10 @@
     "check": "The Figma Upload reference uses three stacked file source cards. Removed the legacy 768 px visibility rules so tablet browsers with photo capture keep the same choices. Desktop capability is handled in the shared picker."
   },
   "web/app/accounts/[accountId]/page.tsx": {
-    "digest": "67d551eb38114b3786ce97e2612911095ef4fe6e92a76379d7ea782784600ea2",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=2465-512338",
-    "ownerRequest": "amount style seems different. i don't know what \"Medium\" means and it shouldn't be displayed. not sure why each of the fields has a gray box and with the wrong font. it shouldn't be the case. there shouldn't be an Edit button",
-    "check": "Compared Manage Money light and dark Transaction Details nodes 2469:183013 and 2469:183509. The Account transaction drawer shares the warning-only review context. Account-specific editor geometry was outside this change."
+    "digest": "86e2bdf03e0a42084c901b7d381f18fd5abf14362badd57e34e6b7d7a6ad379a",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-3217",
+    "ownerRequest": "make sure everything in the Card is editable (name, card number, amount). remove the Edit button",
+    "check": "Compared source changes with the Account Details light and dark frames and their shared phone component. Name, masked identifier and balance controls retain the card surface. Installed app behavior is unverified."
   },
   "web/lib/receipt-checked-layout.ts": {
     "digest": "c704392ef12d170740c9cdcf88b20174b936fde65bd5e44ae893d6b1fd6946cd",
@@ -436,5 +436,23 @@
     "check": "Receipt OCR, region geometry or recognition weights behind the existing bill details and item grid. Source changes do not create a screen, draw interface elements or style transaction rows. Runtime data quality is tested separately.",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
     "matchesDesign": true
+  },
+  "web/components/financial-account-card.tsx": {
+    "digest": "041ddd2866f1f01b793ba6e66d15c0d53e9794d13b0d790855b1f679a5ab9069",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2465-3217",
+    "ownerRequest": "make sure everything in the Card is editable (name, card number, amount). remove the Edit button",
+    "check": "Compared source changes with the Account Details light and dark frames and their shared phone component. Name, masked identifier and balance controls retain the card surface. Installed app behavior is unverified."
+  },
+  "web/components/finverse-connect-button.tsx": {
+    "digest": "efced19a6a5166b0f7d7a998637aca7245df2ae3beb6d04db3ebaf9049205060",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2548-68189",
+    "ownerRequest": "if i click on a bank, then i should be immediately led to the Finverse screen rather than an intermediary Clover screen",
+    "check": "Compared source changes with the revised Finverse light and dark desktop and compact design. Link eligibility, provider handoff, recovery actions and error-code presentation. Real provider sign-in and a paid checkout are outside the automated regression."
+  },
+  "web/components/settings-plan-panel.tsx": {
+    "digest": "ef36c741bf2b2b4ddc08e326636bd550d8256d4b58cdbb7f6b3aa6a2d746fb10",
+    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2548-68189",
+    "ownerRequest": "if i click on a bank, then i should be immediately led to the Finverse screen rather than an intermediary Clover screen",
+    "check": "Compared source changes with the revised Finverse light and dark desktop and compact design. Link eligibility, provider handoff, recovery actions and error-code presentation. Real provider sign-in and a paid checkout are outside the automated regression."
   }
 }

@@ -35,7 +35,7 @@ const insightInput = { currency: "USD", hasRecentTransactionActivity: false, cat
 const advice = buildHomeAdviserInsights(insightInput);
 assert.deepEqual(advice.map(i => i.label), ["Spending eased", "Positive cash flow", "Recent review"]);
 assert.deepEqual(advice[0].parts, ["You spent ", { amount: 10, currency: "USD" }, " less than last week."]);
-assert.deepEqual(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactions: false, categorySpike: { name: "Food & Dining", delta: 600 }, paymentTitles: ["Rent"] }).map(i => i.label), ["Spending spike", "Upcoming payment", "Spending eased", "Add recent transactions"]);
+assert.deepEqual(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactions: false, categorySpike: { name: "Food & Dining", delta: 600 }, paymentTitles: ["Rent"] }).map(i => i.label), ["Spending spike", "Upcoming payment", "Spending eased", "Refresh your transactions"]);
 const warning = buildHomeAdviserInsights({ ...insightInput, hasRecentTransactionActivity: true, previousWeeklyExpense: 0, monthNet: -10, recentReviewCount: 1, weekly: { income: 0, expense: 20, transfer: 50 } });
 assert.equal(warning.length, 1);
 assert.equal(warning[0].tone, "warning");
@@ -47,8 +47,12 @@ console.log("Shared Home advice: priority, monetary privacy tokens, review suppr
 assert.ok(buildHomeAdviserInsights({ ...insightInput, paymentTitles: ["Rent"] }).find(i => i.label === "Upcoming payment")?.parts.includes("Rent is due in the next 7 days."));
 assert.ok(buildHomeAdviserInsights({ ...insightInput, paymentTitles: ["Rent", "Internet"] }).find(i => i.label === "Upcoming payment")?.parts.includes("Rent, Internet are due in the next 7 days."));
 
-assert.equal(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactionActivity: true }).some(i => i.kind === "reminder"), false);
-assert.equal(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactions: false, previousWeeklyExpense: 0, monthNet: 0 })[0]?.actionLabel, "Add a transaction");
+assert.equal(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactionActivity: true }).some(i => i.kind === "upload"), false);
+assert.equal(buildHomeAdviserInsights({ ...insightInput, hasRecentTransactions: false, previousWeeklyExpense: 0, monthNet: 0 })[0]?.actionLabel, "Upload files");
+
+const linkedInsights = buildHomeAdviserInsights({ ...insightInput, hasLinkedBank: true, hasRecentTransactionActivity: true });
+assert.equal(linkedInsights.find(i => i.kind === "sync")?.actionLabel, "Sync transactions");
+assert.ok(!linkedInsights.some(i => i.kind === "upload"));
 
 const importedReport = buildHomeAdviserInsights({...insightInput,reportEntries:5,importedEntries:4});
 assert.equal(importedReport.filter(i=>i.href.startsWith("/reports?")).length,1);

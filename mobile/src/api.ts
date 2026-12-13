@@ -9,7 +9,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
-    public data?: { current?: Record<string, unknown>; reconnectRequired?: boolean; code?: unknown },
+    public data?: { current?: Record<string, unknown>; reconnectRequired?: boolean; upgradeRequired?: boolean; code?: unknown },
   ) {
     super(message);
   }

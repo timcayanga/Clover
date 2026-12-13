@@ -18,6 +18,7 @@ type FinancialAccountCardProps = {
   editableAccountNumber?: string;
   editableAmount?: string;
   onNameCommit?: (value: string) => Promise<void> | void;
+  onAccountNumberClick?: () => void;
   onAccountNumberCommit?: (value: string) => Promise<void> | void;
   onAmountCommit?: (value: string) => Promise<void> | void;
   logoUrl?: string | null;
@@ -140,6 +141,7 @@ export function FinancialAccountCard({
   editableAmount,
   onNameCommit,
   onAccountNumberCommit,
+  onAccountNumberClick,
   onAmountCommit,
   logoUrl,
   onLogoCommit,
@@ -240,11 +242,15 @@ export function FinancialAccountCard({
           {onAccountNumberCommit && editableAccountNumber !== undefined ? (
             <InlineCardField
               value={editableAccountNumber}
-              displayValue={accountNumber ?? ""}
+              displayValue={accountNumber || "Add card number"}
               label={`Edit ${name} account number`}
               className="financial-account-card__number"
               onCommit={onAccountNumberCommit}
             />
+          ) : onAccountNumberClick ? (
+            <button className="financial-account-card__number financial-account-card__inline-button" type="button" aria-label={`Change ${name} card number`} onClick={(event) => { event.stopPropagation(); onAccountNumberClick(); }}>
+              {accountNumber || "Add card number"}
+            </button>
           ) : accountNumber ? (
             <span className="financial-account-card__number" title={accountNumber}>
               {accountNumber}

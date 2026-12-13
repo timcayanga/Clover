@@ -67787,3 +67787,21 @@ html[data-theme="dark"] .more-page .more-page__section { background: transparent
 .group-payment-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .group-payment-clover-cta > strong,
 .group-payment-confirm > span { flex-basis: 100%; }
+
+@media (min-width: 1101px) {
+  .home-product-access__nav { display: none; }
+}
+.dashboard-home__insight-strip-label { font-size: 14px; font-weight: 600; }
+.dashboard-home__insight-strip-copy { font-size: 13px; line-height: 1.5; }
+button.dashboard-home__insight-strip-action { background: none; border: 0; padding: 0; text-align: start; }
+.accounts-detail__header-reports { display: flex; justify-content: flex-end; }
+.accounts-detail__header-reports a { display: inline-flex; align-items: center; gap: 8px; }
+.accounts-detail__connection-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; width: 100%; }
+.accounts-detail__connection-row .accounts-detail__card-text-actions { margin: 0; width: auto; }
+.accounts-detail__connection-row .account-bank-link { width: auto; display: flex; flex-flow: row wrap; align-items: center; justify-content: center; gap: 8px; }
+.account-bank-link__message { flex-basis: 100%; }
+.finverse-connect__card-actions, .account-bank-link__actions { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.finverse-button-spinner { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: clover-finverse-spin .7s linear infinite; }
+@keyframes clover-finverse-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .finverse-button-spinner { animation: none; } }
+@media (max-width: 550px) { .accounts-detail__header-reports span { display: none; } }

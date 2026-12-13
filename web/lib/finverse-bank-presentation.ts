@@ -71,6 +71,6 @@ export function pendingBankAttempts<T extends PendingAttempt>(
       if ((!authorized || attempt.status === "error") && seenBanks.has(bankKey)) return [];
       seen.add(identity);
       seenBanks.add(bankKey);
-      return [{ id: attempt.id, workspaceId: attempt.workspaceId, name: bank.name || name, logoUrl: bank.logoUrl, status: attempt.status, createdAt: attempt.createdAt }];
+      return [{ id: attempt.id, workspaceId: attempt.workspaceId, institutionId: id, name: bank.name || name, logoUrl: bank.logoUrl, status: attempt.status, createdAt: attempt.createdAt }];
     });
 }

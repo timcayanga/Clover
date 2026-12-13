@@ -1,6 +1,6 @@
 import { withBankMonitoring, bindBankMonitoring, bankJourney, bankJourneyFailure, bankAttemptId } from "@/lib/bank-journey-monitor";
 import { recordBankLinkStage } from "@/lib/bank-link-journey";
-import { assertPlanQuota, PlanQuotaError } from "@/lib/plan-quota";
+import { PlanQuotaError } from "@/lib/plan-quota";
 import { getMobileRequestContext } from "@/lib/mobile-request-context";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
@@ -8,9 +8,10 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { assertWorkspaceAccess } from "@/lib/workspace-access";
-import { cachedFinverseBankName, createFinverseLink, getFinverseBanks, hashFinverseState, isFinverseEnabled } from "@/lib/finverse";
+import { cachedFinverseBankName, createFinverseLink, FinverseApiError, getFinverseBanks, hashFinverseState, isFinverseEnabled } from "@/lib/finverse";
 
 import { getProAccess } from "@/lib/pro-access";
+import { readBankLinkUsage } from "@/lib/bank-link-usage";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +24,28 @@ async function handlePost(request: Request) {
   let preparedConnectionId:string|undefined;
   try {
     const { userId } = await requireAuth();
-    const parsed = z.object({ workspaceId: z.string().min(1), institutionId: z.string().min(1).max(200).optional(), setup: z.literal(true).optional() }).strict().safeParse(await request.json().catch(() => null));
+    const parsed = z.object({ workspaceId: z.string().min(1), institutionId: z.string().min(1).max(200).optional(), setup: z.literal(true).optional(), repairConnectionId: z.string().min(1).optional() }).strict().safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Choose a Profile and bank." }, { status: 400 });
     const body = parsed.data;
     if (!body.workspaceId) return NextResponse.json({ error: "Workspace is required." }, { status: 400 });
     const workspace = await assertWorkspaceAccess(userId, body.workspaceId);
     const owner = await prisma.user.findUniqueOrThrow({ where: { id: workspace.userId }, select: { verified: true } });
     if (!owner.verified) return NextResponse.json({ error: "Verify your email before connecting a bank.", emailVerificationRequired: true }, { status: 403 });
-    if ((await getProAccess(workspace.userId)).planTier === "free") return NextResponse.json({ error: "Upgrade to Clover Plus or Pro to connect your banks.", upgradeRequired: true }, { status: 403 });
-    // Authorization may reconnect an already reserved account at a full allowance.
-    // Distinct-account slots are enforced atomically when accounts are selected.
+    const access = await getProAccess(workspace.userId);
+    if (access.planTier === "free") return NextResponse.json({ error: "Upgrade to Clover Plus or Pro to connect your banks.", upgradeRequired: true, code: "CLOVER_PLAN_REQUIRED" }, { status: 403 });
+    const repair = body.repairConnectionId ? await prisma.finverseConnection.findFirst({
+      where: { id: body.repairConnectionId, workspaceId: workspace.id, userId: workspace.userId, institutionId: body.institutionId,
+        disconnectRequestedAt: null, accountLinks: { some: { unlinkedAt: null, accountId: { not: null } } } },
+      select: { id: true },
+    }) : null;
+    const usage = await readBankLinkUsage(prisma, workspace.userId);
+    if (!repair && usage.limit !== null && usage.used >= usage.limit) {
+      const pro = access.planTier === "premium";
+      return NextResponse.json({
+        error: pro ? "You’ve reached your bank-link limit for this period. You can still sync linked accounts or upload a statement." : "Upgrade to Clover Pro to connect another bank account.",
+        upgradeRequired: !pro, upgradeTier: pro ? undefined : "premium", code: "CLOVER_BANK_ALLOWANCE_FULL",
+      }, { status: 403 });
+    }
     const state = (getMobileRequestContext() ? "native." : body.setup ? "setup." : "") + randomBytes(32).toString("base64url");
     const connection = await prisma.finverseConnection.create({
       data: {
@@ -52,11 +65,11 @@ async function handlePost(request: Request) {
     // Commit selection before any provider/catalog request; no callback is needed to retain attribution.
     await bankJourney('bank_selected','succeeded',{durable:true});
     await bankJourney('link_request','started',{durable:true});
-    const selectedBank = body.institutionId ? (await getFinverseBanks({ fresh: true })).banks.find(bank => bank.id === body.institutionId) : undefined;
+    const selectedBank = body.institutionId ? (await getFinverseBanks()).banks.find(bank => bank.id === body.institutionId) : undefined;
     if(body.institutionId&&!selectedBank){
       await bankJourney('bank_selection_validated','failed',{durable:true,error:{providerCode:'BANK_SELECTION_UNAVAILABLE'}});
       await prisma.finverseConnection.update({where:{id:connection.id},data:{status:'error',syncError:'The selected bank is no longer available.'}});
-      return NextResponse.json({error:'This bank is no longer available. Refresh the bank list.'},{status:400});
+      return NextResponse.json({error:'This bank is no longer available. Refresh the bank list.',code:'BANK_SELECTION_UNAVAILABLE'},{status:400});
     }
     if(selectedBank){
       await prisma.finverseConnection.update({where:{id:connection.id},data:{institutionName:selectedBank.name}});
@@ -82,6 +95,6 @@ async function handlePost(request: Request) {
     if (message === "FINVERSE_DISABLED") return NextResponse.json({ error: "Bank connections are not available yet." }, { status: 404 });
     if (message === "FINVERSE_NOT_CONFIGURED") return NextResponse.json({ error: "Bank connections are not configured yet." }, { status: 503 });
     console.error("Finverse link creation failed", error);
-    return NextResponse.json({ error: "Unable to open the secure bank connection." }, { status: 502 });
+    return NextResponse.json({ error: "Unable to open the secure bank connection.", code: error instanceof FinverseApiError ? error.providerCode ?? "FINVERSE_LINK_FAILED" : "CLOVER_LINK_FAILED", attemptId: bankAttemptId() }, { status: 502 });
   }
 }

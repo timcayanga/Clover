@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { HomeAddTransactionLink } from "./home-feature-grid";
+import { HomeTransactionSource } from "./home-feature-grid";
 import { HomePendingSplitBills } from "@/components/home-pending-split-bills";
 import { homeCurrencyScope } from "../../shared/home-currency-scope";
 import { HomeCurrencySelector } from "./home-currency-selector";
@@ -852,7 +852,7 @@ async function DashboardStream({
   // Let the balance and navigation stream before starting the review and recurring reads.
   async function HomeDetails() {
     try {
-      const [allPlannedPaymentSuggestions, outstandingReviewCount, recurringCommitments, hasCommitmentOccurrenceTable] = await Promise.all([
+      const [allPlannedPaymentSuggestions, outstandingReviewCount, recurringCommitments, hasCommitmentOccurrenceTable, linkedBank] = await Promise.all([
         getPlannedPaymentSuggestions(workspaceSummary.id).catch(() => []),
         prisma.transaction.count({ where: { AND: [buildReviewQueueWhere(workspaceSummary.id), ...(allCurrencies ? [] : [{ currency: selectedCurrency }])] } }),
         prisma.financialCommitment.findMany({
@@ -881,12 +881,13 @@ async function DashboardStream({
           take: 30,
         }).catch(() => []),
         hasCompatibleTable("FinancialCommitmentOccurrence").catch(() => false),
+        prisma.finverseAccountLink.findFirst({ where: { workspaceId: workspaceSummary.id, accountId: { not: null }, unlinkedAt: null, connection: { disconnectRequestedAt: null, status: { not: "disconnected" } } }, select: { id: true } }).catch(() => null),
       ]);
       const nextSevenDays = new Date(now);
       nextSevenDays.setDate(nextSevenDays.getDate() + 7);
       const plannedPaymentSuggestions = allPlannedPaymentSuggestions.filter(s => allCurrencies || s.currency === selectedCurrency);
       const plannedPaymentsDueSoon = plannedPaymentSuggestions.filter(
-        (suggestion) => suggestion.dueDate && new Date(suggestion.dueDate) <= nextSevenDays
+        (suggestion) => suggestion.dueDate && new Date(suggestion.dueDate) >= todayStart && new Date(suggestion.dueDate) <= nextSevenDays
       );
       const recurringSuggestions = plannedPaymentSuggestions.filter(
         (suggestion) => suggestion.sourceKind === "recurring_transaction" || suggestion.sourceKind === "installment"
@@ -903,10 +904,10 @@ async function DashboardStream({
             now,
           }),
         }))
-        .filter((entry): entry is typeof entry & { dueDate: Date } => Boolean(entry.dueDate))
+        .filter((entry): entry is typeof entry & { dueDate: Date } => Boolean(entry.dueDate && toCommitmentOccurrenceKey(entry.dueDate) >= toCommitmentOccurrenceKey(todayStart)))
         .filter(({ commitment, dueDate }) => isWithinRecurringTerm({ recurrence: commitment.recurrence, tracking: parseRecurringTracking(commitment.tracking) }, dueDate, commitment.dueDate ?? commitment.nextDueDate ?? dueDate))
         .sort((left, right) => left.dueDate.getTime() - right.dueDate.getTime())
-        .slice(0, 4);
+        .slice(0, 3);
       const completedOccurrences = hasCommitmentOccurrenceTable && recurringPaymentOccurrences.length > 0
         ? await prisma.financialCommitmentOccurrence.findMany({
             where: {
@@ -967,7 +968,8 @@ async function DashboardStream({
         reportEntries: currentThirtyDayTransactions.length,
         importedEntries: currentThirtyDayTransactions.filter(t => t.importFileId).length,
         currency: displayCurrency,
-        hasRecentTransactionActivity: Boolean(recentEntry) || currentSevenDayTransactions.length > 0,
+        hasRecentTransactionActivity: currentThirtyDayTransactions.length > 0,
+        hasLinkedBank: Boolean(linkedBank),
         categorySpike: categorySpike ?? null,
         paymentTitles: plannedPaymentsDueSoon.map((payment) => payment.title),
         recurringCount: recurringSuggestionCount,
@@ -977,8 +979,7 @@ async function DashboardStream({
         hasRecentTransactions: currentSevenDayTransactions.length > 0,
         recentReviewCount: reviewAttentionCount,
       });
-      const homeReminder = insightItems.find(item => item.kind === "reminder");
-      const homeInsights = insightItems.filter(item => item.kind !== "reminder");
+      const homeInsights = insightItems;
       return <>
         <article className="dashboard-home__insight-strip glass" aria-label="Home Ask Clover">
           <p className="eyebrow">Ask Clover</p>
@@ -991,7 +992,7 @@ async function DashboardStream({
                     <span>{item.label}</span>
                   </div>
                   <span className="dashboard-home__insight-strip-copy">{item.parts.map((part, index) => typeof part === "string" ? part : <HomeSensitiveAmount key={index} value={formatCurrency(part.amount)} currency={part.currency} />)}</span>
-                  {item.href && item.actionLabel ? (
+                  {item.kind ? <HomeTransactionSource entry={item.kind} label={item.actionLabel} /> : item.href && item.actionLabel ? (
                     <Link className="dashboard-home__insight-strip-action" href={item.href}>
                       {item.actionLabel}
                     </Link>
@@ -1006,11 +1007,6 @@ async function DashboardStream({
             </div>
           )}
           {homeInsights.length > 1 ? <small className="dashboard-home__insight-swipe-hint">Swipe left or right for more advice</small> : null}
-          {homeReminder ? <div className="dashboard-home__activity-reminder">
-            <strong>{homeReminder.emoji} {homeReminder.label}</strong>
-            <span>{homeReminder.parts.join("")}</span>
-            <HomeAddTransactionLink />
-          </div> : null}
         </article>
 
         <HomeNextSteps

@@ -29,12 +29,13 @@ const callbackValues = async (request: Request) => {
   return { code: url.searchParams.get("code") ?? "", state: url.searchParams.get("state") ?? "", error: url.searchParams.get("error") ?? "" };
 };
 
-const redirectToAccounts = (status: string, connectionId?: string, native = false, workspaceId?: string, setup = false) => {
+const redirectToAccounts = (status: string, connectionId?: string, native = false, workspaceId?: string, setup = false, errorCode?: string) => {
   const configured = getFinverseConfig().redirectUri;
   const url = native ? new URL("clover://accounts") : new URL(setup ? "/accounts/link" : "/accounts", new URL(configured).origin);
   if (workspaceId) url.searchParams.set("finverseWorkspace", workspaceId);
   url.searchParams.set("finverse", status);
   if (connectionId) url.searchParams.set("finverseConnection", connectionId);
+  if (errorCode && /^[A-Z][A-Z0-9_]{1,79}$/.test(errorCode)) url.searchParams.set("finverseError", errorCode);
   return NextResponse.redirect(url, { status: 303, headers: corsHeaders });
 };
 
@@ -79,12 +80,12 @@ const handleCallback = async (request: Request) => {
       });
       if (claimed.count !== 1) return redirectToAccounts("invalid_callback");
       // Refresh retains the same login identity/token. The sync endpoint checks provider readiness.
-      return redirectToAccounts(error ? "error" : "connected", connection.id, native, connection.workspaceId, setup);
+      return redirectToAccounts(error ? "error" : "connected", connection.id, native, connection.workspaceId, setup, error.toUpperCase());
     }
     // Claim the one-time callback before exchanging credentials (including concurrent replays).
     const claimed = await prisma.finverseConnection.updateMany({ where: { id: connection.id, status: "link_pending", stateExpiresAt: { gt: new Date() } }, data: { status: error ? "error" : code ? "authorizing" : "cancelled", stateExpiresAt: new Date(0) } });
     if (claimed.count !== 1) return redirectToAccounts("invalid_callback");
-    if (error) { await recordBankLinkStage(connection.id, "failed"); return redirectToAccounts("error", connection.id, native, connection.workspaceId, setup); }
+    if (error) { await recordBankLinkStage(connection.id, "failed"); return redirectToAccounts("error", connection.id, native, connection.workspaceId, setup, error.toUpperCase()); }
     if (!code) { await recordBankLinkStage(connection.id, "cancelled"); return redirectToAccounts("cancelled", connection.id, native, connection.workspaceId, setup); }
     const token = await exchangeFinverseCode(code);
     const config = getFinverseConfig();
