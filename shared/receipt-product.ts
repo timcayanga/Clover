@@ -460,3 +460,14 @@ export function printedIndentedProduct(
   }
   return key(description) === key(expected) ? expected : label;
 }
+
+// Show a count in the existing editable name cell. The amount already
+// represents the extended price, so never multiply it again.
+export function countedDescription(row: Source, showSingle = false) {
+  const q = row.quantity;
+  if (typeof q !== "number" || !Number.isSafeInteger(q) || q < (showSingle ? 1 : 2) ||
+      q > 9999 || typeof row.unitPrice !== "string" || !(cents(row.unitPrice)>0) ||
+      q*cents(row.unitPrice)!==cents(row.amount) || pricedProduct(row) ||
+      /^\d+\s*[×x*]\s+/i.test(row.description)) return row.description;
+  return q+" × "+row.description;
+}

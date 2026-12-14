@@ -1,7 +1,7 @@
 import { preserveReceiptSections, type SectionEvidence } from "../../../shared/receipt-section-evidence";
 import { repeatedReceiptBrand } from "../../../shared/receipt-printed-brand";
 import {retainPrintedBundle} from "../../../shared/receipt-printed-bundle";
-import { printedUnits, printedCountLabel, printedWrappedCount, printedIndentedProduct } from "../../../shared/receipt-product";
+import { countedDescription, printedUnits, printedCountLabel, printedWrappedCount, printedIndentedProduct } from "../../../shared/receipt-product";
 import { NATIVE_UPLOAD_PART_SIZE } from "../../../shared/native-upload";
 import {
   reconcilePrintedLabels, receiptMetadataLine, receiptNonMerchantText, receiptBoilerplate, isPricedItemTitle, printedFreeItem, freeItemsMatchSource,
@@ -76,6 +76,7 @@ export type PendingBill = ReceiptSeed & {
   deferred?: Preview;
   devicePreview?: Preview;
   inferredFee?: boolean;
+  inferredTotal?: boolean;
   retainedBreakdown?: boolean;
   peopleEdited?: boolean;
   approved?: boolean;
@@ -251,6 +252,7 @@ export function issue(row: PendingBill) {
 function needsReceiptConfirmation(row: PendingBill) {
   if (row.approved) return false;
   const remote = row.remote?.preview;
+  if (row.inferredTotal) return true;
   if (remote?.invoiceSuggestion || row.devicePreview?.invoiceSuggestion) return true;
   // A balanced phone table alone does not establish currency or sale date.
   if (!row.devicePreview?.deviceCardTable) return false;
@@ -306,7 +308,7 @@ function plausibleScanDate(value: string | null, upload: string) {
     time <= Date.parse(upload.slice(0, 10)) + 86400000 ? day : undefined;
 }
 
-function merge(row: PendingBill, p: Preview): PendingBill {
+export function merge(row: PendingBill, p: Preview): PendingBill {
   p = preserveReceiptSections(p, row.devicePreview);
   // A later scan can mistake an address or invoice number for a price.
   // Keep the local invoice and any edits unless the incoming table explains
@@ -346,7 +348,17 @@ function merge(row: PendingBill, p: Preview): PendingBill {
   }
   const old = row.fields;
   const edited = row.edited;
-  const total = edited.total ? old.total : p.total || old.total;
+  // A missing payable can be reconstructed from a printed subtotal and
+  // explicit fees. Do not turn a partial or disputed basket into a bill.
+  const subtotal = items.filter(i => !/^service (charge|fee)$/i.test(i.description))
+    .reduce((n,i)=>n+cents(i.amount),0);
+  const inferredTotal = !edited.items && !edited.total && !old.total && !p.total &&
+    !evidence && !incomplete && !p.currencyWarning && !p.discount && !p.tax && !p.tip &&
+    !p.rounding && !p.invoiceSuggestion && !p.reviewOnlyItems?.length &&
+    items.length > 0 && items.every(i=>positive(i.amount)) &&
+    positive(p.subtotal ?? "") && subtotal === cents(p.subtotal ?? "")
+      ? (items.reduce((n,i)=>n+cents(i.amount),0)/100).toFixed(2) : "";
+  const total = edited.total ? old.total : p.total || old.total || inferredTotal;
   const text = [
     row.evidence?.primary?.text,
     row.evidence?.witness?.text,
@@ -511,9 +523,21 @@ function merge(row: PendingBill, p: Preview): PendingBill {
       });
     }
   }
+  if (!edited.items && !edited.total && !edited.currency && !p.invoiceSuggestion) {
+    const preview = keep || retain ? row.devicePreview : p;
+    if (preview && fields.currency === preview.currency) {
+      fields.items = fields.items.map((item,index) => {
+        const raw = preview.items[index];
+        if (!raw || raw.description !== item.description || raw.amount !== item.amount) return item;
+        const description = countedDescription({...raw,amount:item.amount}, !!preview.sectionEvidence?.items || !!row.devicePreview?.sectionEvidence?.items);
+        return description === item.description ? item : {...item,description};
+      });
+    }
+  }
   return {
     ...row,
     fields,
+    inferredTotal: !!inferredTotal || (row.inferredTotal && !p.total),
     retainedBreakdown: keep || row.retainedBreakdown,
     inferredFee: retain || keep ? row.inferredFee : fixed.inferredFee,
   };
@@ -525,7 +549,8 @@ export function saveBody(row: PendingBill) {
   const { preview: p, attemptId, receiptStorageKey } = row.remote!;
   const { title, total, currency, date, items } = row.fields;
   const transcript = printedText(p.receiptText) || "";
-  const sourceItems = (p.items.length ? p.items : (p.reviewOnlyItems ?? []))
+  const detail = preserveReceiptSections(p, row.devicePreview);
+  const sourceItems = (detail.items.length ? detail.items : (p.reviewOnlyItems ?? []))
     .map((item) => {
       const quantity = "quantity" in item ? item.quantity : null;
       const unitPrice = "unitPrice" in item ? item.unitPrice : null;

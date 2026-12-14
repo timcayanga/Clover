@@ -1,3 +1,4 @@
+import { serviceTable, repeatedServiceMerchant } from "../../shared/receipt-service-table";
 import { countedCashRegister, pesoSkuLines, pesoCashSettlement, printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
@@ -343,6 +344,18 @@ export function singleReadReceiptPreview(source: string, currency: string) {
     confidence:reconciled && !dateUncertain && !damagedTable ? preview.confidence : Math.min(45, preview.confidence),
     requiresReview:Boolean(preview.requiresReview || preTaxProof || !reconciled || dateUncertain || !preview.merchantName),
     receiptText:source };
+  const table = result.currency === "PHP" && !result.currencyWarning && !result.invoiceSuggestion &&
+    !result.discount && !result.tip && !result.rounding && !result.participants.length &&
+    !result.splitAllocations.length && !result.disputedSaleDate && !hasConflictingCashSettlement(text)
+    ? serviceTable(lines) : undefined;
+  if (table && (!result.total || Number(result.total) === Number(table.total))) {
+    // The table already includes the fee and VAT-inclusive extensions.
+    const merchantName = repeatedServiceMerchant(lines,result.merchantName);
+    return {...result, merchantName, items:table.items, total:table.total, billDate:table.date,
+      sectionEvidence:{currency:"PHP",merchant:merchantName !== result.merchantName ? merchantName ?? undefined : undefined,date:table.date,total:table.total,items:table.items},
+      serviceCharge:null,tax:null,reviewOnlyItems:undefined,checkedLayout:"reconciled" as const,
+      requiresReview:true,itemAmountsNeedReview:true,confidence:Math.min(60,result.confidence)};
+  }
   // Registration validity ranges printed below the tax breakdown do not date
   // the sale. Retain the optical text and any independent purchase timestamp.
   if (result.currency === "PHP" && /^sales invoice$/im.test(text)) {
