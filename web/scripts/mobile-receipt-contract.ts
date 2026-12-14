@@ -170,6 +170,7 @@ async function checkScanDate(billDate: string, expected: string) {
     const legacyLine = { ...pair, separateProduct: false };
     assert.equal(separateProducts([legacyLine], [pair], "")[0].productName, undefined);
     const payload = mobileSplitBillPayload(parsed);
+    assert.equal(receiptLabels(payload.rawPayload)("Coffee","100.00"),"2 × Coffee");
     assert.deepEqual(
       payload.items.map((i) => [i.description, i.amount]),
       [

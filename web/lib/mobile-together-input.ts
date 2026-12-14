@@ -1,4 +1,4 @@
-import { separateProducts } from "../../shared/receipt-product";
+import { countedDescription, separateProducts } from "../../shared/receipt-product";
 import { reportDay } from "../../shared/reports/analysis";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -250,7 +250,15 @@ export function mobileSplitBillPayload(
   const items: NonNullable<typeof input.reviewedItems> = input.reviewedItems ??
     (recovered.length ? recovered : input.total ? [{description:unitemized ? "Unitemized amount" : input.title,amount:input.total}] : []);
   const source = input.receipt && separateProducts(
-    input.receipt.items, input.reviewedItems ?? [],
+    input.receipt.items.map((row,index) => {
+      // Keep the OCR label alongside the display label. Only accept a count
+      // produced from the same checked unit price and unchanged extension.
+      const line = input.reviewedItems?.[index];
+      if (!row.separateProduct || !line || input.guidedSplit ||
+          line.amount !== row.amount || row.description === line.description ||
+          countedDescription(row,true) !== line.description) return row;
+      return {...row, originalDescription:row.description, description:line.description};
+    }), input.reviewedItems ?? [],
     readLocalReceiptOcrText(input.receipt.text) ?? input.receipt.text,
   );
   const payload = {
