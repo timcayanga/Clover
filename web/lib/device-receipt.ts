@@ -1,4 +1,4 @@
-import { serviceTable, repeatedServiceMerchant } from "../../shared/receipt-service-table";
+import { serviceTable, repeatedServiceMerchant, serviceSummary, vatUnitRows } from "../../shared/receipt-service-table";
 import { countedCashRegister, pesoSkuLines, pesoCashSettlement, printedRegisterExtensions, printedCashSale } from "../../shared/printed-register-extensions";
 import { paidPesoInvoice, pesoStoreHeading, pesoTransitFare, pesoRetailSummary, countedPesoColumns, repeatedCompanyHeading, printedPieceBasket, matchPieceBasket } from "../../shared/ph-receipt-sections";
 import { settledRideSummary } from "../../shared/receipt-payment-summary";
@@ -603,6 +603,87 @@ function printedServiceBreakdown(
 export function parseDeviceReceipt(evidence: unknown, currency: string): {preview: ReceiptPreviewResult; reliable: boolean} | null {
   const result = parseDeviceBase(evidence, currency);
   if (!result || result.reliable) return result;
+  const p = result.preview;
+  if (
+    p.currency === "PHP" &&
+    !p.currencyWarning &&
+    !p.invoiceSuggestion &&
+    !p.discount &&
+    !p.tip &&
+    !p.rounding &&
+    !p.participants.length &&
+    !p.splitAllocations.length &&
+    evidence &&
+    typeof evidence === "object" &&
+    "primary" in evidence &&
+    "witness" in evidence
+  ) {
+    const first = normalizeDeviceTextEvidence(evidence.primary),
+      second = normalizeDeviceTextEvidence(evidence.witness);
+    if (
+      first?.complete &&
+      first.source === "apple_vision" &&
+      second?.complete &&
+      second.source === first.source &&
+      first.wordRows?.length &&
+      second.wordRows?.length &&
+      first.opticalLines &&
+      second.opticalLines
+    ) {
+      const rows = first.wordRows.map((l) => l.text.trim()),
+        other = second.wordRows.map((l) => l.text.trim());
+      const a = serviceSummary(rows),
+        b = serviceSummary(other);
+      if (
+        a &&
+        b &&
+        a.total &&
+        b.printed === a.total &&
+        (!p.total || Number(p.total) === Number(a.total)) &&
+        !p.disputedSaleDate &&
+        !hasConflictingCashSettlement(other.join("\n")) &&
+        !hasConflictingCashSettlement(rows.join("\n"))
+      ) {
+        const date = a.date && (!b.date || b.date === a.date) ? a.date : undefined;
+        const table = serviceTable(first.opticalLines) ?? serviceTable(second.opticalLines);
+        const items =
+          table && table.total === a.total && table.date === date
+            ? table.items
+            : a.base && a.fee
+              ? vatUnitRows(rows, other, a.base, a.fee)
+              : undefined;
+        const merchantName = repeatedServiceMerchant(first.opticalLines, p.merchantName);
+        return {
+          reliable: false,
+          preview: {
+            ...p,
+            merchantName,
+            total: a.total,
+            billDate: date ?? p.billDate,
+            ...(items
+              ? {
+                  items,
+                  serviceCharge: null,
+                  tax: null,
+                  reviewOnlyItems: undefined,
+                  checkedLayout: "reconciled" as const,
+                }
+              : {}),
+            sectionEvidence: {
+              currency: p.currency,
+              date,
+              total: a.total,
+              items,
+              merchant: merchantName !== p.merchantName ? (merchantName ?? undefined) : undefined,
+            },
+            requiresReview: true,
+            itemAmountsNeedReview: true,
+            confidence: Math.min(60, p.confidence),
+          },
+        };
+      }
+    }
+  }
   const local = recoverRegister(result.preview);
   const detail = evidence && typeof evidence === "object" && "detail" in evidence
     ? normalizeDeviceTextEvidence(evidence.detail) : null;

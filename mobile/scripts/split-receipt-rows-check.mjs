@@ -319,6 +319,22 @@ function detailBody(local){
   return html.split("People and balances")[0];
 }
 const regular=detailBody(undefined);
+const countSample = {...sample,fields:{...sample.fields,items:[
+  {description:"2 × Coffee",amount:"88.00"},
+  {description:"7 Up",amount:"40.00"},
+  {description:"Service Charge",amount:"10.00"}
+]}};
+const countModel=deps["./pending-split-bills"].localBill(countSample);
+const savedModel={...countModel,items:countModel.items.map((line,i)=>i?line:{...line,description:"Coffee",pricedDescription:"2 × Coffee"})};
+for(const [bill,local] of [[countModel,{row:countSample,queue:{}}],[savedModel,undefined]]){
+  const html=render(h(BillDetails,{bill,peopleProfiles:[],paymentProfiles:[],local})).replaceAll("&quot;",'"');
+  assert.ok(html.indexOf(">Qty<")>html.indexOf(">Item<"));
+  assert.match(html,/Quantity for Coffee","value":"2"/);
+  assert.match(html,/Quantity for 7 Up","value":""/);
+  assert.doesNotMatch(html,/Quantity for Service Charge/);
+  assert.match(html,/"value":"Coffee"/);
+}
+console.log("PASS separate Qty after Item on pending and saved bills, numeric names and fees");
 for(const online of [false,true]){
   session.offlineStatus.online=online;
   assert.equal(detailBody({row:sample,queue:{}}),regular);

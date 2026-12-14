@@ -152,3 +152,85 @@ assert.equal(
   repeatedServiceMerchant(header.slice(0, 3), header[0].text),
   header[0].text,
 );
+
+const invoice = [
+  "Manila Philippines",
+  "SALES INVOICE",
+  "12/10/2026 23:08:05",
+  "ID #: 123",
+  "Lemon - 550.00 A 00 059",
+  "Tea",
+  "Coffee 550.00 A 00 099",
+  "Juice 2 550.00 1,100.00 V",
+  "Water 350.00 A 00'OSE",
+  "SUBTOTAL 00 OSS Z",
+  "NET Amount Due PHP 2,550.00",
+  "Plus: 10% SERVICE FEE 227.68",
+  "TOTAL DUE PHP 2,777.68",
+  "Card PHP 2,777.68",
+  "Date Issued: 07/31/2023",
+];
+const grouped = (rows: string[]) =>
+  rows.map((text, i) => cell(text, 0.4, 0.05 + i * 0.04));
+const damaged = {
+  ...primary,
+  wordRows: grouped(invoice),
+  opticalLines: grouped(invoice),
+  text: invoice.join("\n"),
+};
+const paired = parseDeviceReceipt(
+  {
+    primary: damaged,
+    witness: {
+      ...damaged,
+      wordRows: grouped(invoice.map((s) => s.replace("227.68", "89 122"))),
+    },
+  },
+  "PHP",
+)!;
+assert.equal(paired.preview.total, "2777.68");
+assert.equal(paired.preview.billDate, "2026-12-10");
+assert.deepEqual(
+  paired.preview.items.map((i) => i.quantity),
+  [1, 1, 2, 1, undefined],
+);
+assert.equal(paired.reliable, false);
+const noTable = {
+  ...damaged,
+  wordRows: grouped(invoice.filter((s) => !s.startsWith("Water"))),
+};
+assert.equal(
+  parseDeviceReceipt({ primary: noTable, witness: noTable }, "PHP")!.preview
+    .total,
+  "2777.68",
+);
+const stamp = {
+  ...weak,
+  receiptText:
+    "Printed On: 2026.12.10 20:07:43\nORDER SLIP\nDate /ssued: 02/24/2020",
+  billDate: "2020-02-24",
+};
+assert.equal(merge(seed, stamp).fields.date, "2026-12-10");
+assert.equal(
+  merge({ ...seed, edited: { date: true } }, stamp).fields.date,
+  seed.fields.date,
+);
+console.log(
+  "PASS paired service receipt, damaged price cells, date and preserved edits",
+);
+const badCount = replace("2", "3");
+const recovered = parseDeviceReceipt(
+  {
+    primary: {
+      ...damaged,
+      opticalLines: badCount,
+      text: orderReceiptOpticalLines(badCount),
+    },
+    witness: { ...primary, wordRows: grouped(invoice) },
+  },
+  "PHP",
+)!;
+assert.deepEqual(recovered.preview.items, table.items);
+assert.equal(recovered.preview.requiresReview, true);
+assert.equal(recovered.reliable, false);
+console.log("PASS second optical table recovers a misread quantity for review");
