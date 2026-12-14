@@ -386,7 +386,7 @@ export function merge(row: PendingBill, p: Preview): PendingBill {
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/expir|valid until|printed on|permit|accredit|date acc\.|(?:ptu|acc)\.? date issued|issued on|due date/i.test(
+        !/expir|valid until|printed on|permit|accredit|date acc\.|date [i1l/]ssued|issued on|due date/i.test(
           line,
         ),
     )
@@ -408,6 +408,13 @@ export function merge(row: PendingBill, p: Preview): PendingBill {
     : plausibleScanDate(p.billDate, row.date);
   const previous = plausibleScanDate(old.date, row.date) ?? row.date;
   const candidate = dates.size === 1 ? plausibleScanDate([...dates][0], row.date) : undefined;
+  const stamped = new Set(Array.from(text.matchAll(/^\s*Printed On:?\s*(20\d\d)[.\/-](\d\d)[.\/-](\d\d)\s+\d\d?:\d\d/gim),
+    ([,y,m,d])=>y+"-"+m+"-"+d));
+  // An order slip has a sale timestamp and a separate POS accreditation
+  // date. Do not discard a legible timestamp if price recognition fails.
+  const orderDate = stamped.size===1 && /order slip/i.test(text) &&
+    !/reprint|refund|void|purchase date|transaction date/i.test(text) && !p.disputedSaleDate
+    ? plausibleScanDate([...stamped][0],row.date) : undefined;
   const printedDate =
     !p.billDate ||
     p.billDate.slice(0, 10) === row.date ||
@@ -460,7 +467,7 @@ export function merge(row: PendingBill, p: Preview): PendingBill {
       ? old.date
       : p.disputedSaleDate
         ? (p.alternateOpticalDate && p.requiresReview && scanDate ? scanDate : row.date)
-        : (scanDate && p.sectionEvidence?.date === scanDate ? scanDate : printedDate) ||
+        : orderDate || (scanDate && p.sectionEvidence?.date === scanDate ? scanDate : printedDate) ||
         (scanDate === row.date ? previous : scanDate) || previous,
     // Keep a retained amount in its original currency through a weaker sync.
     // A single localized payable carries a specific suggested currency even

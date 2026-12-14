@@ -282,10 +282,10 @@
     "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
   },
   "mobile/src/split-item-grid.tsx": {
-    "check": "Compared the shared allocation layout with frame 4285:5301. Adds optional instructions and a review of shares above the existing allocation controls. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",
-    "digest": "8164182273b2f766789791e1b724e179871b9d4235cfac5a7b41f0396408c4b3",
+    "check": "Compared with Figma allocation frame 4285:5301. The owner-requested Qty column follows Item. Existing stacked name and price, person controls, To Pay alignment and split instructions remain. Render checks cover pending and saved native rows with fees. Physical iPhone, Android and pixel checks remain open.",
+    "digest": "4eaff158ea971ba65e22849796f1ea405b404ae2205186a1f9cee8e62519f173",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment."
+    "ownerRequest": "Implement across Ask Clover, Split Bills, Groups and Circles. Users should be able to upload a receipt, explain how to split it, edit the breakdown, save the bill and request payment. “this should be a separate column to the right of the item name”"
   },
   "mobile/src/transaction-entry.tsx": {
     "check": "Compared the shared allocation layout with frame 4285:5301. Routes split instructions and camera input from the embedded composer. The new instruction controls have no separately verified frame. Pixel and installed-device comparisons remain open.",

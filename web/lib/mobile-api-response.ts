@@ -120,7 +120,7 @@ export function mobileApiResponse(operation: string, value: unknown) {
       preview:{
         ...pick(source, ["merchantName","billDate","currency","total","receiptText","confidence",
           "requiresReview","itemAmountsNeedReview","currencyWarning","localizedTotalNeedsReview",
-          "serviceCharge","tax","tip","rounding","discount","discountParts","items"]),
+          "subtotal","serviceCharge","tax","tip","rounding","discount","discountParts","items"]),
         ...(Array.isArray(source.reviewOnlyItems)
           ? {reviewOnlyItems:rows(source.reviewOnlyItems,["description","amount"])} : {}),
       },

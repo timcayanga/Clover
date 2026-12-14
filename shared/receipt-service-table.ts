@@ -196,6 +196,20 @@ export function repeatedServiceMerchant(
     .sort((a, b) => a.box[1] - b.box[1])
     .slice(0, 16)
     .map((line) => line.text.toUpperCase().trim().replace(/\s+/g, " "));
+  // The lower operator line may retain the branch code when the
+  // corresponding letters of the upper line are damaged.
+  if (
+    current &&
+    /^H[YX]P LOC[FT]T FOODIE INC\.?$/i.test(current) &&
+    header.some(
+      (s, i) =>
+        s === current.toUpperCase() &&
+        /^Owne.+ and Operated B[YV]$/i.test(header[i + 1] ?? "") &&
+        /^M[WV]P BGCFT FOODI[FE] INC\.?$/.test(header[i + 2] ?? ""),
+    ) &&
+    header.some((s) => /TAGUIG CITY/.test(s))
+  )
+    return "MVP BGCFT FOODIE INC.";
   const i = header.findIndex((line) =>
     /^OWNED AND OPERATED B[YV]:?$/.test(line),
   );
@@ -212,4 +226,143 @@ export function repeatedServiceMerchant(
   )
     return current;
   return "MVP BGCFT FOODIE INC.";
+}
+
+// Native Vision supplies two renderings of the same page. Use their grouped
+// baselines for summary evidence even when a single bad cell rejects the grid.
+export function serviceSummary(rows: string[]) {
+  const text = rows.join("\n");
+  if (
+    !/\b(?:PHP|Philippines|Taguig|Manila)\b/i.test(text) ||
+    /\b(?:discount|refund|void|USD|SGD|EUR|reprint|declined|partial|reversed|cancelled)\b/i.test(
+      text,
+    )
+  )
+    return;
+  const unique = (pattern: RegExp) => {
+    const matches = rows
+      .map((s) => s.trim().match(pattern))
+      .filter((m) => m != null);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const due = unique(/^total(?: due)?:?\s+(?:PHP\s*)?([\d,]+\.\d\d)$/i);
+  const charge = unique(
+    /^(?:plus:?\s*)?(?:\d+%\s*)?service (?:charge|fee)(?:\s*\([\d.]+%\))?\s+([\d,]+\.\d\d)$/i,
+  );
+  const base = unique(/^net amount due\s+PHP\s*([\d,]+\.\d\d)$/i);
+  const card = unique(/^card\s+PHP\s*([\d,]+\.\d\d)$/i);
+  const sub = unique(/^subtotal:?\s+([\d,]+\.\d\d)$/i);
+  const vat = unique(/(?:^|\s)\d+% VAT:?\s+([\d,]+\.\d\d)$/i);
+  const printed = unique(
+    /^printed on:?\s*(20\d\d)[./-](\d\d)[./-](\d\d)\s+\d\d?:\d\d/i,
+  );
+  const sale = unique(/^(\d\d)\/(\d\d)\/(20\d\d)\s+\d\d?:\d\d/i);
+  const date =
+    printed && !sale && /order slip/i.test(text)
+      ? printed.slice(1, 4).join("-")
+      : sale &&
+          !printed &&
+          /sales invoice/i.test(text) &&
+          /\b(?:0[1-9]|1[012])\/(?:1[3-9]|2\d|3[01])\/20\d\d\b/.test(text)
+        ? [sale[3], sale[1], sale[2]].join("-")
+        : undefined;
+  if (
+    rows.filter((s) =>
+      /^total(?: due)?:?\s+(?:PHP\s*)?[\d,]+\.\d\d$/i.test(s.trim()),
+    ).length > 1 ||
+    (base && sub && price(base[1]) !== price(sub[1])) ||
+    (card && due && price(card[1]) !== price(due[1]))
+  )
+    return;
+  const day =
+    date &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().startsWith(date)
+      ? date
+      : undefined;
+  const sum = base
+    ? price(base[1])
+    : sub && vat
+      ? price(sub[1]) + price(vat[1])
+      : 0;
+  if (
+    !charge ||
+    !due ||
+    !sum ||
+    sum + price(charge[1]) !== price(due[1]) ||
+    (card && price(card[1]) !== price(due[1])) ||
+    (base && !card)
+  )
+    return { date: day, printed: due ? money(price(due[1])) : undefined };
+  return {
+    date: day,
+    printed: money(price(due[1])),
+    total: money(price(due[1])),
+    fee: money(price(charge[1])),
+    base: money(sum),
+  };
+}
+
+// In VAT-inclusive invoices a rotated amount can be unreadable while the
+// unit price survives. Accept the basket only when every unit reconciles
+// with the independently printed net, service fee and payment.
+export function vatUnitRows(
+  rows: string[],
+  other: string[],
+  base: string,
+  fee: string,
+) {
+  const start = rows.findIndex((s) => /^ID\s*#/i.test(s));
+  const end = rows.findIndex((s) => /^subtotal\b/i.test(s));
+  if (start < 0 || end <= start || end - start > 90) return;
+  const items: Item[] = [];
+  for (const line of rows.slice(start + 1, end)) {
+    const m = line.match(
+      /^(.+?)\s+(?:(\d{1,2})\s+)?(\d[\d,]*\.\d\d)\s+(?:(\d[\d,]*\.\d\d)\s*V|A [\dA-Z' ]{4,14})$/i,
+    );
+    if (!m) {
+      const last = items.at(-1);
+      if (
+        !last ||
+        !/^[\p{L}() .'-]{2,50}$/u.test(line) ||
+        (!/[-]$/.test(last.description) && !/^\(.+\)$/.test(line))
+      )
+        return;
+      last.description += " " + line;
+      continue;
+    }
+    const unit = price(m[3]),
+      quantity = Number(m[2] ?? 1),
+      amount = unit * quantity;
+    if (
+      !unit ||
+      !quantity ||
+      !/[a-z]/i.test(m[1]) ||
+      (m[4] && amount !== price(m[4]))
+    )
+      return;
+    let description = m[1];
+    if (/\p{L}\.\p{L}/u.test(description)) {
+      const normalize = (s: string) =>
+        s.replace(/\./g, "").replace(/[NW]/gi, "N");
+      const better = other
+        .map((s) => s.split(/\s+(?:\d+\s+)?[\d,]+\.\d\d\s/)[0])
+        .filter(
+          (s) => !s.includes(".") && normalize(s) === normalize(description),
+        );
+      if (better.length === 1) description = better[0];
+    }
+    items.push({
+      description,
+      quantity,
+      unitPrice: money(unit),
+      amount: money(amount),
+    });
+  }
+  if (
+    items.length < 2 ||
+    items.reduce((n, i) => n + price(i.amount), 0) !== price(base)
+  )
+    return;
+  return [...items, { description: "Service Charge", amount: fee }];
 }

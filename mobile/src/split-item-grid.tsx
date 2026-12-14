@@ -64,7 +64,7 @@ export function SplitItemGrid({
     );
   const width = Math.max(
     310,
-    142 + people.length * 72 + 40 + (onAddPerson ? 44 : 0),
+    142 + 48 + people.length * 72 + 40 + (onAddPerson ? 44 : 0),
   );
   const Section = flat ? View : Card;
   const method = items[0]?.splitMethod ?? "equal";
@@ -95,6 +95,9 @@ export function SplitItemGrid({
             >
               <View style={{ width: 142 }}>
                 <Body muted={false}>Item</Body>
+              </View>
+              <View style={{ width: 48, alignItems: "center" }}>
+                <Body muted={false}>Qty</Body>
               </View>
               {people.map((p) => (
                 <View
@@ -129,7 +132,14 @@ export function SplitItemGrid({
                 </Pressable>
               ) : null}
             </View>
-            {items.map((item, index) => (
+            {items.map((item, index) => {
+              // The saved receipt display label carries the verified count.
+              // Keep it intact for allocation, but edit each field separately.
+              const prefix = /^([1-9]\d{0,3}) × /.exec(item.description);
+              const name = item.description.slice(prefix?.[0].length ?? 0);
+              const quantity = prefix?.[1] ?? "";
+              const charge = /^(?:service (?:charge|fee)|tax|vat|discount|tip|rounding)$/i.test(name) || item.amount.startsWith("-");
+              return (
               <View
                 key={item.id ?? index}
                 style={{
@@ -148,9 +158,9 @@ export function SplitItemGrid({
                     scrollEnabled={false}
                     placeholder="Item Name"
                     placeholderTextColor={colors.muted}
-                    value={item.description}
+                    value={name}
                     onChangeText={(description) =>
-                      update(index, { description })
+                      update(index, { description: (prefix?.[0] ?? "") + description })
                     }
                     style={{
                       color: colors.ink,
@@ -176,6 +186,26 @@ export function SplitItemGrid({
                       minHeight: 32,
                     }}
                   />
+                </View>
+                <View style={{ width: 48, alignItems: "center" }}>
+                  {charge ? <Body>—</Body> : (
+                    <TextInput
+                      accessibilityLabel={`Quantity for ${name || "item " + (index + 1)}`}
+                      value={quantity}
+                      editable={!fixedItems}
+                      placeholder="—"
+                      placeholderTextColor={colors.muted}
+                      keyboardType="number-pad"
+                      maxLength={4}
+                      underlineColorAndroid="transparent"
+                      onChangeText={(count) => {
+                        if (count && !/^[1-9]\d{0,3}$/.test(count)) return;
+                        // The amount is the extended line price, including all units.
+                        update(index, {description: count ? count + " × " + name : name});
+                      }}
+                      style={{width:48,minHeight:44,textAlign:"center",color:colors.ink,fontFamily:"Poppins-Medium",fontSize:14}}
+                    />
+                  )}
                 </View>
                 {people.map((p) => {
                   const checked = item.participantIds.includes(p.id);
@@ -265,7 +295,8 @@ export function SplitItemGrid({
                   </Pressable>
                 ) : null}
               </View>
-            ))}
+              );
+            })}
         {!fixedItems ? (
           <Pressable
             accessibilityRole="button"
@@ -297,7 +328,7 @@ export function SplitItemGrid({
                 borderColor: colors.line,
               }}
             >
-              <View style={{ width: 142 }}>
+              <View style={{ width: 190 }}>
                 <Text style={{color: colors.ink, fontFamily: "Poppins-SemiBold"}}>To Pay</Text>
               </View>
               {people.map((p) => (
