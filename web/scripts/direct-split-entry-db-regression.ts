@@ -655,6 +655,23 @@ async function main() {
       ),
       { ...expected, George: 89874, Anton: 93749 },
     );
+    const oldPayment = reopened.bill.payments[0];
+    const newPayer = dinner.participants.find((p: any) => p.id !== oldPayment.participantId).id;
+    const changePayer = (bill: any, payerId: string) =>
+      editGuided(bill, { title: bill.title, items: editRows, payerId });
+    assert.throws(() => changePayer(reopened.bill, "unknown"));
+    assert.throws(() => changePayer({...reopened.bill, payments:[oldPayment,oldPayment]},newPayer));
+    assert.throws(() => changePayer({...reopened.bill, payments:[{...oldPayment, amount:"10"}]},newPayer));
+    assert.throws(() => changePayer({...reopened.bill, transferSettlements:[{}]},newPayer));
+    const switched = changePayer(reopened.bill, newPayer);
+    const switchedResponse = await patch(switched);
+    assert.equal(switchedResponse.status, 200, JSON.stringify(await switchedResponse.clone().json()));
+    const readBack = (await (await readGuided(new Request("https://clover.test"), context)).json()).bill;
+    assert.deepEqual(readBack.payments, [{ ...oldPayment, participantId:newPayer }]);
+    assert.equal(readBack.settlement.participants.find((p:any)=>p.id===newPayer).paid, Number(dinner.total));
+    assert.deepEqual(readBack.items, reopened.bill.items);
+    assert.equal((await patch(changePayer(readBack,oldPayment.participantId))).status,200);
+    console.log("PASS changed payer, payment identity, balances, unchanged shares and reload");
     const { POST: requestPayment } =
       await import("../app/api/split-bills/[billId]/payment-requests/route");
     assert.equal(await db.splitBillPaymentRequest.count({ where: { billId: dinner.id } }), 0);
@@ -686,6 +703,10 @@ async function main() {
       );
     assert.equal((await requestShare("898.75")).status, 400);
     const paymentLink = await (await requestShare("898.74")).json();
+    assert.equal((await patch(switched)).status,400);
+    const locked = (await (await readGuided(new Request("https://clover.test"), context)).json()).bill;
+    assert.equal(locked.payerLocked,true);
+    assert.deepEqual(locked.payments,[oldPayment]);
     assert.match(paymentLink.request.shareUrl, /^\/split-bill\/request\//);
     assert.equal(Number(paymentLink.request.amount), 898.74);
     assert.equal((await (await requestShare("898.74")).json()).request.id, paymentLink.request.id);

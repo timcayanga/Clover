@@ -78,7 +78,7 @@ const circleSummary = (value: unknown) => {
 const splitSummary = (value: unknown) => pick(value, ["id", "title", "note", "billDate", "currency", "sourceType", "total", "settlementStatus", "resolved"]);
 const splitDetail = (value: unknown) => {
   const bill = record(value), settlement = record(bill.settlement);
-  return { ...splitSummary(bill), ...pick(bill, ["recorder"]),
+  return { ...splitSummary(bill), ...pick(bill, ["recorder", "payerLocked"]),
     ...(record(bill.rawPayload).receiptNeedsReview === true ? {rawPayload:{receiptNeedsReview:true, ...(record(bill.rawPayload).receiptDateSource === "upload" ? {receiptDateSource:"upload"} : {}), ...(record(bill.rawPayload).receiptDateMissing === true ? {receiptDateMissing:true} : {})}} : {}),
     ...(bill.canReviewReceipt === true && record(bill.rawPayload).receiptNeedsReview === true &&
       bill.sourceType === "receipt" && Array.isArray(bill.items) && (bill.items.length === 0 || rows(bill.items, ["description"]).some(item => item.description === "Unitemized amount"))

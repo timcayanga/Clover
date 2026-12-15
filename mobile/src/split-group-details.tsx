@@ -21,6 +21,7 @@ import { Text } from "./app-text";
 import { PersonAvatar } from "./person-avatar";
 import { useEffect, useState } from "react";
 import { View, Pressable, TextInput } from "react-native";
+import { useUser } from "@clerk/expo";
 import { useSession } from "./session";
 import { Body, Card, Field, Notice, Screen, money, useTheme } from "./ui";
 import { PlanAction, PlanHeader, PlanTabs, usePlanData } from "./plan-ui";
@@ -112,9 +113,14 @@ export function SplitGroupDetails({
     });
   }
   const debts = remainingDebts(bills);
-  const viewer = personKey(
-    participantName({ group: { members: roster } }, data?.viewerName ?? ""),
-  );
+  const { user } = useUser();
+  const profileName = data?.viewerName?.trim() || user?.fullName?.trim() || "You";
+  const memberName = participantName({ group: { members: roster } }, profileName).trim();
+  const viewerName = personKey(memberName) === personKey(profileName) ? profileName : memberName;
+  const viewer = personKey(viewerName);
+  const isViewer = (name: string) =>
+    /^(you|me)$/i.test(name.trim()) || personKey(name) === viewer ||
+    personKey(name) === personKey(profileName);
   const editable = !!group && group.canEdit !== false && !session.demo;
   const [coverOverride, setCoverOverride] = useState<string | null | undefined>();
   const cover = coverOverride === undefined ? group?.avatarUrl : coverOverride;
@@ -144,7 +150,7 @@ export function SplitGroupDetails({
       names = nextMembers.map((n) => n.trim());
     if (
       !title ||
-      names.some((n) => !n) ||
+      names.some((n) => !n) || names.filter(isViewer).length > members.filter(isViewer).length ||
       new Set(names.map(personKey)).size !== names.length
     ) {
       setError("Enter a group name and distinct names for each person.");
@@ -365,7 +371,17 @@ export function SplitGroupDetails({
             </View>
             <View style={{ width: 32 }} />
           </View>
-          {members.map((member, index) => (
+          {/* The recorder is implicit. Keep the display row out of member mutations. */}
+          <View style={{ flexDirection:"row", alignItems:"center", minHeight:56, borderBottomWidth:1, borderColor:colors.line }}>
+            <View style={{flex:1.6, flexDirection:"row", alignItems:"center", gap:4}}>
+              <PersonAvatar name={viewerName} imageUrl={user?.imageUrl} size={24}/>
+              <Text style={{flex:1,color:colors.ink}}>{/^(me|you)$/i.test(viewerName) ? "You" : viewerName + " (You)"}</Text>
+            </View>
+            <View style={{flex:1}}><Body>—</Body></View>
+            <View style={{flex:1}}><Body>—</Body></View>
+            <View style={{width:32}}/>
+          </View>
+          {members.map((member, index) => isViewer(member) ? null : (
             <SwipeDeleteRow flush
               key={member}
               label={member}
@@ -454,7 +470,7 @@ export function SplitGroupDetails({
                             personKey(p.name).includes(
                               personKey(memberDraft),
                             ) &&
-                            !members.some(
+                            !isViewer(p.name) && !members.some(
                               (m) => personKey(m) === personKey(p.name),
                             ),
                         )
@@ -471,7 +487,7 @@ export function SplitGroupDetails({
                     : null}
                   <PlanAction
                     title="Add Person"
-                    disabled={busy || !memberDraft.trim()}
+                    disabled={busy || !memberDraft.trim() || isViewer(memberDraft)}
                     onPress={() => persist(name, [...members, memberDraft])}
                   />
                 </>

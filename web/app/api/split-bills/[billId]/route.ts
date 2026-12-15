@@ -178,6 +178,7 @@ const getBillInclude = {
     orderBy: splitBillItemOrderBy,
   },
   payments: true,
+  _count: { select: { paymentRequests: true } },
 };
 
 const getUserWorkspaceId = async (userId: string) => {
@@ -439,7 +440,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ bil
       bill: { ...serializeSplitBillRecord({
         ...bill,
         transferSettlements,
-      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: bill.userId === user.id },
+      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: bill.userId === user.id, payerLocked: bill.userId !== user.id || bill._count.paymentRequests > 0 },
     });
   } catch (error) {
     return NextResponse.json({ error: "Unable to load split bill" }, { status: 400 });
@@ -457,29 +458,28 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bi
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.splitBill.findFirst({
         where: { id: billId, userId: user.id },
-        select: { id: true, currency: true },
+        select: { id: true, currency: true, payments: { select: { participantId: true } } },
       });
 
       if (!existing) {
         throw new Error("Bill not found.");
       }
 
-      if (existing.currency !== bill.billData.currency) {
-        const changed = await tx.splitBill.updateMany({
-          where: { id: billId, userId: user.id, currency: existing.currency, paymentRequests: { none: {} }, transferSettlements: { none: {} } },
-          data: { currency: bill.billData.currency },
-        });
-        if (!changed.count) throw new Error("The bill currency cannot change after a payment request or settlement.");
-      }
-
-      await tx.splitBill.update({
-        where: { id: billId },
+      const changedPayer = existing.payments.length !== bill.payments.length ||
+        existing.payments.some(p => !bill.payments.some(next => next.participantId === p.participantId));
+      const protectBalances = changedPayer || existing.currency !== bill.billData.currency;
+      const changed = await tx.splitBill.updateMany({
+        where: {
+          id: billId, userId: user.id, currency: existing.currency,
+          ...(protectBalances ? { paymentRequests: { none: {} }, transferSettlements: { none: {} } } : {}),
+        },
         data: {
           ...bill.billData,
           groupId: bill.groupId,
           transactionId: bill.transactionId,
-        } as Prisma.SplitBillUncheckedUpdateInput,
+        } as Prisma.SplitBillUncheckedUpdateManyInput,
       });
+      if (!changed.count) throw new Error("Reopen this bill. Check for an existing payment request or settlement before changing the payer or currency.");
 
       await tx.splitBillItemParticipant.deleteMany({
         where: {
@@ -573,7 +573,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bi
       bill: { ...serializeSplitBillRecord({
         ...updated,
         transferSettlements,
-      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: updated.userId === user.id },
+      } as Parameters<typeof serializeSplitBillRecord>[0]), canReviewReceipt: updated.userId === user.id, payerLocked: updated.userId !== user.id || updated._count.paymentRequests > 0 },
     });
   } catch (error) {
     return NextResponse.json(

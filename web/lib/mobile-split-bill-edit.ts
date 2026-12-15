@@ -164,12 +164,20 @@ export function mergeMobileBillEdit(
   const incomplete = !Number(bill.total) && !body.missingTotal && !body.items.length;
   if (!incomplete && (!body.items.length || !Number.isFinite(total) || total <= 0))
     throw new Error("The bill total must remain positive.");
-  if (body.payerId && (bill.payments.length || bill.settlementStatus !== "awaiting_payer" || !people.has(body.payerId))) {
-    throw new Error("Choose a participant on a bill that still needs a payer.");
+  const payment = bill.payments[0];
+  if (body.payerId && (("payerLocked" in bill && bill.payerLocked === true) || !people.has(body.payerId) || !(total > 0) || bill.resolved ||
+      bill.transferSettlements?.length || bill.paymentRequests?.length ||
+      bill.payments.length > 1 || (payment && Number(payment.amount) !== Number(bill.total)))) {
+    throw new Error("Choose a participant on an open bill with one full payment or no payer.");
   }
   return {
     ...bill,
-    ...(body.payerId ? {payments:[{id:crypto.randomUUID(), participantId:body.payerId, amount:total.toFixed(2), note:null}]} : {}),
+    ...(body.payerId ? {payments:[{
+      id: payment?.id ?? crypto.randomUUID(),
+      participantId: body.payerId,
+      amount: total.toFixed(2),
+      note: payment?.note ?? null,
+    }]} : {}),
     title: body.title,
     billDate: body.billDate ?? bill.billDate,
     currency: body.currency ?? bill.currency,
@@ -179,6 +187,7 @@ export function mergeMobileBillEdit(
     items: body.items.map((item, index) => ({ ...item, sortOrder: index })),
     rawPayload: {
       ...mergeSplitBillItemSplitMetadata(bill.rawPayload, body.items),
+      ...(body.payerId ? {payerReviewRequired:false} : {}),
       ...(body.total ? {billAmountAdjustment:adjustment.toFixed(2)} : {}),
       ...(body.reviewItems ? {pendingReviewItems:body.reviewItems} : {}),
       ...(body.reviewedReceipt ? {receiptNeedsReview:false,pendingReviewItems:null} : {}),

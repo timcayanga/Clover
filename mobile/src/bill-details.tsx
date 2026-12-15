@@ -50,6 +50,7 @@ export type EditableBill = {
   categoryName?: string | null;
   settlementStatus: string;
   resolved?: boolean;
+  payerLocked?: boolean;
   payments?: {
     id: string;
     participantId: string;
@@ -402,6 +403,14 @@ export function BillDetails({
     ? local.queue.update(bill.id,patch.billDate!==undefined ? {date:patch.billDate} : patch)
     : edit(patch);
   const people = [...(bill.participants ?? []), ...addedParticipants];
+  const payments = bill.payments ?? [];
+  const payerIndex = local?.row.paidByIndex ?? 0;
+  const payer = local ? String(payerIndex) : payments[0]?.participantId ?? "";
+  const editablePayer = (people.length > 1 || (people.length === 1 && bill.settlementStatus === "awaiting_payer" && !payer)) && (local
+    ? !local.row.posting && !local.row.conflict
+    : Number(bill.total) > 0 && !bill.resolved && !bill.payerLocked &&
+      !bill.transferSettlements?.length && payments.length <= 1 &&
+      (!payments.length || Number(payments[0].amount) === Number(bill.total)));
   return (
     <>
       <RecordSummary
@@ -425,6 +434,12 @@ export function BillDetails({
             <Text style={{flexShrink:1,textAlign:"right",fontSize:13,color:colors.ink}}>{bill.categoryName}</Text>
           </View>
         </View>}
+        {editablePayer && <InlineDetailRow editInPlace label="Paid By" value={payer}
+          displayValue={people.find(p => p.id === payer)?.name ?? "Choose payer"}
+          options={people.map(p => ({value:p.id,label:p.name}))}
+          onSave={payerId => local
+            ? local.queue.setPayer(bill.id, Number(payerId))
+            : edit({payerId})}/>}
       </DetailRows>
       {!bill.transactionId && bill.rawPayload?.directEntryWorkspaceId === session.profileId && Number(bill.total) > 0 &&
           <PlanAction title="Add to Transactions" disabled={busy || changed} onPress={() => void action(`split-bills/${bill.id}`, "PATCH", {addToTransactions:true})}/>}
@@ -458,9 +473,6 @@ export function BillDetails({
           />
         </Card>
       ) : null}
-      {bill.settlementStatus === "awaiting_payer" && !bill.payments?.length && <ChoiceField
-        label="Assign Payer" value="" options={(bill.participants ?? []).map(p => ({value:p.id,label:p.name}))}
-        onChange={payerId => void edit({payerId}).catch(report)} />}
       <SplitItemGrid billTotal={bill.total} selfName={user?.fullName || "You"}
         people={people.map((p) => ({
           ...p,
@@ -514,7 +526,7 @@ export function BillDetails({
               </Text>
             ))}
           </View>
-          {(local ? people.map((p,i)=>({...p,paid:i===0?Number(bill.total)||0:0,owed:instantTotals[p.id]??0,balance:0})) : preview?.participants ?? bill.settlement?.participants ?? []).map(
+          {(local ? people.map((p,i)=>({...p,paid:i===payerIndex?Number(bill.total)||0:0,owed:instantTotals[p.id]??0,balance:0})) : preview?.participants ?? bill.settlement?.participants ?? []).map(
             (p) => {
               const paid = p.paid;
               const share = changed ? (instantTotals[p.id] ?? 0) : p.owed;
@@ -581,7 +593,7 @@ export function BillDetails({
         {local.row.error && !local.row.conflict && session.offlineStatus.online &&
           <PlanAction title="Retry sync" onPress={()=>void local.queue.run(bill.id,true)}/>}
         {(!local.row.remote || local.row.error || local.row.deferred) && <Body>{syncStatus(local.row,session.offlineStatus.online)}</Body>}
-        {needsApproval(local.row) && <PlanAction title={people.length>1 ? "Confirm split" : local.row.remote?.preview.currencyWarning && !local.row.edited.currency ? "Confirm currency and items" : "Confirm items"} tone="primary"
+        {needsApproval(local.row) && <PlanAction title={local.row.remote?.preview.currencyWarning && !local.row.edited.currency ? "Confirm currency and items" : "Confirm items"} tone="primary"
           disabled={!!local.row.posting || !!issue(local.row)}
           onPress={()=>void local.queue.update(bill.id,{},true).then(local.close).catch(report)}/>}
       </> : <>

@@ -711,7 +711,7 @@ export async function GET(request: Request) {
       },
       orderBy: [{ billDate: "desc" }, { updatedAt: "desc" }],
       ...(native && !ledger ? { skip: (page - 1) * 30, take: 31 } : {}),
-      include: {...getBillInclude, user: ledger ? {select:{firstName:true,lastName:true}} : false},
+      include: {...getBillInclude, _count: native && !ledger ? {select:{paymentRequests:true}} : false, user: ledger ? {select:{firstName:true,lastName:true}} : false},
     });
     code = "split_bills_settlement_load_failed";
     const transferSettlementsByBillId = await loadSplitBillTransferSettlementsForBills(bills.map((bill) => bill.id));
@@ -725,6 +725,7 @@ export async function GET(request: Request) {
           transferSettlements: transferSettlementsByBillId.get(bill.id) ?? [],
         } as Parameters<typeof serializeSplitBillRecord>[0]),
         ...(bill.userId === user.id && bill.rawPayload && typeof bill.rawPayload === "object" && "categoryName" in bill.rawPayload && typeof bill.rawPayload.categoryName === "string" ? {categoryName:bill.rawPayload.categoryName} : {}),
+        ...(native && !ledger ? {payerLocked:bill.userId !== user.id || bill._count.paymentRequests > 0} : {}),
         ...(native && bill.userId === user.id ? {canReviewReceipt:true} : {}),
         ...(ledger ? {recorder: bill.userId===user.id ? getUserDisplayName(user) : [bill.user?.firstName,bill.user?.lastName].filter(Boolean).join(" ") || undefined} : {}),
       })),
