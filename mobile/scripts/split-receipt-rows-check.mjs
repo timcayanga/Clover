@@ -314,6 +314,8 @@ Function("exports",ts.transpileModule(source("../shared/split-debts.ts"),{compil
 const groupPayments={};
 Function("exports","require",ts.transpileModule(source("../shared/group-payment-request.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(groupPayments,key=>{assert.equal(key,"./split-debts");return debts});
 deps["../../shared/group-payment-request"]=groupPayments;
+deps["./group-payment-request"]={GroupPaymentRequest:()=>null};
+deps["./payment-share"]={sharePayment:()=>Promise.resolve()};
 const {BillDetails}=load("bill-details");
 const sample={...row,error:undefined,fields:{...row.fields,items:[{description:"Coffee",amount:"88.00"}]}};
 const model=deps["./pending-split-bills"].localBill(sample);
@@ -418,3 +420,30 @@ assert.match(overview,/Who pays whom/);
 assert.match(overview,/Lee.*→.*Sam/);
 assert.match(overview,/Simplify Debts/);
 console.log("PASS Group People shows third-party payments and Simplify Debts");
+
+// Stub the OS boundary only. Test actual share payload, fallback and temp-file disposal.
+const paymentShare={},calls=[],platform={OS:"ios"};
+let tempFiles=0;
+const paymentDeps={
+  "react-native":{Platform:platform,Share:{share:async data=>{calls.push(data);return {action:"sharedAction"}}}},
+  "expo-file-system":{Paths:{cache:"cache"},File:class{
+    uri="file:///test.png";
+    create(){this.exists=true;tempFiles++}
+    write(bytes,opts){assert.equal(bytes,"AAAA");assert.equal(opts.encoding,"base64")}
+    delete(){tempFiles--}
+  }},
+  "expo-sharing":{shareAsync:async uri=>calls.push(uri)},
+};
+Function("exports","require",ts.transpileModule(source("src/payment-share.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(paymentShare,k=>paymentDeps[k]);
+const testQR={qrImageData:"data:image/png;base64,AAAA"};
+await paymentShare.sharePayment("BPI · 001234",[testQR]);
+assert.deepEqual(calls.pop(),{message:"BPI · 001234",url:"file:///test.png"});
+await paymentShare.sharePayment("BPI · 001234",[{qrImageData:"invalid"}]);
+assert.deepEqual(calls.pop(),{message:"BPI · 001234"});
+platform.OS="android";
+await paymentShare.sharePayment("BPI · 001234",[testQR]);
+assert.deepEqual(calls.pop(),{message:"BPI · 001234"});
+await paymentShare.shareQR(testQR.qrImageData);
+assert.equal(calls.pop(),"file:///test.png");
+assert.equal(tempFiles,0);
+console.log("PASS payment share text, QR handoff, unsupported image fallback and cleanup with mocked platform adapters");

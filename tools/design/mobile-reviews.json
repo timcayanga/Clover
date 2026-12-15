@@ -6,10 +6,10 @@
     "ownerRequest": "simplify debts should show up in People as well"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
-    "digest": "f897d398683c224877eb5b334d948fdde7e728c727105a73c04ff235a79af778",
+    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "324037f686eb5ac0c6d92a879aee078c799235e6fe205f80f0ba83dce570a70b",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
-    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -300,10 +300,10 @@
     "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "mobile/src/group-payment-request.tsx": {
-    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
-    "digest": "313e82200c8ede1192d34e20a648a78eadad3f8b53036b3674de86c5ac91335b",
+    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "d7c8647e2138b3b68e30a7ccf2f74bfd81c0639263d21998c08807400336d9fc",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   },
   "shared/row-icon-layout.ts": {
     "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
@@ -442,5 +442,11 @@
     "digest": "b4c7ca2adcee791ba00f9f7e37b1b247889b8486ed6d249ca677b1d3f6883534",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
     "ownerRequest": "simplify debts should show up in People as well"
+  },
+  "mobile/src/scoped-payment-request.tsx": {
+    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "58872e7aac200b425bc308ebdefd288a3f29c0cb444e9fd6456f1b567ca0f268",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5139",
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   }
 }

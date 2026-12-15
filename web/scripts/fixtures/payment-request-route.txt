@@ -15,7 +15,7 @@ export const prisma:any={
  splitBillTransferSettlement:{findMany:async()=>settlements,create:async({data})=>{const r={id:'s'+settlements.length,...data};settlements.push(r);return r;}},
  splitBillPaymentProfile:{findMany:async({where})=>[
    {id:'usd',userId:'owner',currency:'USD',provider:'Sample Bank',accountNumber:'1234'},
-   {id:'usd-qr',userId:'owner',currency:'USD',provider:'Sample QR'},
+   {id:'usd-qr',userId:'owner',currency:'USD',provider:'Sample QR',qrPayload:'private-qr-only'},
    {id:'foreign',userId:'other',currency:'USD'},
  ].filter(p=>p.userId===where.userId && p.currency===where.currency && where.id.in.includes(p.id))},
  splitBillPaymentRequest:{

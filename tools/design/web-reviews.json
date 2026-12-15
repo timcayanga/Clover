@@ -180,16 +180,16 @@
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "web/components/payment-request-share-dialog.tsx": {
-    "check": "Compared the multi-person reference and existing individual flow. Reused payment-option controls and the existing share dialog with one row per person and separate currency totals. Exercised compact light and dark web using synthetic preview data, including recipient selection.",
-    "digest": "dcd57b6d174ac71f58e82a6046b91eefa8458138704d43a27f367cbdc3757131",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "537665bc7a77ccdc3d553630437b885090ba8af26ca82eb6513ab9c565cd7772",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   },
   "web/components/split-group-payment-request.tsx": {
-    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
-    "digest": "9b416791c31553c71570ef2f5b0fb10473e978ee68b52d54ac30c9e4c85829ba",
+    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "e46299f3ad53b4b31246b88b786d7439fe63f51dd5c887db43a7da758f096caa",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   },
   "shared/row-icon-layout.ts": {
     "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
@@ -222,10 +222,10 @@
     "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "web/components/group-payment-share-preview.tsx": {
-    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
-    "digest": "79ecaddda7ba31794b7aa32ca573743dad7a1d9e8d741317b1c019fecc0b2880",
+    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "e42c9988d497c73c596c1bb6ea7cf5c69ce32bedda4ce33536b3051ce30cc260",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   },
   "web/components/public-group-payment-request.tsx": {
     "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
@@ -516,9 +516,9 @@
     "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/components/split-bill-payment-tools.tsx": {
-    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
-    "digest": "2c80e0cec6275413ce548a63b1a4692eade6bc49d9be8168f1759e5af5263f21",
+    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
+    "digest": "f19769438640a57546404a34124962f9d270591076701c41dfd8af6bdde063da",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
-    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
+    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
   }
 }

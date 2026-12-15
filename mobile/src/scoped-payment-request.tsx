@@ -1,14 +1,18 @@
 import { useRef, useState } from "react";
 import { Pressable, Share, View } from "react-native";
 import { paymentRequestMessage } from "../../shared/split-bill-experience";
-import { participantName, personKey } from "../../shared/split-debts";
+import {sharePayment,shareQR} from "./payment-share";
+import { Text } from "./app-text";
+import {methodText,paymentProfileMatches,type MessageMethod} from "../../shared/group-payment-request";
+import { remainingDebts,simplifyDebts,participantName, personKey } from "../../shared/split-debts";
 import { apiBase } from "./api";
 import { ledgerSample } from "./simplified-debts";
 import { PlanAction, usePlanData } from "./plan-ui";
 import { useSession } from "./session";
 import { Body, Button, Card, Notice, money } from "./ui";
 
-type Profile = {
+type Profile = MessageMethod & {
+  personName?:string|null;
   id: string;
   label: string;
   currency: string;
@@ -53,9 +57,15 @@ export function ScopedPaymentRequest({
           ];
         }),
   );
-  if (session.demo || !entries.length) return null;
+  // Net within a group before narrowing to a single payer. Never combine unrelated groups.
+  const simplified=[...new Set(bills.map(b=>b.group?.id))].flatMap(id=>{
+    const scoped=bills.filter(b=>b.group?.id===id);
+    return simplifyDebts(remainingDebts(scoped)).filter(d=>!person || personKey(d.from)===personKey(person))
+      .map(d=>({...d,group:scoped[0]?.group?.name}));
+  });
+  if (session.demo || (!entries.length && !simplified.length)) return null;
   return open ? (
-    <RequestChoices entries={entries} onClose={() => setOpen(false)} />
+    <RequestChoices simplified={simplified} viewer={viewer} entries={entries} onClose={() => setOpen(false)} />
   ) : (
     <Button title="Request Payment" onPress={() => setOpen(true)} />
   );
@@ -73,10 +83,10 @@ type Entry = {
 };
 
 function RequestChoices({
-  entries,
+  entries,viewer,simplified,
   onClose,
 }: {
-  entries: Entry[];
+  entries: Entry[];viewer:string;simplified:(ReturnType<typeof simplifyDebts>[number]&{group?:string})[];
   onClose: () => void;
 }) {
   const session = useSession();
@@ -89,27 +99,44 @@ function RequestChoices({
           .map((e) => e.key),
       ),
   );
+  const [original,setOriginal]=useState(false);
   const [profiles, setProfiles] = useState<Record<string, string[]>>({});
   const [expanded, setExpanded] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const chosen = entries.filter((e) => selected.has(e.key));
-  const currencies = [...new Set(chosen.map((e) => e.bill.currency))];
+  const payable=simplified.filter(d=>personKey(d.to)===personKey(viewer));
+  const currencies = [...new Set(original?chosen.map(e=>e.bill.currency):payable.map(d=>d.currency))];
   const matching = (currency: string) =>
-    (options.data?.profiles ?? []).filter((p) => p.currency === currency);
+    (options.data?.profiles ?? []).filter((p) => p.currency === currency && paymentProfileMatches(p.personName,viewer,viewer));
   const profileIds = (currency: string) =>
     profiles[currency] ??
     [
       (matching(currency).find((p) => p.isDefault) ?? matching(currency)[0])
         ?.id,
     ].filter((id): id is string => Boolean(id));
+  // Preserve tracked links when the original shares already equal the net request.
+  const sameShares=chosen.length===entries.length && simplified.length>0 && payable.length===simplified.length &&
+    payable.every(d=>personKey(d.from)===personKey(chosen[0]?.recipient??"")) &&
+    new Set(chosen.map(e=>e.bill.group?.id)).size===1 &&
+    new Set(chosen.map(e=>e.bill.currency)).size===currencies.length &&
+    currencies.every(c=>chosen.filter(e=>e.bill.currency===c).reduce((n,e)=>n+Math.round(e.transfer.amount*100),0)===
+      payable.filter(d=>d.currency===c).reduce((n,d)=>n+d.cents,0));
+  const methods=currencies.flatMap(c=>matching(c).filter(p=>profileIds(c).includes(p.id)));
+  const text=["Please pay each person directly:",...simplified.map(d=>
+    [d.group,d.from+" → "+d.to,money(String(d.cents/100),d.currency)].filter(Boolean).join(" · ")),
+    methodText(viewer,methods,false)].filter(Boolean).join("\n");
   async function share() {
-    if (lock.current || !chosen.length) return;
+    if (lock.current || (original ? !chosen.length : !simplified.length)) return;
     lock.current = true;
     setBusy(true);
     setError("");
     try {
+      if (!original && !sameShares) {
+        await sharePayment(text,methods);
+        return;
+      }
       const messages = new Map<
         string,
         Parameters<typeof paymentRequestMessage>[1]
@@ -147,11 +174,9 @@ function RequestChoices({
         });
         messages.set(recipient, rows);
       }
-      const result = await Share.share({
-        message: [...messages]
+      const result = await sharePayment([...messages]
           .map(([recipient, rows]) => paymentRequestMessage(recipient, rows))
-          .join("\n\n"),
-      });
+          .join("\n\n"), methods);
       if (result.action === Share.sharedAction) onClose();
     } catch (cause) {
       setError(
@@ -166,6 +191,13 @@ function RequestChoices({
   }
   return (
     <Card>
+      <PlanAction title={original?"Simplify Debts":"Simplify Debts ✓ · Show by bill"} disabled={busy || !entries.length} onPress={()=>setOriginal(!original)}/>
+      {!original ? <>
+        <Body muted={false}>Simplified payments</Body>
+        {!sameShares && !!simplified.length && <Body>Share the net amounts directly. Use the original bills for individual tracking links.</Body>}
+        {simplified.length ? <Text selectable>{text}</Text> : <Body>No payment needed after offsets.</Body>}
+        {methods.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+      </> : <>
       <Body muted={false}>Choose shares for one payer</Body>
       {entries.map((e) => (
         <PlanAction
@@ -189,6 +221,7 @@ function RequestChoices({
           }
         />
       ))}
+      </>}
       {currencies.map((currency) => (
         <View key={currency}>
           <Pressable
@@ -241,7 +274,7 @@ function RequestChoices({
         title={busy ? "Preparing…" : "Choose contact or share"}
         disabled={
           busy ||
-          !chosen.length ||
+          (original ? !chosen.length : !simplified.length) ||
           currencies.some((c) => !profileIds(c).length)
         }
         onPress={() => void share()}

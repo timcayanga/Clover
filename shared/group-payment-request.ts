@@ -38,6 +38,7 @@ export type GroupPaymentPerson = {
 };
 
 export type PaymentPlan = {
+  original?: boolean;
   owner: string;
   transfers: Debt[];
   bills: {
@@ -61,10 +62,82 @@ export function paymentPlan(
   };
 }
 
+// Always derive both views from the same open shares, never from a prior net result.
+export function requestPlan(plan: PaymentPlan, original = false): PaymentPlan {
+  if (!original) return paymentPlan(plan.owner, plan.bills);
+  return {
+    ...plan,
+    original: true,
+    transfers: plan.bills.flatMap((b) => b.transfers),
+  };
+}
+
+export type MessageMethod = {
+  provider: string;
+  label?: string;
+  currency?: string;
+  accountName?: string | null;
+  accountNumber?: string | null;
+  routingCode?: string | null;
+  qrPayload?: string | null;
+  qrImageData?: string | null;
+};
+export function methodLine(m: MessageMethod, linked = true) {
+  const name = [m.provider, m.label]
+    .filter(
+      (s, i) =>
+        s && (!i || s.trim().toLowerCase() !== m.provider.trim().toLowerCase()),
+    )
+    .join(" · ");
+  return [
+    name,
+    m.accountName,
+    m.accountNumber,
+    m.routingCode,
+    m.qrImageData || m.qrPayload
+      ? linked
+        ? "QR code in the Clover link"
+        : "QR code"
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function methodText(
+  owner: string,
+  methods: MessageMethod[],
+  linked = true,
+) {
+  if (!methods.length) return "";
+  const lines = methods.map((m) =>
+    [m.currency, methodLine(m, linked)].filter(Boolean).join(" · "),
+  );
+  return (
+    "Payment options for " +
+    owner +
+    " only" +
+    "\n" +
+    [...new Set(lines)].join("\n")
+  );
+}
+
 export function planRows(
   plan: PaymentPlan,
   format: (amount: number, currency: string) => string,
 ) {
+  if (plan.original)
+    return plan.bills.flatMap((b) =>
+      b.transfers.map(
+        (d) =>
+          b.title +
+          " · " +
+          d.from +
+          " → " +
+          d.to +
+          " · " +
+          format(d.cents / 100, d.currency),
+      ),
+    );
   return plan.transfers.map(
     (d) => d.from + " → " + d.to + " · " + format(d.cents / 100, d.currency),
   );
@@ -81,6 +154,7 @@ export function ownerCurrencies(plan: PaymentPlan) {
 }
 
 export type GroupPaymentPreview = {
+  byBillPlan?: PaymentPlan;
   plan?: PaymentPlan;
   snapshot: string;
   people: GroupPaymentPerson[];
@@ -295,16 +369,19 @@ export function groupPaymentMessage(
   origin: string,
   format: (amount: number, currency: string) => string,
 ) {
+  // Only selected, server-returned options belong in a public group message.
+  const owner = request.plan?.owner || request.owner;
+  const options = owner ? methodText(owner, request.paymentOptions ?? []) : "";
   if (request.plan && request.groupPath) {
     return [
       "Hi everyone! Here’s who pays whom for " + request.group + ":",
       planRows(request.plan, format).join("\n"),
-      "Pay each person directly. " +
-        (request.paymentOptions?.length
-          ? "The payment options are only for " + request.plan.owner + "."
-          : ""),
+      "Pay each person directly.",
+      options,
       "See the bill breakdown: " + new URL(request.groupPath, origin).href,
-    ].join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
   const rows = request.people.map(
     (person) =>
@@ -317,9 +394,12 @@ export function groupPaymentMessage(
     return [
       `Hi everyone! Here’s the split for ${request.group}:`,
       rows.join("\n"),
+      options,
       `See the full breakdown and payment options here: ${sharedLink.href}`,
       "Once you’ve sent your share, tap Paid next to your name on the page. Thanks!",
-    ].join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   const links = request.links.map(({ person, paths }) => {
@@ -353,7 +433,7 @@ export function planBreakdown(
   format: (amount: number, currency: string) => string,
 ) {
   return [
-    "Who pays whom",
+    plan.original ? "Who pays whom · by bill" : "Who pays whom · simplified",
     ...planRows(plan, format),
     ...(ownerCurrencies(plan).length
       ? ["Payment options below are for " + plan.owner + " only."]
@@ -365,7 +445,7 @@ export function planBreakdown(
       ...b.items.map(
         (i) => i.description + " · " + format(Number(i.amount), b.currency),
       ),
-      ...b.transfers.map(
+      ...(plan.original ? [] : b.transfers).map(
         (t) =>
           t.from + " → " + t.to + " · " + format(t.cents / 100, t.currency),
       ),
@@ -373,6 +453,44 @@ export function planBreakdown(
   ];
 }
 
+export function billDebts(
+  bill: Parameters<typeof participantName>[0] & {
+    currency: string;
+    settlement?: GroupBill["settlement"];
+  },
+  original = false,
+) {
+  const raw = (bill.settlement?.transfers ?? [])
+    .filter((t) => t.amount > 0)
+    .map((t) => ({
+      from: participantName(bill, t.fromParticipantName),
+      to: participantName(bill, t.toParticipantName),
+      currency: bill.currency,
+      cents: Math.round(t.amount * 100),
+    }));
+  const debts = original ? raw : simplifyDebts(raw);
+  return debts;
+}
+export function methodSelection<
+  T extends MessageMethod & {
+    id: string;
+    isDefault: boolean;
+    personName?: string | null;
+  },
+>(profiles: T[], owner: string, currency: string, ids?: string[]) {
+  const choices = profiles.filter(
+    (p) =>
+      p.currency === currency &&
+      paymentProfileMatches(p.personName, owner, owner),
+  );
+  const preferred = choices.find((p) => p.isDefault) ?? choices[0];
+  const selected = ids
+    ? choices.filter((p) => ids.includes(p.id))
+    : preferred
+      ? [preferred]
+      : [];
+  return { choices, selected };
+}
 export function wholeBillMessage(
   bill: Parameters<typeof participantName>[0] & {
     title: string;
@@ -382,26 +500,32 @@ export function wholeBillMessage(
     settlement?: GroupBill["settlement"];
   },
   format: (amount: number, currency: string) => string,
+  original = false,
+  methods: MessageMethod[] = [],
 ) {
   const amount = (value: number | string) =>
     format(Number(value), bill.currency);
+  const debts = billDebts(bill, original);
+  const owner = bill.recorder;
+  const options =
+    owner && debts.some((d) => personKey(d.to) === personKey(owner))
+      ? methodText(
+          owner,
+          methods.filter((m) => m.currency === bill.currency),
+          false,
+        )
+      : "";
   return [
     bill.total ? bill.title + " · " + amount(bill.total) : bill.title,
     ...(bill.items ?? []).map(
       (item) => item.description + " · " + amount(item.amount),
     ),
     "",
-    "Please pay each person directly:",
-    ...(bill.settlement?.transfers ?? [])
-      .filter((t) => t.amount > 0)
-      .map(
-        (t) =>
-          participantName(bill, t.fromParticipantName) +
-          " → " +
-          participantName(bill, t.toParticipantName) +
-          " · " +
-          amount(t.amount),
-      ),
+    debts.length
+      ? "Please pay each person directly:"
+      : "No payment needed after offsets.",
+    ...debts.map((t) => t.from + " → " + t.to + " · " + amount(t.cents / 100)),
+    ...(options ? ["", options] : []),
   ].join("\n");
 }
 

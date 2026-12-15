@@ -1,12 +1,14 @@
 import { useRef, useState } from "react";
-import { Linking, Pressable, Share, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import {
   groupPaymentMessage,
-  groupPaymentProfileIds, ownerCurrencies, planRows,
+  groupPaymentProfileIds, ownerCurrencies, planRows, requestPlan,
   groupPaymentPersonAnchor,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
+import { sharePayment,shareQR } from "./payment-share";
+import { Text } from "./app-text";
 import { GroupPaymentMethods } from "./group-payment-methods";
 import { PaymentOptionMark } from "./payment-option-mark";
 import { PersonAvatar } from "./person-avatar";
@@ -16,11 +18,14 @@ import { PlanAction } from "./plan-ui";
 import { useSession } from "./session";
 import { Body, Button, Card, Notice, money, useTheme } from "./ui";
 
-export function GroupPaymentRequest({ groupId }: { groupId: string }) {
+export function GroupPaymentRequest({ groupId,label="Request from Group" }: { groupId: string;label?:string }) {
   const session = useSession();
   const { colors } = useTheme();
   const endpoint = `split-bill-groups/${encodeURIComponent(groupId)}/payment-requests?workspaceId=${encodeURIComponent(session.profileId)}`;
-  const [preview, setPreview] = useState<GroupPaymentPreview>();
+  const [source, setPreview] = useState<GroupPaymentPreview>();
+  const [original,setOriginal] = useState(false);
+  const base = source?.plan ?? (original ? source?.byBillPlan : undefined);
+  const preview = source && {...source,plan:base ? requestPlan(base,original) : undefined};
   const [people, setPeople] = useState<string[]>([]);
   const [choices, setChoices] = useState<Record<string, string[]>>({});
   const [prepared, setPrepared] = useState<GroupPaymentMessage>();
@@ -40,6 +45,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
         undefined,
         true,
       );
+      setOriginal(false);
       setPreview(data);
       setPeople(data.people.map(({ key }) => key));
       setChoices({});
@@ -80,7 +86,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
         endpoint,
         {
           method: "POST",
-          body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, methods }),
+          body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, original, methods }),
         },
         true,
       );
@@ -100,13 +106,14 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
     }
   }
 
+  const message = prepared ? groupPaymentMessage(prepared, apiBase(), (amount, currency) => money(String(amount), currency)) : "";
   async function share() {
     if (!prepared || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      await Share.share({ message: groupPaymentMessage(prepared, apiBase(), (amount, currency) => money(String(amount), currency)) });
+      await sharePayment(message,prepared.paymentOptions);
     } catch {
       setError("Unable to open sharing. Try again.");
     } finally {
@@ -120,7 +127,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
     return (
       <View>
         <Button
-          title={busy ? "Loading balances…" : "Request from Group"}
+          title={busy ? "Loading balances…" : label}
           disabled={busy}
           onPress={() => void load()}
         />
@@ -132,8 +139,8 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
     return (
       <Card>
         <Body muted={false}>Your request is ready</Body>
-        <Body>Share this link in your group chat. Everyone on the link can see the selected breakdown and payment details.</Body>
-        {prepared.plan && planRows(prepared.plan,(a,c)=>money(String(a),c)).map(row=><Body key={row}>{row}</Body>)}
+        <Body>Sharing includes the selected account details and a link to the breakdown. Share only with your group.</Body>
+        {prepared.plan && planRows(prepared.plan,(a,c)=>money(String(a),c)).map((row,i)=><Body key={i}>{row}</Body>)}
         {prepared.plan && <Body>Payment options for {prepared.plan.owner} only. Pay others directly.</Body>}
         {prepared.plan && prepared.groupPath && <PlanAction title="View bill breakdown" onPress={()=>void Linking.openURL(apiBase()+prepared.groupPath).catch(()=>setError("Couldn’t open the group breakdown."))}/>}
         {prepared.people.map(({ key, name, avatarUrl, totals }, index) => (
@@ -146,6 +153,9 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
           </Pressable>
         ))}
         <GroupPaymentMethods options={prepared.paymentOptions ?? []} />
+        {prepared.paymentOptions?.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+        <Body muted={false}>Message · hold to copy</Body>
+        <Text selectable style={{color:colors.ink}}>{message}</Text>
         {!prepared.plan && <Body>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</Body>}
         {error ? <Notice>{error}</Notice> : null}
         <Button
@@ -166,9 +176,13 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
 
   return (
     <Card>
+      {(source?.plan || source?.byBillPlan) && <PlanAction
+        title={original ? "Simplify Debts" : "Simplify Debts ✓ · Show by bill"}
+        disabled={busy || (!original && !!source.byBillPlan && people.length!==source.people.length)}
+        onPress={()=>setOriginal(!original)}/>}
       {preview.plan ? <>
-        <Body muted={false}>Who pays whom · simplified</Body>
-        {planRows(preview.plan,(a,c)=>money(String(a),c)).map(row=><Body key={row}>{row}</Body>)}
+        <Body muted={false}>Who pays whom · {original ? "by bill" : "simplified"}</Body>
+        {planRows(preview.plan,(a,c)=>money(String(a),c)).map((row,i)=><Body key={i}>{row}</Body>)}
         {!preview.plan.transfers.length && <Body>No payment needed after offsets.</Body>}
         <Body>The link includes all open bills and their items. Payment options apply only to {preview.plan.owner}.</Body>
       </> : <>

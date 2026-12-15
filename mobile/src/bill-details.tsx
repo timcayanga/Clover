@@ -1,4 +1,6 @@
-import { wholeBillMessage, paymentProfileMatches } from "../../shared/group-payment-request";
+import {sharePayment,shareQR} from "./payment-share";
+import {GroupPaymentRequest} from "./group-payment-request";
+import { billDebts,methodSelection,wholeBillMessage, paymentProfileMatches } from "../../shared/group-payment-request";
 import { receiptGridLine } from "../../shared/receipt-product";
 import { billWriter } from "./bill-autosave";
 import {Alert} from "react-native";
@@ -18,7 +20,7 @@ import {
 import { Text } from "./app-text";
 import { useEffect, useRef, useState } from "react";
 import { apiBase } from "./api";
-import { Pressable, View, Share } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSession } from "./session";
 import { CategoryMark, Body, Button, Card, Field, Notice, useTheme, dateLabel, money } from "./ui";
 import { PlanAction } from "./plan-ui";
@@ -39,6 +41,8 @@ type Transfer = {
   amount: number;
 };
 export type EditableBill = {
+  group?:{id:string;name:string}|null;
+  recorder?:string;
   transactionId?: string | null;
   reviewItems?: BillItem[];
   detectedReceiptItems?: {description:string;amount:string|null}[];
@@ -99,6 +103,7 @@ export function BillDetails({
     label: string;
     provider: string;
     currency: string;
+    accountName?:string|null; accountNumber?:string|null; routingCode?:string|null; qrImageData?:string|null;
     personName?: string | null;
     isDefault: boolean;
   }[];
@@ -121,6 +126,10 @@ export function BillDetails({
     };
   }, []);
   const { colors } = useTheme();
+  const [original,setOriginal]=useState(false);
+  const [showWhole,setShowWhole]=useState(false);
+  const [wholeIds,setWholeIds]=useState<string[]>();
+  const [shareImages,setShareImages]=useState<{qrImageData?:string|null}[]>([]);
   const [shareUrl, setShareUrl] = useState("");
   const [shareMessage, setShareMessage] = useState("");
   const [requestCurrency, setRequestCurrency] = useState(bill.currency);
@@ -128,6 +137,10 @@ export function BillDetails({
   const [paymentOptionsOpen, setPaymentOptionsOpen] = useState(false);
   const [paymentProfileIds, setPaymentProfileIds] = useState<string[]>([]);
   const owner = user?.fullName || user?.primaryEmailAddress?.emailAddress.split("@")[0] || "Bill organizer";
+  const sourceBill={...bill,recorder:bill.recorder || owner};
+  const receive=billDebts(sourceBill,original).some(d=>paymentProfileMatches(null,d.to,owner));
+  const whole=methodSelection(receive?paymentProfiles:[],owner,bill.currency,wholeIds);
+  const wholeMessage=showWhole ? wholeBillMessage(sourceBill,(a,c)=>money(String(a),c),original,whole.selected) : "";
   const forPayee = (name:string,code:string) => paymentProfiles.filter(p=>
     p.currency===code && paymentProfileMatches(p.personName,name,owner));
   const { currency, title } = bill;
@@ -232,11 +245,13 @@ export function BillDetails({
         });
       }
       const text = paymentRequestMessage(request.fromParticipantName, ready);
+      const selected=availableProfiles.filter(p=>paymentProfileIds.includes(p.id));
+      setShareImages(selected);
       setShareMessage(text);
       setShareUrl(ready[0]?.url ?? "");
       setRequest(null);
       setMessage("Your request is ready. Choose a contact or app to send it.");
-      await Share.share({ message: text }).catch(() =>
+      await sharePayment(text,selected).catch(() =>
         setMessage(
           "Requests saved. Tap Share payment request to choose a contact or app.",
         ),
@@ -244,6 +259,7 @@ export function BillDetails({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to prepare requests.");
       if (ready.length) {
+        setShareImages([]);
         setShareMessage(
           paymentRequestMessage(request.fromParticipantName, ready),
         );
@@ -358,7 +374,7 @@ export function BillDetails({
         throw new Error("Use a signed-in account to save bill changes.");
       const result = await session.request<{
         bill?: EditableBill;
-        request?: { id: string; shareUrl?: string };
+        request?: { id: string; shareUrl?: string; bankDetails?: string[]; payeeName?: string };
       }>(`${path}?workspaceId=${encodeURIComponent(session.profileId)}`, {
         method,
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -376,9 +392,12 @@ export function BillDetails({
             currency: requestCurrency,
             date: bill.billDate,
             url: `${apiBase()}${url}`,
+            bankDetails: result.request?.bankDetails,
+            payeeName: result.request?.payeeName,
             note,
           },
         ]);
+        setShareImages([]);
         setShareUrl(url);
         setShareMessage(text);
         setMessage(
@@ -386,7 +405,7 @@ export function BillDetails({
         );
         setRequest(null);
         if (url)
-          await Share.share({ message: text }).catch(() =>
+          await sharePayment(text).catch(() =>
             setMessage(
               "Your request is saved. Tap Share payment request to choose a contact or app.",
             ),
@@ -505,14 +524,18 @@ export function BillDetails({
       {error ? <Notice>{error}</Notice> : null}
       {message ? <Body>{message}</Body> : null}
       {shareUrl ? (
+        <>
+        <Text selectable style={{color:colors.ink}}>{shareMessage}</Text>
         <PlanAction
           title="Share payment request"
           onPress={() =>
-            void Share.share({ message: shareMessage }).catch(() =>
+            void sharePayment(shareMessage,shareImages).catch(() =>
               setError("Unable to open sharing. Please try again."),
             )
           }
         />
+        {shareImages.map((p,i)=>p.qrImageData && <PlanAction key={i} title={"Share QR "+(i+1)} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+        </>
       ) : null}
       <Body muted={false}>
         {"People and balances"}
@@ -616,17 +639,25 @@ export function BillDetails({
       ) : (
         <>
           {(bill.settlement?.transfers.length ?? 0) > 0 && (
-            <Button title="Request for whole bill" onPress={() => {
-              const message = wholeBillMessage({...bill,recorder:owner},(a,c)=>money(String(a),c));
-              void Share.share({message}).catch(()=>setError("Couldn’t open sharing. Try again."));
-            }}/>
+            <>
+              {bill.group?.id && <GroupPaymentRequest key={bill.group.id} groupId={bill.group.id} label="Request Payment · simplified group"/>}
+              <Button title={showWhole?"Close whole bill":"Request for whole bill"} onPress={()=>setShowWhole(!showWhole)}/>
+              {showWhole && <Card>
+                <PlanAction title={original?"Simplify Debts":"Simplify Debts ✓ · Show original"} onPress={()=>setOriginal(!original)}/>
+                {whole.choices.map(p=><PlanAction key={p.id} title={(whole.selected.includes(p)?"☑ ":"☐ ")+p.label}
+                  onPress={()=>setWholeIds(whole.selected.includes(p)?whole.selected.filter(x=>x.id!==p.id).map(x=>x.id):[...whole.selected.map(x=>x.id),p.id])}/>)}
+                <Text selectable style={{color:colors.ink}}>{wholeMessage}</Text>
+                <Button title="Share" onPress={()=>void sharePayment(wholeMessage,whole.selected).catch(()=>setError("Couldn’t open sharing."))}/>
+                {whole.selected.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+              </Card>}
+            </>
           )}
           {bill.settlement?.transfers.map((t) => (
             <Card key={`${t.fromParticipantId}-${t.toParticipantId}`}>
               <Body>{t.fromParticipantName} → {t.toParticipantName} · {money(String(t.amount), bill.currency)}</Body>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Button
-                title="Request Payment"
+                title="Request this transfer"
                 onPress={() => {
                   setPaymentOptionsOpen(false);
                   const matching = forPayee(t.toParticipantName,bill.currency);
@@ -651,6 +682,7 @@ export function BillDetails({
       )}
       {request ? (
         <Card>
+          {bill.group?.id && <Body>Individual transfer · use the group request for simplified debts.</Body>}
           <Body muted={false}>Request From</Body>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <PersonAvatar
