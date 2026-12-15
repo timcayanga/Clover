@@ -1,9 +1,13 @@
+import { sharePaymentMessage } from "../lib/share-payment-message";
+import { mobileApiResponse } from "../lib/mobile-api-response";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
   paymentProfileMatches,
+  methodLine,
+  methodSelection,
   groupPaymentMessage,
   wholeBillMessage,
   ownerCurrencies,
@@ -14,6 +18,37 @@ async function test() {
   assert.equal(paymentProfileMatches(null, "Bobby", "Tim"), false);
   assert.equal(paymentProfileMatches("Bobby", "Bobby", "Tim"), true);
   assert.equal(paymentProfileMatches(null, "You", "Tim"), true);
+  const account = {
+    id: "bank",
+    provider: "BPI",
+    label: "BPI",
+    currency: "PHP",
+    isDefault: true,
+    accountNumber: "001234",
+    accountName: "Tim",
+  };
+  const qr = {
+    ...account,
+    id: "qr",
+    isDefault: false,
+    provider: "GCash",
+    label: "QR",
+    qrImageData: "data:image/png;base64,AAAA",
+  };
+  const methods = [
+    account,
+    qr,
+    { ...account, id: "other", personName: "Bobby" },
+    { ...account, id: "foreign", currency: "USD" },
+  ];
+  const selected = methodSelection(
+    methods,
+    "Tim",
+    "PHP",
+    methods.map((p) => p.id),
+  ).selected;
+  assert.deepEqual(selected, [account, qr]);
+  assert.equal(methodLine(account), "BPI · Tim · 001234");
   const fixture = `
 export const owner={id:"owner",firstName:"Tim",lastName:"",email:""};
 export const getSplitBillCurrentUser=async()=>owner;
@@ -24,7 +59,7 @@ const bill=(id,transfers)=>({id,title:id,currency:"PHP",settlementStatus:"open",
 export const bills=[
 bill("A",[t("Pabs","You",1360),t("Joby","You",1910),t("Bobby","You",1960),t("Naomi","You",1910)]),
 bill("B",[t("You","Bobby",595.54),t("Joby","Bobby",595.54),t("Naomi","Bobby",595.54),t("Pabs","Bobby",395.54)])];
-const profile={id:"own",currency:"PHP",provider:"Bank",label:"Bank",isDefault:true};
+const profile={id:"own",currency:"PHP",provider:"BPI",label:"Personal",accountNumber:"001234",accountName:"Tim",qrPayload:"sample-only",isDefault:true};
 const group={name:"BGC",archivedAt:null};
 let share;
 export const prisma={
@@ -76,6 +111,21 @@ export {bills} from 'fake-db';`,
   const { group, link, bills } = mod.exports;
   const ctx = { params: Promise.resolve({ groupId: "bgc" }) };
   const preview = await (await group.GET(null, ctx)).json();
+  const mobile = (data: any) =>
+    mobileApiResponse("group-payment-requests", data) as any;
+  const projected = mobile({
+    ...preview,
+    plan: {
+      ...preview.plan,
+      privateEmail: "private",
+      bills: preview.plan.bills.map((b: any) => ({
+        ...b,
+        rawPayload: "private",
+      })),
+    },
+  });
+  assert.deepEqual(projected.plan, preview.plan);
+  assert.ok(!JSON.stringify(projected.plan).includes("private"));
   const expected = [
     ["Joby", "Tim", 250554],
     ["Naomi", "Tim", 250554],
@@ -86,7 +136,7 @@ export {bills} from 'fake-db';`,
     preview.plan.transfers.map((d: any) => [d.from, d.to, d.cents]),
     expected,
   );
-  const post = (id = "own") =>
+  const post = (id = "own", original = false) =>
     group.POST(
       new Request("https://clover.test", {
         method: "POST",
@@ -94,6 +144,7 @@ export {bills} from 'fake-db';`,
           snapshot: preview.snapshot,
           people: [],
           fullPlan: true,
+          original,
           methods: { PHP: [id] },
         }),
       }),
@@ -109,9 +160,54 @@ export {bills} from 'fake-db';`,
     "https://clover.test",
     (a, c) => c + " " + a.toFixed(2),
   );
+  assert.equal(
+    groupPaymentMessage(
+      mobile(ready),
+      "https://clover.test",
+      (a, c) => c + " " + a.toFixed(2),
+    ),
+    text,
+  );
+  assert.match(text, /BPI · Personal · Tim · 001234/);
+  assert.match(text, /QR code in the Clover link/);
+  assert.doesNotMatch(text, /data:image|sample-only/);
   assert.match(text, /Pabs → Bobby · PHP 222.16/);
   assert.match(text, /Pabs → Tim · PHP 1533.38/);
   assert.doesNotMatch(text, /Bobby → Tim|tap Paid/);
+  const single = groupPaymentMessage(
+    {
+      ...ready,
+      owner: "Tim",
+      plan: undefined,
+      people: [{ name: "Pabs", totals: [{ cents: 136000, currency: "PHP" }] }],
+    },
+    "https://clover.test",
+    String,
+  );
+  assert.match(single, /BPI · Personal · Tim · 001234/);
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    for (const allowed of [false, true]) {
+      const sent: ShareData[] = [];
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: {
+          canShare: () => allowed,
+          share: async (payload: ShareData) => {
+            sent.push(payload);
+          },
+        },
+      });
+      await sharePaymentMessage("BGC", text, [qr.qrImageData]);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].text, text);
+      assert.equal(sent[0].files?.length ?? 0, allowed ? 1 : 0);
+      if (allowed) assert.equal(sent[0].files?.[0].type, "image/png");
+    }
+  } finally {
+    if (prior) Object.defineProperty(globalThis, "navigator", prior);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
   const linkCtx = {
     params: Promise.resolve({ token: ready.groupPath.split("/").pop() }),
   };
@@ -136,12 +232,41 @@ export {bills} from 'fake-db';`,
     { ...bills[1], recorder: "Tim", total: "2777.68" },
     (a) => String(a),
   );
+  const selectedBill = wholeBillMessage(
+    { ...bills[0], recorder: "Tim", total: "9150" },
+    String,
+    false,
+    selected,
+  );
+  assert.match(selectedBill, /BPI · Tim · 001234/);
+  assert.match(selectedBill, /GCash/);
+  assert.doesNotMatch(selectedBill, /data:image/);
+  assert.doesNotMatch(
+    wholeBillMessage(
+      { ...bills[1], recorder: "Tim", total: "2777.68" },
+      String,
+      false,
+      selected,
+    ),
+    /BPI/,
+  );
   assert.match(billMessage, /Tim → Bobby/);
   assert.match(billMessage, /Pabs → Bobby/);
   assert.deepEqual(
     ownerCurrencies(paymentPlan("Tim", [result.plan.bills[1]])),
     [],
   );
+  const original = await (await post("own", true)).json();
+  assert.notEqual(original.groupPath, ready.groupPath);
+  assert.equal(mobile(original).plan.transfers.length, 8);
+  assert.deepEqual((await (await read()).json()).plan, original.plan);
+  assert.match(
+    groupPaymentMessage(mobile(original), "https://clover.test", (a) =>
+      String(a),
+    ),
+    /Bobby → Tim · 1960/,
+  );
+  await post();
   bills[1].settlement.transfers[0].amount = 500;
   assert.equal((await read()).status, 410);
   assert.equal((await post()).status, 409);

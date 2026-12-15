@@ -5,11 +5,11 @@ import { z } from "zod";
 import { groupPaymentOption, groupPaymentOptionSelect } from "@/lib/group-payment-options";
 import { prisma } from "@/lib/prisma";
 import { isSplitBillResolved } from "@/lib/split-bill-resolution";
-import { groupPaymentPersonAnchor, type GroupPaymentBreakdown } from "../../../../../shared/group-payment-request";
+import { requestPlan, groupPaymentPersonAnchor, type GroupPaymentBreakdown } from "../../../../../shared/group-payment-request";
 import { GROUP_PAYMENT_TOKEN } from "../../../../../shared/payment-request-links";
 
 type Context = { params: Promise<{ token: string }> };
-const audienceSchema = z.array(z.object({ name: z.string(), planSnapshot:z.string().optional(), requestIds: z.array(z.string()) }));
+const audienceSchema = z.array(z.object({ name: z.string(), planSnapshot:z.string().optional(), original:z.boolean().optional(), requestIds: z.array(z.string()) }));
 const reportSchema = z.object({ person: z.string().regex(/^person-[1-9]\d{0,5}$/) });
 
 function respond(payload: unknown, status = 200) {
@@ -35,12 +35,12 @@ export async function GET(_request: Request, { params }: Context) {
   if (snapshot) {
     const owner = await prisma.user.findUnique({where:{id:share.userId}});
     const current = owner && await loadPreview(prisma,owner,share.groupId);
-    if (!current?.plan || current.snapshot !== snapshot || current.hasAdjustedRequests)
+    if (!current?.allPlan || current.snapshot !== snapshot || current.hasAdjustedRequests)
       return respond({error:"Balances changed. Ask for a new group link."},410);
     const options = await prisma.splitBillPaymentProfile.findMany({
       where:{userId:share.userId,id:{in:current.profiles.filter(p=>share.paymentProfileIds.includes(p.id)).map(p=>p.id)}},select:groupPaymentOptionSelect
     });
-    return respond({group:share.group.name,plan:current.plan,people:[],paymentOptions:await Promise.all(options.map(groupPaymentOption))});
+    return respond({group:share.group.name,plan:requestPlan(current.allPlan,share.audience[0].original),people:[],paymentOptions:await Promise.all(options.map(groupPaymentOption))});
   }
   const [requests, profiles] = await Promise.all([
     prisma.splitBillPaymentRequest.findMany({

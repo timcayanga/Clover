@@ -13,7 +13,7 @@ import { personKey } from "../../../../../../shared/split-debts";
 import { groupPaymentRequestPath } from "../../../../../../shared/payment-request-links";
 import {
   groupPaymentPeople,
-  ownerCurrencies,
+  ownerCurrencies, requestPlan,
   type GroupPaymentMessage,
 } from "../../../../../../shared/group-payment-request";
 
@@ -22,6 +22,7 @@ const bodySchema = z.object({
   snapshot: z.string().length(64),
   people: z.array(z.string().min(1)),
   fullPlan: z.boolean().optional(),
+  original: z.boolean().optional(),
   methods: z.record(
     z.string().regex(/^[A-Z]{3}$/),
     z.array(z.string().min(1)).min(1).max(30),
@@ -58,6 +59,7 @@ export async function GET(_request: Request, { params }: Params) {
       {
         snapshot: preview.snapshot,
         plan: preview.plan,
+        byBillPlan:preview.plan ? undefined : preview.allPlan,
         people: people.map((person) => ({ ...person, avatarUrl: avatarByName.get(person.key) ?? null })),
         profiles: preview.profiles.map(
           ({ id, label, provider, currency, isDefault }) => ({
@@ -96,7 +98,7 @@ export async function POST(request: Request, { params }: Params) {
           if (!preview) return null;
           if (input.snapshot !== preview.snapshot) throw new RequestChanged();
 
-          const plan = input.fullPlan ? preview.plan : undefined;
+          const plan = input.fullPlan && (preview.plan || input.original) ? requestPlan(preview.allPlan,input.original) : undefined;
           if (input.fullPlan && (!plan?.transfers.length || preview.hasAdjustedRequests || input.people.length)) throw new RequestChanged();
           if (!input.fullPlan && !input.people.length) throw new RequestChanged();
           const selected = new Set(input.people);
@@ -209,7 +211,7 @@ export async function POST(request: Request, { params }: Params) {
 
           const paymentProfileIds = [...currencies].flatMap((currency) => input.methods[currency]);
           const orderedProfileIds = [...new Set(paymentProfileIds)].sort();
-          const audience = plan ? [{name:plan.owner,requestIds:[] as string[],planSnapshot:preview.snapshot}] : people.map(({ key, name }) => ({ name, requestIds: (requestsByPerson.get(key) ?? []).sort() }));
+          const audience = plan ? [{name:plan.owner,requestIds:[] as string[],planSnapshot:preview.snapshot,...(plan.original?{original:true}:{})}] : people.map(({ key, name }) => ({ name, requestIds: (requestsByPerson.get(key) ?? []).sort() }));
           const scopeKey = createHash("sha256")
             .update(JSON.stringify([groupId, user.id, audience, orderedProfileIds]))
             .digest("hex");

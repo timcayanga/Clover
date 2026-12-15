@@ -226,7 +226,7 @@ async function requestRouteRegression() {
   assert.equal(api.requests.length, 1, "Retry reuses the same request");
   const options = await post({...body,paymentProfileIds:["usd-qr","usd"]});
   assert.equal(options.status,200);
-  assert.deepEqual((await options.json()).request.bankDetails,["Sample Bank · 1234"]);
+  assert.deepEqual((await options.json()).request.bankDetails,["Sample Bank · 1234","Sample QR · QR code in the Clover link"]);
   assert.deepEqual(api.requests[0].additionalProfileIds,["usd-qr"]);
   assert.equal((await post({...body,paymentProfileIds:["foreign"]})).status,400);
   assert.equal(api.requests.length,1);

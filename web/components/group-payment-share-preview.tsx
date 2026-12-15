@@ -1,5 +1,6 @@
 "use client";
 
+import { sharePaymentMessage } from "../lib/share-payment-message";
 import { useEffect, useRef, useState } from "react";
 import { planRows, groupPaymentMessage, groupPaymentPersonAnchor, type GroupPaymentMessage } from "../../shared/group-payment-request";
 import { formatSplitBillAmount } from "@/lib/split-bill";
@@ -19,7 +20,7 @@ export function GroupPaymentSharePreview({ request, onClose }: { request: GroupP
   const message = () => groupPaymentMessage(request, window.location.origin, formatSplitBillAmount);
   async function share() {
     try {
-      await navigator.share({ title: request.group, text: message() });
+      await sharePaymentMessage(request.group,message(),request.paymentOptions?.flatMap(p=>p.qrImageData?[p.qrImageData]:[]));
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) setNotice("Sharing couldn’t open. You can copy the message instead.");
     }
@@ -27,10 +28,10 @@ export function GroupPaymentSharePreview({ request, onClose }: { request: GroupP
 
   return <dialog ref={dialog} className="split-request-share-dialog group-payment-preview" aria-labelledby="group-payment-preview-title" onCancel={onClose} onClose={onClose}>
     <h2 id="group-payment-preview-title">Your request is ready</h2>
-    <p>Share this link in your group chat. Everyone on the link can see the selected breakdown and payment details.</p>
+    <p>The message includes the selected account details and a link to the breakdown. Share only with your group.</p>
     <div className="group-payment-overview">
       {request.plan && <><a href={request.groupPath} target="_blank" rel="noreferrer">View bill breakdown</a>
-        {planRows(request.plan,formatSplitBillAmount).map(row=><p key={row}>{row}</p>)}
+        {planRows(request.plan,formatSplitBillAmount).map((row,i)=><p key={i}>{row}</p>)}
         <p>Payment options for {request.plan.owner} only. Pay others directly.</p></>}
       {request.people.map(({ key, name, avatarUrl, totals }, index) => (
         <div className="group-payment-identity" key={key}>
@@ -42,6 +43,7 @@ export function GroupPaymentSharePreview({ request, onClose }: { request: GroupP
     </div>
     <GroupPaymentMethods options={request.paymentOptions ?? []} />
     {!request.plan && <p>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</p>}
+    <details><summary>View message</summary><pre>{message()}</pre></details>
     {shareSupported && <button type="button" className="button button-primary" onClick={() => void share()}>Share</button>}
     <button type="button" className="button button-secondary" onClick={async () => {
       try {

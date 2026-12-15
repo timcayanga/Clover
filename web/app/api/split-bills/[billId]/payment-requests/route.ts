@@ -1,3 +1,4 @@
+import {methodLine} from "../../../../../../shared/group-payment-request";
 import { getCurrencyCatalogCodes } from "@/lib/currencies";
 import { paymentRequestAmounts } from "../../../../../../shared/payment-request-amount";
 import { randomUUID } from "node:crypto";
@@ -168,7 +169,7 @@ export async function POST(
           },
           select: {
             id: true,
-            provider: true,
+            provider: true, label:true, qrImageData:true, qrPayload:true,
             accountName: true,
             accountNumber: true,
             routingCode: true,
@@ -176,13 +177,7 @@ export async function POST(
         });
         if (methods.length !== ids.length)
           throw new Error("Choose payment methods in the request currency.");
-        const bankDetails = methods
-          .filter((m) => m.accountNumber || m.routingCode)
-          .map((m) =>
-            [m.provider, m.accountName, m.accountNumber, m.routingCode]
-              .filter(Boolean)
-              .join(" · "),
-          );
+        const bankDetails = methods.map(m=>methodLine(m)).filter(Boolean);
         const existing = await tx.splitBillPaymentRequest.findFirst({
           where: {
             billId,

@@ -76,6 +76,17 @@ const circleSummary = (value: unknown) => {
   };
 };
 const splitSummary = (value: unknown) => pick(value, ["id", "title", "note", "billDate", "currency", "sourceType", "total", "settlementStatus", "resolved"]);
+function mobilePaymentPlan(value:unknown) {
+  const plan=record(value);
+  const transfers=(source:unknown)=>rows(source,["from","to","currency","cents"]);
+  return {...pick(plan,["owner","original"]),transfers:transfers(plan.transfers),
+    bills:Array.isArray(plan.bills)?plan.bills.map(b=>({
+      ...pick(b,["title","total","currency"]),
+      items:rows(record(b).items,["description","amount"]),
+      transfers:transfers(record(b).transfers)
+    })):[]};
+}
+
 const splitDetail = (value: unknown) => {
   const bill = record(value), settlement = record(bill.settlement);
   return { ...splitSummary(bill), ...pick(bill, ["recorder", "payerLocked"]),
@@ -152,7 +163,9 @@ export function mobileApiResponse(operation: string, value: unknown) {
   if (operation === "split-bill" || operation === "transfer-settlements" || operation === "resolution") return data.bill ? { bill: splitDetail(data.bill) } : pick(data,["deleted","ok"]);
   if (operation === "payment-profile-delete") return pick(data,["deleted","ok"]);
   if (operation === "group-payment-requests") return {
-    ...pick(data, ["snapshot", "group", "groupPath", "bankDetails", "hasAdjustedRequests"]),
+    ...pick(data, ["snapshot", "group", "groupPath", "bankDetails", "hasAdjustedRequests","owner"]),
+    ...(data.plan ? {plan:mobilePaymentPlan(data.plan)} : {}),
+    ...(data.byBillPlan ? {byBillPlan:mobilePaymentPlan(data.byBillPlan)} : {}),
     people: Array.isArray(data.people) ? data.people.map((person) => ({
       ...pick(person, ["key", "name", "avatarUrl"]),
       totals: rows(record(person).totals, ["currency", "cents"]),

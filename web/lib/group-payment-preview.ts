@@ -129,6 +129,7 @@ export async function loadPreview(
 
   return {
     plan: multi ? plan : undefined,
+    allPlan: plan,
     group,
     viewer,
     shares,

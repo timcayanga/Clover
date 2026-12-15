@@ -1,12 +1,13 @@
 "use client";
 
+import {sharePaymentMessage} from "../lib/share-payment-message";
 import { useEffect, useRef, useState } from "react";
 import { paymentMessageLink } from "../../shared/payment-request-links";
 
 type Contact = { name?: string[]; tel?: string[]; email?: string[] };
 type ContactNavigator = Navigator & { contacts?: { select: (properties: string[], options: { multiple: boolean }) => Promise<Contact[]> } };
 
-export function PaymentRequestShareDialog({ message, email, group = false, onClose }: { message: string; email: string; group?: boolean; onClose: () => void }) {
+export function PaymentRequestShareDialog({ message, email, images=[], group = false, onClose }: { message: string; email: string; images?:string[]; group?: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [canPick, setCanPick] = useState(false);
   const [contact, setContact] = useState<Contact | null>(null);
@@ -47,7 +48,7 @@ export function PaymentRequestShareDialog({ message, email, group = false, onClo
         setNotice("Choose a phone number or email below, or copy the message into your conversation.");
         return;
       }
-      await navigator.share({ title: "Your shared bills", text: message });
+      await sharePaymentMessage("Your shared bills",message,images);
       setNotice("Share sheet closed. Check your chosen app to confirm the message was sent.");
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError"))

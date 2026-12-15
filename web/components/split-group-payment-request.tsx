@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import {
-  groupPaymentProfileIds, ownerCurrencies, planRows,
+  groupPaymentProfileIds, ownerCurrencies, planRows, requestPlan,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
@@ -13,7 +13,10 @@ import { SplitBillEntityAvatar } from "./split-bill-entity-avatar";
 
 export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
   const endpoint = `/api/split-bill-groups/${encodeURIComponent(groupId)}/payment-requests`;
-  const [preview, setPreview] = useState<GroupPaymentPreview>();
+  const [source, setPreview] = useState<GroupPaymentPreview>();
+  const [original,setOriginal] = useState(false);
+  const base = source?.plan ?? (original ? source?.byBillPlan : undefined);
+  const preview = source && {...source,plan:base ? requestPlan(base,original) : undefined};
   const [people, setPeople] = useState<string[]>([]);
   const [choices, setChoices] = useState<Record<string, string[]>>({});
   const [prepared, setPrepared] = useState<GroupPaymentMessage>();
@@ -33,6 +36,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
         await response.json();
       if (!response.ok)
         throw new Error(data.error || "Unable to load group balances.");
+      setOriginal(false);
       setPreview(data);
       setPeople(data.people.map(({ key }) => key));
       setChoices({});
@@ -72,7 +76,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, methods }),
+        body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, original, methods }),
       });
       const data: GroupPaymentMessage & { error?: string } =
         await response.json();
@@ -109,9 +113,13 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
         </button>
       ) : (
         <div className="split-bill-detail-modal__list">
+          {(source?.plan || source?.byBillPlan) && <button type="button" aria-pressed={!original}
+            className="button button-secondary button-small"
+            disabled={busy || (!original && !!source.byBillPlan && people.length!==source.people.length)}
+            onClick={()=>setOriginal(!original)}>{original ? "Simplify Debts" : "Simplify Debts ✓ · Show by bill"}</button>}
           {preview.plan ? <div className="split-bill-detail-modal__list">
-            <strong>Who pays whom · simplified</strong>
-            {planRows(preview.plan,formatSplitBillAmount).map(row=><p key={row}>{row}</p>)}
+            <strong>Who pays whom · {original ? "by bill" : "simplified"}</strong>
+            {planRows(preview.plan,formatSplitBillAmount).map((row,i)=><p key={i}>{row}</p>)}
             {!preview.plan.transfers.length && <p>No payment needed after offsets.</p>}
             <p>The link includes all open bills and their items. Payment options apply only to {preview.plan.owner}.</p>
           </div> : <fieldset className="split-payment-options" disabled={busy}>
