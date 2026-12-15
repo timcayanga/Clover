@@ -1,3 +1,4 @@
+import { wholeBillMessage, paymentProfileMatches } from "../../shared/group-payment-request";
 import { receiptGridLine } from "../../shared/receipt-product";
 import { billWriter } from "./bill-autosave";
 import {Alert} from "react-native";
@@ -98,6 +99,7 @@ export function BillDetails({
     label: string;
     provider: string;
     currency: string;
+    personName?: string | null;
     isDefault: boolean;
   }[];
   onManagePaymentOptions: () => void;
@@ -125,9 +127,9 @@ export function BillDetails({
   const [billAmount, setBillAmount] = useState("");
   const [paymentOptionsOpen, setPaymentOptionsOpen] = useState(false);
   const [paymentProfileIds, setPaymentProfileIds] = useState<string[]>([]);
-  const availableProfiles = paymentProfiles.filter(
-    (profile) => profile.currency === requestCurrency,
-  );
+  const owner = user?.fullName || user?.primaryEmailAddress?.emailAddress.split("@")[0] || "Bill organizer";
+  const forPayee = (name:string,code:string) => paymentProfiles.filter(p=>
+    p.currency===code && paymentProfileMatches(p.personName,name,owner));
   const { currency, title } = bill;
   const detected = bill.detectedReceiptItems ?? [];
   const reviewingLines = (!!bill.reviewItems || detected.length > 0) && !(bill.items ?? []).some(i => i.description !== "Unitemized amount");
@@ -162,6 +164,7 @@ export function BillDetails({
     Transfer | null
   >(null);
   const [request, setRequest] = useState<Transfer | null>(null);
+  const availableProfiles = forPayee(request?.toParticipantName ?? "", requestCurrency);
   const [requestAmount, setRequestAmount] = useState("");
   const [extraBills, setExtraBills] = useState<string[]>([]);
   const candidates = (requestCurrency === bill.currency ? relatedBills : [])
@@ -612,26 +615,23 @@ export function BillDetails({
         </Body>
       ) : (
         <>
+          {(bill.settlement?.transfers.length ?? 0) > 0 && (
+            <Button title="Request for whole bill" onPress={() => {
+              const message = wholeBillMessage({...bill,recorder:owner},(a,c)=>money(String(a),c));
+              void Share.share({message}).catch(()=>setError("Couldn’t open sharing. Try again."));
+            }}/>
+          )}
           {bill.settlement?.transfers.map((t) => (
             <Card key={`${t.fromParticipantId}-${t.toParticipantId}`}>
-              <Body>{t.fromParticipantName} → {t.toParticipantName}</Body>
+              <Body>{t.fromParticipantName} → {t.toParticipantName} · {money(String(t.amount), bill.currency)}</Body>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Button
                 title="Request Payment"
                 onPress={() => {
                   setPaymentOptionsOpen(false);
-                  setPaymentProfileIds([
-                    (
-                      paymentProfiles.find(
-                        (profile) =>
-                          profile.currency === bill.currency &&
-                          profile.isDefault,
-                      ) ??
-                      paymentProfiles.find(
-                        (profile) => profile.currency === bill.currency,
-                      )
-                    )?.id ?? "",
-                  ].filter(Boolean));
+                  const matching = forPayee(t.toParticipantName,bill.currency);
+                  const preferred = matching.find(p=>p.isDefault) ?? matching[0];
+                  setPaymentProfileIds(preferred ? [preferred.id] : []);
                   setExtraBills([]);
                   setRequestCurrency(bill.currency);
                   setBillAmount("");

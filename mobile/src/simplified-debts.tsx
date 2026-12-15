@@ -39,7 +39,7 @@ export function DebtList({
     .filter((p) => p.debts.length);
   return (
     <Card>
-      <Body muted={false}>Simplified Debt</Body>
+      <Body muted={false}>Who pays whom · simplified</Body>
       {plans.length ? (
         plans.map((plan) => (
           <Card key={plan.group?.id ?? ""}>

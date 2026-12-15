@@ -1,4 +1,5 @@
 "use client";
+import {wholeBillMessage,paymentProfileMatches} from "../../shared/group-payment-request";
 import { getCurrencyCatalogCodes } from "@/lib/currencies";
 import { SplitBillEntityAvatar } from "./split-bill-entity-avatar";
 import { paymentOptionLabel } from "../../shared/payment-request-amount";
@@ -155,9 +156,9 @@ export function SplitBillPaymentTools({
       profiles.filter(
         (p) =>
           p.currency === (requestDraft.currency || bill.currency) &&
-          (!p.personName || p.personName === receivingPerson),
+          paymentProfileMatches(p.personName, receivingPerson ?? "", currentUserName || "You"),
       ),
-    [profiles, bill.currency, requestDraft.currency, receivingPerson],
+    [profiles, bill.currency, requestDraft.currency, receivingPerson, currentUserName],
   );
   useEffect(() => {
     const firstTransfer = transferOptions[0];
@@ -378,6 +379,10 @@ export function SplitBillPaymentTools({
       <div className="split-bill-detail-modal__section-head">
         <div>
           <strong>Request Payment</strong>
+          {transferOptions.length > 0 && <button type="button" className="button button-primary button-small" onClick={()=>{
+            setPreparedEmail("");
+            setPreparedMessage(wholeBillMessage({...bill,recorder:bill.recorder || currentUserName},formatSplitBillAmount));
+          }}>Request for whole bill</button>}
         </div>
       </div>
 

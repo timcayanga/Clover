@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import {
-  groupPaymentProfileIds,
+  groupPaymentProfileIds, ownerCurrencies, planRows,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
@@ -49,7 +49,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
     }
   }
 
-  const currencies = [
+  const currencies = preview?.plan ? ownerCurrencies(preview.plan) : [
     ...new Set(
       preview?.people
         .filter(({ key }) => people.includes(key))
@@ -72,7 +72,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshot: preview.snapshot, people, methods }),
+        body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, methods }),
       });
       const data: GroupPaymentMessage & { error?: string } =
         await response.json();
@@ -109,7 +109,12 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
         </button>
       ) : (
         <div className="split-bill-detail-modal__list">
-          <fieldset className="split-payment-options" disabled={busy}>
+          {preview.plan ? <div className="split-bill-detail-modal__list">
+            <strong>Who pays whom · simplified</strong>
+            {planRows(preview.plan,formatSplitBillAmount).map(row=><p key={row}>{row}</p>)}
+            {!preview.plan.transfers.length && <p>No payment needed after offsets.</p>}
+            <p>The link includes all open bills and their items. Payment options apply only to {preview.plan.owner}.</p>
+          </div> : <fieldset className="split-payment-options" disabled={busy}>
             <legend>Choose who to request from</legend>
             {preview.people.map(({ key, name, totals, avatarUrl }) => (
               <label key={key} className="group-payment-choice">
@@ -135,7 +140,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
             {!preview.people.length && (
               <p>No outstanding shares you can request in this group.</p>
             )}
-          </fieldset>
+          </fieldset>}
           {preview.hasAdjustedRequests && (
             <p>
               Some existing requests need review in Bill Details because their
@@ -185,7 +190,7 @@ export function SplitGroupPaymentRequest({ groupId }: { groupId: string }) {
               disabled={
                 busy ||
                 refresh ||
-                !people.length ||
+                (preview.plan ? !preview.plan.transfers.length || preview.hasAdjustedRequests : !people.length) ||
                 currencies.some((code) => !methods[code].length)
               }
               onClick={() => void prepare()}

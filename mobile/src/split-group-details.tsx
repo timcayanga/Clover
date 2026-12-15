@@ -311,10 +311,24 @@ export function SplitGroupDetails({
       {loadError ? <Notice>{loadError}</Notice> : null}
       {deletion.error && <Notice>{deletion.error}</Notice>}
       {error ? <Notice>{error}</Notice> : null}
+      {data && group && bills.length > 0 && <>
+        {tab === "People" && debts.length > 0 && <Card>
+          <Body muted={false}>Who pays whom · before simplification</Body>
+          {bills.map(bill=> {
+            const rows = remainingDebts([bill]);
+            return rows.length ? <View key={bill.id}>
+              <Body muted={false}>{bill.title}</Body>
+              {rows.map((d,i)=><Body key={i}>{d.from} → {d.to} · {money(String(d.cents/100),d.currency)}</Body>)}
+            </View> : null;
+          })}
+        </Card>}
+        <SimplifyAction bills={bills} />
+      </>}
       {group ? <GroupPaymentRequest key={group.id} groupId={group.id} /> : null}
-      <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} />
+      {!group && <ScopedPaymentRequest bills={bills} viewer={data?.viewerName ?? ""} />}
       {tab === "Bills" || person ? (
         <>
+          {!group && data && <SimplifyAction bills={bills} />}
           <SplitBillQuickActions onSelect={setAdding} />
           <BillRows onLocalOpen={onLocalOpen} people={savedPeople} includeLocal={!circleId} groupId={group?.id} search={search} empty={data && !bills.length ? <Notice>No bills here yet.</Notice> : null} saved={bills
             .filter((b) => b.title.toLowerCase().includes(search.toLowerCase()))
@@ -330,7 +344,7 @@ export function SplitGroupDetails({
                 <SplitBillRow bill={bill} people={savedPeople} demo={session.demo} onOpen={() => onBill(bill.id)}/>
               </SwipeDeleteRow>
             )}))}/>
-          {data ? <SimplifyAction bills={bills} /> : null}
+
         </>
       ) : (
         <Card>

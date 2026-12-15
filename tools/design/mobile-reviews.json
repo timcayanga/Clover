@@ -1,15 +1,15 @@
 {
   "mobile/app/split-bills.tsx": {
-    "check": "Compared allocation frame 4285:5301 and shared Bill Details source. Existing grid retained. Shared row tests cover offline and saved states. Native visual verification pending.",
-    "digest": "54947b1ae7e5c749bafab64000d15390b0379b9844082307269900f60db986dc",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Group People adds original transfers and the existing simplified view. Native render fixture checks non-owner transfer visibility. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "223923a37cb56e29400ea9bfab9a78bfd252a191aafdc2cf89878983469be25b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5139",
+    "ownerRequest": "simplify debts should show up in People as well"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared mobile allocation frame and shared pending/saved editor. Existing inline dropdown above the grid. Tested payer, balances, autosave and protected payments. Physical layout and dark mode unverified.",
-    "digest": "8f8185c62ade01b74c269794bc9fc55f2c2c918f6423b5a4c88d06aa3b7bca80",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
-    "ownerRequest": "there should be no Confirm Split. any changes are recorded and saved automatically; i am unable to change who paid. please fix this"
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "f897d398683c224877eb5b334d948fdde7e728c727105a73c04ff235a79af778",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
+    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -30,10 +30,10 @@
     "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/split-group-details.tsx": {
-    "check": "Compared mobile Group People frame. Use existing avatar and name columns for a single read-only viewer row. Render tests cover missing, present and renamed viewer. Physical layout and dark mode unverified.",
-    "digest": "fa9d1a57e58ab7d2f7a44ed1a092cafcb73ee0972747a0d8ad52e676881aa67b",
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Group People adds original transfers and the existing simplified view. Native render fixture checks non-owner transfer visibility. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "272a2790af4e10ffc67e3c2839a9b53d497134c57628521a48be3785b97c1fc3",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "in Group People, i should also be there, and not just the others i add"
+    "ownerRequest": "simplify debts should show up in People as well"
   },
   "mobile/src/inline-detail-row.tsx": {
     "digest": "8fae099b64c4cbb656230ed8620d47668a064d606faaba52d2229413e63ef28d",
@@ -300,10 +300,10 @@
     "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "mobile/src/group-payment-request.tsx": {
-    "digest": "0a92d101385bbfc720d37a02209e37e505e9d950fb8b9817614ae3d33709a756",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "check": "Compared expanded multi-select methods, avatars and native Share affordance in light and dark. Native source and typecheck only.",
-    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "313e82200c8ede1192d34e20a648a78eadad3f8b53036b3674de86c5ac91335b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
   },
   "shared/row-icon-layout.ts": {
     "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
@@ -336,10 +336,10 @@
     "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "mobile/src/public-group-payment-request.tsx": {
-    "digest": "3a4efb512df94dd75095d9dda4069b94890a9ccf36acafd07d0978f0b0adaa41",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4299-5496",
-    "check": "Compared the single public group breakdown, per-person totals and Paid action. Native source and typecheck only. Matches the read-only Split Bills grid with people across the top, bills down the left, and Paid below each total.",
-    "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "0fc3c8818baf72609e5978646ed37b83067a6e34350f971d7557d4d74fc3c40a",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "when requesting payment, what gets sent is only what people owe me, but it should cover everything in the bill"
   },
   "mobile/app/transaction/[id].tsx": {
     "digest": "d3849a1453bcddfbe4a07acdbe069e4b2f8fb0cbfbe2a0fd6349dc4e1be745b6",
@@ -436,5 +436,11 @@
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-4929",
     "check": "Compared with the compact Split Bills strip and owner screenshots. Reviewed shared icon artwork, selected label, and horizontal overflow. React Native shared source and mocked rendering of 44 px PlanTabs and PlanDonut with missing, zero, partial and over-limit progress. No simulator, device, scaling, offline or sync verification.",
     "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
+  },
+  "mobile/src/simplified-debts.tsx": {
+    "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Group People adds original transfers and the existing simplified view. Native render fixture checks non-owner transfer visibility. Source and fixture review only. Device and browser pixel checks pending.",
+    "digest": "b4c7ca2adcee791ba00f9f7e37b1b247889b8486ed6d249ca677b1d3f6883534",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "simplify debts should show up in People as well"
   }
 }

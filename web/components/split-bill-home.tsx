@@ -287,6 +287,12 @@ export function SplitBillHome({
     </span>;
   };
 
+  const debtOverview = <details onToggle={event=>setShowDebts(event.currentTarget.open)}><summary>Simplify Debts</summary>{showDebts?Array.from(new Set(bills.map(b=>b.groupId))).map(id=>{
+            const scoped=bills.filter(b=>b.groupId===id);
+            const plan=simplifyDebts(remainingDebts(scoped.map(b=>({...b,recorder:b.recorder||currentUserName}))));
+            return <section key={id??"personal"}><strong>{scoped[0]?.group?.name??"Personal Bills"}</strong>{plan.length?plan.map(d=><p key={JSON.stringify(d)}>{d.from} → {d.to} · {formatSplitBillAmount(d.cents/100,d.currency)}</p>):<p>No outstanding debt.</p>}</section>;
+          }):null}{showDebts&&!bills.length?<p>No outstanding debt.</p>:null}</details>;
+
   return (
     <div className="split-bill-home">
       {tab === "Bills" ? (
@@ -505,11 +511,7 @@ export function SplitBillHome({
               {billToggleLabel}
             </button>
           ) : null}
-          <details onToggle={event=>setShowDebts(event.currentTarget.open)}><summary>Simplify Debts</summary>{showDebts?Array.from(new Set(bills.map(b=>b.groupId))).map(id=>{
-            const scoped=bills.filter(b=>b.groupId===id);
-            const plan=simplifyDebts(remainingDebts(scoped));
-            return <section key={id??"personal"}><strong>{scoped[0]?.group?.name??"Personal Bills"}</strong>{plan.length?plan.map(d=><p key={JSON.stringify(d)}>{d.from} → {d.to} · {formatSplitBillAmount(d.cents/100,d.currency)}</p>):<p>No outstanding debt.</p>}</section>;
-          }):null}{showDebts&&!bills.length?<p>No outstanding debt.</p>:null}</details>
+          {debtOverview}
         </>
       ) : tab === "Groups" ? (
         <>
@@ -546,6 +548,7 @@ export function SplitBillHome({
         </>
       ) : tab === "People" ? (
         <>
+          {debtOverview}
           <SplitPersonSearch search={search} onSearch={setSearch} people={people} onSaved={onPersonSaved} />
           <div className="split-bill-table-scroll">
             <table aria-label="People">
