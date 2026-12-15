@@ -6,10 +6,10 @@
     "ownerRequest": "any change made anywhere should be saved automatically; make the dropdown show over the other fields. make the dropdown rows aligned left; the Category in Bill Details should also have the Category icon"
   },
   "mobile/src/bill-details.tsx": {
-    "digest": "de8ac0d9f4b8361206a7fa890b40af5e377582a99b52bac83f8bc114893e11b0",
-    "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=4260-18776",
-    "check": "Inspected native Transaction Details reference frame inventory for light/dark tablet and Duo. Shared RecordSummary and DetailRows on iOS/Android. TypeScript and host-rendered Bill Details including pending, saved and reconnect passed. No simulator, keyboard or device visual verification.",
-    "ownerRequest": "the style of details should be the same, following Transaction Details"
+    "check": "Compared mobile allocation frame and shared pending/saved editor. Existing inline dropdown above the grid. Tested payer, balances, autosave and protected payments. Physical layout and dark mode unverified.",
+    "digest": "8f8185c62ade01b74c269794bc9fc55f2c2c918f6423b5a4c88d06aa3b7bca80",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5301",
+    "ownerRequest": "there should be no Confirm Split. any changes are recorded and saved automatically; i am unable to change who paid. please fix this"
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -30,10 +30,10 @@
     "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/split-group-details.tsx": {
-    "check": "Compared the request choices against the mobile Figma frame and individual source. Reused native Card, PlanAction and Button primitives for the balances, selection, payment options and sharing. Native rendering on a signed build remains unverified.",
-    "digest": "a1b56f4098b30270d8d0e086d908468d01b3abbf9a4be8297339083036ed15fa",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5390",
-    "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
+    "check": "Compared mobile Group People frame. Use existing avatar and name columns for a single read-only viewer row. Render tests cover missing, present and renamed viewer. Physical layout and dark mode unverified.",
+    "digest": "fa9d1a57e58ab7d2f7a44ed1a092cafcb73ee0972747a0d8ad52e676881aa67b",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "in Group People, i should also be there, and not just the others i add"
   },
   "mobile/src/inline-detail-row.tsx": {
     "digest": "8fae099b64c4cbb656230ed8620d47668a064d606faaba52d2229413e63ef28d",

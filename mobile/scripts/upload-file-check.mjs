@@ -755,6 +755,29 @@ const { SplitReceiptQueue,saveBody,issue,needsApproval } = load('../src/offline/
     assert.ok(!submitted.reviewedItems?.length);
     await queue.close();records.clear();
   }
+  const autosaves=[];
+  const autoService={...services,
+    upload:async()=>({attemptId:"allocated",receiptStorageKey:"source",preview,reliableForScopedSplit:true}),
+    save:async(_,body)=>{autosaves.push(body);return {...body,id:"one",items:body.reviewedItems};}};
+  queue=new SplitReceiptQueue(store,autoService);
+  await queue.add(seed,async()=>"photo");await settle();
+  await queue.addPerson("scan","Sam");
+  await queue.line("scan",0,{participantIds:["1"]});
+  await assert.rejects(queue.setPayer("scan",2));
+  await queue.setPayer("scan",1);
+  await queue.close();
+  queue=new SplitReceiptQueue(store,autoService);
+  await queue.restore();
+  assert.equal(rows[0].paidByIndex,1);
+  queue.hold("scan",true);
+  queue.connect(true);await settle();
+  assert.equal(autosaves.length,0);
+  queue.hold("scan",false);await settle();
+  assert.equal(autosaves.length,1);
+  assert.equal(autosaves[0].paidByIndex,1);
+  assert.deepEqual(Array.from(autosaves[0].reviewedItems[0].participantIndexes),[1]);
+  await queue.close();records.clear();
+  console.log("PASS offline payer, member and allocation edits auto-save once on reconnect");
   let posts=0;
   queue=new SplitReceiptQueue(store,{...services,
     upload:async()=>({attemptId:'second',receiptStorageKey:'source',preview:{...preview,total:'99.00'}}),

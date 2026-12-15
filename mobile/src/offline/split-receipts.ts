@@ -79,6 +79,7 @@ export type PendingBill = ReceiptSeed & {
   inferredTotal?: boolean;
   retainedBreakdown?: boolean;
   peopleEdited?: boolean;
+  paidByIndex?: number;
   approved?: boolean;
   posting?: boolean;
   error?: string;
@@ -275,18 +276,14 @@ function needsReceiptConfirmation(row: PendingBill) {
 
 export function needsApproval(row: PendingBill) {
   if (needsReceiptConfirmation(row)) return true;
-  return (
-    !!row.remote &&
-    !row.deferred &&
-    !row.approved &&
-    (row.participants.length > 1 || !!row.inferredFee ||
-      (!!row.remote.preview.currencyWarning && !row.edited.currency)) &&
-    (row.fields.items.some(i=>i.amount.startsWith("-")) || row.peopleEdited ||
-      row.retainedBreakdown || row.inferredFee ||
-      !row.remote.reliableForScopedSplit ||
-      Object.keys(row.edited).length > 0 ||
-      !!row.remote.preview.currencyWarning ||
-      !!row.remote.preview.itemAmountsNeedReview)
+  const remote = row.remote;
+  if (!remote || row.deferred || row.approved) return false;
+  // A deliberate assignment, rename or payer change isn't OCR uncertainty.
+  // issue() independently blocks unbalanced amounts and invalid shares.
+  if (row.inferredFee || (remote.preview.currencyWarning && !row.edited.currency)) return true;
+  return row.participants.length > 1 && !!(
+    row.retainedBreakdown || row.fields.items.some(i => i.amount.startsWith("-")) ||
+    !remote.reliableForScopedSplit || remote.preview.itemAmountsNeedReview
   );
 }
 // The OCR envelope also contains rejected alternatives. Only the reading-order
@@ -597,7 +594,7 @@ export function saveBody(row: PendingBill) {
     currency,
     total,
     participants: row.participants,
-    paidByIndex: total ? 0 : null,
+    paidByIndex: total ? row.paidByIndex ?? 0 : null,
     receipt: {
       fileName: row.file.name,
       mimeType: row.file.mimeType,
@@ -804,6 +801,15 @@ export class SplitReceiptQueue {
       this.publish();
       void this.run(id);
     }
+  }
+  setPayer(id: string, index: number) {
+    return this.serial(async () => {
+      const row = this.rows.get(id);
+      if (!row || row.posting || row.conflict) throw Error("Reopen the saved bill to change who paid.");
+      if (!Number.isInteger(index) || !row.participants[index]) throw Error("Choose someone on this bill.");
+      await this.service.access(row.file.workspaceId);
+      await this.put({ ...row, paidByIndex: index });
+    });
   }
   addPerson(id: string, name: string) {
     return this.serial(async () => {

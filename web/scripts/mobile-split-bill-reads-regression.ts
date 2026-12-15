@@ -34,7 +34,7 @@ async function main() {
   const logs = { warn: recordLog, info: recordLog };
   let fault = "";
   let ownsProfile = true;
-  const bill = { userId:"owner", id: "bill", title: "Fixture lunch", currency: "PHP", settlement: { transfers: [{ amount: 125, fromParticipantName: "Fixture", toParticipantName: "Alex" }] } };
+  const bill = { _count:{paymentRequests:1}, userId:"owner", id: "bill", title: "Fixture lunch", currency: "PHP", settlement: { transfers: [{ amount: 125, fromParticipantName: "Fixture", toParticipantName: "Alex" }] } };
   const prisma = {
     user: { findUnique: async () => ({ id: "owner" }) },
     workspace: { findFirst: async ({ where }: { where: { userId: string } }) => {
@@ -112,9 +112,11 @@ async function main() {
   assert.equal((await request<{ pending: { count: number } }>(home)).pending.count, 1);
   assert.equal((await request<{ pending: { count: number } }>("homeSummary=true")).pending.count, 1,
     "Existing apps get a Home summary through an owned Profile");
-  const listData = await request<{ page: number; bills: unknown[] }>(list);
+  const listData = await request<{ page: number; bills: {payerLocked?:boolean}[] }>(list);
   assert.equal(listData.page, 2);
   assert.equal(listData.bills.length, 1);
+  assert.equal(listData.bills[0].payerLocked, true);
+  assert.equal("_count" in listData.bills[0], false);
   assert.deepEqual(calls, ["summary", "legacy-profile", "summary", "list:30:31"]);
   assert.equal((await request<{ page: number }>("page=2&workspaceId=")).page, 2);
   assert.equal((await request<{ page: number }>("page=2")).page, 2);

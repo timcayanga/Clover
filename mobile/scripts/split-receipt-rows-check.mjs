@@ -319,6 +319,16 @@ function detailBody(local){
   return html.split("People and balances")[0];
 }
 const regular=detailBody(undefined);
+assert.doesNotMatch(details,/Confirm split/i);
+const two={...sample,participants:[{name:"Sam"},{name:"Lee"}],paidByIndex:1};
+const twoModel=deps["./pending-split-bills"].localBill(two);
+const paid={...twoModel,payments:[{participantId:"1",amount:"88.00"}]};
+const payerHtml=(bill,local)=>render(h(BillDetails,{bill,local,peopleProfiles:[],paymentProfiles:[]}));
+for(const html of [payerHtml(twoModel,{row:two,queue:{}}),payerHtml(paid)]){
+  assert.match(html,/Edit Paid By.*?>Lee</);
+}
+assert.doesNotMatch(payerHtml({...paid,payerLocked:true}),/Edit Paid By/);
+assert.doesNotMatch(payerHtml({...paid,payments:[...paid.payments,...paid.payments]}),/Edit Paid By/);
 const countSample = {...sample,fields:{...sample.fields,items:[
   {description:"2 × Coffee",amount:"88.00"},
   {description:"7 Up",amount:"40.00"},
@@ -369,3 +379,31 @@ await writer.flush();
 await retry;
 assert.deepEqual(sent.at(-1),{total:"80",billDate:"2026-11-19"});
 console.log("PASS ordered autosave, coalescing, retry and close flush");
+
+// Render the People tab using the same ledger name resolution as the app.
+const debts = {};
+Function("exports",ts.transpileModule(source("../shared/split-debts.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(debts);
+Object.assign(deps,{
+  "../../shared/split-debts":debts,
+  react:{...React,useState:value=>React.useState(value==="Bills"?"People":value)},
+  "./use-bill-deletion":{useBillDeletion:()=>({hidden:new Set()})},
+  "./group-cover":{GroupCover:host("cover-box")},
+  "@expo/vector-icons":{Ionicons:host("icon-box")},
+  "./group-payment-request":{GroupPaymentRequest:()=>null},
+  "./scoped-payment-request":{ScopedPaymentRequest:()=>null},
+});
+for(const name of ["./split-bill-quick-actions","./add-split-person","../../shared/split-person-ledger",
+  "./prepare-display-photo","./upload","expo-image-picker","./together-toolbar","./direct-bill-editor",
+  "./entry-overlay","./bill-entry-events","./simplified-debts"]) deps[name]={};
+deps["./ui"].Screen=host("screen-box");
+Object.assign(deps["./plan-ui"],{PlanTabs:()=>null,PlanHeader:()=>null,
+  usePlanData:()=>({data:{bills:[],viewerName:"Alex"}})});
+const {SplitGroupDetails}=load("split-group-details");
+for(const extra of [[],[{name:" alex "}],[{name:"You"}],[{name:"A.J.",previousNames:["Alex"]}]]){
+  const roster=render(h(SplitGroupDetails,{group:{id:"group",name:"Dinner",members:[...extra,{name:"Lee"}]}}));
+  assert.equal(roster.match(/<person-avatar/g)?.length,2);
+  assert.match(roster,/Name for Lee/);
+  assert.doesNotMatch(roster,/Name for (Alex|You|A.J.)/);
+  assert.ok(roster.includes((extra[0]?.previousNames?"A.J.":"Alex")+" (You)"));
+}
+console.log("PASS Group People includes the viewer once, protects self and keeps other members editable");
