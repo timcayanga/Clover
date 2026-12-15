@@ -1,3 +1,4 @@
+import {loadPreview} from "@/lib/group-payment-preview";
 import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -8,7 +9,7 @@ import { groupPaymentPersonAnchor, type GroupPaymentBreakdown } from "../../../.
 import { GROUP_PAYMENT_TOKEN } from "../../../../../shared/payment-request-links";
 
 type Context = { params: Promise<{ token: string }> };
-const audienceSchema = z.array(z.object({ name: z.string(), requestIds: z.array(z.string()) }));
+const audienceSchema = z.array(z.object({ name: z.string(), planSnapshot:z.string().optional(), requestIds: z.array(z.string()) }));
 const reportSchema = z.object({ person: z.string().regex(/^person-[1-9]\d{0,5}$/) });
 
 function respond(payload: unknown, status = 200) {
@@ -30,6 +31,17 @@ export async function GET(_request: Request, { params }: Context) {
   const { token } = await params;
   const share = await loadShare(prisma, token);
   if (!share) return respond({ error: "Group payment request unavailable." }, 404);
+  const snapshot = share.audience[0]?.planSnapshot;
+  if (snapshot) {
+    const owner = await prisma.user.findUnique({where:{id:share.userId}});
+    const current = owner && await loadPreview(prisma,owner,share.groupId);
+    if (!current?.plan || current.snapshot !== snapshot || current.hasAdjustedRequests)
+      return respond({error:"Balances changed. Ask for a new group link."},410);
+    const options = await prisma.splitBillPaymentProfile.findMany({
+      where:{userId:share.userId,id:{in:current.profiles.filter(p=>share.paymentProfileIds.includes(p.id)).map(p=>p.id)}},select:groupPaymentOptionSelect
+    });
+    return respond({group:share.group.name,plan:current.plan,people:[],paymentOptions:await Promise.all(options.map(groupPaymentOption))});
+  }
   const [requests, profiles] = await Promise.all([
     prisma.splitBillPaymentRequest.findMany({
       where: {
@@ -96,7 +108,7 @@ export async function POST(request: Request, { params }: Context) {
     const share = await loadShare(tx, token);
     const index = Number(parsed.data.person.slice("person-".length)) - 1;
     const person = share?.audience[index];
-    if (!share || !person) return "missing";
+    if (!share || !person || person.planSnapshot) return "missing";
 
     // Serialize with other Split Bills writes and re-read bill resolution once locked.
     await tx.$queryRaw`SELECT id FROM "SplitBill" WHERE "groupId" = ${share.groupId} AND "userId" = ${share.userId} ORDER BY id FOR UPDATE`;

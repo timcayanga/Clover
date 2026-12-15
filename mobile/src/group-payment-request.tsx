@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Linking, Pressable, Share, View } from "react-native";
 import {
   groupPaymentMessage,
-  groupPaymentProfileIds,
+  groupPaymentProfileIds, ownerCurrencies, planRows,
   groupPaymentPersonAnchor,
   type GroupPaymentMessage,
   type GroupPaymentPreview,
@@ -56,7 +56,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
     }
   }
 
-  const currencies = [
+  const currencies = preview?.plan ? ownerCurrencies(preview.plan) : [
     ...new Set(
       preview?.people
         .filter(({ key }) => people.includes(key))
@@ -80,7 +80,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
         endpoint,
         {
           method: "POST",
-          body: JSON.stringify({ snapshot: preview.snapshot, people, methods }),
+          body: JSON.stringify({ snapshot: preview.snapshot, people: preview.plan ? [] : people, fullPlan: !!preview.plan, methods }),
         },
         true,
       );
@@ -133,6 +133,9 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
       <Card>
         <Body muted={false}>Your request is ready</Body>
         <Body>Share this link in your group chat. Everyone on the link can see the selected breakdown and payment details.</Body>
+        {prepared.plan && planRows(prepared.plan,(a,c)=>money(String(a),c)).map(row=><Body key={row}>{row}</Body>)}
+        {prepared.plan && <Body>Payment options for {prepared.plan.owner} only. Pay others directly.</Body>}
+        {prepared.plan && prepared.groupPath && <PlanAction title="View bill breakdown" onPress={()=>void Linking.openURL(apiBase()+prepared.groupPath).catch(()=>setError("Couldn’t open the group breakdown."))}/>}
         {prepared.people.map(({ key, name, avatarUrl, totals }, index) => (
           <Pressable key={key} accessibilityRole="link" accessibilityLabel={`View ${name}’s group breakdown`}
             disabled={!prepared.groupPath}
@@ -143,7 +146,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
           </Pressable>
         ))}
         <GroupPaymentMethods options={prepared.paymentOptions ?? []} />
-        <Body>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</Body>
+        {!prepared.plan && <Body>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</Body>}
         {error ? <Notice>{error}</Notice> : null}
         <Button
           title="Share"
@@ -163,6 +166,12 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
 
   return (
     <Card>
+      {preview.plan ? <>
+        <Body muted={false}>Who pays whom · simplified</Body>
+        {planRows(preview.plan,(a,c)=>money(String(a),c)).map(row=><Body key={row}>{row}</Body>)}
+        {!preview.plan.transfers.length && <Body>No payment needed after offsets.</Body>}
+        <Body>The link includes all open bills and their items. Payment options apply only to {preview.plan.owner}.</Body>
+      </> : <>
       <Body muted={false}>Choose who to request from</Body>
       {preview.people.map(({ key, name, avatarUrl, totals }) => (
         <Pressable key={key} accessibilityRole="checkbox" accessibilityState={{ checked: people.includes(key), disabled: busy }}
@@ -179,6 +188,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
       {!preview.people.length ? (
         <Body>No outstanding shares you can request in this group.</Body>
       ) : null}
+      </>}
       {preview.hasAdjustedRequests ? (
         <Body>
           Some existing requests need review in Bill Details because their
@@ -216,7 +226,7 @@ export function GroupPaymentRequest({ groupId }: { groupId: string }) {
         disabled={
           busy ||
           refresh ||
-          !people.length ||
+          (preview.plan ? !preview.plan.transfers.length || preview.hasAdjustedRequests : !people.length) ||
           currencies.some((code) => !methods[code].length)
         }
         onPress={() => void prepare()}

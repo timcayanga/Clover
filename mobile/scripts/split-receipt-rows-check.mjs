@@ -309,6 +309,11 @@ deps["../../shared/receipt-product"]=product;
 deps["../../shared/conversational-split"]={};
 deps["./split-item-grid"]=load("split-item-grid");
 deps["./bill-autosave"]=load("bill-autosave");
+const debts = {};
+Function("exports",ts.transpileModule(source("../shared/split-debts.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(debts);
+const groupPayments={};
+Function("exports","require",ts.transpileModule(source("../shared/group-payment-request.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(groupPayments,key=>{assert.equal(key,"./split-debts");return debts});
+deps["../../shared/group-payment-request"]=groupPayments;
 const {BillDetails}=load("bill-details");
 const sample={...row,error:undefined,fields:{...row.fields,items:[{description:"Coffee",amount:"88.00"}]}};
 const model=deps["./pending-split-bills"].localBill(sample);
@@ -381,8 +386,6 @@ assert.deepEqual(sent.at(-1),{total:"80",billDate:"2026-11-19"});
 console.log("PASS ordered autosave, coalescing, retry and close flush");
 
 // Render the People tab using the same ledger name resolution as the app.
-const debts = {};
-Function("exports",ts.transpileModule(source("../shared/split-debts.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(debts);
 Object.assign(deps,{
   "../../shared/split-debts":debts,
   react:{...React,useState:value=>React.useState(value==="Bills"?"People":value)},
@@ -398,6 +401,7 @@ for(const name of ["./split-bill-quick-actions","./add-split-person","../../shar
 deps["./ui"].Screen=host("screen-box");
 Object.assign(deps["./plan-ui"],{PlanTabs:()=>null,PlanHeader:()=>null,
   usePlanData:()=>({data:{bills:[],viewerName:"Alex"}})});
+deps["./simplified-debts"]=load("simplified-debts");
 const {SplitGroupDetails}=load("split-group-details");
 for(const extra of [[],[{name:" alex "}],[{name:"You"}],[{name:"A.J.",previousNames:["Alex"]}]]){
   const roster=render(h(SplitGroupDetails,{group:{id:"group",name:"Dinner",members:[...extra,{name:"Lee"}]}}));
@@ -407,3 +411,10 @@ for(const extra of [[],[{name:" alex "}],[{name:"You"}],[{name:"A.J.",previousNa
   assert.ok(roster.includes((extra[0]?.previousNames?"A.J.":"Alex")+" (You)"));
 }
 console.log("PASS Group People includes the viewer once, protects self and keeps other members editable");
+
+deps["./plan-ui"].usePlanData=()=>({data:{viewerName:"Alex",bills:[{title:"Dinner",id:"b",currency:"PHP",settlementStatus:"open",settlement:{transfers:[{fromParticipantName:"Lee",toParticipantName:"Sam",amount:25}]}}]}});
+const overview=render(h(SplitGroupDetails,{group:{id:"group",name:"Dinner",members:[{name:"Lee"},{name:"Sam"}]}}));
+assert.match(overview,/Who pays whom/);
+assert.match(overview,/Lee.*→.*Sam/);
+assert.match(overview,/Simplify Debts/);
+console.log("PASS Group People shows third-party payments and Simplify Debts");

@@ -573,6 +573,7 @@ export default function SplitBills() {
             </>
           ) : tab === "People" ? (
             <>
+              <SimplifyAction/>
               {options.data.people.length ? (
                 <View>
                   <View style={{flexDirection:"row",gap:6,paddingVertical:8}}><Text style={{flex:1,color:colors.muted}}>Name</Text><Text style={{width:82,textAlign:"right",color:colors.muted}}>Owed</Text><Text style={{width:82,textAlign:"right",color:colors.muted}}>Owes</Text><View style={{width:36}}/></View>

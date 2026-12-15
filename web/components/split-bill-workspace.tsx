@@ -357,7 +357,7 @@ export function SplitBillWorkspace({
   const [detailSearch,setDetailSearch]=useState("");
   const selectedPersonBills = selectedPerson ? getSplitBillBillsForPerson(bills,selectedPerson.name) : [];
   const ledger = selectedPerson ? personLedger(bills.filter(b => detailTab !== "bills" || b.title.toLowerCase().includes(detailSearch.toLowerCase())).map(b=>({...b,recorder:b.userId===currentUserId ? currentUserName : b.recorder})),selectedPerson.name,currentUserName) : null;
-  const selectedGroupSimplifiedTransfers = selectedGroup ? buildAggregateTransfers(selectedGroupBills) : [];
+  const selectedGroupSimplifiedTransfers = selectedGroup ? buildAggregateTransfers(selectedGroupBills.map(b=>({...b,recorder:b.recorder || currentUserName}))) : [];
   const selectedGroupActivity = selectedGroup ? getRecentActivityForBills(selectedGroupBills) : [];
 
   const openBill = (billId: string) => {
@@ -1559,6 +1559,12 @@ export function SplitBillWorkspace({
                   </div>
                 </div>
                 {renderDetailTabs()}{detailTab==="bills"?renderDetailToolbar():null}
+                {detailTab==="people" && <section className="split-bill-detail-modal__list">
+                  <strong>Who pays whom · before simplification</strong>
+                  {selectedGroupBills.flatMap(b=>remainingDebts([{...b,recorder:b.recorder || currentUserName}]).map((d,i)=>
+                    <p key={b.id+":"+i}>{b.title} · {d.from} → {d.to} · {formatSplitBillAmount(d.cents/100,d.currency)}</p>))}
+                </section>}
+                <details><summary>Simplify Debts</summary>{selectedGroupSimplifiedTransfers.length?selectedGroupSimplifiedTransfers.map(t=><p key={JSON.stringify(t)}>{t.fromName} → {t.toName} · {formatSplitBillAmount(t.amount,t.currency)}</p>):<p>No outstanding debt.</p>}</details>
                 <SplitGroupPaymentRequest key={selectedGroup.id} groupId={selectedGroup.id} />
                 {detailTab==="overview"?(<>
                     <div className="split-bill-balance-dashboard">
@@ -1602,7 +1608,7 @@ export function SplitBillWorkspace({
                   </>
                 ) : null}
                 {detailTab==="people"?<SplitGroupPeople key={selectedGroup.id} group={selectedGroup} bills={selectedGroupBills} viewer={currentUserName} currentUserId={currentUserId} onSaved={handleGroupSaved} onBill={openBill}/>:null}
-                {detailTab==="bills"?<>{renderBillRows(selectedGroupBills.filter(b=>b.title.toLowerCase().includes(detailSearch.toLowerCase())))}<details><summary>Simplify Debts</summary>{selectedGroupSimplifiedTransfers.length?selectedGroupSimplifiedTransfers.map(t=><p key={JSON.stringify(t)}>{t.fromName} → {t.toName} · {formatSplitBillAmount(t.amount,t.currency)}</p>):<p>No outstanding debt.</p>}</details></>:null}
+                {detailTab==="bills"?<>{renderBillRows(selectedGroupBills.filter(b=>b.title.toLowerCase().includes(detailSearch.toLowerCase())))}</>:null}
                 {detailTab === "settle" ? renderSettlementBoard(selectedGroupBills) : null}
                 {detailTab === "insights" ? <SplitBillDetailTools bills={selectedGroupBills} label={selectedGroup.name} view="insights" /> : null}
                 {detailTab === "receipts" ? <SplitBillDetailTools bills={selectedGroupBills} label={selectedGroup.name} view="receipts" /> : null}

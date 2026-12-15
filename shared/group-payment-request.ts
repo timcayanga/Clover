@@ -1,4 +1,9 @@
-import { participantName, personKey } from "./split-debts";
+import {
+  participantName,
+  personKey,
+  simplifyDebts,
+  type Debt,
+} from "./split-debts";
 
 type ExistingRequest = {
   id: string;
@@ -32,7 +37,51 @@ export type GroupPaymentPerson = {
   totals: { currency: string; cents: number }[];
 };
 
+export type PaymentPlan = {
+  owner: string;
+  transfers: Debt[];
+  bills: {
+    title: string;
+    total: string | null;
+    currency: string;
+    items: { description: string; amount: string }[];
+    transfers: Debt[];
+  }[];
+};
+
+export function paymentPlan(
+  owner: string,
+  bills: PaymentPlan["bills"],
+): PaymentPlan {
+  const open = bills.filter((b) => b.transfers.length);
+  return {
+    owner,
+    bills: open,
+    transfers: simplifyDebts(open.flatMap((b) => b.transfers)),
+  };
+}
+
+export function planRows(
+  plan: PaymentPlan,
+  format: (amount: number, currency: string) => string,
+) {
+  return plan.transfers.map(
+    (d) => d.from + " → " + d.to + " · " + format(d.cents / 100, d.currency),
+  );
+}
+
+export function ownerCurrencies(plan: PaymentPlan) {
+  return [
+    ...new Set(
+      plan.transfers
+        .filter((d) => personKey(d.to) === personKey(plan.owner))
+        .map((d) => d.currency),
+    ),
+  ];
+}
+
 export type GroupPaymentPreview = {
+  plan?: PaymentPlan;
   snapshot: string;
   people: GroupPaymentPerson[];
   profiles: {
@@ -42,12 +91,17 @@ export type GroupPaymentPreview = {
     currency: string;
     isDefault: boolean;
     brandLogoUrl?: string | null;
-    brandPalette?: { colors: [string, string, ...string[]]; foreground: string };
+    brandPalette?: {
+      colors: [string, string, ...string[]];
+      foreground: string;
+    };
   }[];
   hasAdjustedRequests: boolean;
 };
 
 export type GroupPaymentMessage = {
+  owner?: string;
+  plan?: PaymentPlan;
   group: string;
   people: GroupPaymentPerson[];
   bankDetails: string[];
@@ -65,6 +119,7 @@ export type GroupPaymentOption = GroupPaymentPreview["profiles"][number] & {
 };
 
 export type GroupPaymentBreakdown = {
+  plan?: PaymentPlan;
   group: string;
   people: {
     anchor: string;
@@ -86,12 +141,15 @@ export function groupPaymentPersonAnchor(index: number) {
 }
 
 export function groupPaymentTable(people: GroupPaymentBreakdown["people"]) {
-  const rows = new Map<string, {
-    key: string;
-    title: string;
-    items: Set<string>;
-    shares: Map<string, GroupPaymentBreakdown["people"][number]["bills"]>;
-  }>();
+  const rows = new Map<
+    string,
+    {
+      key: string;
+      title: string;
+      items: Set<string>;
+      shares: Map<string, GroupPaymentBreakdown["people"][number]["bills"]>;
+    }
+  >();
   for (const person of people) {
     for (const bill of person.bills) {
       const row = rows.get(bill.billKey) ?? {
@@ -102,17 +160,25 @@ export function groupPaymentTable(people: GroupPaymentBreakdown["people"]) {
       };
       rows.set(bill.billKey, row);
       for (const item of bill.items) row.items.add(item.description);
-      row.shares.set(person.anchor, [...(row.shares.get(person.anchor) ?? []), bill]);
+      row.shares.set(person.anchor, [
+        ...(row.shares.get(person.anchor) ?? []),
+        bill,
+      ]);
     }
   }
   return [...rows.values()];
 }
 
-export function groupOutstandingTotals(bills: GroupPaymentBreakdown["people"][number]["bills"]) {
+export function groupOutstandingTotals(
+  bills: GroupPaymentBreakdown["people"][number]["bills"],
+) {
   const totals = new Map<string, number>();
   for (const bill of bills) {
     if (bill.status !== "requested") continue;
-    totals.set(bill.currency, (totals.get(bill.currency) ?? 0) + Math.round(Number(bill.amount) * 100));
+    totals.set(
+      bill.currency,
+      (totals.get(bill.currency) ?? 0) + Math.round(Number(bill.amount) * 100),
+    );
   }
   return [...totals].map(([currency, cents]) => ({ currency, cents }));
 }
@@ -124,6 +190,7 @@ export function groupPaymentShares<R extends ExistingRequest>(
   bills: GroupBill[],
   viewer: string,
   activeFor: (billId: string, from: string, to: string) => R[],
+  everyone = false,
 ) {
   let hasAdjustedRequests = false;
   const viewerKey = personKey(viewer);
@@ -133,7 +200,12 @@ export function groupPaymentShares<R extends ExistingRequest>(
       const name = participantName(bill, transfer.fromParticipantName);
       const key = personKey(name);
       const payee = participantName(bill, transfer.toParticipantName);
-      if (!key || key === viewerKey || personKey(payee) !== viewerKey)
+      if (
+        !key ||
+        !personKey(payee) ||
+        key === personKey(payee) ||
+        (!everyone && (key === viewerKey || personKey(payee) !== viewerKey))
+      )
         return [];
       const { fromParticipantId: from, toParticipantId: to } = transfer;
       const requests = activeFor(bill.id, from, to);
@@ -174,6 +246,7 @@ export function groupPaymentShares<R extends ExistingRequest>(
               to,
               key,
               name,
+              payee,
               newCents,
               totalCents,
               reusable,
@@ -222,11 +295,24 @@ export function groupPaymentMessage(
   origin: string,
   format: (amount: number, currency: string) => string,
 ) {
+  if (request.plan && request.groupPath) {
+    return [
+      "Hi everyone! Here’s who pays whom for " + request.group + ":",
+      planRows(request.plan, format).join("\n"),
+      "Pay each person directly. " +
+        (request.paymentOptions?.length
+          ? "The payment options are only for " + request.plan.owner + "."
+          : ""),
+      "See the bill breakdown: " + new URL(request.groupPath, origin).href,
+    ].join("\n\n");
+  }
   const rows = request.people.map(
     (person) =>
-      `${person.name} · ${person.totals.map((total) => format(total.cents / 100, total.currency)).join(" + ")}`,
+      `${person.name}${request.owner ? " → " + request.owner : ""} · ${person.totals.map((total) => format(total.cents / 100, total.currency)).join(" + ")}`,
   );
-  const sharedLink = request.groupPath ? new URL(request.groupPath, origin) : null;
+  const sharedLink = request.groupPath
+    ? new URL(request.groupPath, origin)
+    : null;
   if (sharedLink) {
     return [
       `Hi everyone! Here’s the split for ${request.group}:`,
@@ -260,4 +346,70 @@ export function groupPaymentMessage(
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+export function planBreakdown(
+  plan: PaymentPlan,
+  format: (amount: number, currency: string) => string,
+) {
+  return [
+    "Who pays whom",
+    ...planRows(plan, format),
+    ...(ownerCurrencies(plan).length
+      ? ["Payment options below are for " + plan.owner + " only."]
+      : []),
+    "Pay the others directly and let each person know.",
+    "Original bills · for reference only",
+    ...plan.bills.flatMap((b) => [
+      b.total ? b.title + " · " + format(Number(b.total), b.currency) : b.title,
+      ...b.items.map(
+        (i) => i.description + " · " + format(Number(i.amount), b.currency),
+      ),
+      ...b.transfers.map(
+        (t) =>
+          t.from + " → " + t.to + " · " + format(t.cents / 100, t.currency),
+      ),
+    ]),
+  ];
+}
+
+export function wholeBillMessage(
+  bill: Parameters<typeof participantName>[0] & {
+    title: string;
+    total: string | null;
+    currency: string;
+    items?: { description: string; amount: string }[];
+    settlement?: GroupBill["settlement"];
+  },
+  format: (amount: number, currency: string) => string,
+) {
+  const amount = (value: number | string) =>
+    format(Number(value), bill.currency);
+  return [
+    bill.total ? bill.title + " · " + amount(bill.total) : bill.title,
+    ...(bill.items ?? []).map(
+      (item) => item.description + " · " + amount(item.amount),
+    ),
+    "",
+    "Please pay each person directly:",
+    ...(bill.settlement?.transfers ?? [])
+      .filter((t) => t.amount > 0)
+      .map(
+        (t) =>
+          participantName(bill, t.fromParticipantName) +
+          " → " +
+          participantName(bill, t.toParticipantName) +
+          " · " +
+          amount(t.amount),
+      ),
+  ].join("\n");
+}
+
+export function paymentProfileMatches(
+  person: string | null | undefined,
+  payee: string,
+  owner: string,
+) {
+  const target = /^(you|me)$/i.test(payee.trim()) ? owner : payee;
+  return !!target && personKey(person || owner) === personKey(target);
 }

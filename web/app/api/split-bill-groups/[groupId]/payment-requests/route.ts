@@ -3,25 +3,25 @@ import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSplitBillCurrentUser } from "@/lib/split-bill-access";
-import { splitBillRecordInclude } from "@/lib/split-bill-loaders";
-import { serializeSplitBillRecord } from "@/lib/split-bill";
+import { loadPreview } from "@/lib/group-payment-preview";
+
 import { prisma } from "@/lib/prisma";
-import { getUserDisplayName } from "@/lib/user-display-name";
+
 import { paymentOptionBrand } from "@/lib/payment-option-brand";
 import { groupPaymentOption, groupPaymentOptionSelect } from "@/lib/group-payment-options";
 import { personKey } from "../../../../../../shared/split-debts";
 import { groupPaymentRequestPath } from "../../../../../../shared/payment-request-links";
 import {
   groupPaymentPeople,
-  groupPaymentShares,
+  ownerCurrencies,
   type GroupPaymentMessage,
 } from "../../../../../../shared/group-payment-request";
 
-type Viewer = Awaited<ReturnType<typeof getSplitBillCurrentUser>>;
 type Params = { params: Promise<{ groupId: string }> };
 const bodySchema = z.object({
   snapshot: z.string().length(64),
-  people: z.array(z.string().min(1)).min(1),
+  people: z.array(z.string().min(1)),
+  fullPlan: z.boolean().optional(),
   methods: z.record(
     z.string().regex(/^[A-Z]{3}$/),
     z.array(z.string().min(1)).min(1).max(30),
@@ -37,91 +37,6 @@ function isWriteConflict(error: unknown) {
     "code" in error &&
     error.code === "P2034"
   );
-}
-
-async function loadPreview(
-  db: Prisma.TransactionClient,
-  user: Viewer,
-  groupId: string,
-) {
-  const group = await db.splitBillGroup.findFirst({
-    where: {
-      id: groupId,
-      archivedAt: null,
-      OR: [
-        { userId: user.id },
-        { collaborators: { some: { userId: user.id } } },
-        {
-          circle: {
-            memberships: { some: { userId: user.id, status: "active" } },
-          },
-        },
-      ],
-    },
-    select: { name: true },
-  });
-  if (!group) return null;
-
-  const bills = await db.splitBill.findMany({
-    where: { groupId, userId: user.id },
-    orderBy: { id: "asc" },
-    include: {
-      ...splitBillRecordInclude,
-      transferSettlements: { orderBy: { createdAt: "asc" } },
-      paymentRequests: {
-        where: { status: { in: ["requested", "payment_reported"] } },
-        orderBy: { id: "asc" },
-      },
-    },
-  });
-  const profiles = await db.splitBillPaymentProfile.findMany({
-    where: { userId: user.id },
-    orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }, { id: "asc" }],
-    select: {
-      id: true,
-      label: true,
-      provider: true,
-      currency: true,
-      isDefault: true,
-      accountName: true,
-      accountNumber: true,
-      routingCode: true,
-    },
-  });
-
-  const viewer = getUserDisplayName(user);
-  const byBill = new Map(bills.map((bill) => [bill.id, bill.paymentRequests]));
-  const { shares, hasAdjustedRequests } = groupPaymentShares(
-    bills.map(({ rawPayload, ...bill }) => ({
-      ...serializeSplitBillRecord({
-        ...bill,
-        rawPayload:
-          rawPayload &&
-          typeof rawPayload === "object" &&
-          !Array.isArray(rawPayload)
-            ? rawPayload
-            : null,
-      }),
-      recorder: viewer,
-    })),
-    viewer,
-    (id, from, to) =>
-      (byBill.get(id) ?? []).filter(
-        (row) =>
-          row.recipientParticipantId === from && row.payeeParticipantId === to,
-      ),
-  );
-  // Reservations created by a successful attempt do not change the amount due.
-  const amounts = shares
-    .map(({ billId, currency, from, to, key, name, totalCents }) =>
-      JSON.stringify([billId, currency, from, to, key, name, totalCents]),
-    )
-    .sort();
-  const snapshot = createHash("sha256")
-    .update(JSON.stringify([group.name, amounts]))
-    .digest("hex");
-
-  return { group, viewer, shares, profiles, snapshot, hasAdjustedRequests };
 }
 
 export async function GET(_request: Request, { params }: Params) {
@@ -142,6 +57,7 @@ export async function GET(_request: Request, { params }: Params) {
     return NextResponse.json(
       {
         snapshot: preview.snapshot,
+        plan: preview.plan,
         people: people.map((person) => ({ ...person, avatarUrl: avatarByName.get(person.key) ?? null })),
         profiles: preview.profiles.map(
           ({ id, label, provider, currency, isDefault }) => ({
@@ -180,6 +96,9 @@ export async function POST(request: Request, { params }: Params) {
           if (!preview) return null;
           if (input.snapshot !== preview.snapshot) throw new RequestChanged();
 
+          const plan = input.fullPlan ? preview.plan : undefined;
+          if (input.fullPlan && (!plan?.transfers.length || preview.hasAdjustedRequests || input.people.length)) throw new RequestChanged();
+          if (!input.fullPlan && !input.people.length) throw new RequestChanged();
           const selected = new Set(input.people);
           const shares = preview.shares.filter((share) =>
             selected.has(share.key),
@@ -187,7 +106,7 @@ export async function POST(request: Request, { params }: Params) {
           const people = groupPaymentPeople(shares);
           if (people.length !== selected.size) throw new RequestChanged();
 
-          const currencies = new Set(shares.map((share) => share.currency));
+          const currencies = new Set(plan ? ownerCurrencies(plan) : shares.map((share) => share.currency));
           const bankDetails = new Set<string>();
           const methods = new Map<
             string,
@@ -290,7 +209,7 @@ export async function POST(request: Request, { params }: Params) {
 
           const paymentProfileIds = [...currencies].flatMap((currency) => input.methods[currency]);
           const orderedProfileIds = [...new Set(paymentProfileIds)].sort();
-          const audience = people.map(({ key, name }) => ({ name, requestIds: (requestsByPerson.get(key) ?? []).sort() }));
+          const audience = plan ? [{name:plan.owner,requestIds:[] as string[],planSnapshot:preview.snapshot}] : people.map(({ key, name }) => ({ name, requestIds: (requestsByPerson.get(key) ?? []).sort() }));
           const scopeKey = createHash("sha256")
             .update(JSON.stringify([groupId, user.id, audience, orderedProfileIds]))
             .digest("hex");
@@ -305,6 +224,8 @@ export async function POST(request: Request, { params }: Params) {
             select: { token: true },
           });
           return {
+            owner:preview.viewer,
+            plan,
             group: preview.group.name,
             people,
             bankDetails: [...bankDetails],

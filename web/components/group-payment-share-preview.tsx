@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { groupPaymentMessage, groupPaymentPersonAnchor, type GroupPaymentMessage } from "../../shared/group-payment-request";
+import { planRows, groupPaymentMessage, groupPaymentPersonAnchor, type GroupPaymentMessage } from "../../shared/group-payment-request";
 import { formatSplitBillAmount } from "@/lib/split-bill";
 import { SplitBillEntityAvatar } from "./split-bill-entity-avatar";
 import { GroupPaymentMethods } from "./group-payment-methods";
@@ -29,6 +29,9 @@ export function GroupPaymentSharePreview({ request, onClose }: { request: GroupP
     <h2 id="group-payment-preview-title">Your request is ready</h2>
     <p>Share this link in your group chat. Everyone on the link can see the selected breakdown and payment details.</p>
     <div className="group-payment-overview">
+      {request.plan && <><a href={request.groupPath} target="_blank" rel="noreferrer">View bill breakdown</a>
+        {planRows(request.plan,formatSplitBillAmount).map(row=><p key={row}>{row}</p>)}
+        <p>Payment options for {request.plan.owner} only. Pay others directly.</p></>}
       {request.people.map(({ key, name, avatarUrl, totals }, index) => (
         <div className="group-payment-identity" key={key}>
           <SplitBillEntityAvatar name={name} avatarUrl={avatarUrl ?? null} />
@@ -38,7 +41,7 @@ export function GroupPaymentSharePreview({ request, onClose }: { request: GroupP
       ))}
     </div>
     <GroupPaymentMethods options={request.paymentOptions ?? []} />
-    <p>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</p>
+    {!request.plan && <p>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</p>}
     {shareSupported && <button type="button" className="button button-primary" onClick={() => void share()}>Share</button>}
     <button type="button" className="button button-secondary" onClick={async () => {
       try {

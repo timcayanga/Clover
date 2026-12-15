@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { groupOutstandingTotals, groupPaymentTable, type GroupPaymentBreakdown } from "../../shared/group-payment-request";
+import { planBreakdown, groupOutstandingTotals, groupPaymentTable, type GroupPaymentBreakdown } from "../../shared/group-payment-request";
 import { GROUP_PAYMENT_TOKEN } from "../../shared/payment-request-links";
 import { formatSplitBillAmount } from "@/lib/split-bill";
 import { GroupPaymentMethods } from "./group-payment-methods";
@@ -64,6 +64,13 @@ export function PublicGroupPayment({ token, signedIn }: { token: string; signedI
     }
   }
 
+  if(data?.plan) return <main className="split-bill-public-request group-payment-page">
+    <section className="panel glass split-bill-public-request__card">
+      <h1>{data.group}</h1>
+      {planBreakdown(data.plan,formatSplitBillAmount).map((row,i)=><p key={i}>{row}</p>)}
+      <GroupPaymentMethods options={data.paymentOptions}/>
+    </section>
+  </main>;
   return <main className="split-bill-public-request group-payment-page">
     <section className="panel glass split-bill-public-request__card">
       {!data ? <p role={error ? "alert" : "status"}>{error || "Loading group breakdown…"}</p> : <>

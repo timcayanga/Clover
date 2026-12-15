@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
-import { groupOutstandingTotals, groupPaymentTable, type GroupPaymentBreakdown } from "../../shared/group-payment-request";
+import { planBreakdown, groupOutstandingTotals, groupPaymentTable, type GroupPaymentBreakdown } from "../../shared/group-payment-request";
 import { useAccess } from "./access";
 import { GroupPaymentMethods } from "./group-payment-methods";
 import { PersonAvatar } from "./person-avatar";
@@ -55,6 +55,11 @@ export function PublicGroupPaymentRequest({ token, origin }: { token: string; or
     }
   }
 
+  if(data?.plan) return <Screen layout="dashboard">
+    <PlanHeader title={data.group}/>
+    <Card>{planBreakdown(data.plan,(a,c)=>money(String(a),c)).map((row,i)=><Body key={i} muted={false}>{row}</Body>)}</Card>
+    <GroupPaymentMethods options={data.paymentOptions}/>
+  </Screen>;
   return <Screen layout="dashboard">
     <PlanHeader title={data?.group ?? "Group payment request"} />
     {error ? <Notice>{error}</Notice> : null}
