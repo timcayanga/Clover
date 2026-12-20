@@ -1,4 +1,4 @@
-import {ubHistory,ubCard} from "./mobile-ledger";
+import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -1089,6 +1089,21 @@ async function recoverCountedReceiptQuantities(source: string, image: ImagePrevi
   }
 }
 
+// Colour is a scheduling hint only. The full OCR transcript still has to
+// identify the bank layout, pass the upload guard and resolve the account.
+function hasOrangeMobileControls({width, height, data}: ImagePreview) {
+  if (height < width * 1.45 || height > width * 3) return false;
+  let orange = 0;
+  for (let y = 0; y < 48; y++) {
+    const row = Math.floor((y + 0.5) * height * 0.35 / 48);
+    for (let x = 0; x < 48; x++) {
+      const i = 3 * (row * width + Math.floor((x + 0.5) * width / 48));
+      if (data[i] > 190 && data[i] > data[i+1] + 40 && data[i+1] > data[i+2] + 33 && ++orange >= 8) return true;
+    }
+  }
+  return false;
+}
+
 const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   sourceBytes: Uint8Array;
   firstOptical?: string | null;
@@ -1118,8 +1133,29 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     // Optional reader selection must preserve the existing decoder fallback.
     frame = await getBoundedImportImagePreview(params.sourceBytes).catch(() => null);
   }
-  const opticalPreview = frame && (receipt || cameraImage || hasPhotographicTexture(frame)) ? frame : null;
-  const firstOptical = params.firstOptical !== undefined ? params.firstOptical : opticalPreview ? await readLocalReceiptImage(opticalPreview) : null;
+  const readColumns = () => measureImportReader("deposit_mobile_columns", async () => {
+    const sharp = (await import("sharp")).default;
+    const bytes = await sharp(params.sourceBytes)
+      .rotate()
+      .resize({ width: 1400 })
+      .greyscale()
+      .normalize()
+      .png()
+      .toBuffer();
+    return extractTextFromImageBufferWithOcr(bytes, "6", "eng");
+  }).catch(() => "");
+  const textured = frame && hasPhotographicTexture(frame);
+  const screen = params.importMode === "statement" && frame && !textured && !receipt ? frame : null;
+  const earlyColumns = screen && hasOrangeMobileControls(screen) ? await readColumns() : null;
+  if (earlyColumns && (ubCard(earlyColumns) || ubHistory(earlyColumns))) {
+    const rejection = classifyExactPhotoRejection({ ...params, text: earlyColumns }, params.classificationContext);
+    if (rejection) throw rejection;
+    return earlyColumns;
+  }
+  const opticalPreview = frame && (receipt || cameraImage || textured) ? frame : null;
+  const deferCamera = screen && exportedCameraPhoto && cameraImage && params.firstOptical === undefined;
+  let firstOptical = params.firstOptical !== undefined ? params.firstOptical :
+    opticalPreview && !deferCamera ? await readLocalReceiptImage(opticalPreview) : null;
   const verifiedPurchase = async (source: string | null, image: ImagePreview | null) => {
     if (!source || !image) return null;
     const text = readLocalReceiptOcrText(source) ?? source;
@@ -1162,6 +1198,11 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     : null;
   const firstPreview = focusedPreview ?? await normalizeFullFrame();
   let firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
+  if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
+    firstOptical = await readLocalReceiptImage(opticalPreview);
+    const recovered = await verifiedPurchase(firstOptical, opticalPreview);
+    if (recovered) return recovered;
+  }
   // A focused crop cannot exclude contrary evidence elsewhere in the file.
   if (!focusedPreview) {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
@@ -1220,17 +1261,7 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     if (
       /Account Details[^\n]{0,40}Download|Received\s+Sent|Mailbox\s+Logout|Savings[^\n]+\*{3}/i.test(firstPassText)
     ) {
-      const columns = await measureImportReader("deposit_mobile_columns", async () => {
-        const sharp = (await import("sharp")).default;
-        const bytes = await sharp(params.sourceBytes)
-          .rotate()
-          .resize({ width: 1400 })
-          .greyscale()
-          .normalize()
-          .png()
-          .toBuffer();
-        return extractTextFromImageBufferWithOcr(bytes, "6", "eng");
-      }).catch(() => "");
+      const columns = earlyColumns ?? await readColumns();
       if (ubHistory(columns) || ubCard(columns)) return columns;
     }
 
