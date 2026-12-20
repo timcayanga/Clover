@@ -112,7 +112,8 @@ export async function apiRequest<T>(
     const uploadRejection = error instanceof ApiError && error.status === 422 &&
       description?.operation === "POST /uploads/:id/complete"
       ? nativeUploadRejection(error.data?.code) : undefined;
-    finish(canceled ? "canceled" : "failed", { ...(code ? { error_code: code } : {}), ...(uploadRejection ? { upload_rejection: uploadRejection } : {}), status: error instanceof ApiError ? error.status : 0,
+    if (uploadRejection === "password_required") finish("input_required", {status:422, reason:"password_required"});
+    else finish(canceled ? "canceled" : "failed", { ...(code ? { error_code: code } : {}), ...(uploadRejection ? { upload_rejection: uploadRejection } : {}), status: error instanceof ApiError ? error.status : 0,
       reason: canceled ? error.reason : timedOut ? "timeout" : error instanceof ApiError ? "http" : "network_or_response" });
     if (timedOut) throw new NetworkError(path.includes("/process")
       ? "The connection timed out. Check the import status before trying the upload again."

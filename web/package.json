@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "qa:statement-session": "node scripts/statement-session-qa.cjs",
     "qa:bank-monitoring": "tsx scripts/bank-journey-monitor-regression.ts && tsx scripts/bank-journey-access-regression.ts && tsx scripts/finverse-connect-route-regression.ts && tsx scripts/finverse-data-readiness-regression.ts && tsx scripts/bank-stage-measurements-regression.ts && tsx scripts/bank-sync-outcome-regression.ts",
     "qa:notification-admin": "tsx scripts/notification-admin-regression.ts && tsx scripts/notification-delivery-regression.ts && tsx scripts/notification-smtp-regression.ts",
     "qa:native-transactions-speed": "node scripts/native-transactions-benchmark.cjs",

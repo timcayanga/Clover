@@ -48,6 +48,7 @@ import { claimImportAttempt, currentImportAttempt, withImportAttempt, finishImpo
 import { incompleteReceiptFields, receiptCurrencyForPersistence, receiptReviewMessage, RECEIPT_REVIEW_PHASE } from "@/lib/receipt-review";
 import { persistSourceReviewFailure } from "@/lib/import-source-review.server";
 import { classifyUnsettledPurchaseDocument, unsettledPurchaseDocumentMessage, type UnsettledPurchaseDocument } from "@/lib/purchase-document-payment";
+import { statementLayout, recentStatementContext, ledgerEvidence, waitingForHeader, continuationWithoutIdentity, revisitPendingPages } from "@/lib/statement-siblings";
 import { SOURCE_REVIEW_PHASE, SourceReviewRequiredError } from "@/lib/import-source-review";
 import { hasIndependentReceiptCore, shouldRefineReceiptCore } from "@/lib/receipt-detail-refinement";
 import { Prisma } from "@prisma/client";
@@ -8282,6 +8283,8 @@ const processImportFileTextImpl = async (
   options: {
     text?: string;
     textCacheInfo?: ImportFileTextCacheInfo | null;
+    matchingContinuation?: boolean;
+    onStatementHeader?: () => void;
     password?: string;
     actorUserId?: string | null;
     qaSource?: DataQaSource;
@@ -9972,6 +9975,26 @@ const processImportFileTextImpl = async (
     text: textForParse,
     fileName: importFile.fileName,
   });
+  if (imageImport && importMode==="statement" && metadata.institution && metadata.accountNumber)
+    options.onStatementHeader?.();
+  const sibling = imageImport && importMode === "statement" && consentUserId && !checkpointBankName &&
+    !options.statementMetadataOverride?.institution && !canReuseCachedStatementParse && !importFile.confirmedAt &&
+    !metadata.institution && textForParse.trim()
+      ? await measureImportTiming(importFileId, "statement_siblings", () =>
+          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, textForParse, new Date(importFile.uploadedAt)))
+      : null;
+  if (imageImport && importMode==="statement" && !metadata.institution && !checkpointBankName &&
+      !options.statementMetadataOverride?.institution && !importFile.accountId && !importFile.confirmedAt &&
+      !sibling && continuationWithoutIdentity(textForParse)) {
+    await rawFileReady;
+    throw new SourceReviewRequiredError(waitingForHeader);
+  }
+  if (sibling) {
+    recordImportWork("statement_continuation");
+    await prisma.auditLog.create({data:{workspaceId:String(importFile.workspaceId), actorUserId:options.actorUserId ?? "system",
+      entity:"ImportFile", entityId:importFileId, action:"import.statement_continuation",
+      metadata:{anchor:sibling.anchor,confidence:sibling.confidence,reason:sibling.reason}}});
+  }
   const statementFingerprint =
     cachedParseRecord?.statementFingerprint ??
     buildStatementFingerprint(textForParse, metadata, importFile.fileName, fileType, importMode);
@@ -9985,11 +10008,12 @@ const processImportFileTextImpl = async (
       },
       fileType
     );
+  const ledgerLayout=imageImport && importMode==="statement" ? statementLayout(textForParse) : null;
   const existingTemplate = await loadStatementTemplate({
     workspaceId: String(importFile.workspaceId),
     fingerprint: statementFingerprint,
   });
-  const scoredInstitutionTemplates =
+  const templateCandidates =
     !existingTemplate && (metadata.confidence < 80 || (imageImport && importMode === "statement"))
       ? await loadScoredStatementTemplatesForInstitution({
           workspaceId: String(importFile.workspaceId),
@@ -10001,6 +10025,12 @@ const processImportFileTextImpl = async (
           allowCrossInstitutionFamilyMatch: true,
         })
       : [];
+  // Keep the trained routing history for this table shape, but never
+  // borrow balances or an account from a similar looking old screenshot.
+  const scoredInstitutionTemplates = ledgerLayout ? templateCandidates.filter(({template})=>{
+    const learned=(template.parserConfig as Record<string,unknown>|null)?.ledgerLayout;
+    return (!learned || learned===ledgerLayout) && (!sibling || template.institution===sibling.institution);
+  }):templateCandidates;
   const hasTemplateMemory = Boolean(existingTemplate) || scoredInstitutionTemplates.length > 0;
   const institutionTemplate = existingTemplate ?? (scoredInstitutionTemplates[0]?.template ?? null);
   const templateMetadata =
@@ -10065,7 +10095,9 @@ const processImportFileTextImpl = async (
   };
   const metadataForParse = sanitizeCachedStatementMetadata({
     metadata: {
-      ...mergedMetadata,
+      ...(sibling || ledgerLayout ? metadata : mergedMetadata),
+      ...(sibling ? {institution:sibling.institution,accountNumber:sibling.accountNumber,accountName:sibling.accountName,
+        currency:metadata.currency ?? sibling.currency, accountType:sibling.accountType, confidence:sibling.confidence} : {}),
       ...Object.fromEntries(Object.entries(metadataOverride).filter(([, value]) => value !== undefined)),
     } as typeof mergedMetadata,
     text: textForParse,
@@ -10089,7 +10121,7 @@ const processImportFileTextImpl = async (
     ? ((cachedParseRecord?.parsedRows as Array<Record<string, unknown>> | null | undefined) ?? []) as Array<ReturnType<typeof parseImportText>[number]>
     : currentParserRowsForCacheGate.length > 0
       ? currentParserRowsForCacheGate
-      : parseImportText(textForParse, importFile.fileName, fileType, {
+      : parseImportText(sibling ? sibling.parserHeader + "\n" + textForParse : textForParse, importFile.fileName, fileType, {
         institution: metadataForParse.institution,
         accountName: metadataForParse.accountName,
         accountNumber: metadataForParse.accountNumber,
@@ -13421,7 +13453,7 @@ const processImportFileTextImpl = async (
   // is interrupted, the job waits for its source and can resume independently.
   const templateLearningJob = canEnrichImport ? await enqueueLearningJob({
     workspaceId: importFile.workspaceId, source: "import_template", sourceId: importFileId,
-    actions: [{ kind: "template", sourceImportFileId: importFileId, requireCompletedSource: true, requireReviewedTransactions: effectiveImportMode === "receipt", learnCandidates: true, input: {
+    actions: [{ kind: "template", sourceImportFileId: importFileId, requireCompletedSource: true, requireReviewedTransactions: effectiveImportMode === "receipt" || Boolean(ledgerLayout), learnCandidates: true, input: {
       workspaceId: importFile.workspaceId,
       fingerprint: statementFingerprint,
       metadata: resolvedMetadata,
@@ -13452,6 +13484,7 @@ const processImportFileTextImpl = async (
         accountType: resolvedMetadata.accountType ?? inferAccountTypeFromStatement(resolvedMetadata.institution, resolvedMetadata.accountName, "bank"),
         rowCount: rows.length,
         statementFamilySignature: learnedStatementFamilySignature,
+        ...(ledgerLayout ? {ledgerLayout} : {}),
         firstMerchant:
           typeof rows[0]?.merchantClean === "string"
             ? rows[0]?.merchantClean
@@ -14431,10 +14464,11 @@ export const processImportFileText = async (
   importFileId: string,
   options: Parameters<typeof processImportFileTextImpl>[1] & { queueWaitMs?: number | null; queueJobId?: string; confirmStagedReceipt?: boolean; dispatch?: { id: string; source: ImportDispatchSource } } = {},
 ): Promise<ProcessImportResult> => {
+  let hasStatementHeader=false;
   const run = async () => {
     const speculativeWork = new AbortController();
     try {
-      return await processImportFileTextImpl(importFileId, options, speculativeWork);
+      return await processImportFileTextImpl(importFileId, {...options, onStatementHeader:()=>{hasStatementHeader=true}}, speculativeWork);
     } finally {
       speculativeWork.abort("attempt_ended");
     }
@@ -14475,6 +14509,13 @@ export const processImportFileText = async (
   return withImportAttempt(claim, async () => {
     try {
       const result = await run();
+      if (hasStatementHeader && !options.matchingContinuation && result.status==="done" && result.metadata?.institution &&
+          result.metadata.accountNumber && options.importMode!=="receipt" && options.importMode!=="notes") {
+        await revisitPendingPages(importFileId, async (id,text)=>{
+          await processImportFileText(id,{actorUserId:options.actorUserId,importMode:"statement",qaSource:options.qaSource,
+            matchingContinuation:true,skipVisualBackupParser:true,text});
+        }).catch(()=>console.warn("Unable to match pending statement pages"));
+      }
       if (!options.confirmStagedReceipt || result.requiresInput || result.duplicate ||
           result.confirmedTransactionsCount || await countTransactionsByImportFileCompat(importFileId) > 0) return result;
       const confirmed = await confirmImportFile(importFileId, null);
@@ -16646,6 +16687,23 @@ export const confirmImportFile = async (
   });
   // Confirm under the owner lock so two overlapping screenshots cannot
   // both observe an empty account and insert the same pair of trades.
+  const ledgerDates = /^image\//i.test(String(importFile.fileType)) ? parsedRows.flatMap(row=>{
+    if (!ledgerEvidence(row.rawPayload)) return [];
+    const date = row.date instanceof Date ? row.date : parseDateValue(typeof row.date === "string" ? row.date : null);
+    return date ? [date] : [];
+  }) : [];
+  const priorLedger = new Set<string>();
+  if (ledgerDates.length) {
+    const previous = await tx.transaction.findMany({
+      where:{accountId:{in:matchingAccountIdsForImport}, importFileId:{not:importFileId}, deletedAt:null,
+        importFile:{fileType:{startsWith:"image/"}},date:{in:ledgerDates}},
+      select:{accountId:true,rawPayload:true,amount:true,currency:true,date:true},
+    });
+    for(const r of previous) {
+      const line=ledgerEvidence(r.rawPayload);
+      if(line)priorLedger.add(JSON.stringify([r.accountId,r.date.toISOString(),String(r.currency),Number(r.amount),line]));
+    }
+  }
   const gcTradeDates = parsedRows.flatMap(row => {
     if (!isGCryptoHistorySource(row.rawPayload)) return [];
     const date = row.date instanceof Date ? row.date : parseDateValue(typeof row.date === "string" ? row.date : null);
@@ -17133,7 +17191,9 @@ export const confirmImportFile = async (
       continue;
     }
 
-    if (gcOverlap.has(index)) {
+    if (gcOverlap.has(index) || (priorLedger.size && priorLedger.delete(JSON.stringify([
+      rowResolvedAccountId, (insertRow.date as Date).toISOString(), String(insertRow.currency), Number(insertRow.amount), ledgerEvidence(row.rawPayload)
+    ])))) {
       duplicateSkippedTransactionsCount += 1;
       continue;
     }

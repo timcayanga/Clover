@@ -40,6 +40,7 @@ import { assertTrustedRequestOrigin } from "@/lib/request-security";
 import { after, NextResponse } from "next/server";
 import { normalizeBankName } from "@/lib/data-qa-banks";
 import { hasCompatibleTable } from "@/lib/data-engine";
+import { claimStatementUnlock } from "@/lib/statement-unlock";
 import { prisma } from "@/lib/prisma";
 import { normalizeImportImageMode, type ImportImageMode } from "@/lib/import-image-mode";
 import { decideImportParserRoute, fingerprintImportSurface, shouldPreferBackupParserForTemplateFamily } from "@/lib/import-parser-routing";
@@ -195,10 +196,12 @@ const persistImportPasswordRequired = async (importFileId: string, passwordSuppl
   const message = passwordSupplied
     ? "That password didn’t unlock the file. Check the password from your bank and try again."
     : "This file is password-protected. Enter the password to continue.";
-  await updateImportFileCompat(importFileId, {
-    status: "failed",
-    processingPhase: "password_required",
-    processingMessage: message,
+  await prisma.importFile.updateMany({
+    where: { id: importFileId, confirmedTransactionsCount: 0, OR: [
+      {status: "processing", OR: [{processingPhase: null}, {processingPhase: {notIn: ["paused","pause_requested","cancel_requested","cancelled"]}}]},
+      {status: "failed", processingPhase: "password_required"},
+    ] },
+    data: {status: "failed", processingPhase: "password_required", processingMessage: message},
   });
   return message;
 };
@@ -2892,6 +2895,10 @@ export async function POST(_request: Request, { params }: { params: Promise<{ im
       if (savedPdfBytes && importFile.sourceFingerprint &&
           makeImportFileBytesFingerprint(savedPdfBytes) !== importFile.sourceFingerprint) {
         return importJsonResponse({ error: "Clover could not verify the saved PDF. Choose the original file again." }, { status: 409 });
+      }
+      if (unlockSavedPdf && (!savedPdfBytes || !password ||
+          !await claimStatementUnlock(importId, String(importFile.workspaceId), savedPdfBytes, password))) {
+        return importJsonResponse({ error: "The statement status changed. Check your recent imports." }, { status: 409 });
       }
       const { processImportFileText } = await importProcessorPromise;
       const result = await processImportFileText(importId, {

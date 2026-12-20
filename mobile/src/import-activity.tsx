@@ -144,8 +144,8 @@ export function ImportActivity() {
           style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: busy ? 0.45 : 1 }}><Icon line name="close" size={20} color={colors.ink}/></Pressable>
       </View>
       <Progress value={progress}/>
-      {actionError || (needsReview && file.error) ? <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 12 }}>{actionError || file.error}</Text> : null}
-      {needsPassword ? <Field label="Statement password" value={password} onChangeText={setPassword}
+      {actionError || (needsReview && file.error && (!needsPassword || /incorrect|invalid|didn.t unlock|wrong password/i.test(file.error))) ? <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 12 }}>{actionError || file.error}</Text> : null}
+      {needsPassword ? <Field label={`Password for ${file.name}`} value={password} onChangeText={setPassword}
         secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={256} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {needsPassword ? <Button title={busy ? "Unlocking…" : "Unlock and continue"} disabled={busy || waiting || !password.length}

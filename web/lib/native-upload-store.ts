@@ -582,11 +582,11 @@ export async function nativeUploadRequest(
       const rejected = await result.clone().json().catch(() => null);
       const reason = nativeUploadRejection(rejected?.code);
       savedPasswordRequired = reason === "password_required" && isUploadPdf(row.fileName, row.contentType);
-      console.info("[native-upload-rejected]", { reason, passwordSupplied: Boolean(password) });
+      console.info(savedPasswordRequired ? "[native-upload-password]" : "[native-upload-rejected]", { reason, passwordSupplied: Boolean(password) });
       void capturePostHogServerEvent("import_client_stage", userId, {
-        stage: "native_upload_completion_rejected",
+        stage: savedPasswordRequired ? "native_upload_password_requested" : "native_upload_completion_rejected",
         status: 422,
-        upload_rejection: reason,
+        ...(savedPasswordRequired ? { outcome: "input_required" } : { upload_rejection: reason }),
         ...(reason === "non_financial_file" && /^I-108-[A-Z-]+$/.test(rejected?.reasonCode ?? "")
           ? { rejection_reason_code: rejected.reasonCode } : {}),
       }).catch(() => {});

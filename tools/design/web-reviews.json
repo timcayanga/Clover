@@ -264,10 +264,10 @@
     "ownerRequest": "the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy"
   },
   "web/components/upload-source-buttons.tsx": {
-    "digest": "a8d599ba89f9957eda1f97fe42598bffa5031c432094899f179d1227a5a73077",
+    "digest": "bd30210cd63b6e12baffed7cfd9b0d76d18ba007e49bb1e8d318c366a51e65f4",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
-    "check": "Reused the existing three upload source icons. File types and privacy expand on demand from the existing allowlist. Verified the shared options in the actual phone and desktop dialog with a browser fixture. Rechecked the approved Upload frame and the responsive capture controls with synthetic browser data. Capture-capable tablet controls also remain visible at 768 px. The shared picker uses the approved files, camera, library order by default. Receipt-first Split Bills explicitly keeps camera first.",
-    "ownerRequest": "the upload options page looks way different when the agent was working on a mobile version on desktop. please check what happened here and fix it. it also looks extremely wordy"
+    "ownerRequest": "let's implement all of these across all banks, starting with Maya. test password-protected PDFs and multiple screenshots uploaded together or one after another.",
+    "check": "Reviewed the Figma Upload frame and web/components/upload-source-buttons.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. No corresponding unlock frame or installed-device and browser pixel parity verified."
   },
   "web/app/accounts/page.tsx": {
     "digest": "f33dfb1f1cf1ee75d5db8e7f128b149be0e9a88d1f917457f513a10f0e7c0bb8",

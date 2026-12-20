@@ -1,3 +1,4 @@
+import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
 import { purchaseInvoiceHeading } from "./purchase-document-payment";
@@ -1164,6 +1165,21 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   if (!focusedPreview) {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
+  }
+  if (!focusedPreview && params.importMode==="statement") {
+    const repair=statementColumnRepair(firstPassText);
+    if(repair) {
+      const candidate=await measureImportReader("statement_amount_columns",async()=>{
+        const sharp=(await import("sharp")).default;
+        const source=sharp(firstPreview.buffer);
+        const {width,height}=await source.metadata();
+        if(!width || !height)return null;
+        const left=Math.floor(width*0.42);
+        const crop=await source.extract({left,top:0,width:width-left,height}).grayscale().normalize().png().toBuffer();
+        return repair(await extractTextFromImageBufferWithOcr(crop));
+      }).catch(()=>null);
+      if(candidate)firstPassText=candidate;
+    }
   }
   // A complete activity layout takes the statement parser, even when the
   // photo came through the receipt picker. Don't send it through receipt OCR.
@@ -2539,18 +2555,18 @@ const pdfPasswordChecks = new WeakMap<Uint8Array, { credential: string; check: P
 
 /** Probe only suspected encryption. The document reader remains responsible
  * for unusual PDF structures and non-password errors. */
-export async function preflightPdfPassword(data: Uint8Array, password?: string) {
+export async function preflightPdfPassword(data: Uint8Array, password?: string, strict = false) {
   if (!password && !hasPdfEncryptionMarker(data)) return;
   const credential = password ? createHash("sha256").update(password).digest("hex") : "";
   const previous = pdfPasswordChecks.get(data);
-  if (previous?.credential === credential) {
+  if (!strict && previous?.credential === credential) {
     recordImportWork("pdf_password_probe_skipped");
     return previous.check;
   }
 
   const check = withPdfDocument("text", () => createPdfJsLoadOptions(data, password), async () => {})
     .catch((error: unknown) => {
-      if (isPdfPasswordError(error)) throw error;
+      if (strict || isPdfPasswordError(error)) throw error;
     });
   pdfPasswordChecks.set(data, { credential, check });
   return check;
