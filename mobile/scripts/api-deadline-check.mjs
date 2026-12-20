@@ -47,7 +47,16 @@ fetchImpl=async()=>({ok:true,status:200,json:async()=>({profiles:[]})});assert.e
 for(const [code, reason] of [['IMPORT_PASSWORD_REQUIRED','password_required'],['I-109','source_review_required'],['customer-private-text','unclassified']]){
  fetchImpl=async()=>({ok:false,status:422,json:async()=>({error:'private error detail',code})});
  await assert.rejects(api.apiRequest('synthetic','uploads/fixture/complete',{method:'POST'}),e=>e instanceof api.ApiError&&e.status===422);
- assert.equal(events.at(-1).upload_rejection,reason);
+ const outcome=events.at(-1);
+ assert.equal(outcome.status,422);
+ if(code==='IMPORT_PASSWORD_REQUIRED'){
+   assert.equal(outcome.event,'input_required');
+   assert.equal(outcome.reason,reason);
+   assert.equal(outcome.upload_rejection,undefined);
+ }else{
+   assert.equal(outcome.event,'failed');
+   assert.equal(outcome.upload_rejection,reason);
+ }
 }
 assert.doesNotMatch(JSON.stringify(events),/customer-private-text|private error detail/);
 fetchImpl=async()=>({ok:true,status:200,headers:new Headers({"Server-Timing":"tx_scope;dur=2.3, tx_query;dur=4.1, tx_rows;dur=1.0, tx_projection;dur=0.2, tx_private;dur=999"}),json:async()=>({transactions:[]})});
