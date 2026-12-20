@@ -142,3 +142,15 @@ Keep source line breaks when reading opening and closing balance labels, includi
 ## Upload reader selection
 
 An image named with the standalone word `receipt` or `resibo` uses the receipt reader. Filename routing does not establish merchant, category, date, amount, or confirmation. Preserve normal confidence and review checks.
+
+## Related statement screenshots
+
+Use the shared statement worker for simultaneous and sequential image imports. The current matcher considers up to 12 nearby source images in the same owner's workspace within ten minutes of the page. Time only bounds the search. A bank name in a transfer description cannot supply an identity.
+
+- Require a recognizable bank header and a full labelled account number on the anchor. Match table shape plus a shared transaction with independent identifying evidence, an exact account and period with matching columns, or a running-balance chain with page or account evidence. Reject conflicting products, currencies, account numbers and periods. Do not copy summary balances between pages.
+- Hold a recognizable anonymous continuation with no safe identity for the missing header. Only those untouched holds qualify for automatic re-evaluation. Never replay cancellations, other review reasons or committed imports.
+- Keep each screenshot, OCR transcript and audit lineage separate. Column repair needs an independently read reference, price and balance plus consistent adjacent balances. Amounts and balances following a long numeric reference must remain separate.
+- A matching layout can guide historical parser routing. The ledger-v1 signature uses column roles and row shapes, never merchant text, dates, account numbers or monetary values. Restrict ledger template learning to reviewed transactions.
+- Compare matching original transaction lines under the account lock. Equal amounts alone never prove an overlap.
+
+Run `npm --prefix web run qa:statement-session` with local PostgreSQL tools. The disposable suite checks synthetic encrypted PDF reads and exact screenshot ledger readback. Header substitutions check the shared matcher only. Additional real layouts, multiple currencies and device-to-screen timing need separate validation.

@@ -109,13 +109,15 @@ export function UploadSourcePicker({
 }
 export function UploadSecurityCopy() {
   return (
+    <>
+    <p className="upload-file-information">Password-protected PDFs are supported. Choose the PDF, then enter its password.</p>
     <details className="upload-file-information">
       <summary>File types and privacy</summary>
       <div>
         <p>{PUBLIC_IMPORT_EXTENSIONS.map((extension) => extension.slice(1).toUpperCase()).join(", ")}.</p>
-        <p>Password-protected PDFs are supported.</p>
         <p>Uploads are encrypted in transit. Clover never sells your data. <a href="/privacy-policy#automation">Privacy policy</a></p>
       </div>
     </details>
+    </>
   );
 }

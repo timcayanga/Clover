@@ -23086,8 +23086,11 @@ const parseGenericStatementTransactionBlock = (
   const hasExplicitDebitCreditColumns = strictMoneyMatches.length === 3 &&
     (state.amountMode === "debit-credit-balance" || state.amountMode === "credit-debit-balance") &&
     !/\d\s*$/.test(bodyWithoutTimePrefix.slice(0, strictMoneyMatches[0].index));
+  // OCR can flatten reference, amount and running balance into one token.
+  // Do not treat the spaces between these three columns as digit grouping.
+  const separateLedgerColumns = /\b\d{7,}\s+[-+]?\d[\d,]*\.\d{2}\s+[-+]?\d[\d,]*\.\d{2}\s*$/.test(bodyWithoutTimePrefix);
   const moneyMatches = strictMoneyMatches.length >= 2 &&
-    (state.institution === "Asia United Bank" || hasSeparateAdjustmentAmounts || hasExplicitDebitCreditColumns)
+    (separateLedgerColumns || state.institution === "Asia United Bank" || hasSeparateAdjustmentAmounts || hasExplicitDebitCreditColumns)
     ? strictMoneyMatches
     : Array.from(bodyWithoutTimePrefix.matchAll(createGenericMoneyTokenPattern()));
   if (moneyMatches.length === 0) {

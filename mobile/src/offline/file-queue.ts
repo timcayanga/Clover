@@ -79,6 +79,7 @@ export type FileTransport = {
 /** Original bytes stay encrypted until a durable server acknowledgement. */
 export class FileQueue {
   private listeners = new Set<() => void>();
+  private readonly passwords = new Map<string, string>();
   private readonly preparations = new Map<string, DeviceTextPreparation>();
   private retaining: Promise<void> = Promise.resolve();
   private flight: Promise<void> | null = null;
@@ -228,7 +229,8 @@ export class FileQueue {
       telemetry("receipt_upload_outcome", { operation_id: file.receiptTiming.id, outcome: "started" });
     }
     file.state = "queued";
-    file.password = password || file.password;
+    delete file.password;
+    if (password) this.passwords.set(id, password);
     file.error = undefined;
     file.progressNoticeSeen = false;
     await this.store.set("file:" + id, file);
@@ -392,6 +394,7 @@ export class FileQueue {
     }
   }
   async cancel(id:string) {
+    this.passwords.delete(id);
     const file = await this.store.get<QueuedFile>("file:" + id);
     if (!file) return;
     await this.authorize(file.workspaceId);
@@ -412,6 +415,7 @@ export class FileQueue {
     telemetry("input_canceled", { input_method: "file_upload", phase: received ? "processing" : "queued" });
   }
   async remove(id: string) {
+    this.passwords.delete(id);
     if (this.current?.file.id===id) throw new Error("Pause this file before removing it.");
     const file = await this.store.get<QueuedFile>("file:" + id);
     if (file) await this.finishReceiptTiming(file, "canceled");
@@ -440,6 +444,9 @@ export class FileQueue {
       this.current={file,controller,finished};
       try {
         await this.authorize(file.workspaceId);
+        const suppliedPassword = this.passwords.get(file.id);
+        this.passwords.delete(file.id);
+        delete file.password;
         const unlock = async (password: string) => {
           delete file.password;
           file.state = "finalizing";
@@ -455,8 +462,8 @@ export class FileQueue {
         // A deliberate unlock can go straight to that same upload ID.
         let exists = false;
         let recoveredFromStatus = false;
-        if (file.needsPassword && file.password && this.transport.unlock) {
-          await unlock(file.password);
+        if (file.needsPassword && suppliedPassword && this.transport.unlock) {
+          await unlock(suppliedPassword);
           exists = true;
         } else {
           // Reconcile a lost acknowledgement before sending bytes.
@@ -506,8 +513,8 @@ export class FileQueue {
               (file.state === "done" || file.state === "processing") && !file.needsPassword);
             if (status.needsPassword && !status.done) {
               file.state = "attention";
-              if (file.password && this.transport.unlock) {
-                await unlock(file.password);
+              if (suppliedPassword && this.transport.unlock) {
+                await unlock(suppliedPassword);
               } else file.error = status.message || "Enter the statement password to continue.";
             } else if (status.failed) {
               file.error = status.message || "This file needs review. Open it to check the details.";
@@ -531,7 +538,7 @@ export class FileQueue {
           await this.store.set("file:" + file.id, file);
           this.emit();
           if(controller.signal.aborted)throw new Error("Upload paused.");
-          const result = await this.transport.upload(file, source, {
+          const result = await this.transport.upload(suppliedPassword ? {...file, password: suppliedPassword} : file, source, {
             signal: controller.signal,
             preparedDeviceText: this.preparations.get(file.id),
             markPartDispatched: async index => {
@@ -626,6 +633,7 @@ export class FileQueue {
     }
   }
   async close() {
+    this.passwords.clear();
     this.active = false;
     if(this.current?.file.state!=="finalizing")this.current?.controller.abort();
     await Promise.all([this.flight, this.retaining]);

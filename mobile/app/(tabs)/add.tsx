@@ -370,6 +370,7 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
                 </Pressable>
               ))}
             </View>
+            <Body>Password-protected PDFs are supported. Choose the PDF, then enter its password.</Body>
             <View style={{ gap: 8 }}>
               <Pressable accessibilityRole="button" disabled={locationBusy || busy || session.demo}
                 onPress={() => { if (locationFix) { setLocationFix(null); setLocationNotice(""); } else void enableReceiptLocation(); }}
@@ -389,7 +390,6 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
               Your files are protected with encrypted connections and restricted
               access. Clover never sells your data.
             </Body>
-            <Body>Password-protected PDFs supported.</Body>
             {historyError ? <Card><Notice>{historyError}</Notice><Button secondary title="Retry recent imports" disabled={historyLoading} onPress={() => setHistoryRevision(value => value + 1)} /></Card> : null}
             {history.length > 0 && (
               <Card>

@@ -72,3 +72,9 @@ This document captures the Maya parsing rules learned from the synthetic trainin
 ## Review
 
 - Unexpected `Other` categories or statement-housekeeping rows should be treated as parser review candidates.
+
+## Statement continuations and encrypted files
+
+A Maya Savings screenshot may continue an earlier page without repeating the bank name. Require the matching rules in generic-screenshot-parser-rules.md before routing it through Maya Savings. Never use that route to fill in Wallet, Easy Credit or Time Deposit headers. Keep references separate from amount and running balance even before the anchor arrives.
+
+The encrypted document reader must validate the supplied password against the saved bytes before the import leaves the password prompt. Preserve the import ID and source fingerprint, honour cancellation and never treat an HTTP acknowledgement by itself as a confirmed ledger. Use the synthetic fixtures under web/scripts/fixtures/statement-session for local regression tests.

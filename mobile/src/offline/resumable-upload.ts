@@ -161,6 +161,7 @@ export async function uploadInParts(
     return { canonicalId: response.canonicalImportFileId };
   } catch (error) {
     if (control.signal.aborted) outcome = "canceled";
+    else if ((error as {data?: {code?: string}})?.data?.code === "IMPORT_PASSWORD_REQUIRED") outcome = "input_required";
     else if (stage === "complete" && (error as { status?: number }).status === 409) outcome = "finalizing";
     throw error;
   } finally {

@@ -19,6 +19,7 @@ export function getImportStageDurations(importFileId: string) {
 }
 
 type ImportWork =
+  | "statement_continuation"
   | "source_storage_read" | "source_storage_read_skipped_request_bytes" | "source_storage_read_skipped_shared_read"
   | "text_cache_hit_memory" | "text_cache_hit_persistent" | "text_cache_hit_in_flight" | "text_cache_miss"
   | "text_extraction_skipped_preflight" | "text_extraction_skipped_device_ocr" | "text_extraction_skipped_receipt_parse"

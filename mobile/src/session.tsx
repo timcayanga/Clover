@@ -292,8 +292,11 @@ export function SessionProvider({
               };
             },
             unlock: async (file, password) => {
-              const result = await transport<{canonicalImportFileId?: string}>(`uploads/${file.id}/complete?workspaceId=${encodeURIComponent(file.workspaceId)}`,
+              const result = await transport<{canonicalImportFileId?: string; status?: string}>(`uploads/${file.id}/complete?workspaceId=${encodeURIComponent(file.workspaceId)}`,
                 { method: "POST", body: JSON.stringify({password, ...(file.importMode ? {importMode:file.importMode} : {})}) });
+              if (result.status === "password_required") {
+                throw Object.assign(new Error("Enter the statement password to continue."), {status:422, data:{code:"IMPORT_PASSWORD_REQUIRED"}});
+              }
               return {canonicalId: result.canonicalImportFileId};
             },
             upload: (file, bytes, control) => uploadInParts(transport,file,bytes,control,readDeviceText),
