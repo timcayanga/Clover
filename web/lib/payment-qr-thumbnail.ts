@@ -27,3 +27,11 @@ export function paymentQrThumbnail(image: string | null): Promise<string | null>
   cache.set(key,result);
   return result;
 }
+
+// Legacy payment profiles may have only a stored payment payload.
+export async function paymentCardQr(profile:{qrImageData:string|null;qrPayload:string|null}) {
+  if(profile.qrImageData)return paymentQrThumbnail(profile.qrImageData);
+  if(!profile.qrPayload || Buffer.byteLength(profile.qrPayload)>2300)return null;
+  const {toDataURL}=await import("qrcode");
+  return toDataURL(profile.qrPayload,{width:480,margin:4}).catch(()=>null);
+}

@@ -83,7 +83,7 @@ export function SplitBillPaymentTools({
   currentUserAvatar,
 }: SplitBillPaymentToolsProps) {
   const [preparedMessage, setPreparedMessage] = useState("");
-  const [images,setImages]=useState<string[]>([]);
+  const [shareMethods,setShareMethods]=useState<PaymentProfile[]>([]);
   const [original,setOriginal]=useState(false);
   const [wholeIds,setWholeIds]=useState<string[]>();
   const [preparedEmail, setPreparedEmail] = useState("");
@@ -200,11 +200,10 @@ export function SplitBillPaymentTools({
   const sourceBill={...bill, recorder:bill.recorder||owner};
   const receives=billDebts(sourceBill,original).some(t=>paymentProfileMatches(null,t.to,owner));
   const whole=methodSelection(receives?profiles:[],owner,bill.currency,wholeIds);
-  const qrImages=(selected: PaymentProfile[])=>selected.flatMap(p=>p.qrImageData?[p.qrImageData]:[]);
   const shareRequest = (entry: PaymentRequest) => {
     const selected=profiles.filter(p=>[entry.paymentProfileId,...(entry.additionalProfileIds??[])].includes(p.id)
       && p.currency===entry.currency && paymentProfileMatches(p.personName,entry.payeeName,owner));
-    setImages(qrImages(selected));
+    setShareMethods(selected);
     setPreparedEmail(entry.recipientEmail ?? "");
     setPreparedMessage(
       paymentRequestMessage(entry.recipientName, [
@@ -349,7 +348,7 @@ export function SplitBillPaymentTools({
           bankDetails: result.request.bankDetails,
         });
       }
-      setImages(qrImages(availableProfiles.filter(p=>requestDraft.paymentProfileIds.includes(p.id))));
+      setShareMethods(availableProfiles.filter(p=>requestDraft.paymentProfileIds.includes(p.id)));
       setPreparedEmail(request.recipientEmail ?? "");
       setPreparedMessage(paymentRequestMessage(request.recipientName, entries));
       setShareNotice("Request saved. Choose a contact or app to send it.");
@@ -373,7 +372,7 @@ export function SplitBillPaymentTools({
     <section className="split-bill-payment-tools">
       <PaymentRequestShareDialog
         message={preparedMessage}
-        images={images}
+        methods={shareMethods}
         email={preparedEmail}
         onClose={() => setPreparedMessage("")}
       />
@@ -387,7 +386,7 @@ export function SplitBillPaymentTools({
           {whole.choices.map(p=><label key={p.id} className="split-payment-option"><input type="checkbox" checked={whole.selected.includes(p)} onChange={()=>setWholeIds(whole.selected.includes(p)?whole.selected.filter(x=>x.id!==p.id).map(x=>x.id):[...whole.selected.map(x=>x.id),p.id])}/>{paymentOptionLabel(p.provider,p.label)}</label>)}
           <button type="button" className="button button-primary button-small" onClick={()=>{
             setPreparedEmail("");
-            setImages(qrImages(whole.selected));
+            setShareMethods(whole.selected);
             setPreparedMessage(wholeBillMessage(sourceBill,formatSplitBillAmount,original,whole.selected));
           }}>Request for whole bill</button></>}
         </div>

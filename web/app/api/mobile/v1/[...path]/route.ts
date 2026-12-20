@@ -1,4 +1,4 @@
-import {paymentQrThumbnail} from "@/lib/payment-qr-thumbnail";
+import {paymentCardQr} from "@/lib/payment-qr-thumbnail";
 import { loadSplitBillPeople } from "@/lib/split-bill-people";
 import { resolvedGroupCover } from "../../../../../../shared/split-group-cover";
 import { groupCoverPatch } from "@/lib/split-group-cover-input";
@@ -471,12 +471,12 @@ async function handle(
       const [groups, people, profiles, circleMembers] = await Promise.all([
         prisma.splitBillGroup.findMany({ where:{ OR:[{userId:user.id},{collaborators:{some:{userId:user.id}}}], archivedAt:null }, select:{id:true,userId:true,name:true,avatarUrl:true,members:{select:{id:true,name:true,previousNames:true}},_count:{select:{bills:true}}} }),
         loadSplitBillPeople(user.id, true),
-        prisma.splitBillPaymentProfile.findMany({where:{userId:user.id},select:{id:true,label:true,provider:true,currency:true,personName:true,accountName:true,accountNumber:true,routingCode:true,qrImageData:true,isDefault:true}}),
+        prisma.splitBillPaymentProfile.findMany({where:{userId:user.id},select:{id:true,label:true,provider:true,currency:true,personName:true,accountName:true,accountNumber:true,routingCode:true,qrImageData:true,qrPayload:true,isDefault:true}}),
         prisma.circleMembership.findMany({where:{status:"active",circle:{archivedAt:null,memberships:{some:{userId:user.id,status:"active"}}},OR:[{userId:null},{userId:{not:user.id}}]},select:{displayName:true}}),
       ]);
       const circlePeople = circleMembers.map(member => ({name:member.displayName}));
       const {paymentOptionBrand}=await import("@/lib/payment-option-brand");
-      return reply({circlePeople,groups:groups.map(({userId,...g})=>({...g,avatarUrl:(() => { const cover = resolvedGroupCover(g.id, g.avatarUrl); return cover.startsWith("/") ? new URL(cover, request.url).href : cover; })(),canEdit:userId===user.id})),people,profiles:await Promise.all(profiles.map(async profile=>({...profile,qrThumbnail:await paymentQrThumbnail(profile.qrImageData),...paymentOptionBrand(profile.provider,profile.label)})))});
+      return reply({circlePeople,groups:groups.map(({userId,...g})=>({...g,avatarUrl:(() => { const cover = resolvedGroupCover(g.id, g.avatarUrl); return cover.startsWith("/") ? new URL(cover, request.url).href : cover; })(),canEdit:userId===user.id})),people,profiles:await Promise.all(profiles.map(async ({qrPayload,...profile})=>({...profile,qrThumbnail:await paymentCardQr({...profile,qrPayload}),...paymentOptionBrand(profile.provider,profile.label)})))});
     }
     if (operation === "investments") {
       return reply(await (await import("@/lib/mobile-investment-data")).loadMobileInvestments(workspaceId));

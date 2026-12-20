@@ -192,16 +192,17 @@ export {bills} from 'fake-db';`,
       Object.defineProperty(globalThis, "navigator", {
         configurable: true,
         value: {
-          canShare: () => allowed,
+          canShare: (payload:ShareData) => !payload.text || allowed,
           share: async (payload: ShareData) => {
             sent.push(payload);
           },
         },
       });
-      await sharePaymentMessage("BGC", text, [qr.qrImageData]);
+      const card=new File(["card"],"payment.png",{type:"image/png"});
+      await sharePaymentMessage(card,text);
       assert.equal(sent.length, 1);
-      assert.equal(sent[0].text, text);
-      assert.equal(sent[0].files?.length ?? 0, allowed ? 1 : 0);
+      assert.equal(sent[0].text, allowed ? text : undefined);
+      assert.deepEqual(sent[0].files,[card]);
       if (allowed) assert.equal(sent[0].files?.[0].type, "image/png");
     }
   } finally {

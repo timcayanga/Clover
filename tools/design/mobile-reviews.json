@@ -6,10 +6,10 @@
     "ownerRequest": "simplify debts should show up in People as well"
   },
   "mobile/src/bill-details.tsx": {
-    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "324037f686eb5ac0c6d92a879aee078c799235e6fe205f80f0ba83dce570a70b",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "check": "Compared mobile sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "37601d02ec033cd302e9485b0e6eb4254f35f34ad6aed824a6ec97aa94808e0f",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   },
   "mobile/src/pending-split-bills.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -300,10 +300,10 @@
     "ownerRequest": "for the summary cards that have a mint green accent (like in accounts, split bills, circles etc), can it have a teal accent instead, just like the My Balance in the Home Page? apply across desktop, mobile web, ios, android"
   },
   "mobile/src/group-payment-request.tsx": {
-    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "d7c8647e2138b3b68e30a7ccf2f74bfd81c0639263d21998c08807400336d9fc",
+    "check": "Compared mobile sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "acaa5f23550ef3c1424912eab90cf71b1c683b26d24f2871aa7c222122c29254",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   },
   "shared/row-icon-layout.ts": {
     "digest": "c251643704bef446c5835ba70ec33c23accac35ba3032f643f2d610fb78727f6",
@@ -444,9 +444,15 @@
     "ownerRequest": "simplify debts should show up in People as well"
   },
   "mobile/src/scoped-payment-request.tsx": {
-    "check": "Compared mobile payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "58872e7aac200b425bc308ebdefd288a3f29c0cb444e9fd6456f1b567ca0f268",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5139",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "check": "Compared mobile sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "95ab1b786fa690a44c006fc12edf9053f7cafa037fa7cdab5af05f5b89588b83",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
+  },
+  "mobile/src/payment-card-actions.tsx": {
+    "check": "Compared mobile sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "694c53b4d198f9aab552eb185f673aa32ff5e5a37bc94256019a5e50b6cd6651",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   }
 }

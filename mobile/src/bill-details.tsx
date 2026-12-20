@@ -1,4 +1,4 @@
-import {sharePayment,shareQR} from "./payment-share";
+import { PaymentCardActions } from "./payment-card-actions";
 import {GroupPaymentRequest} from "./group-payment-request";
 import { billDebts,methodSelection,wholeBillMessage, paymentProfileMatches } from "../../shared/group-payment-request";
 import { receiptGridLine } from "../../shared/receipt-product";
@@ -129,7 +129,7 @@ export function BillDetails({
   const [original,setOriginal]=useState(false);
   const [showWhole,setShowWhole]=useState(false);
   const [wholeIds,setWholeIds]=useState<string[]>();
-  const [shareImages,setShareImages]=useState<{qrImageData?:string|null}[]>([]);
+  const [shareImages,setShareImages]=useState<typeof paymentProfiles>([]);
   const [shareUrl, setShareUrl] = useState("");
   const [shareMessage, setShareMessage] = useState("");
   const [requestCurrency, setRequestCurrency] = useState(bill.currency);
@@ -251,15 +251,10 @@ export function BillDetails({
       setShareUrl(ready[0]?.url ?? "");
       setRequest(null);
       setMessage("Your request is ready. Choose a contact or app to send it.");
-      await sharePayment(text,selected).catch(() =>
-        setMessage(
-          "Requests saved. Tap Share payment request to choose a contact or app.",
-        ),
-      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to prepare requests.");
       if (ready.length) {
-        setShareImages([]);
+        setShareImages(availableProfiles.filter(p=>paymentProfileIds.includes(p.id)));
         setShareMessage(
           paymentRequestMessage(request.fromParticipantName, ready),
         );
@@ -397,19 +392,13 @@ export function BillDetails({
             note,
           },
         ]);
-        setShareImages([]);
+        setShareImages(availableProfiles.filter(p=>paymentProfileIds.includes(p.id)));
         setShareUrl(url);
         setShareMessage(text);
         setMessage(
           "Your request is ready. Choose a contact or app to send it, or share it again below.",
         );
         setRequest(null);
-        if (url)
-          await sharePayment(text).catch(() =>
-            setMessage(
-              "Your request is saved. Tap Share payment request to choose a contact or app.",
-            ),
-          );
       }
       setConfirm(null);
     } catch (e) {
@@ -526,15 +515,7 @@ export function BillDetails({
       {shareUrl ? (
         <>
         <Text selectable style={{color:colors.ink}}>{shareMessage}</Text>
-        <PlanAction
-          title="Share payment request"
-          onPress={() =>
-            void sharePayment(shareMessage,shareImages).catch(() =>
-              setError("Unable to open sharing. Please try again."),
-            )
-          }
-        />
-        {shareImages.map((p,i)=>p.qrImageData && <PlanAction key={i} title={"Share QR "+(i+1)} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+        <PaymentCardActions message={shareMessage} methods={shareImages}/>
         </>
       ) : null}
       <Body muted={false}>
@@ -647,8 +628,7 @@ export function BillDetails({
                 {whole.choices.map(p=><PlanAction key={p.id} title={(whole.selected.includes(p)?"☑ ":"☐ ")+p.label}
                   onPress={()=>setWholeIds(whole.selected.includes(p)?whole.selected.filter(x=>x.id!==p.id).map(x=>x.id):[...whole.selected.map(x=>x.id),p.id])}/>)}
                 <Text selectable style={{color:colors.ink}}>{wholeMessage}</Text>
-                <Button title="Share" onPress={()=>void sharePayment(wholeMessage,whole.selected).catch(()=>setError("Couldn’t open sharing."))}/>
-                {whole.selected.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
+                <PaymentCardActions message={wholeMessage} methods={whole.selected}/>
               </Card>}
             </>
           )}
