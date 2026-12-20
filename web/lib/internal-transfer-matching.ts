@@ -80,6 +80,10 @@ export const isAtmCashWithdrawalCandidate = (
   }
 
   const payload = readPayloadRecord(candidate.rawPayload);
+  // A Maya bank transfer can be printed as WITHDRAWAL. The display title
+  // "ATM Withdrawal" is synthesized and cannot prove a cash destination.
+  if (payload?.kind === "maya_savings_transaction" && typeof payload.line === "string" &&
+      /\bwithdrawal\b/i.test(payload.line) && !/\b(?:atm|cash withdrawal)\b/i.test(payload.line)) return false;
   const sourceContext = [
     payload?.bank,
     payload?.providerInstitution,

@@ -1,3 +1,4 @@
+import {ubHistory,ubCard} from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -1167,6 +1168,72 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     if (rejection) throw rejection;
   }
   if (!focusedPreview && params.importMode==="statement") {
+    // Maya Wallet uses inverse date pills and low-contrast action text.
+    // Only use the alternate read when the wallet layout is confirmed.
+    if (
+      /\bMaya\b/i.test(firstPassText) &&
+      /Transactions|InstaPay|PDAX/i.test(firstPassText) &&
+      !/Statement Coverage Period/i.test(firstPassText)
+    ) {
+      const wallet = await measureImportReader("wallet_date_pills", async () => {
+        const sharp = (await import("sharp")).default;
+        const {
+          data,
+          info: { width, height },
+        } = await sharp(params.sourceBytes)
+          .rotate()
+          .resize({ width: 1206, height: 4800, fit: "inside" })
+          .greyscale()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let start = -1;
+        const pad = Math.round(width * 0.01);
+        for (let y = 0; y < height; y++) {
+          if (data[y * width + Math.round(width * 0.345)] < 40 && data[y * width + Math.round(width * 0.655)] < 40) {
+            if (start < 0) start = y;
+            continue;
+          }
+          if (start < 0) continue;
+          if (y - start > width * 0.04 && y - start < width * 0.09) {
+            for (let j = Math.max(0, start - pad); j < Math.min(height, y + pad); j++) {
+              const row = data.subarray(j * width, (j + 1) * width);
+              for (let x = 0; x < width; x++)
+                row[x] = x > width * 0.35 && x < width * 0.65 && j - start > 3 && y - j > 3 ? 255 - row[x] : 255;
+            }
+          }
+          start = -1;
+        }
+        const bytes = await sharp(data, { raw: { width, height, channels: 1 } })
+          .threshold(220)
+          .png()
+          .toBuffer();
+        return extractTextFromImageBufferWithOcr(bytes, "6", "eng");
+      }).catch(() => "");
+      if (
+        /Transactions/i.test(wallet) &&
+        /\bMaya\b/i.test(wallet) &&
+        /Received money from|Sent money via|Purchased on/i.test(wallet) &&
+        /\w+ \d{1,2}, \d{4}/.test(wallet)
+      )
+        return wallet.replace(/[£$#](?=\s*\d[\d,]*\.\d\d\b)/g, "₱");
+    }
+    if (
+      /Account Details[^\n]{0,40}Download|Received\s+Sent|Mailbox\s+Logout|Savings[^\n]+\*{3}/i.test(firstPassText)
+    ) {
+      const columns = await measureImportReader("deposit_mobile_columns", async () => {
+        const sharp = (await import("sharp")).default;
+        const bytes = await sharp(params.sourceBytes)
+          .rotate()
+          .resize({ width: 1400 })
+          .greyscale()
+          .normalize()
+          .png()
+          .toBuffer();
+        return extractTextFromImageBufferWithOcr(bytes, "6", "eng");
+      }).catch(() => "");
+      if (ubHistory(columns) || ubCard(columns)) return columns;
+    }
+
     // Wallet history can mention other banks as counterparties. Recover
     // the full dated wallet layout before using those names as evidence.
     if (/\bAs\s+of\s+[a-z]{3,9}\s+\d{1,2},\s*\d{4}/i.test(firstPassText) &&

@@ -58,6 +58,7 @@ export function assessPdfStatementRowEvidence(pages: readonly string[], rows: re
     for (const [offset, line] of lines.entries()) {
       const accountHeader = [
         ...line.matchAll(accountField),
+        ...line.matchAll(/\b(\d{4}-\d{4}-\d{4})[ \t]+Maya Savings\b/gi),
         ...(bpiCardStatement ? line.matchAll(bpiCustomerField) : []),
       ].map(match => number(match[1]));
       if (accountHeader.length && !datePrefix(line)) {

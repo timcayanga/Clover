@@ -1,3 +1,4 @@
+import { ubCard } from "./mobile-ledger";
 import { findReceiptImageRegion } from "./receipt-image-region";
 import { classifyBlankPurchaseTemplate } from "./blank-purchase-template";
 import { inspectBankingScreenshot } from "./banking-screenshot-evidence";
@@ -161,6 +162,7 @@ export const assessFinancialUploadScope = (params: {
   const region = image ? findReceiptImageRegion(input) : null;
   const sourceText = normalizeKoreanFinancialText(region?.text ?? readReceiptOpticalLayout(input)).trim();
   const { body, footer } = image ? splitReceiptPromotionalFooter(sourceText) : { body: sourceText, footer: null };
+  if(image && ubCard(input)) return {decision:"financial",confidence:92,reasons:["UnionBank savings snapshot with masked account and available balance"]};
   const bankingEvidence = image ? inspectBankingScreenshot(body) : null;
   const bankingScreen = bankingEvidence?.kind;
   if (bankingScreen === "screen_only") {

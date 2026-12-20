@@ -1,3 +1,4 @@
+import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { detectStatementMetadataFromText } from "./data-engine";
@@ -81,11 +82,12 @@ function compatible(a: Description, b: Description) {
 }
 // For disjoint pages, require the same labelled table, independent page or
 // masked-account evidence and a balance chain across both sides of the seam.
-function continues(a: Description, b: Description) {
+function continues(a: Description, b: Description, matchingMayaPeriod = false) {
   if (
-    !a.columns ||
-    a.columns !== b.columns ||
-    !a.columns.includes("running balance") ||
+    (!matchingMayaPeriod &&
+      (!a.columns ||
+        a.columns !== b.columns ||
+        !a.columns.includes("running balance"))) ||
     a.rows.length < 2 ||
     b.rows.length < 2
   )
@@ -96,6 +98,7 @@ function continues(a: Description, b: Description) {
     y = number(b);
   const pages = x && y && Number(x[1]) + 1 === Number(y[1]) && x[2] === y[2];
   if (
+    !matchingMayaPeriod &&
     !pages &&
     !(
       a.account &&
@@ -145,6 +148,53 @@ function adjacent(a: Description, b: Description) {
 }
 
 export function resolveStatementSiblings(current: Page, others: Page[]) {
+  const maya = mayaLedger(current.text);
+  if (ubHistory(current.text) || (maya && !maya.account)) {
+    const anchors = others.flatMap((page) => {
+      if (!maya) {
+        const card = ubCard(page.text);
+        return card ? [{ page, account: card.account }] : [];
+      }
+      const header = mayaLedger(page.text);
+      if (!header?.account || header.period !== maya.period) return [];
+      const included = [page];
+      for (const source of included) {
+        for (const candidate of [current, ...others]) {
+          const m = mayaLedger(candidate.text);
+          if (
+            !m ||
+            m.period !== maya.period ||
+            m.account ||
+            included.includes(candidate)
+          )
+            continue;
+          const left = describe(source),
+            right = describe(candidate);
+          // Identical statement period and a reconciled four-row seam are
+          // required in addition to the bank-specific printed columns.
+          if (continues(left, right, true)) included.push(candidate);
+        }
+      }
+      return included.includes(current)
+        ? [{ page, account: header.account }]
+        : [];
+    });
+    if (new Set(anchors.map((a) => a.account)).size !== 1) return null;
+    const { page, account } = anchors[0];
+    return {
+      anchor: page.id,
+      accountNumber: account,
+      accountName: maya ? "Maya Savings" : "UnionBank " + account,
+      institution: maya ? "Maya Bank" : "UnionBank of the Philippines",
+      currency: "PHP",
+      accountType: "bank" as const,
+      confidence: maya ? 90 : 82,
+      parserHeader: "",
+      reason: maya
+        ? "Maya period and running balance chain"
+        : "UnionBank history and unique recent savings card",
+    };
+  }
   const root = describe(current);
   if (!root.rows.length) return null;
   const group = [root];
@@ -217,9 +267,9 @@ export function resolveStatementSiblings(current: Page, others: Page[]) {
     )
   )
     return null;
-  const maya = /^maya\b/i.test(m.institution!);
-  if (maya && d.product !== "savings") return null; // do not route a wallet or deposit into savings
-  const savings = maya && d.product === "savings";
+  const isMayaBank = /^maya\b/i.test(m.institution!);
+  if (isMayaBank && d.product !== "savings") return null; // do not route a wallet or deposit into savings
+  const savings = isMayaBank && d.product === "savings";
   return {
     anchor: d.page.id,
     institution: m.institution!,
@@ -243,7 +293,11 @@ export async function recentStatementContext(
 ) {
   const current = { id, text };
   const d = describe(current);
-  if (!d.rows.length || !Number.isFinite(uploadedAt.getTime())) return null;
+  if (
+    (!d.rows.length && !ubHistory(text)) ||
+    !Number.isFinite(uploadedAt.getTime())
+  )
+    return null;
   const load = () => prisma.$queryRaw<(Page & { pending: boolean })[]>`
     SELECT f.id, coalesce(left(c."extractedText",32000),'') AS text,
       (c."extractedText" IS NULL AND f.status='processing' AND f."uploadedAt">now()-interval '15 seconds') AS pending FROM "ImportFile" f
@@ -273,6 +327,12 @@ export function ledgerEvidence(payload: unknown) {
   if (!payload || typeof payload !== "object") return null;
   const { line } = payload as { line?: unknown };
   if (typeof line !== "string") return null;
+  if (
+    (payload as { kind?: string }).kind ===
+      "unionbank_mobile_screenshot_transaction" &&
+    /\bPHP\s*[\d,]+\.\d\d/.test(line)
+  )
+    return normalize(line).replace(/,\s*/g, ",");
   const value = normalize(line);
   if (
     !dated.test(value) ||

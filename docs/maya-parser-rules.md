@@ -78,3 +78,11 @@ This document captures the Maya parsing rules learned from the synthetic trainin
 A Maya Savings screenshot may continue an earlier page without repeating the bank name. Require the matching rules in generic-screenshot-parser-rules.md before routing it through Maya Savings. Never use that route to fill in Wallet, Easy Credit or Time Deposit headers. Keep references separate from amount and running balance even before the anchor arrives.
 
 The encrypted document reader must validate the supplied password against the saved bytes before the import leaves the password prompt. Preserve the import ID and source fingerprint, honour cancellation and never treat an HTTP acknowledgement by itself as a confirmed ledger. Use the synthetic fixtures under web/scripts/fixtures/statement-session for local regression tests.
+
+## Filename-independent import checks
+
+- A dated Wallet activity screen with Maya branding and wallet actions overrides filename hints. Read the light-on-dark date labels and keep each action within its own date block. Never supply transactions from a remembered screenshot.
+- For Savings, pair the amount and running balance after the printed reference. Preserve the formatted account number. A dated deposit with its reference and matching printed amount is a transaction even when its title resembles a button.
+- For separate Savings images, require the same printed coverage period, bank layout and reconciled running balances across the page boundary. Wait for the account header where needed. Keep competing account matches in review.
+- Test the unlock and retry path with local protected copies. Compare the saved account, movement count, dates and amounts to the readable originals.
+- When a reference is followed by signed PHP movement and running balance columns, use the movement sign to resolve external transfers. Preserve confirmed direction and internal transfer matching. Only the named closing column in the account summary can set the balance from a partial Savings page.
