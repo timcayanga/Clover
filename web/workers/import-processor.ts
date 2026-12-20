@@ -27,7 +27,7 @@ import { heldSourceReviewReason } from '@/lib/held-source-review';
 import { hasVerifiedMariBankNativeRows } from '@/lib/maribank-native-ledger';
 import { hasVerifiedMaybankIslamicRows } from '@/lib/maybank-islamic-statement';
 import { hasVerifiedGrabReceiptRows, readGrabReceiptTimestamp, getGrabPaymentInstrumentSuffix, isGrabWordCashReceipt, GRAB_PAYMENT_ACCOUNT_REVIEW_PHASE } from '@/lib/grab-email-receipt';
-import { hasVerifiedGcashWalletHistoryRows, readGcashWalletHistoryTimestamp } from '@/lib/import-parser';
+import { gcashMobileScreenshotMetadata, hasVerifiedGcashWalletHistoryRows, readGcashWalletHistoryTimestamp } from '@/lib/import-parser';
 import { hasVerifiedBcaTransferRows, parseBcaTransferProof } from "@/lib/bca-transfer-proof";
 import { enqueueLearningJob, processLearningJob, type LearningAction } from "@/lib/learning-jobs";
 import { assessBpiStatementReconciliation, isBpiCardMetadata } from "@/lib/bpi-statement-reconciliation";
@@ -3184,6 +3184,8 @@ const readCheckpointParserRoutingDecision = (sourceMetadata: unknown): string | 
 };
 
 const normalizeStatementImageOcrText = (text: string) => {
+  // Wallet headings, relative dates and standalone times are parser anchors.
+  if (gcashMobileScreenshotMetadata(text)) return text;
   const normalizedSourceText = looksLikeGcashFamilyScreenshotText(text)
     ? normalizeGcashFamilyScreenshotOcrText(text)
     : text;

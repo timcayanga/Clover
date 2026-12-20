@@ -11427,7 +11427,7 @@ const parseMobileScreenshotAsOfDate = (text: string) => {
   return parseDateValue(match?.[1] ?? null);
 };
 
-const gcashMobileScreenshotMetadata = (text: string): DetectedStatementMetadata | null => {
+export const gcashMobileScreenshotMetadata = (text: string): DetectedStatementMetadata | null => {
   const compact = normalizeWhitespace(text.replace(/\u00a0/g, " "));
   const hasMobileLedgerShape =
     new RegExp(`\\b${monthNamePattern}\\s+\\d{1,2},\\s*\\d{4}\\b`, "i").test(compact) &&
@@ -12025,7 +12025,20 @@ const classifyBpiMobileScreenshotRow = (title: string, detailText: string, signe
 const buildBpiMobileScreenshotAccountName = (accountNumber: string | null, label: string) =>
   accountNumber ? formatSimpleBankAccountName("BPI", accountNumber) : `BPI ${humanizeMerchantText(label)}`;
 
+// Full-frame OCR often keeps the account label and its right-hand
+// balance on one line, and reads the back arrow as punctuation.
+function bpiMobileColumns(text: string) {
+  if (!/\bDeposit accounts\b/i.test(text) || !/\bAvailable balance\b/i.test(text)) return text;
+  return text
+    .replace(/^(?:[Jj]\s*)?[^\w\r\n]*Deposit accounts[ \t]*[A^]?[ \t]*$/gim, "Deposit accounts")
+    .replace(/^([A-Z][A-Z &/-]*\b(?:ACCOUNT|SAVINGS))[ \t]+(\d{10})[ \t]+((?:PHP|₱)[ \t]*[\d,]+\.\d{2})[ \t]*$/gm, "$1\n$2\n$3")
+
+    .replace(/^([A-Z][A-Z &/-]*\b(?:ACCOUNT|SAVINGS))[ \t]+((?:PHP|₱)[ \t]*[\d,]+\.\d{2})[ \t]*\r?\n[ \t]*(\d{10})[ \t]+Available balance[ \t]*$/gm, "$1\n$3\n$2\nAvailable balance")
+    .replace(/^Amount[ \t]+(?=-?[ \t]*(?:PHP|₱)[ \t]*[\d,]+\.\d{2}[ \t]*$)/gim, "");
+}
+
 const bpiMobileScreenshotMetadata = (text: string, fileName = ""): DetectedStatementMetadata | null => {
+  text = bpiMobileColumns(text);
   const normalizedText = text.replace(/\u00a0/g, " ");
   const compact = normalizeWhitespace(normalizedText);
   if (!/\bDeposit accounts\b/i.test(compact) || !/\bAvailable balance\b/i.test(compact)) {
@@ -12062,6 +12075,7 @@ const bpiMobileScreenshotMetadata = (text: string, fileName = ""): DetectedState
 };
 
 const parseBpiMobileScreenshotImportText = (text: string, fileName: string) => {
+  text = bpiMobileColumns(text);
   const metadata = bpiMobileScreenshotMetadata(text, fileName);
   if (!metadata) {
     return null;
