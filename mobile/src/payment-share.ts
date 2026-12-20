@@ -25,12 +25,14 @@ async function withImage<T>(
 }
 export function shareQR(uri: string) {
   return withImage(uri, (url, mimeType) =>
-    Sharing.shareAsync(url, { mimeType, dialogTitle: "Share payment QR" }),
+    Sharing.shareAsync(url, { mimeType, dialogTitle: "Share payment card" }),
   );
 }
 export async function sharePayment(message: string, methods: QR[] = []) {
   const images = methods.flatMap((m) => (m.qrImageData ? [m.qrImageData] : []));
-  // React Native supports one file URL with text on iOS. Keep text and link on all platforms.
+  // React Native supports one file URL with text on iOS. Android uses the self-contained card as the image attachment.
+  if (Platform.OS === "android" && images.length === 1)
+    return shareQR(images[0]);
   if (Platform.OS === "ios" && images.length === 1) {
     try {
       return await withImage(images[0], (url) => Share.share({ message, url }));

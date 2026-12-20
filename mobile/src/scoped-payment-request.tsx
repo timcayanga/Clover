@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { Pressable, Share, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { paymentRequestMessage } from "../../shared/split-bill-experience";
-import {sharePayment,shareQR} from "./payment-share";
+import { PaymentCardActions } from "./payment-card-actions";
 import { Text } from "./app-text";
 import {methodText,paymentProfileMatches,type MessageMethod} from "../../shared/group-payment-request";
 import { remainingDebts,simplifyDebts,participantName, personKey } from "../../shared/split-debts";
@@ -105,6 +105,7 @@ function RequestChoices({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const [prepared,setPrepared]=useState<{message:string;methods:Profile[]}>();
   const chosen = entries.filter((e) => selected.has(e.key));
   const payable=simplified.filter(d=>personKey(d.to)===personKey(viewer));
   const currencies = [...new Set(original?chosen.map(e=>e.bill.currency):payable.map(d=>d.currency))];
@@ -134,7 +135,7 @@ function RequestChoices({
     setError("");
     try {
       if (!original && !sameShares) {
-        await sharePayment(text,methods);
+        setPrepared({message:text,methods});
         return;
       }
       const messages = new Map<
@@ -174,10 +175,7 @@ function RequestChoices({
         });
         messages.set(recipient, rows);
       }
-      const result = await sharePayment([...messages]
-          .map(([recipient, rows]) => paymentRequestMessage(recipient, rows))
-          .join("\n\n"), methods);
-      if (result.action === Share.sharedAction) onClose();
+      setPrepared({message:[...messages].map(([recipient, rows]) => paymentRequestMessage(recipient, rows)).join("\n\n"), methods});
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -189,6 +187,12 @@ function RequestChoices({
       setBusy(false);
     }
   }
+  if(prepared)return <Card>
+    <Text selectable>{prepared.message}</Text>
+    <PaymentCardActions message={prepared.message} methods={prepared.methods}/>
+    <PlanAction title="Back to payment options" onPress={()=>setPrepared(undefined)}/>
+    <PlanAction title="Close" onPress={onClose}/>
+  </Card>;
   return (
     <Card>
       <PlanAction title={original?"Simplify Debts":"Simplify Debts ✓ · Show by bill"} disabled={busy || !entries.length} onPress={()=>setOriginal(!original)}/>
@@ -196,7 +200,6 @@ function RequestChoices({
         <Body muted={false}>Simplified payments</Body>
         {!sameShares && !!simplified.length && <Body>Share the net amounts directly. Use the original bills for individual tracking links.</Body>}
         {simplified.length ? <Text selectable>{text}</Text> : <Body>No payment needed after offsets.</Body>}
-        {methods.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
       </> : <>
       <Body muted={false}>Choose shares for one payer</Body>
       {entries.map((e) => (
@@ -271,7 +274,7 @@ function RequestChoices({
       ))}
       {!!(error || options.error) && <Notice>{error || options.error}</Notice>}
       <Button
-        title={busy ? "Preparing…" : "Choose contact or share"}
+        title={busy ? "Preparing…" : "Preview request"}
         disabled={
           busy ||
           (original ? !chosen.length : !simplified.length) ||

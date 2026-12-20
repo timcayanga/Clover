@@ -180,10 +180,10 @@
     "ownerRequest": "okay please create it, and mimic the same style as the individual that we built earlier"
   },
   "web/components/payment-request-share-dialog.tsx": {
-    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "537665bc7a77ccdc3d553630437b885090ba8af26ca82eb6513ab9c565cd7772",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "check": "Compared web sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "b9472fcc325800f4474c651f92d11a78d6a1e437554ad66ae4584af5b261e084",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   },
   "web/components/split-group-payment-request.tsx": {
     "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
@@ -222,10 +222,10 @@
     "ownerRequest": "the people should have icons, and the accounts should have icons. users can select multiple payment options to send to people"
   },
   "web/components/group-payment-share-preview.tsx": {
-    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "e42c9988d497c73c596c1bb6ea7cf5c69ce32bedda4ce33536b3051ce30cc260",
+    "check": "Compared web sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "5a4131baa48f68b9602c70fafbfc3623ebbae8a0d75a4911f06dc82df49e3db4",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   },
   "web/components/public-group-payment-request.tsx": {
     "check": "Compared current source with Split Bills frames 4285:5047, 5139 and 5244. Reused existing payment, list and group controls. Payment direction and bill breakdown are explicit owner-requested extensions. BGC route fixture verifies both creditors. Source and fixture review only. Device and browser pixel checks pending.",
@@ -516,9 +516,15 @@
     "ownerRequest": "the subtab style that i'm looking for is like in Split Bills (Desktop and Mobile)"
   },
   "web/components/split-bill-payment-tools.tsx": {
-    "check": "Compared web payment flow source to approved Split Bills controls. Reused the existing action and method controls for simplified and original amounts, sharing text and QR. BGC payment fixtures cover both payees. Device, browser layout, themes and external app rendering pending.",
-    "digest": "f19769438640a57546404a34124962f9d270591076701c41dfd8af6bdde063da",
-    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5047",
-    "ownerRequest": "when trying to Request Group or Request Payment, it defaults to the non-simplified debts version, and there's no way to trigger simplify debts there"
+    "check": "Compared web sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "d071fafcc7423798c87e021858a573d2c1323f1c94101c5c0a7213c81f06f02d",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
+  },
+  "web/components/payment-card-actions.tsx": {
+    "check": "Compared web sharing actions with the approved Group People Request Payment control. Existing primary and secondary action styles retained. New owner-requested export uses a white image with named payment methods. Chromium and WebKit card tests cover multiple codes, bank text and image handoff. Native device, Messenger destination and full theme parity unverified.",
+    "digest": "3847fe8f0894212471d3124612e9692a98bc2dfb9403a1ef95f4d8294a9e2dc8",
+    "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
+    "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
   }
 }

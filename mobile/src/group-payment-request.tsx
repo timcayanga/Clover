@@ -7,7 +7,7 @@ import {
   type GroupPaymentMessage,
   type GroupPaymentPreview,
 } from "../../shared/group-payment-request";
-import { sharePayment,shareQR } from "./payment-share";
+import { PaymentCardActions } from "./payment-card-actions";
 import { Text } from "./app-text";
 import { GroupPaymentMethods } from "./group-payment-methods";
 import { PaymentOptionMark } from "./payment-option-mark";
@@ -107,21 +107,6 @@ export function GroupPaymentRequest({ groupId,label="Request from Group" }: { gr
   }
 
   const message = prepared ? groupPaymentMessage(prepared, apiBase(), (amount, currency) => money(String(amount), currency)) : "";
-  async function share() {
-    if (!prepared || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await sharePayment(message,prepared.paymentOptions);
-    } catch {
-      setError("Unable to open sharing. Try again.");
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
-
   if (session.demo) return null;
   if (!preview)
     return (
@@ -153,16 +138,11 @@ export function GroupPaymentRequest({ groupId,label="Request from Group" }: { gr
           </Pressable>
         ))}
         <GroupPaymentMethods options={prepared.paymentOptions ?? []} />
-        {prepared.paymentOptions?.map(p=>p.qrImageData && <PlanAction key={p.id} title={"Share "+p.label+" QR"} onPress={()=>void shareQR(p.qrImageData!).catch(()=>setError("Unable to share QR code."))}/>)}
         <Body muted={false}>Message · hold to copy</Body>
         <Text selectable style={{color:colors.ink}}>{message}</Text>
         {!prepared.plan && <Body>Once you’ve sent your share, tap Paid next to your name on the page. Thanks!</Body>}
         {error ? <Notice>{error}</Notice> : null}
-        <Button
-          title="Share"
-          disabled={busy}
-          onPress={() => void share()}
-        />
+        <PaymentCardActions message={message} methods={prepared.paymentOptions??[]}/>
         <PlanAction
           title="Back to balances"
           disabled={busy}
