@@ -65,7 +65,9 @@ export const inferCanonicalImportedAccountProduct = ({
 } | null => {
   const fileIdentity = normalizeMerchantText(fileName);
   const accountIdentity = normalizeMerchantText(`${institution ?? ""} ${name ?? ""}`);
-  const productIdentity = `${fileIdentity} ${accountIdentity}`;
+  // Explicit product evidence takes precedence over a misleading upload name.
+  const productIdentity = /\b(?:maya\s*(?:wallet|savings)|unionbank|union bank)\b/.test(accountIdentity)
+    ? accountIdentity : `${fileIdentity} ${accountIdentity}`;
   const accountSuffix = getImportedAccountLastFour(accountNumber) ?? getImportedAccountLastFour(name);
 
   // GSave is the customer-facing institution. UNO Digital Bank remains source

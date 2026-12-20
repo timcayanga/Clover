@@ -89,3 +89,11 @@ This document captures the UnionBank parsing rules learned from the synthetic tr
 - The retained August 2024 sample `771487697-SOA-Union-Bank.pdf` (SHA-256 `4b7cacbe8bf23e4b060454783f97721551443e44a5f6415d1b50b348e5131e0a`) visibly contains 13 purchase rows across two pages. The historical 11-row expectation was incomplete. Independent rendered-page review establishes the corrected expectation; parser output alone does not.
 - Preserve both same-day MLBB 1,070.00 purchase pairs and the final August 29 Office 365 purchase for PHP 349.00. A numeric merchant name followed by `PHP` is not a date: validate date candidates before splitting physical rows.
 - The sample's total amount due is blank. Summary credits and minimum due are not additional transactions or independently printed closing balances.
+
+## Filename-independent import checks
+
+- Example image numbers identify test assets only. Read the masked account and available balance from the account card. A history image alone supplies no account suffix.
+- Match the history layout against a unique recent card in the same workspace. Hold unmatched or ambiguous pages for review. Revisit pending pages when the card arrives. Verify the same saved transactions in sequential, reverse and concurrent uploads.
+- Preserve the signed PHP amount and posted date. Ignore a trailing screen border after the cents. Keep reference details in the raw text. Deduplicate overlapping images using row evidence within the account.
+- For text-based deposit histories, validate the account, references, dates, both printed currency columns and running balances before relying on the native PDF read.
+- History screens cannot set the account balance from their net movement. Preserve the card balance. Run the private screenshot check via `npm --prefix web run qa:statement-session -- --unionbank` against disposable PostgreSQL.

@@ -1,13 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { strict as assert } from "node:assert";
-import { basename, join } from "node:path";
-import { loadEnvConfig } from "@next/env";
-
-const webRoot = basename(process.cwd()) === "web" ? process.cwd() : join(process.cwd(), "web");
-loadEnvConfig(webRoot);
-
+import { join } from "node:path";
 const loadRuntime = async () => {
-  const [{ prisma }, { readUploadedFileText }, { processImportFileText }, { loadImportStatusSnapshot }, { uploadObject }] = await Promise.all([
+  const [{ prisma }, { makeImportFileBytesFingerprint }, { processImportFileText }, { loadImportStatusSnapshot }, { uploadObject }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/lib/import-file-text.server"),
     import("@/workers/import-processor"),
@@ -15,7 +10,7 @@ const loadRuntime = async () => {
     import("@/lib/s3"),
   ]);
 
-  return { prisma, readUploadedFileText, processImportFileText, loadImportStatusSnapshot, uploadObject };
+  return { prisma, makeImportFileBytesFingerprint, processImportFileText, loadImportStatusSnapshot, uploadObject };
 };
 
 const screenshotRoot = process.env.CLOVER_SCREENSHOT_ROOT ?? "/Users/TimCayanga1/Documents/Bank Screenshots";
@@ -33,23 +28,6 @@ const screenshotFiles = [
   "IMG_1396.PNG",
 ] as const;
 
-const readScreenshotText = async (
-  fileName: string,
-  readUploadedFileText: Awaited<ReturnType<typeof loadRuntime>>["readUploadedFileText"],
-) => {
-  const absolutePath = join(unionbankRoot, fileName);
-  const bytes = await readFile(absolutePath);
-  return readUploadedFileText({
-    name: fileName,
-    type: "image/png",
-    arrayBuffer: async () => {
-      const copy = new Uint8Array(bytes.length);
-      copy.set(bytes);
-      return copy.buffer as ArrayBuffer;
-    },
-  });
-};
-
 const assertDatabaseReady = async (prisma: Awaited<ReturnType<typeof loadRuntime>>["prisma"]) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -62,7 +40,9 @@ const assertDatabaseReady = async (prisma: Awaited<ReturnType<typeof loadRuntime
 };
 
 const main = async () => {
-  const { prisma, readUploadedFileText, processImportFileText, loadImportStatusSnapshot, uploadObject } = await loadRuntime();
+  const { prisma, makeImportFileBytesFingerprint, processImportFileText, loadImportStatusSnapshot, uploadObject } = await loadRuntime();
+  assert.equal(new URL(process.env.DATABASE_URL ?? "").hostname,"127.0.0.1");
+  assert.ok(process.env.CLOVER_IMPORT_STORAGE_DIR);
   await assertDatabaseReady(prisma);
 
   const runId = `unionbank-screenshots-${Date.now()}`;
@@ -86,11 +66,6 @@ const main = async () => {
   assert.ok(workspaceId, "Expected QA workspace to be created.");
 
   try {
-    const texts = new Map<string, string>();
-    for (const fileName of screenshotFiles) {
-      texts.set(fileName, await readScreenshotText(fileName, readUploadedFileText));
-    }
-
     const importFileIds = new Map<string, string>();
     for (const fileName of screenshotFiles) {
       const storageKey = `qa/${runId}/${fileName}`;
@@ -104,13 +79,14 @@ const main = async () => {
           fileName,
           fileType: "image/png",
           storageKey,
-          status: "processing",
+          sourceFingerprint: makeImportFileBytesFingerprint(bytes),
         },
       });
       importFileIds.set(fileName, importFile.id);
 
       await processImportFileText(importFile.id, {
-        text: texts.get(fileName) ?? "",
+        sourceBytes: bytes,
+        skipVisualBackupParser: true,
         actorUserId: user.clerkUserId,
         qaSource: "import_processing",
         allowDuplicateStatement: false,
@@ -157,7 +133,7 @@ const main = async () => {
       },
     });
 
-    assert.ok(transactionRows.length >= 40, `Expected many UnionBank screenshot rows, got ${transactionRows.length}.`);
+    assert.equal(transactionRows.length, 46);
     assert.ok(
       transactionRows.some(
         (row) =>
@@ -237,11 +213,11 @@ const main = async () => {
 
     console.log("[PASS] UnionBank screenshot import regression keeps UnionBank 8037 stable end-to-end.");
   } finally {
-    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+    await prisma.$disconnect(); // The disposable database owns all QA records.
   }
 };
 
-main().catch((error) => {
+main().then(() => process.exit(0)).catch((error) => {
   console.error(error);
-  process.exitCode = 1;
+  process.exit(1);
 });

@@ -1,3 +1,5 @@
+import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
+import { statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
 import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
@@ -1317,6 +1319,11 @@ const rowMentionsAnotherWorkspaceAccount = (
 };
 
 const inferExternalTransferDirection = (row: ImportInsightSourceRow): TransactionType => {
+  const evidence = row.rawPayload as {kind?:string;parsedDirectionType?:unknown;userConfirmedDirectionType?:unknown} | null;
+  if (evidence?.kind === "maya_savings_transaction") {
+    const direction = evidence.userConfirmedDirectionType ?? evidence.parsedDirectionType;
+    if (direction === "expense" || direction === "income") return direction;
+  }
   const lower = buildTransferCandidateText(row).toLowerCase();
 
   if (/\b(received|receive|incoming|credited|credit|cash\s*in|add\s+money|transfer\s+from|from)\b/.test(lower)) {
@@ -3185,7 +3192,7 @@ const readCheckpointParserRoutingDecision = (sourceMetadata: unknown): string | 
 
 const normalizeStatementImageOcrText = (text: string) => {
   // Wallet headings, relative dates and standalone times are parser anchors.
-  if (gcashMobileScreenshotMetadata(text)) return text;
+  if (gcashMobileScreenshotMetadata(text) || mayaMobileScreenshotMetadata(text) || ubHistory(text) || ubCard(text) || mayaLedger(text)) return text;
   const normalizedSourceText = looksLikeGcashFamilyScreenshotText(text)
     ? normalizeGcashFamilyScreenshotOcrText(text)
     : text;
@@ -6268,7 +6275,8 @@ const resolveConfirmationAccount = async (params: {
         ? params.statementMetadata.openingBalance
         : null;
   const gcryptoActivityHistoryImport = isGcryptoActivityHistoryRowSet(params.parsedRows);
-  const inferredBalance = mobileScreenshotWalletIdentity
+  const pageBalance = statementPageBalance(params.parsedRows);
+  const inferredBalance = pageBalance !== undefined ? pageBalance : mobileScreenshotWalletIdentity
     ? null
     : gcryptoActivityHistoryImport
       ? null
@@ -8232,6 +8240,14 @@ const isLikelyScreenshotUiArtifactRow = (params: {
     return false;
   }
 
+  // A transfer can be titled "Deposit" or "Withdrawal" just like a UI
+  // control. Require the dated reference and both printed currency columns.
+  const payload = params.row.rawPayload as {kind?:string; line?:string} | null;
+  if (payload?.kind === "maya_savings_transaction" && ledgerEvidence(payload)) {
+    const printed = payload.line?.match(/\b\d{7,}\s+-?\s*PHP\s*([\d,]+\.\d{2})\s+PHP\s*[\d,]+\.\d{2}\b/i);
+    if (printed && Number(printed[1].replaceAll(",", "")) === Math.abs(Number(params.row.amount))) return false;
+  }
+
   const merchantText = normalizeScreenshotArtifactText(
     typeof params.row.merchantClean === "string" && params.row.merchantClean.trim()
       ? params.row.merchantClean
@@ -8286,7 +8302,7 @@ const processImportFileTextImpl = async (
     text?: string;
     textCacheInfo?: ImportFileTextCacheInfo | null;
     matchingContinuation?: boolean;
-    onStatementHeader?: () => void;
+    onStatementHeader?: (anchorId?: string) => void;
     password?: string;
     actorUserId?: string | null;
     qaSource?: DataQaSource;
@@ -9475,7 +9491,7 @@ const processImportFileTextImpl = async (
     const finishNativeProof = startImportTiming(importFileId, "pdf_native_family_proof");
     try {
       const nativeRows = parseImportText(source, fileName, fileType);
-      const family = hasVerifiedGrabReceiptRows(source, nativeRows) || hasVerifiedPosbRows(source, nativeRows) || hasVerifiedGcashBillsRows(source, nativeRows) ||
+      const family = verifiedDepositLedger(source, nativeRows) || hasVerifiedGrabReceiptRows(source, nativeRows) || hasVerifiedPosbRows(source, nativeRows) || hasVerifiedGcashBillsRows(source, nativeRows) ||
         hasVerifiedHeldNativeRows(source, nativeRows) || hasVerifiedMariBankNativeRows(source, nativeRows) ||
         hasVerifiedMaybankIslamicRows(source, nativeRows) || hasVerifiedGcashWalletHistoryRows(source, nativeRows) ||
         hasVerifiedEastwestTransferRows(source, nativeRows) || hasVerifiedBcaTransferRows(source, nativeRows) ||
@@ -9968,30 +9984,38 @@ const processImportFileTextImpl = async (
   // Coordinates/confidence belong to the raw audit envelope, not statement
   // rows, identity detection or the remote model's financial context.
   let textForParse = localOpticalReceiptText ?? (imageImport && importMode === "statement" ? normalizeStatementImageOcrText(text) : text);
+  const walletLayout = imageImport && importMode === "statement" && /Received money from|Sent money via|Purchased on/i.test(textForParse)
+    ? mayaMobileScreenshotMetadata(textForParse) : null;
+  const identityFileName = walletLayout ? "wallet.png" : importFile.fileName;
   const cachedParseRecord = canReuseCachedStatementParse ? textCacheInfo?.cacheRecord ?? null : null;
   const detectedMetadata = cachedParseRecord?.metadata && typeof cachedParseRecord.metadata === "object" && !Array.isArray(cachedParseRecord.metadata)
     ? (cachedParseRecord.metadata as ReturnType<typeof detectStatementMetadataFromText>)
-    : detectStatementMetadataFromText(textForParse, importFile.fileName);
+    : detectStatementMetadataFromText(textForParse, identityFileName);
+  const mayaPage = imageImport && importMode==="statement" ? mayaLedger(textForParse) : null;
+  const needsCard = imageImport && importMode==="statement" && ubHistory(textForParse);
+  const needsHeader = needsCard || Boolean(mayaPage && !mayaPage.account);
   const metadata = sanitizeCachedStatementMetadata({
     metadata: detectedMetadata,
     text: textForParse,
-    fileName: importFile.fileName,
+    fileName: identityFileName,
   });
+  if (needsHeader) metadata.accountNumber=null;
   if (imageImport && importMode==="statement" && metadata.institution && metadata.accountNumber)
     options.onStatementHeader?.();
   const sibling = imageImport && importMode === "statement" && consentUserId && !checkpointBankName &&
     !options.statementMetadataOverride?.institution && !canReuseCachedStatementParse && !importFile.confirmedAt &&
-    !metadata.institution && textForParse.trim()
+    (!metadata.institution || needsHeader) && textForParse.trim()
       ? await measureImportTiming(importFileId, "statement_siblings", () =>
           recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, textForParse, new Date(importFile.uploadedAt)))
       : null;
-  if (imageImport && importMode==="statement" && !metadata.institution && !checkpointBankName &&
+  if (imageImport && importMode==="statement" && (!metadata.institution || needsHeader) && !checkpointBankName &&
       !options.statementMetadataOverride?.institution && !importFile.accountId && !importFile.confirmedAt &&
-      !sibling && continuationWithoutIdentity(textForParse)) {
+      !sibling && (needsHeader || continuationWithoutIdentity(textForParse))) {
     await rawFileReady;
     throw new SourceReviewRequiredError(waitingForHeader);
   }
   if (sibling) {
+    options.onStatementHeader?.(sibling.anchor);
     recordImportWork("statement_continuation");
     await prisma.auditLog.create({data:{workspaceId:String(importFile.workspaceId), actorUserId:options.actorUserId ?? "system",
       entity:"ImportFile", entityId:importFileId, action:"import.statement_continuation",
@@ -10097,13 +10121,13 @@ const processImportFileTextImpl = async (
   };
   const metadataForParse = sanitizeCachedStatementMetadata({
     metadata: {
-      ...(sibling || ledgerLayout ? metadata : mergedMetadata),
+      ...(sibling || ledgerLayout || walletLayout || ubCard(textForParse) || mayaPage ? metadata : mergedMetadata),
       ...(sibling ? {institution:sibling.institution,accountNumber:sibling.accountNumber,accountName:sibling.accountName,
         currency:metadata.currency ?? sibling.currency, accountType:sibling.accountType, confidence:sibling.confidence} : {}),
       ...Object.fromEntries(Object.entries(metadataOverride).filter(([, value]) => value !== undefined)),
     } as typeof mergedMetadata,
     text: textForParse,
-    fileName: importFile.fileName,
+    fileName: identityFileName,
   });
   const isQifMigration = /\.qif$/i.test(importFile.fileName) || /^(?:application|text)\/qif$/i.test(importFile.fileType);
   const qifSelectedAccount = isQifMigration && importFile.accountId
@@ -10878,6 +10902,7 @@ const processImportFileTextImpl = async (
         })
       : null;
   const shouldRunGenericChallenger =
+    !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
     importMode === "statement" &&
     (fileType === "application/pdf" || imageImport) &&
     Boolean(textForParse.trim()) &&
@@ -12631,6 +12656,7 @@ const processImportFileTextImpl = async (
       confidence: Math.max(95, Number(effectiveMetadataSource.confidence ?? 0)),
     };
   })();
+  const explicitPageBalance = statementPageBalance(effectiveRows);
   const resolvedMetadata = {
     ...effectiveMetadataSource,
     ...(ucpbKnownSampleMetadata ?? {}),
@@ -12656,6 +12682,7 @@ const processImportFileTextImpl = async (
       null,
     endingBalance: effectiveRowsHaveMultipleAccountNumbers
       ? null
+      : explicitPageBalance !== undefined ? explicitPageBalance
       : unionBankKnownSampleMetadata?.endingBalance ?? ucpbKnownSampleMetadata?.endingBalance ?? effectiveMetadataSource.endingBalance ?? parsedEndingBalance,
   };
   if (pdfStatementEvidencePages) {
@@ -14466,11 +14493,11 @@ export const processImportFileText = async (
   importFileId: string,
   options: Parameters<typeof processImportFileTextImpl>[1] & { queueWaitMs?: number | null; queueJobId?: string; confirmStagedReceipt?: boolean; dispatch?: { id: string; source: ImportDispatchSource } } = {},
 ): Promise<ProcessImportResult> => {
-  let hasStatementHeader=false;
+  let statementAnchor: string | undefined;
   const run = async () => {
     const speculativeWork = new AbortController();
     try {
-      return await processImportFileTextImpl(importFileId, {...options, onStatementHeader:()=>{hasStatementHeader=true}}, speculativeWork);
+      return await processImportFileTextImpl(importFileId, {...options, onStatementHeader:(anchorId)=>{statementAnchor=anchorId ?? importFileId}}, speculativeWork);
     } finally {
       speculativeWork.abort("attempt_ended");
     }
@@ -14511,9 +14538,9 @@ export const processImportFileText = async (
   return withImportAttempt(claim, async () => {
     try {
       const result = await run();
-      if (hasStatementHeader && !options.matchingContinuation && result.status==="done" && result.metadata?.institution &&
+      if (statementAnchor && !options.matchingContinuation && result.status==="done" && result.metadata?.institution &&
           result.metadata.accountNumber && options.importMode!=="receipt" && options.importMode!=="notes") {
-        await revisitPendingPages(importFileId, async (id,text)=>{
+        await revisitPendingPages(statementAnchor, async (id,text)=>{
           await processImportFileText(id,{actorUserId:options.actorUserId,importMode:"statement",qaSource:options.qaSource,
             matchingContinuation:true,skipVisualBackupParser:true,text});
         }).catch(()=>console.warn("Unable to match pending statement pages"));
@@ -16557,7 +16584,11 @@ export const confirmImportFile = async (
   const verifiedGrabPaymentInstrumentImport = Boolean(getGrabPaymentInstrumentSuffix(parsedRows));
   const verifiedReadOnlyAccountImport = (parsedRows.length > 0 && parsedRows.every(row => (row.rawPayload as Record<string, unknown> | null)?.source === "eastwest_transfer_proof")) || isGrabWordCashReceipt(parsedRows) || verifiedGrabPaymentInstrumentImport || verifiedGcashReceiptImport || verifiedGcashLedgerImport || verifiedMaybankIslamicImport || verifiedHeldImport || verifiedPosbImport || verifiedMariImport || (parsedRows.length > 0 && parsedRows.every(row => (row.rawPayload as Record<string, unknown> | null)?.source === 'bca_transfer_proof'));
   const preserveExistingVerifiedBalance = verifiedReadOnlyAccountImport && (account.balance !== null || (await tx.account.findUniqueOrThrow({where:{id:resolvedAccountId},select:{createdAt:true}})).createdAt.getTime() <= importFile.uploadedAt.getTime());
-  if (preserveExistingVerifiedBalance || consolidatedCimbImport) {
+  // A history screenshot covers a moving window. Its net movements are
+  // never a new balance and must not replace the dashboard snapshot.
+  const pageBalance = statementPageBalance(parsedRows);
+  if (typeof pageBalance === "number") reconciledAccountBalance = snapshotBalanceToString(pageBalance);
+  if (pageBalance === null || preserveExistingVerifiedBalance || consolidatedCimbImport) {
     reconciledAccountBalance = snapshotBalanceToString(account.balance);
   } else if (parsedRows.length > 0 && parsedRows.every(row => readAppMigration(row.rawPayload))) {
     reconciledAccountBalance = snapshotBalanceToString(account.balance);

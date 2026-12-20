@@ -29,24 +29,28 @@ const main = async () => {
   const snapshotRows = new Set<string>();
   const transactionRows = new Map<string, ReturnType<typeof parseImportText>[number]>();
 
+  let cardAccount: string | null = null;
   for (const fileName of screenshotFiles) {
     const path = join(unionbankRoot, fileName);
     const file = await buildFile(path);
-    const text = await readUploadedFileText(file);
+    const text = await readUploadedFileText(file, undefined, {importMode:"statement"});
     const metadata = detectStatementMetadata(text, fileName);
-    const rows = parseImportText(text, fileName, "image/png", {
+    assert.deepEqual(metadata, detectStatementMetadata(text, "renamed.png"));
+    if (fileName === screenshotFiles[0]) cardAccount = metadata?.accountNumber ?? null;
+    else assert.equal(metadata?.accountNumber, null, "History cannot supply the card suffix by itself");
+    const context = {
       institution: metadata?.institution ?? null,
       accountName: metadata?.accountName ?? null,
-      accountNumber: metadata?.accountNumber ?? null,
-    });
+      accountNumber: cardAccount,
+    };
+    const rows = parseImportText(text, fileName, "image/png", context);
+    assert.deepEqual(rows, parseImportText(text, "renamed.png", "image/png", context));
 
     assert.ok(metadata, `${fileName} should resolve UnionBank screenshot metadata.`);
     assert.ok(
       /unionbank/i.test(String(metadata?.institution ?? "")),
       `${fileName} should resolve to UnionBank, got ${String(metadata?.institution ?? "")}.`
     );
-    assert.equal(metadata?.accountName, "UnionBank 8037", `${fileName} should resolve the masked 8037 account.`);
-    assert.equal(metadata?.accountNumber, "8037", `${fileName} should preserve the UnionBank screenshot last four.`);
     assert.equal(metadata?.accountType, "bank", `${fileName} should stay a bank account.`);
 
     if (fileName === "IMG_1387.PNG") {
@@ -76,6 +80,7 @@ const main = async () => {
   }
 
   const combinedRows = Array.from(transactionRows.values());
+  assert.equal(combinedRows.length, 46);
 
   assert.ok(
     combinedRows.some(

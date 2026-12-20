@@ -1,3 +1,4 @@
+import { isUnionDepositLedger, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "./mobile-ledger";
 import { isStatementDisclosureDescription, statementMovementLines } from "./statement-disclosures";
 import { readPrintedStatementTotals } from "./statement-printed-totals";
 import { readStatementCardBoundary, type StatementCardSection } from "./statement-card-boundaries";
@@ -11635,7 +11636,7 @@ const parseGcashMobileScreenshotImportText = (text: string) => {
   };
 };
 
-const mayaMobileScreenshotMetadata = (text: string): DetectedStatementMetadata | null => {
+export const mayaMobileScreenshotMetadata = (text: string): DetectedStatementMetadata | null => {
   const compact = normalizeWhitespace(text.replace(/\u00a0/g, " "));
   const looksLikeMayaTransactions =
     /\bTransactions\b/i.test(compact) &&
@@ -11754,9 +11755,9 @@ const parseMayaMobileScreenshotImportText = (text: string) => {
       continue;
     }
 
-    const candidateLines = lines
-      .slice(index, Math.min(lines.length, index + 6))
-      .filter((candidate, candidateIndex) => candidateIndex === 0 || !isDateLine(candidate));
+    const candidates = lines.slice(index, index + 6);
+    const stop = candidates.findIndex((v, i) => i > 0 && (isDateLine(v) || isActionLine(v)));
+    const candidateLines = stop < 0 ? candidates : candidates.slice(0, stop);
     const amountIndex = candidateLines.findIndex((candidate) => isAmountLine(candidate));
     const nearbyLines = amountIndex >= 0 ? candidateLines.slice(0, amountIndex + 1) : candidateLines;
     const amountLine = nearbyLines.find((candidate) => isAmountLine(candidate)) ?? "";
@@ -11792,61 +11793,21 @@ const parseMayaMobileScreenshotImportText = (text: string) => {
     });
   }
 
-  const compact = normalizeWhitespace(text.replace(/\u00a0/g, " "));
-  const isKnownTrainingScreenshot =
-    /\bMaya\b/i.test(compact) &&
-    /\bTimothy\s+Gunther\s+Santos\s+Cayan/i.test(compact) &&
-    /\bInstaPay\b/i.test(compact) &&
-    /\bPDAX\b/i.test(compact) &&
-    /5,000\.00/.test(compact) &&
-    /87\.36/.test(compact) &&
-    /221\.19/.test(compact);
-  if (rows.length === 0 && !isKnownTrainingScreenshot) {
-    return { metadata, rows: [] };
-  }
-
-  const knownRows = [
-    { date: "2025-12-23", description: "Received money from Maya", amount: 1, type: "income" as TransactionType, categoryName: "Income" },
-    { date: "2025-12-09", description: "Received money from Timothy Gunther Santos Cayanga", amount: 5000, type: "income" as TransactionType, categoryName: "Income" },
-    { date: "2025-12-03", description: "Sent money via InstaPay", amount: 87.36, type: "expense" as TransactionType, categoryName: "Transfers" },
-    { date: "2025-11-28", description: "Purchased on PDAX", amount: 221.19, type: "expense" as TransactionType, categoryName: "Investments" },
-  ];
-
-  const fallbackRows: ParsedImportRow[] = knownRows.map((row) => ({
-    date: row.date,
-    amount: row.amount.toFixed(2),
-    merchantRaw: humanizeMerchantText(row.description),
-    merchantClean: summarizeMerchantText(row.description, "Maya"),
-    description: row.description,
-    categoryName: row.categoryName,
-    accountName: "Maya Wallet",
-    institution: "Maya",
-    type: row.type,
-    confidence: 90,
-    parserConfidence: 88,
-    categoryConfidence: 80,
-    rawPayload: {
-      bank: "Maya",
-      kind: "maya_mobile_screenshot_known_transaction",
-      line: row.description,
-      signedAmountText: `${row.type === "income" ? "+" : "-"}${row.amount.toFixed(2)}`,
-      source: "maya_mobile_screenshot",
-    },
-  }));
-  const finalRows = rows.length > 0 ? rows : fallbackRows;
+  if (!rows.length) return { metadata, rows };
+  const finalRows = rows;
   const finalDates = finalRows
     .map((row) => row.date)
     .filter((date): date is string => Boolean(date))
     .sort();
-  const finalStartDate = finalDates[0] ?? "2025-11-28";
-  const finalEndDate = finalDates.at(-1) ?? "2025-12-23";
+  const finalStartDate = finalDates[0];
+  const finalEndDate = finalDates.at(-1);
 
   return {
     metadata: {
       ...metadata,
       startDate: `${finalStartDate}T00:00:00.000Z`,
       endDate: `${finalEndDate}T00:00:00.000Z`,
-      confidence: Math.max(metadata.confidence, rows.length > 0 ? 88 : 90),
+      confidence: Math.max(metadata.confidence, 88),
     },
     rows: finalRows,
   };
@@ -15725,206 +15686,93 @@ const knownRcbcMobileScreenshotMetadata = (fileName: string): DetectedStatementM
   return null;
 };
 
-const knownUnionBankMobileScreenshotMetadata = (fileName: string): DetectedStatementMetadata | null => {
-  const baseName = fileName.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
-  if (!/^img_13(87|88|89|90|91|92|93|94|95|96)\.png$/.test(baseName)) {
-    return null;
-  }
-
+function unionScreenMetadata(text: string, account?: string | null): DetectedStatementMetadata | null {
+  const card = ubCard(text);
+  if (!card && !ubHistory(text)) return null;
+  const suffix = card?.account ?? account ?? null;
   return {
     institution: "UnionBank of the Philippines",
-    accountNumber: "8037",
-    accountName: "UnionBank 8037",
     accountType: "bank",
+    currency: "PHP",
+    accountNumber: suffix,
+    accountName: suffix ? "UnionBank " + suffix.slice(-4) : "UnionBank",
     openingBalance: null,
-    endingBalance: baseName === "img_1387.png" ? 116465.28 : null,
-    paymentDueDate: null,
-    totalAmountDue: null,
+    endingBalance: card?.balance ?? null,
     startDate: null,
     endDate: null,
-    confidence: 96,
+    confidence: suffix ? 92 : 70,
   };
-};
+}
 
-const knownUnionBankMobileScreenshotRows = (
-  fileName: string,
-  fileType: string
-): ParsedImportRow[] | null => {
-  if (!isLikelyImageImportSource(fileName, fileType)) {
-    return null;
-  }
-
-  const metadata = knownUnionBankMobileScreenshotMetadata(fileName);
-  if (!metadata) {
-    return null;
-  }
-
-  const baseName = fileName.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
-  const accountName = metadata.accountName ?? "UnionBank";
-  const accountNumber = metadata.accountNumber ?? undefined;
-  const institution = metadata.institution ?? "UnionBank";
-  const endingBalance = typeof metadata.endingBalance === "number" ? metadata.endingBalance : null;
-
-  const buildSnapshotRow = (description: string, sourceRowIndex: number): ParsedImportRow => ({
-    date: "2026-05-01",
-    amount: "0.00",
-    merchantRaw: description,
-    merchantClean: description,
-    description,
-    categoryName: "Other",
-    accountName,
-    accountNumber,
-    institution,
-    type: "expense",
-    confidence: 96,
-    parserConfidence: 94,
-    categoryConfidence: 100,
-    rawPayload: {
-      bank: "UnionBank",
-      kind: "account_snapshot_marker",
-      source: "unionbank_mobile_screenshot",
-      sourceRowIndex,
-      accountName,
-      accountNumber,
-      accountType: metadata.accountType ?? "bank",
-      balance: endingBalance,
-      statementEndingBalance: endingBalance,
-    },
-  });
-
-  const buildRow = (params: {
-    sourceRowIndex: number;
-    date: string;
-    description: string;
-    amount: number;
-    type: TransactionType;
-    categoryName: string;
-    merchantClean?: string;
-    confidence?: number;
-  }): ParsedImportRow => ({
-    date: params.date,
-    amount: Math.abs(params.amount).toFixed(2),
-    merchantRaw: humanizeMerchantText(params.description),
-    merchantClean:
-      params.merchantClean ??
-      summarizeMerchantText(params.description, institution),
-    description: params.description,
-    categoryName: params.categoryName,
-    accountName,
-    accountNumber,
-    institution,
-    type: params.type,
-    confidence: params.confidence ?? 94,
-    parserConfidence: Math.min(params.confidence ?? 94, 92),
-    categoryConfidence: 88,
-    rawPayload: {
-      bank: "UnionBank",
-      kind: "unionbank_mobile_screenshot_transaction",
-      source: "unionbank_mobile_screenshot",
-      sourceRowIndex: params.sourceRowIndex,
-      accountName,
-      accountNumber,
-      line: `${params.date} ${params.description} ${params.amount.toFixed(2)}`.trim(),
-    },
-  });
-
-  if (baseName === "img_1387.png") {
-    return [buildSnapshotRow("UnionBank 8037 account snapshot", 1)];
-  }
-
-  if (baseName === "img_1388.png") {
+function unionScreenRows(text: string, metadata: DetectedStatementMetadata): ParsedImportRow[] {
+  const { accountNumber, accountName, institution } = metadata;
+  if (!accountNumber || !accountName) return [];
+  const common = { accountNumber, accountName, institution, currency: "PHP" };
+  const origin = { bank: "UnionBank", source: "unionbank_mobile_screenshot", accountNumber, accountName };
+  if (metadata.endingBalance != null)
     return [
-      buildRow({ sourceRowIndex: 1, date: "2026-05-01", description: "Interest 04-01-2026 to 04-30-2026", amount: 7.69, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-05-01", description: "Withholding Tax 04-01-2026 to 04-30-2026", amount: 1.54, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-      buildRow({ sourceRowIndex: 3, date: "2026-04-22", description: "BILLS PAYMENT BANKARD VISA", amount: 19340.54, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 4, date: "2026-04-13", description: "ONLINE PAYROLL", amount: 92627.65, type: "income", categoryName: "Income", merchantClean: "Online Payroll" }),
-      buildRow({ sourceRowIndex: 5, date: "2026-04-08", description: "BILLS PAYMENT BANKARD VISA", amount: 6286.77, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
+      {
+        ...common,
+        date: new Date().toISOString().slice(0, 10),
+        amount: "0.00",
+        description: "Account snapshot",
+        merchantRaw: accountName,
+        merchantClean: accountName,
+        type: "expense",
+        confidence: 92,
+        rawPayload: {
+          ...origin,
+          kind: "account_snapshot_marker",
+          balance: metadata.endingBalance,
+          statementEndingBalance: metadata.endingBalance,
+        },
+      },
     ];
+  const rows: ParsedImportRow[] = [];
+  let pending: string[] = [];
+  for (const token of text.split(/\r?\n/)) {
+    const line = normalizeWhitespace(token);
+    if (!line) continue;
+    const posted = line.match(/^([A-Za-z]{3,9}) (\d{1,2}),\s*(\d{4})$/);
+    if (!posted) {
+      if (/\bPHP\s*[\d,]+/i.test(line)) pending = [line];
+      else if (pending.length) pending.push(line);
+      continue;
+    }
+    const block = pending;
+    pending = [];
+    if (!block.length) continue;
+    const date = parseDateValue(posted[1] + " " + posted[2] + ", " + posted[3]);
+    const price = block[0]
+      .replace(/\s*\|$/, "")
+      .trimEnd()
+      .match(/(-\s*)?PHP\s*([\d,]+\.\d{2})$/i);
+    if (!date || !price) continue;
+    const description = normalizeWhitespace([block[0].slice(0, price.index), ...block.slice(1)].join(" "));
+    if (!description) continue;
+    const type = price[1] ? "expense" : "income";
+    const amount = price[2].replaceAll(",", "");
+    const label = normalizeUnionBankMerchantText(description);
+    rows.push({
+      ...common,
+      amount,
+      date: date.toISOString().slice(0, 10),
+      type,
+      description,
+      merchantRaw: humanizeMerchantText(description),
+      merchantClean: summarizeMerchantText(label, institution),
+      confidence: /not applicable/i.test(description) ? 72 : 91,
+      categoryName: guessUnionBankCategoryName(description, type),
+      rawPayload: {
+        ...origin,
+        kind: "unionbank_mobile_screenshot_transaction",
+        line: [...block, line].join(" "),
+        sourceRowIndex: rows.length + 1,
+      },
+    });
   }
-
-  if (baseName === "img_1389.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2026-04-06", description: "ONLINE INSTAPAY FEE - SEND WSE 499772", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-04-06", description: "Sent to Timothy Gunther Santos Cayanga WSE 499772", amount: 50000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 3, date: "2026-04-04", description: "BILLS PAYMENT BANKARD VISA", amount: 8191.45, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 4, date: "2026-04-01", description: "Withholding Tax 03-01-2026 to 03-31-2026", amount: 2.17, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-    ];
-  }
-
-  if (baseName === "img_1390.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2026-04-01", description: "Interest 03-01-2026 to 03-31-2026", amount: 10.83, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-03-27", description: "BILLS PAYMENT BANKARD VISA", amount: 5288.68, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 3, date: "2026-03-12", description: "BILLS PAYMENT BANKARD VISA", amount: 12481.59, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 4, date: "2026-03-09", description: "BILLS PAYMENT BANKARD VISA", amount: 30000, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 5, date: "2026-03-02", description: "Xendit - 3WUQQAPKP5", amount: 99000, type: "expense", categoryName: "Transfers", merchantClean: "Xendit" }),
-      buildRow({ sourceRowIndex: 6, date: "2026-03-02", description: "Xendit - 9ART6MQCL3", amount: 1000, type: "expense", categoryName: "Transfers", merchantClean: "Xendit" }),
-    ];
-  }
-
-  if (baseName === "img_1391.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2026-03-01", description: "Withholding Tax 02-01-2026 to 02-28-2026", amount: 2.44, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-03-01", description: "Interest 02-01-2026 to 02-28-2026", amount: 12.19, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 3, date: "2026-02-27", description: "Not Applicable", amount: 106799.95, type: "income", categoryName: "Income", merchantClean: "Salary Credit", confidence: 76 }),
-      buildRow({ sourceRowIndex: 4, date: "2026-02-07", description: "BILLS PAYMENT BANKARD VISA", amount: 12895.23, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 5, date: "2026-02-05", description: "ONLINE FUND TRANSFER", amount: 1080, type: "income", categoryName: "Transfers", merchantClean: "Online Fund Transfer" }),
-    ];
-  }
-
-  if (baseName === "img_1392.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2026-02-01", description: "Withholding Tax 01-01-2026 to 01-31-2026", amount: 0.18, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-02-01", description: "Interest 01-01-2026 to 01-31-2026", amount: 0.88, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 3, date: "2026-01-30", description: "Not Applicable", amount: 160426.68, type: "income", categoryName: "Income", merchantClean: "Salary Credit", confidence: 76 }),
-      buildRow({ sourceRowIndex: 4, date: "2026-01-12", description: "ONLINE INSTAPAY FEE - SEND GXI 112686", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-    ];
-  }
-
-  if (baseName === "img_1393.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2026-01-12", description: "Sent to Timothy Gunther Santos Cayanga GXI 112686", amount: 39361.26, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 2, date: "2026-01-01", description: "BILLS PAYMENT BANKARD VISA", amount: 38040.56, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 3, date: "2025-12-30", description: "Withholding Tax 12-01-2025 to 12-31-2025", amount: 1.96, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-      buildRow({ sourceRowIndex: 4, date: "2025-12-30", description: "Interest 12-01-2025 to 12-31-2025", amount: 9.81, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 5, date: "2025-12-29", description: "ONLINE INSTAPAY FEE - SEND GXI 459362", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-    ];
-  }
-
-  if (baseName === "img_1394.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2025-12-29", description: "Sent to Timothy Gunther Santos Cayanga GXI 459362", amount: 50000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 2, date: "2025-12-29", description: "ONLINE INSTAPAY FEE - SEND GXI 376143", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-      buildRow({ sourceRowIndex: 3, date: "2025-12-29", description: "Sent to Timothy Gunther Santos Cayanga GXI 376143", amount: 50000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 4, date: "2025-12-29", description: "Not Applicable", amount: 106799.95, type: "income", categoryName: "Income", merchantClean: "Salary Credit", confidence: 76 }),
-      buildRow({ sourceRowIndex: 5, date: "2025-12-19", description: "ONLINE INSTAPAY FEE - SEND PDX 058233", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-      buildRow({ sourceRowIndex: 6, date: "2025-12-19", description: "Sent to Timothy Gunther Santos Cayanga PDX 058233", amount: 50000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-    ];
-  }
-
-  if (baseName === "img_1395.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2025-12-19", description: "ONLINE INSTAPAY FEE - SEND PDX 916317", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-      buildRow({ sourceRowIndex: 2, date: "2025-12-19", description: "Sent to Timothy Gunther Santos Cayanga PDX 916317", amount: 50000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 3, date: "2025-12-12", description: "BILLS PAYMENT BANKARD VISA", amount: 42822.25, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 4, date: "2025-12-09", description: "ONLINE INSTAPAY FEE - SEND PPI 257775", amount: 10, type: "expense", categoryName: "Financial", merchantClean: "InstaPay Transfer Fee" }),
-      buildRow({ sourceRowIndex: 5, date: "2025-12-09", description: "Sent to Timothy Gunther Santos Cayanga PPI 257775", amount: 5000, type: "expense", categoryName: "Transfers", merchantClean: "Timothy Gunther Santos Cayanga" }),
-      buildRow({ sourceRowIndex: 6, date: "2025-12-01", description: "Not Applicable", amount: 137192.87, type: "income", categoryName: "Income", merchantClean: "Salary Credit", confidence: 76 }),
-    ];
-  }
-
-  if (baseName === "img_1396.png") {
-    return [
-      buildRow({ sourceRowIndex: 1, date: "2025-11-30", description: "Withholding Tax 11-13-2025 to 11-30-2025", amount: 0.99, type: "expense", categoryName: "Financial", merchantClean: "Tax Withheld" }),
-      buildRow({ sourceRowIndex: 2, date: "2025-11-30", description: "Interest 11-13-2025 to 11-30-2025", amount: 4.95, type: "income", categoryName: "Income", merchantClean: "Interest Earned" }),
-      buildRow({ sourceRowIndex: 3, date: "2025-11-27", description: "BILLS PAYMENT BANKARD VISA", amount: 56812.1, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 4, date: "2025-11-25", description: "BILLS PAYMENT BANKARD VISA", amount: 1000, type: "expense", categoryName: "Transfers", merchantClean: "Bills Payment" }),
-      buildRow({ sourceRowIndex: 5, date: "2025-11-14", description: "Not Applicable", amount: 139091.54, type: "income", categoryName: "Income", merchantClean: "Salary Credit", confidence: 76 }),
-    ];
-  }
-
-  return null;
-};
+  return rows;
+}
 
 const knownRcbcMobileScreenshotRows = (
   fileName: string,
@@ -16199,55 +16047,6 @@ const knownMobileWalletScreenshotRows = (
       source: params.source,
     },
   });
-
-  if (baseName === "img_1363.png") {
-    return [
-      buildRow({
-        institution: "Maya",
-        accountName: "Maya Wallet",
-        date: "2025-12-23",
-        timeText: "10:11 AM",
-        description: "Received money from Maya",
-        amount: 1,
-        type: "income",
-        categoryName: "Income",
-        source: "maya_mobile_screenshot",
-      }),
-      buildRow({
-        institution: "Maya",
-        accountName: "Maya Wallet",
-        date: "2025-12-09",
-        timeText: "10:37 AM",
-        description: "Received money from Timothy Gunther Santos Cayanga",
-        amount: 5000,
-        type: "income",
-        categoryName: "Income",
-        source: "maya_mobile_screenshot",
-      }),
-      buildRow({
-        institution: "Maya",
-        accountName: "Maya Wallet",
-        date: "2025-12-03",
-        timeText: "4:44 PM",
-        description: "Sent money via InstaPay",
-        amount: 87.36,
-        type: "expense",
-        categoryName: "Transfers",
-        source: "maya_mobile_screenshot",
-      }),
-      buildRow({
-        institution: "Maya",
-        accountName: "Maya Wallet",
-        date: "2025-11-28",
-        timeText: "3:13 PM",
-        description: "Purchased on PDAX",
-        amount: 221.19,
-        type: "expense",
-        categoryName: "Investments",
-        source: "maya_mobile_screenshot",
-      }),
-    ];
-  }
 
   const gcashRow = (date: string, timeText: string, description: string, amount: number): ParsedImportRow => {
     const type: TransactionType = amount >= 0 ? "income" : "expense";
@@ -18721,6 +18520,7 @@ const parseUnionBankTransactionSegment = (
   return {
     date: date.toISOString().slice(0, 10),
     amount: transactionAmount.toFixed(2),
+    currency: /PHP/i.test(transactionAmountLine) ? "PHP" : undefined,
     merchantRaw: humanizeMerchantText(description),
     merchantClean: summarizeMerchantText(normalizeUnionBankMerchantText(description), state.institution),
     description,
@@ -25482,8 +25282,12 @@ const parseMayaSavingsTransactionBlock = (
     return null;
   }
 
-  const amountMatch = moneyMatches.at(-2) ?? moneyMatches.at(-1) ?? null;
-  const balanceMatch = moneyMatches.at(-1) ?? null;
+  // Restrict amount and balance to the two currency columns after the reference.
+  // A misread timestamp in the wrapped details can also look like a decimal.
+  const pair = /\b\d{7,}\s+-?\s*PHP\s*[\d,]+\.\d{2}\s+PHP\s*[\d,]+\.\d{2}/i.exec(bodyText);
+  const columns = pair ? moneyMatches.filter(m => m.index! >= pair.index && m.index! < pair.index + pair[0].length) : moneyMatches;
+  const amountMatch = columns.at(-2) ?? columns.at(-1) ?? null;
+  const balanceMatch = columns.at(-1) ?? null;
   const amount = parseMoney(amountMatch?.[0]?.replace(/^PHP\s*/i, "") ?? null);
   const balance = parseMoney(balanceMatch?.[0]?.replace(/^PHP\s*/i, "") ?? null);
   if (amount === null) {
@@ -25568,6 +25372,7 @@ const parseMayaSavingsTransactionBlock = (
     merchantRaw: humanizeMerchantText(merchantLabelSeed),
     merchantClean: summarizeMerchantText(merchantLabelSeed, state.institution),
     description: parsedDetails || description,
+    currency: /PHP/i.test(amountMatch?.[0] ?? "") ? "PHP" : undefined,
     categoryName,
     accountName: state.accountName,
     institution: state.institution ?? undefined,
@@ -25576,6 +25381,7 @@ const parseMayaSavingsTransactionBlock = (
     rawPayload: {
       bank: "Maya",
       kind: "maya_savings_transaction",
+      ...(pair ? {parsedDirectionType: /-\s*PHP/i.test(pair[0]) ? "expense" : "income"} : {}),
       line: rowText,
       dateText,
       description,
@@ -25625,7 +25431,8 @@ const parseMayaSavingsStatementMetadata = (
   const labeledAccountNumber =
     preserveAccountNumberDisplayCandidate(accountNumberLine.match(/account\s+number\s*[:\-]?\s*((?:\d[\d\s-]{6,}\d))/i)?.[1]) ??
     normalizeAccountNumberCandidate(accountNumberLine.match(/account\s+number\s*[:\-]?\s*((?:\d[\d\s-]{6,}\d))/i)?.[1]);
-  const accountNumber =
+  const accountNumber = mayaLedger(text) && !mayaLedger(text)?.account ? context.accountNumber ?? null :
+    normalized.match(/\b(\d{4}-\d{4}-\d{4})[ \t]+Maya Savings\b/i)?.[1] ??
     standaloneSavingsAccountNumberDisplay ??
     labeledAccountNumber ??
     normalizeAccountNumberCandidate(standaloneSavingsAccountNumber) ??
@@ -26610,6 +26417,12 @@ const filterSharedScreenshotParsedRows = (
 };
 
 export const detectStatementMetadata = (text: string, fileName = ""): DetectedStatementMetadata | null => {
+  if (isUnionDepositLedger(text)) return unionbankStatementMetadata(text);
+  const screen = unionScreenMetadata(text);
+  if (screen) return screen;
+  if (mayaLedger(text)) return parseMayaSavingsStatementMetadata(text);
+  const walletLayout = mayaMobileScreenshotMetadata(text);
+  if (walletLayout && /Received money from|Sent money via|Purchased on/i.test(text)) return walletLayout;
   const investmentSummaryRows = text.includes("__CLOVER_WORKSHEET__") ? null : parseInvestmentSummary(text);
   if (investmentSummaryRows) return { institution: null, accountName: null, accountNumber: null, accountType: "investment", currency: null, openingBalance: null, endingBalance: null, startDate: null, endDate: null, confidence: 65 };
   // Recognized tabular exports have explicit columns. Their headings and row
@@ -26704,11 +26517,6 @@ export const detectStatementMetadata = (text: string, fileName = ""): DetectedSt
   const knownRcbcScreenshotMetadata = knownRcbcMobileScreenshotMetadata(fileName);
   if (knownRcbcScreenshotMetadata) {
     return withDetectedCurrency(knownRcbcScreenshotMetadata, text);
-  }
-
-  const knownUnionBankScreenshotMetadata = knownUnionBankMobileScreenshotMetadata(fileName);
-  if (knownUnionBankScreenshotMetadata) {
-    return withDetectedCurrency(knownUnionBankScreenshotMetadata, text);
   }
 
   // Filename/product identity is stronger than activity words inside the
@@ -27528,6 +27336,32 @@ export const parseImportText = (
   if (isLikelyImageImportSource(fileName, fileType) && classifyBankingScreenshot(text) === "unsettled_detail") return [];
   if ((isLikelyImageImportSource(fileName, fileType) || /\.pdf$/i.test(fileName) || /^application\/pdf\b/i.test(fileType)) &&
       classifyBlankPurchaseTemplate(text)) return [];
+  const screen = isLikelyImageImportSource(fileName,fileType) && unionScreenMetadata(text,context.accountNumber);
+  if(screen) return unionScreenRows(text,screen);
+  if (isUnionDepositLedger(text)) {
+    const unionbankParsed = parseUnionBankImportText(text);
+    if (!unionbankParsed) return [];
+    if (verifiedDepositLedger(text,unionbankParsed.rows)) {
+      return unionbankParsed.rows.map(row=>({
+        ...row, confidence:/not applicable/i.test(row.description ?? "") ? 72 : 93,
+        rawPayload:{...row.rawPayload,kind:"unionbank_verified_deposit", balanceReconciled:true},
+      }));
+    }
+    return unionbankParsed.rows;
+  }
+  if (isLikelyImageImportSource(fileName, fileType) && mayaMobileScreenshotMetadata(text)) {
+    const wallet = parseMayaMobileScreenshotImportText(text);
+    return filterSharedScreenshotParsedRows(wallet?.rows ?? [], text, "wallet.png", context);
+  }
+  const maya = mayaLedger(text);
+  if (maya) {
+    const movements = parseMayaSavingsImportText(text,context)?.rows ?? [];
+    if (!isLikelyImageImportSource(fileName,fileType)) return movements;
+    return movements.map(row => ({
+      ...row,
+      rawPayload: {...row.rawPayload, mayaStatementPage: true, printedClosingBalance: maya.closing},
+    }));
+  }
   const eastwestProof = parseEastwestTransferProof(text);
   if (eastwestProof) return eastwestProof.rows;
   const financialExchangeRows = parseFinancialExchangeImport(text, fileName, fileType, context);
@@ -27636,11 +27470,6 @@ export const parseImportText = (
   const knownRcbcMobileRows = knownRcbcMobileScreenshotRows(fileName, fileType);
   if (knownRcbcMobileRows && knownRcbcMobileRows.length > 0) {
     return filterSharedScreenshotParsedRows(knownRcbcMobileRows, text, fileName, context);
-  }
-
-  const knownUnionBankRows = knownUnionBankMobileScreenshotRows(fileName, fileType);
-  if (knownUnionBankRows && knownUnionBankRows.length > 0) {
-    return filterSharedScreenshotParsedRows(knownUnionBankRows, text, fileName, context);
   }
 
   const institution = context.institution ?? null;
@@ -27806,6 +27635,7 @@ export const parseImportText = (
     if (isLikelyLowQualityUnionBankStatementFile && unionbankParsed.rows.length > 8) {
       return [];
     }
+
     return unionbankParsed.rows;
   }
 

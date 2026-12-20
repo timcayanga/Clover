@@ -1,3 +1,4 @@
+import { ubCard } from "./mobile-ledger";
 import { hasLocalizedReceiptEvidence } from "./localized-receipt-cues";
 
 const FINANCIAL_ACTION = /^(?:transaction|transfer|payment|refund|authorization|authorisation)\s+/iu;
@@ -62,6 +63,7 @@ export function inspectBankingScreenshot(text: string): {
   kind: "history" | "detail" | "unsettled_detail" | "screen_only" | "unknown";
   review?: { status: BankingReviewStatus; printedStatus: string };
 } {
+  if (ubCard(text)) return { kind:"detail" };
   const originalLines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const lines = originalLines.map(line => line.normalize("NFKC"));
   const dated = lines.filter(line => DATE.test(line)).length;

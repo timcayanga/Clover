@@ -1,3 +1,5 @@
+import { mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
+import { inferCanonicalImportedAccountProduct } from "../lib/imported-account-identity";
 import { overlappingGCryptoTradeIndices } from "../lib/gcrypto-screenshot-overlap";
 import { statementColumnRepair } from "../lib/statement-column-repair";
 import assert from "node:assert/strict";
@@ -17,6 +19,83 @@ import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
 function layoutTests() {
+  const card = {
+    id: "card",
+    text: "UnionBank\nAccounts ADD MANAGE\nSavings ****4321\nAvailable Balance\nPHP 900.00",
+  };
+  const list = {
+    id: "history",
+    text: "Account Details Download\nTransaction History\nReceived Sent\nInterest PHP 2.17 |\nMay 01, 2026",
+  };
+  const match = resolveStatementSiblings(list, [card]);
+  assert.equal(match?.accountNumber, "4321");
+  assert.equal(
+    resolveStatementSiblings(list, [card, { id: "other", text: card.text.replace("4321", "5432") }]),
+    null,
+  );
+  assert.equal(parseImportText(list.text, "IMG_1388.PNG", "image/png").length, 0);
+  for (const name of ["IMG_1363.PNG", "MayaSavings.png", "unknown.png"]) {
+    const rows = parseImportText(list.text, name, "image/png", { accountNumber: match?.accountNumber });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].amount, "2.17");
+    assert.equal(rows[0].accountNumber, "4321");
+    const t =
+      "Transactions\nMay 01, 2026\nReceived money from 10:11 AM\nMaya ₱12.34\nMay 02, 2026\nSent money via\nMay 03, 2026\nPurchased on 9:00 AM\nStore - ₱2.10";
+    const movements = parseImportText(t, name, "image/png");
+    assert.deepEqual(
+      movements.map((r) => [r.date, r.amount]),
+      [
+        ["2026-05-01", "12.34"],
+        ["2026-05-03", "2.10"],
+      ],
+    );
+    assert.equal(
+      inferCanonicalImportedAccountProduct({
+        fileName: name,
+        name: "Maya Wallet",
+        institution: "Maya",
+        type: "wallet",
+      })?.type,
+      "wallet",
+    );
+  }
+  const native =
+    "Maya Savings\nStatement Coverage Period\n1234-5678-9000 Maya Savings\n05/01/2026 Deposit 1234567 PHP 10.00 PHP 110.00\n05/02/2026 Transfer 2345678 - PHP 2.10 PHP 107.90";
+  const signed = native
+    .replace("Statement Coverage Period", "Statement Coverage Period: 1 May 2026 - 31 May 2026")
+    .replace("05/01", "TRANSACTION NO. AMOUNT (PHP) RUNNING BALANCE\n05/01")
+    .replace(/Deposit|Transfer/g,"Wallet Transfer");
+  assert.deepEqual(
+    parseImportText(signed,"UnionBank.pdf","application/pdf").map(row => row.rawPayload?.parsedDirectionType),
+    ["income","expense"]
+  );
+  const summary = "STARTING BALANCE + TOTAL INCOMING - TOTAL OUTGOING + TOTAL GROSS -TOTALTAX ENDING BALANCE\n(PHP)\nPHP 100.00 PHP 10.00 PHP 2.10 PHP 0.00 PHP 0.00 PHP 107.90";
+  assert.equal(mayaLedger(signed)?.closing, null);
+  assert.equal(mayaLedger(signed + "\n" + summary)?.closing, 107.9);
+  assert.equal(mayaLedger(signed + "\n" + summary.replace("PHP 107.90", ""))?.closing, null);
+  assert.equal(statementPageBalance([{rawPayload:{mayaStatementPage:true,printedClosingBalance:0}}]),0);
+  assert.equal(statementPageBalance([{rawPayload:{mayaStatementPage:true,balance:101}}]),null);
+  assert.equal(statementPageBalance([{rawPayload:{kind:"unionbank_mobile_screenshot_transaction"}}]),null);
+  assert.equal(statementPageBalance([{rawPayload:{kind:"account_snapshot_marker"}}]),undefined);
+  const printed = native
+    .split("\n")
+    .slice(-2)
+    .map((line, i) => ({
+      date: i ? "2026-05-02" : "2026-05-01",
+      amount: i ? "2.10" : "10.00",
+      rawPayload: { line, kind: "maya_savings_transaction", balance: i ? 107.9 : 110 },
+    }));
+  assert.equal(verifiedDepositLedger(native, printed), true);
+  assert.equal(verifiedDepositLedger(native.replace("- PHP", "PHP"), printed), false);
+  assert.equal(verifiedDepositLedger(native, printed.slice(1)), false);
+  assert.equal(
+    verifiedDepositLedger(
+      native,
+      printed.map((r) => ({ ...r, accountNumber: "000000000000" })),
+    ),
+    false,
+  );
+
   const deposit = parseImportText(
     "< Deposit accounts\nCHECKING ACCOUNT PHP 9,500.00\n1234567890 Available balance\nAPR 10\nFund Transfer\nAmount - PHP 500.00",
     "screen.png", "image/png",
