@@ -16718,7 +16718,7 @@ export const confirmImportFile = async (
         where: {
           accountId: { in: matchingAccountIdsForImport }, importFileId: { not: importFileId }, deletedAt: null,
           date: { in: [...new Set(gcTradeDates)].map(time => new Date(time)) },
-          OR: ["gcrypto_mobile_screenshot", "gcrypto_transaction_screenshot"].map(source => ({
+          OR: ["gcash_mobile_screenshot", "gcrypto_mobile_screenshot", "gcrypto_transaction_screenshot"].map(source => ({
             rawPayload: { path: ["source"], equals: source },
           })),
         },

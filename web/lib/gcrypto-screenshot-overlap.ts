@@ -10,7 +10,7 @@ type Activity = {
 
 export function isGCryptoHistorySource(raw: unknown) {
   const source = (raw as {source?: unknown} | null)?.source;
-  return source === "gcrypto_mobile_screenshot" || source === "gcrypto_transaction_screenshot";
+  return source === "gcash_mobile_screenshot" || source === "gcrypto_mobile_screenshot" || source === "gcrypto_transaction_screenshot";
 }
 
 function activityKey(row: Activity) {
@@ -18,6 +18,14 @@ function activityKey(row: Activity) {
   const raw = row.rawPayload as Record<string, unknown>;
   const date = row.date instanceof Date ? row.date.toISOString().slice(0, 10) : String(row.date ?? "").slice(0, 10);
   const cents = Math.round(Number(String(row.amount ?? "")) * 100);
+  if (raw.source === "gcash_mobile_screenshot") {
+    const line = String(raw.line ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    const time = String(raw.timeText ?? "").trim().toLowerCase();
+    if (!row.accountId || row.currency !== "PHP" || !/^\d{4}-\d\d-\d\d$/.test(date) ||
+        !Number.isSafeInteger(cents) || !cents || !/^\d{1,2}:\d{2}\s*[ap]m$/.test(time) ||
+        !line.startsWith(time + " ") || !/[+-]\s*(?:₱|php|p)?\s*\d[\d,]*\.\d{2}$/.test(line)) return null;
+    return JSON.stringify(["wallet", row.accountId, date, row.currency, cents, line]);
+  }
   if (!row.accountId || !/^[A-Z]{3}$/.test(String(row.currency)) || !/^\d{4}-\d\d-\d\d$/.test(date) ||
       !Number.isSafeInteger(cents) || cents === 0 || !/^(?:Buy|Sell)$/.test(String(raw.action)) ||
       !/^\d{1,2}:\d{2} [AP]M$/i.test(String(raw.timeText)) || !raw.assetName ||

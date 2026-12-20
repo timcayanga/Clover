@@ -1,3 +1,4 @@
+import { overlappingGCryptoTradeIndices } from "../lib/gcrypto-screenshot-overlap";
 import { statementColumnRepair } from "../lib/statement-column-repair";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,6 +29,14 @@ function layoutTests() {
     "screen.png", "image/png",
   );
   assert.equal((wallet[0]?.rawPayload as { kind?: string })?.kind, "gcash_mobile_screenshot_transaction");
+  const history = ["10:05 AM", "10:06 AM"].map((timeText, index) => ({
+    date: "2026-04-29", amount: "200.00", currency: "PHP", accountId: "wallet",
+    rawPayload: { source: "gcash_mobile_screenshot", timeText, line: timeText + " Cashin from PDAX +200.00", sourceRowIndex: index + 1 },
+    importFileId: "previous",
+  }));
+  assert.equal(overlappingGCryptoTradeIndices(history, history).size, 2);
+  assert.equal(overlappingGCryptoTradeIndices(history, history.slice(1)).size, 0);
+  assert.equal(overlappingGCryptoTradeIndices(history, history.map(r => ({ ...r, accountId: "other" }))).size, 0);
   const columns =
     "Date & Time Transaction Details Amount (PHP) Running Balance";
   const row = "01 Nov 2026 10:30 AM Cash In 10034556 100.00 100.00";
