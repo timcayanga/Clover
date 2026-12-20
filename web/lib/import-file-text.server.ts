@@ -1167,6 +1167,23 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     if (rejection) throw rejection;
   }
   if (!focusedPreview && params.importMode==="statement") {
+    // Wallet history can mention other banks as counterparties. Recover
+    // the full dated wallet layout before using those names as evidence.
+    if (/\bAs\s+of\s+[a-z]{3,9}\s+\d{1,2},\s*\d{4}/i.test(firstPassText) &&
+        /\b(?:Send Money|Pay via Scanned QR|Online Payment - Web Pay|Cashin from)\b/i.test(firstPassText)) {
+      const ledger = await measureImportReader("statement_wallet_layout", async () => {
+        const sharp = (await import("sharp")).default;
+        const image = await sharp(params.sourceBytes).rotate().resize({ width: 850, withoutEnlargement: true })
+          .greyscale().normalize().png().toBuffer();
+        return extractTextFromImageBufferWithOcr(image, "6", "eng");
+      }).catch(() => "");
+      if (/\bTransaction History\b/i.test(ledger) && /\bAs of\b/i.test(ledger) &&
+          /\b\d{1,2}:\d{2}\s*[AP]M\b/i.test(ledger) && /[+-]\s*[\d,]+\.\d{2}/.test(ledger)) {
+        const rejection = classifyExactPhotoRejection({ ...params, text: ledger }, params.classificationContext);
+        if (rejection) throw rejection;
+        return ledger;
+      }
+    }
     const repair=statementColumnRepair(firstPassText);
     if(repair) {
       const candidate=await measureImportReader("statement_amount_columns",async()=>{

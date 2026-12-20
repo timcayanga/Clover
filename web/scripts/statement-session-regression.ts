@@ -16,6 +16,18 @@ import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
 function layoutTests() {
+  const deposit = parseImportText(
+    "< Deposit accounts\nCHECKING ACCOUNT PHP 9,500.00\n1234567890 Available balance\nAPR 10\nFund Transfer\nAmount - PHP 500.00",
+    "screen.png", "image/png",
+  );
+  assert.equal(deposit.length, 1);
+  assert.equal(deposit[0].amount, "500.00");
+  assert.match(String(deposit[0].accountName), /BPI/);
+  const wallet = parseImportText(
+    "Transaction History\nAs of May 1, 2026\nApr 29, 2026\n10:05 AM\nCashin from PDAX +200.00",
+    "screen.png", "image/png",
+  );
+  assert.equal((wallet[0]?.rawPayload as { kind?: string })?.kind, "gcash_mobile_screenshot_transaction");
   const columns =
     "Date & Time Transaction Details Amount (PHP) Running Balance";
   const row = "01 Nov 2026 10:30 AM Cash In 10034556 100.00 100.00";
