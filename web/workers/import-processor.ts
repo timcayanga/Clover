@@ -1,5 +1,5 @@
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
-import { goTymePage } from "../lib/gotyme-pages";
+import { goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
 import { mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
@@ -9513,6 +9513,12 @@ const processImportFileTextImpl = async (
   const nativeProofConflicts = () => Boolean(nativeProofCache?.conflict);
   let hasPageVerifiedPdfText = false;
   let recoveredHybridPdfPages = false;
+  if (imageImport && importMode === "statement" && incompletePrintedStatement(text)) {
+    throw new SourceReviewRequiredError("The statement page count is cut off. Upload the original PDF or complete pages so Clover can verify the totals.", true);
+  }
+  if (imageImport && importMode === "statement" && maskedGoSave(text) && !importFile.accountId && !options.statementMetadataOverride?.accountNumber) {
+    throw new SourceReviewRequiredError("The Go Save account number is masked. Choose the matching account or upload a statement showing its full number.", true);
+  }
   const heldReviewReason = heldSourceReviewReason(text);
   if (heldReviewReason) throw new SourceReviewRequiredError(heldReviewReason);
   // A recognized but incomplete native proof is unsafe regardless of its

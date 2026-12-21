@@ -61,3 +61,5 @@ This document captures the GoTyme parsing rules learned from the synthetic train
 - Keep the original line separately. A dropped decimal can be recovered from the three fixed two-decimal columns. A missing month digit requires a unique valid date within the statement and chronological order.
 - Check signed movements in cents against running balances, both movement totals and the closing balance. Prefer printed movements over substitutions implied by a damaged balance. Hold incomplete, conflicting or equally ranked paths for review.
 - A credit for Go Rewards points redemption is incoming money. Preserve the printed statement closing balance on continuation pages.
+
+For printed GoTyme screenshots the cyan footer and upper logo can select English OCR first. They never identify an account. Fall back to the multilingual reader for an unrecognized header or damaged numeric columns. A masked Go Save account without a matching selection and a clipped page count require review. Retain ordinary OCR capacity for other imports. Only hosts with at least four available cores and sufficient memory may use a third slot for printed ledgers.

@@ -169,7 +169,8 @@ export function verifiedGoTymePage(current: Page, others: Page[]) {
         .match(
           /^(\d\d?)-(\d\d)-(\d{4})\s+(.+?)\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,n]+)$/,
         );
-      if (!m || !m[4].trim() || ![m[5], m[6], m[7]].every(v => /\d/.test(v))) return null;
+      if (!m || !m[4].trim() || ![m[5], m[6], m[7]].every((v) => /\d/.test(v)))
+        return null;
       const months = m[1].length === 2 ? [m[1]] : ["0" + m[1], "1" + m[1]];
       const dates = months
         .map((mm) => m[3] + "-" + mm + "-" + m[2])
@@ -227,4 +228,68 @@ export function verifiedGoTymePage(current: Page, others: Page[]) {
     parserHeader: "GoTyme Bank Account",
     goTyme: { lines, closing: closing / 100 },
   };
+}
+
+// Use colour only to choose the initial OCR language. It never establishes
+// the bank, the document identity or any financial field.
+export function looksLikeGoTymePrint(frame: {
+  data: Uint8Array;
+  width: number;
+  height: number;
+}) {
+  const { data, width, height } = frame;
+  if (width < 600 || width / height < 0.69 || width / height > 0.8)
+    return false;
+  const cyan = (x: number, y: number) => {
+    const at = 3 * Math.floor(height * y) * width + 3 * Math.floor(width * x);
+    return (
+      data[at + 1] > 165 &&
+      data[at + 2] > 180 &&
+      data[at] + 80 < Math.min(data[at + 1], data[at + 2])
+    );
+  };
+  let footer = 0,
+    logo = 0;
+  for (let x = 1; x < 40; x++) if (cyan(x / 40, 0.988)) footer++;
+  if (footer < 35) return false;
+  for (let y = 5; y < 32; y++)
+    for (let x = 10; x < 80; x++) if (cyan(x / 400, y / 400)) logo++;
+  return logo > 30;
+}
+export function completeGoTymeRead(text: string) {
+  const page = goTymePage(text);
+  if (!page || page.index > page.count) return false;
+  if (
+    page.index === 1 &&
+    (!/GoTyme Bank Account/i.test(text) ||
+      !/Account Number:\s*\d{12}\b/i.test(text))
+  )
+    return false;
+  const rows = text.split("\n").filter((line) => /\d-\d\d-\d{4}/.test(line));
+  return (
+    rows.length > 0 &&
+    rows.every((line) =>
+      /^\s*\d\d?-\d\d-\d{4}\s+.+?\s+[\d.,]+\s+[\d.,]+\s+[\d.,n]+\s*$/.test(
+        line,
+      ),
+    )
+  );
+}
+
+// An incomplete page count cannot establish a complete document. In
+// particular a disclosure footer may be the only content on a page.
+export function incompletePrintedStatement(text: string) {
+  return (
+    /Request Date:[^\n]*\bPage\s+[1-9]\s+of[ \t]*$/im.test(text) &&
+    (/Statement of Account/i.test(text) ||
+      /Document\s+ID:\s*[A-Z0-9]{10,24}/i.test(text))
+  );
+}
+
+export function maskedGoSave(text: string) {
+  return (
+    goTymePage(text)?.index === 1 &&
+    /Go\s*Save No\.?\s*:\s*[*•]{3,}\d{3,6}\b/i.test(text) &&
+    !/Account Number:\s*\d{12}\b/i.test(text)
+  );
 }

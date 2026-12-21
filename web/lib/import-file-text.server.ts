@@ -1,4 +1,5 @@
-import { goTymePage } from "./gotyme-pages";
+import { availableParallelism, totalmem } from "node:os";
+import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
 import { isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
@@ -506,9 +507,14 @@ const loadCanvasModule = async (): Promise<CanvasModule | null> => {
   }
 };
 
-const runWithOcrCapacity = createImportReaderCapacity(2);
+// Keep the ordinary two-reader cap. Only schedule an additional printed
+// table on hosts with spare cores and memory. All routes share the same pool.
+const ordinaryOcrCapacity = createImportReaderCapacity(2);
+const slotCount = availableParallelism() >= 4 && totalmem() >= 4 * 1024 ** 3 &&
+  Number(process.env.AWS_LAMBDA_FUNCTION_MEMORY_SIZE ?? Infinity) >= 4096 ? 3 : 2;
+const runWithOcrCapacity = createImportReaderCapacity(slotCount);
 type OcrSlot = { busy: boolean; worker?: OcrWorker; language?: string; pageSegMode?: string };
-const ocrSlots: OcrSlot[] = [{ busy: false }, { busy: false }];
+const ocrSlots: OcrSlot[] = Array.from({length:slotCount},()=>({busy:false}));
 const ocrInitRetryAt = new Map<string, number>();
 
 export const shutdownImportOcrWorkers = async () => {
@@ -525,8 +531,15 @@ export const shutdownImportOcrWorkers = async () => {
 const extractTextFromImageBufferWithOcr = async (
   imageSource: Buffer | Uint8Array | string,
   pageSegMode = "6",
-  language = "eng+kor"
-) => runWithOcrCapacity(async waitMs => {
+  language = "eng+kor",
+  printedTable = false
+) => {
+  const read = (queuedMs: number) => runWithOcrCapacity(slotWait =>
+    recognizeInSlot(imageSource, pageSegMode, language, queuedMs + slotWait));
+  return printedTable || slotCount === 2 ? read(0) : ordinaryOcrCapacity(read);
+};
+
+async function recognizeInSlot(imageSource: Buffer | Uint8Array | string, pageSegMode: string, language: string, waitMs: number) {
   recordImportReaderTiming("ocr_slot_wait", waitMs);
   const idle = ocrSlots.filter(slot => !slot.busy);
   const slot = idle.find(candidate => candidate.language === language) ??
@@ -568,7 +581,7 @@ const extractTextFromImageBufferWithOcr = async (
   } finally {
     slot.busy = false;
   }
-});
+}
 
 const extractTextFromImageBufferWithOcrBestEffort = async (
   imageSource: Buffer | Uint8Array | string,
@@ -1198,7 +1211,10 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     ? await normalizeImportedImageBytes(params.sourceBytes, params.fileType, params.fileName, params.importMode, "text-region", region)
     : null;
   const firstPreview = focusedPreview ?? await normalizeFullFrame();
-  let firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
+  const fastTable = !focusedPreview && params.importMode === "statement" && frame && looksLikeGoTymePrint(frame);
+  const english = fastTable ? await extractTextFromImageBufferWithOcr(firstPreview.buffer,"6","eng",true) : "";
+  let firstPassText = fastTable && (completeGoTymeRead(english) || maskedGoSave(english) || incompletePrintedStatement(english)) ? english :
+    await extractTextFromImageBufferWithOcr(firstPreview.buffer);
   // A focused crop cannot exclude contrary evidence elsewhere in the file.
   if (!focusedPreview) {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
@@ -1206,7 +1222,7 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   }
   if (!focusedPreview && params.importMode==="statement") {
     // Printed tables need neither wallet-date crops nor receipt enhancement.
-    if (goTymePage(firstPassText) || savingsActivity(firstPassText) ||
+    if (incompletePrintedStatement(firstPassText) || goTymePage(firstPassText) || savingsActivity(firstPassText) ||
         (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
           /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
         (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
@@ -3682,7 +3698,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const cacheVersion = isPdf
     ? pdfTextCacheVersion(params.fileName, familyVersion)
     : isUploadPhoto(params.fileName ?? "", fileType)
-      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v1" : ""}`
+      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v2" : ""}`
       : financialExport ? `${familyVersion}:export-encoding-v2` : familyVersion;
   const useMemoryCache = !isPdf || Boolean(params.workspaceId);
   const deferHybridRecovery = Boolean(params.workspaceId && (params.importMode ?? "statement") === "statement");
