@@ -1,5 +1,5 @@
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
-import { statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
+import { mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
 import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
@@ -9993,7 +9993,7 @@ const processImportFileTextImpl = async (
     : detectStatementMetadataFromText(textForParse, identityFileName);
   const mayaPage = imageImport && importMode==="statement" ? mayaLedger(textForParse) : null;
   const needsCard = imageImport && importMode==="statement" && ubHistory(textForParse);
-  const needsHeader = needsCard || Boolean(mayaPage && !mayaPage.account);
+  const needsHeader = needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
   const metadata = sanitizeCachedStatementMetadata({
     metadata: detectedMetadata,
     text: textForParse,
@@ -10158,6 +10158,25 @@ const processImportFileTextImpl = async (
           ? { accountName: qifSelectedAccount?.name ?? null, currency: qifSelectedAccount?.currency ?? defaultReceiptCurrency }
           : {}),
       }));
+  // The summary may commit after its detail page. Both must use the same
+  // explicitly labelled total, never the adjacent credit limit or principal.
+  if (imageImport && importMode==="statement" && parsedRowsInitial.length===1 &&
+      /Your Total Maya (?:Easy )?Credit Statement Summary/i.test(textForParse)) {
+    const row=parsedRowsInitial[0];
+    const raw=row.rawPayload as Record<string,unknown>|undefined;
+    const total=textForParse.match(/^TOTAL AMOUNT DUE\s+PHP\s+([\d,]+\.\d\d)/im)?.[1];
+    if (raw?.kind==="account_snapshot_marker" && raw.bank==="Maya" && total &&
+        Number(total.replaceAll(",",""))===detectedMetadata?.totalAmountDue) {
+      const due=detectedMetadata.totalAmountDue;
+      row.rawPayload={...raw, balance:due,statementEndingBalance:due,totalAmountDue:due,verifiedCreditDue:due};
+    }
+  }
+  if (sibling && "creditDue" in sibling && typeof sibling.creditDue === "number") {
+    for (const row of parsedRowsInitial) {
+      const raw = row.rawPayload as Record<string,unknown> | undefined;
+      if(raw?.kind==="maya_credit_transaction") row.rawPayload={...raw,verifiedCreditDue:sibling.creditDue};
+    }
+  }
   const isBpiHybridFallbackCandidate = (() => {
     const lowerFileName = String(importFile.fileName ?? "").toLowerCase();
     const normalizedText = String(textForParse ?? "");

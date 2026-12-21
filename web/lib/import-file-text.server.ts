@@ -1,4 +1,4 @@
-import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import { isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -1209,12 +1209,19 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     if (rejection) throw rejection;
   }
   if (!focusedPreview && params.importMode==="statement") {
+    // Printed tables need neither wallet-date crops nor receipt enhancement.
+    if (savingsActivity(firstPassText) ||
+        (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
+          /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
+        (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
+        (/Your Total Maya (?:Easy )?Credit Statement Summary/i.test(firstPassText) &&
+          /Account\s+\d{4}-\d{4}-\d{4}/i.test(firstPassText) && /TOTAL AMOUNT DUE\s+PHP\s*[\d,]+\.\d\d/i.test(firstPassText))) return firstPassText;
     // Maya Wallet uses inverse date pills and low-contrast action text.
     // Only use the alternate read when the wallet layout is confirmed.
     if (
       /\bMaya\b/i.test(firstPassText) &&
       /Transactions|InstaPay|PDAX/i.test(firstPassText) &&
-      !/Statement Coverage Period/i.test(firstPassText)
+      !/Statement Coverage Period|Billing Statement|Statement of Account|Maya (?:Easy )?Credit (?:Transactions|Statement Summary)/i.test(firstPassText)
     ) {
       const wallet = await measureImportReader("wallet_date_pills", async () => {
         const sharp = (await import("sharp")).default;

@@ -1,4 +1,11 @@
-import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import {
+  savingsActivity,
+  mayaCreditActivity,
+  matchingCreditAccount,
+  mayaLedger,
+  ubHistory,
+  ubCard,
+} from "./mobile-ledger";
 import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { detectStatementMetadataFromText } from "./data-engine";
@@ -148,6 +155,27 @@ function adjacent(a: Description, b: Description) {
 }
 
 export function resolveStatementSiblings(current: Page, others: Page[]) {
+  if (mayaCreditActivity(current.text)) {
+    const matches = others.flatMap((page) => {
+      const match = matchingCreditAccount(page.text, current.text);
+      return match ? [{ ...match, anchor: page.id }] : [];
+    });
+    if (new Set(matches.map((m) => m.account + "|" + m.due)).size !== 1)
+      return null;
+    const { anchor, account, product, due } = matches[0];
+    return {
+      anchor,
+      creditDue: due,
+      accountNumber: account,
+      accountName: product,
+      institution: "Maya",
+      currency: "PHP",
+      accountType: "credit_card" as const,
+      confidence: 92,
+      parserHeader: "",
+      reason: "Maya credit summary matches all movement categories",
+    };
+  }
   const maya = mayaLedger(current.text);
   if (ubHistory(current.text) || (maya && !maya.account)) {
     const anchors = others.flatMap((page) => {
@@ -170,9 +198,21 @@ export function resolveStatementSiblings(current: Page, others: Page[]) {
             continue;
           const left = describe(source),
             right = describe(candidate);
-          // Identical statement period and a reconciled four-row seam are
-          // required in addition to the bank-specific printed columns.
-          if (continues(left, right, true)) included.push(candidate);
+          // Consumer Savings has page numbers and signed balances. Older
+          // layouts require four rows to establish a balance chain.
+          const from = savingsActivity(source.text),
+            to = savingsActivity(candidate.text);
+          if (from || to) {
+            if (
+              from &&
+              to &&
+              from.page + 1 === to.page &&
+              from.rows.at(-1)!.balance + to.rows[0].delta ===
+                to.rows[0].balance &&
+              !from.rows.some((r) => to.rows.some((next) => next.ref === r.ref))
+            )
+              included.push(candidate);
+          } else if (continues(left, right, true)) included.push(candidate);
         }
       }
       return included.includes(current)

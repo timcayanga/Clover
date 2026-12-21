@@ -86,3 +86,9 @@ The encrypted document reader must validate the supplied password against the sa
 - For separate Savings images, require the same printed coverage period, bank layout and reconciled running balances across the page boundary. Wait for the account header where needed. Keep competing account matches in review.
 - Test the unlock and retry path with local protected copies. Compare the saved account, movement count, dates and amounts to the readable originals.
 - When a reference is followed by signed PHP movement and running balance columns, use the movement sign to resolve external transfers. Preserve confirmed direction and internal transfer matching. Only the named closing column in the account summary can set the balance from a partial Savings page.
+
+## Rendered statement pages
+
+- For credit transaction screenshots, never derive an account from the transaction or reference column. Bind to a recent summary from the same workspace only when the product, coverage dates, drawdowns, fees, DST, repayments, penalties and opening-to-due arithmetic agree. Multiple matching accounts require review.
+- For Consumer Savings, keep timed rows with their own reference and signed movement. Validate each balance in cents. For a continuation require consecutive page numbers, the same reporting period and a reconciled signed balance across the page boundary. An InstaPay disclosure in the footer is not a Wallet screen.
+- A complete printed statement table can skip wallet date recognition and receipt enhancement after the photo rejection check. Keep the fallback for unclear text.

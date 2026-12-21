@@ -19,6 +19,54 @@ import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
 function layoutTests() {
+  const activity = `BILLING STATEMENT
+Your Maya Easy Credit Transactions
+Date Reference No. Description Amount
+11/03/2026 123456789 Transfer to Wallet 500.00
+11/04/2026 123456790 Repayment (100.00)`;
+  const cover = `Account 1111-2222-3333
+Coverage Period Nov 1, 2026 - Nov 30, 2026
+Your Total Maya Easy Credit Statement Summary
+Previous Balance PHP 50.00
+Total Current Transactions PHP 500.00
+Payments Made PHP 100.00
+Service Fee Charged PHP 0.00
+Documentary Stamp Tax PHP 0.00
+Penalties Incurred PHP 0.00
+TOTAL AMOUNT DUE PHP 450.00`;
+  const bind = (...headers: string[]) => resolveStatementSiblings({id:"detail",text:activity},headers.map((text,i)=>({text,id:String(i)})));
+  assert.equal(bind(), null);
+  assert.equal(bind(cover)?.accountNumber,"1111-2222-3333");
+  assert.equal(bind(cover.replace("Nov 1,", "Nov 5,")),null);
+  assert.equal(bind(cover.replace("500.00","510.00")),null);
+  assert.equal(bind(cover,cover.replace("3333","4444")),null);
+  const savings = `Statement of Account
+Statement date: 1 June 2026
+Maya Savings Summary
+Account number Starting balance 0.00 PHP
+7777 5555 1111 Deposits 20.00 PHP
+Ending balance 15.00 PHP
+Transactions
+1-31 May 2026
+Date and time Description Amount (PHP) Balance (PHP)
+1 May, 10:42 AM Wallet Transfer 20.00 20.00
+Reference ID: abcd123456
+1 May, 11:33 AM Wallet Transfer -5.00 15.00
+Reference ID: abcd123457
+InstaPay fees`;
+  const items=parseImportText(savings,"UnionBank.png","image/png");
+  assert.deepEqual(items.map(r=>[r.date,r.type,r.amount]),[["2026-05-01","income","20.00"],["2026-05-01","expense","5.00"]]);
+  assert.equal(statementPageBalance(items),15);
+  assert.equal(mayaLedger(savings.replace("-5.00","-4.00")),null);
+  const depositHistory=`Account Number    4444 5555 7777
+TRANSACTION HISTORY AS OF MAY 15, 2026
+Date    Check No. Ref. No.   Description    Debit Credit Balance
+05/15/26 UB123456 BILLS PAYMENT PHP 40.00 PHP 60.00
+05/14/26 $12345678 Interest PHP 1.00 PHP 100.00`;
+  const depositRows=parseImportText(depositHistory,"x.png","image/png");
+  assert.equal(verifiedDepositLedger(depositHistory,depositRows),true);
+  assert.equal(verifiedDepositLedger(depositHistory.replace("60.00","61.00"),depositRows),false);
+
   const card = {
     id: "card",
     text: "UnionBank\nAccounts ADD MANAGE\nSavings ****4321\nAvailable Balance\nPHP 900.00",

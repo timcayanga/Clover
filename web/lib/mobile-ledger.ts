@@ -1,7 +1,11 @@
 export const isUnionDepositLedger = (text: string) =>
   /TRANSACTION HISTORY AS OF/i.test(text) &&
-  /Date Check No\. Ref\. No\. Description Debit Credit Balance/i.test(text);
+  /Date Check No\. Ref\. No\. Description Debit Credit Balance/i.test(
+    text.replace(/[ \t]+/g, " "),
+  );
 export function mayaLedger(text: string) {
+  const activity = savingsActivity(text);
+  if (activity) return activity;
   const period = text.match(
     /statement coverage period:\s*(\d{1,2} \w+ \d{4} - \d{1,2} \w+ \d{4})/i,
   )?.[1];
@@ -73,7 +77,7 @@ export function verifiedDepositLedger(
   if (maya === ub || rows.length < 2) return false;
   const accountPattern = maya
     ? /\b(\d{4}-\d{4}-\d{4})[ \t]+Maya Savings\b/gi
-    : /^Account Number[ \t]+(\d{4} \d{4} \d{4})$/gim;
+    : /\bAccount Number[ \t]+(\d{4} \d{4} \d{4})[ \t]*$/gim;
   const accounts = new Set(
     [...text.matchAll(accountPattern)].map((m) => m[1].replace(/\D/g, "")),
   );
@@ -94,7 +98,7 @@ export function verifiedDepositLedger(
     );
     const ref = maya
       ? line.match(/\b(\d{7,})\s+-?\s*PHP/)?.[1]
-      : line.match(/^\S+\s+((?:UB|S)\d{5,})\s/)?.[1];
+      : line.match(/^\S+\s+((?:UB|S|\$§?)\d{5,})\s/)?.[1];
     if (!stamp || !pair || !ref || printedRows.has(line)) return false;
     printedRows.add(line);
     const day =
@@ -153,9 +157,199 @@ export function statementPageBalance(
     values.every((r) => r?.kind === "unionbank_mobile_screenshot_transaction")
   )
     return null;
+  const due = values[0]?.verifiedCreditDue;
+  if (
+    typeof due === "number" &&
+    Number.isFinite(due) &&
+    values.every(
+      (r) =>
+        (r?.kind === "maya_credit_transaction" ||
+          r?.kind === "account_snapshot_marker") &&
+        r.verifiedCreditDue === due,
+    )
+  )
+    return due;
   if (!values.every((r) => r?.mayaStatementPage === true)) return undefined;
   const closing = values[0]?.printedClosingBalance;
   return typeof closing === "number" && Number.isFinite(closing)
     ? closing
     : null;
+}
+
+// A credit activity sheet has transaction references, not an account number.
+export function mayaCreditActivity(text: string) {
+  return (
+    /Your Maya (?:Easy )?Credit Transactions/i.test(text) &&
+    /Date\s+(?:Transaction|Reference) No\.?\s+Description/i.test(text) &&
+    !/\bAccount\s+\d{4}-\d{4}-\d{4}/i.test(text)
+  );
+}
+
+export function matchingCreditAccount(summary: string, activity: string) {
+  const product = activity.match(
+    /Your (Maya (?:Easy )?Credit) Transactions/i,
+  )?.[1];
+  if (
+    !product ||
+    !mayaCreditActivity(activity) ||
+    !summary
+      .toLowerCase()
+      .includes("your total " + product.toLowerCase() + " statement summary")
+  )
+    return null;
+  const account = summary.match(/\bAccount[ \t]+(\d{4}-\d{4}-\d{4})\b/i)?.[1];
+  if (!account) return null;
+  const period = summary.match(
+    /Coverage Period\s+([a-z]+ \d+, \d{4})\s*-\s*([a-z]+ \d+, \d{4})/i,
+  );
+  if (!period) return null;
+  const start = Date.parse(period[1] + " UTC"),
+    end = Date.parse(period[2] + " UTC");
+  if (!(end >= start && end - start <= 35 * 86400000)) return null;
+  const amounts = new Map<string, number>();
+  const cents = (s: string) => Math.round(Number(s.replaceAll(",", "")) * 100);
+  for (const line of activity.split(/\r?\n/)) {
+    if (!/^\s*\d+\//.test(line)) continue;
+    const m = line
+      .trim()
+      .match(
+        /^\d+\/\d+\/\d{4}\s+\d+\s+(Transfer to Wallet|Service Fee|DST|Repayment|Penalty Fee)\s+(\(?)([\d,]+\.\d\d)(\)?)$/i,
+      );
+    if (
+      !m ||
+      Boolean(m[2]) !== Boolean(m[4]) ||
+      Boolean(m[2]) !== /^repayment$/i.test(m[1])
+    )
+      return null;
+    const [month, date, year] = line
+      .trim()
+      .split(/\s/)[0]
+      .split("/")
+      .map(Number);
+    const day = Date.UTC(year, month - 1, date);
+    if (
+      !(day >= start && day <= end) ||
+      new Date(day).getUTCDate() !== date ||
+      month < 1 ||
+      month > 12
+    )
+      return null;
+    const key = m[1].toLowerCase();
+    amounts.set(key, (amounts.get(key) ?? 0) + cents(m[3]));
+  }
+  if (amounts.size < 2) return null;
+  for (const [item, label] of Object.entries({
+    "transfer to wallet": "Total Current Transactions",
+    "service fee": "Service Fee Charged",
+    dst: "Documentary Stamp Tax",
+    repayment: "Payments Made",
+    "penalty fee": "Penalties Incurred",
+  })) {
+    const money = summary.match(
+      new RegExp(label + "\\s+PHP\\s+([\\d,]+\\.\\d{2})\\b", "i"),
+    );
+    if (!money || cents(money[1]) !== (amounts.get(item) ?? 0)) return null;
+  }
+  const due = summary.match(/^TOTAL AMOUNT DUE\s+PHP\s+([\d,]+\.\d\d)/im)?.[1];
+  const opening = summary.match(
+    /Previous Balance\s+PHP\s+([\d,]+\.\d\d)/i,
+  )?.[1];
+  const movement = [...amounts].reduce(
+    (total, [k, n]) => total + (k === "repayment" ? -n : n),
+    0,
+  );
+  if (!due || !opening || cents(opening) + movement !== cents(due)) return null;
+  return { account, product, due: cents(due) / 100 };
+}
+
+// Consumer Savings exports use a vertical summary and timed movements.
+// Keep cents signed until the entire page reconciles, including page seams.
+export function savingsActivity(text: string) {
+  if (
+    !/Date and time\s+Description\s+Amount \(PHP\)\s+Balance \(PHP\)/i.test(
+      text,
+    )
+  )
+    return null;
+  const stamp = text.match(/Statement date:\s*(\d+ [A-Za-z]+ \d{4})/i);
+  const range = text.match(/^(\d{1,2})-(\d{1,2}) ([A-Za-z]{3}) (\d{4})\b/im);
+  if (!stamp || !range || !/Reference ID:/i.test(text)) return null;
+  const month =
+    "jan feb mar apr may jun jul aug sep oct nov dec"
+      .split(" ")
+      .indexOf(range[3].toLowerCase()) + 1;
+  if (!month) return null;
+  const period = stamp[1] + " " + range[0];
+  const account = text.match(
+    /Account number[ \t]+Starting balance[ \t]+[\d,]+\.\d\d PHP\s+(\d{4} \d{4} \d{4})[ \t]+Deposits/i,
+  )?.[1];
+  if (account && !/Maya Savings|Maya Bank|PAPHPHM1XXX/i.test(text)) return null;
+  if (!account && /Account number|Starting balance/i.test(text)) return null;
+  const cents = (n: string) => Math.round(Number(n.replace(/[ ,]/g, "")) * 100);
+  const money = (label: string) =>
+    text.match(new RegExp(label + "[ \\t]+([\\d,]+\\.\\d\\d) PHP", "i"))?.[1];
+  const open = money("Starting balance"),
+    close = money("Ending balance");
+  const page = account ? 1 : Number(text.match(/Page (\d+) of \d+/i)?.[1]);
+  if (!account && !(page >= 2)) return null;
+  const rows = [];
+  if (account && (!open || !close)) return null;
+  let previous = account && open ? cents(open) : null;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const m = line.match(
+      /^(\d+) ([a-z]{3}), \d+:\d+ [AP]M\s+(.+?)\s+(-? *[\d,]+\.\d\d)\s+([\d,]+\.\d\d)$/i,
+    );
+    if (!m) continue;
+    const refLine = /^Amount \(PHP\)\s+Balance \(PHP\)$/i.test(
+      lines[i + 1]?.trim() ?? "",
+    )
+      ? lines[i + 2]
+      : lines[i + 1];
+    const ref = refLine?.match(/Reference ID:\s*(\w{7,})/i)?.[1];
+    const delta = cents(m[4]),
+      balance = cents(m[5]);
+    const day = Number(m[1]);
+    if (
+      !ref ||
+      !delta ||
+      !Number.isSafeInteger(delta) ||
+      !Number.isSafeInteger(balance) ||
+      m[2].toLowerCase() !== range[3].toLowerCase() ||
+      day < Number(range[1]) ||
+      day > Number(range[2]) ||
+      new Date(Date.UTC(+range[4], month - 1, day)).getUTCDate() !== day ||
+      (previous !== null && balance - previous !== delta)
+    )
+      return null;
+    const date = [
+      range[4],
+      String(month).padStart(2, "0"),
+      String(day).padStart(2, "0"),
+    ].join("-");
+    rows.push({
+      date,
+      delta,
+      balance,
+      ref,
+      title: m[3],
+      line: line + " " + refLine.trim(),
+    });
+    previous = balance;
+  }
+  if (
+    !rows.length ||
+    rows.length !== (text.match(/Reference ID:/gi) ?? []).length ||
+    rows.length !== (text.match(/\d+:\d+ [AP]M/gi) ?? []).length ||
+    new Set(rows.map((r) => r.ref)).size !== rows.length
+  )
+    return null;
+  return {
+    period,
+    account,
+    closing: account && close ? cents(close) / 100 : null,
+    rows,
+    page,
+  };
 }
