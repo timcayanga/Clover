@@ -54,3 +54,10 @@ This document captures the GoTyme parsing rules learned from the synthetic train
 ## Review
 
 - Unexpected `Other` categories or statement-housekeeping rows should be treated as parser review candidates.
+
+## GoTyme screenshots of printed statements
+
+- Use the printed document ID, page count and sequence within the current workspace and upload window. Only a unique first page with the labelled account number, period and balanced summary can identify the account. A counterparty or filename is insufficient.
+- Keep the original line separately. A dropped decimal can be recovered from the three fixed two-decimal columns. A missing month digit requires a unique valid date within the statement and chronological order.
+- Check signed movements in cents against running balances, both movement totals and the closing balance. Prefer printed movements over substitutions implied by a damaged balance. Hold incomplete, conflicting or equally ranked paths for review.
+- A credit for Go Rewards points redemption is incoming money. Preserve the printed statement closing balance on continuation pages.

@@ -19158,6 +19158,9 @@ export const classifyGoTymeTransaction = (description: string, credit: number, d
   const lower = description.toLowerCase();
   const compact = compactWhitespace(lower);
 
+  if (credit > 0 && debit === 0 && /^go rewards points redemption\b/.test(lower)) {
+    return { type: "income", categoryName: "Financial" };
+  }
   if (/interest|salary credit/.test(lower)) {
     return { type: "income", categoryName: /interest/.test(lower) ? "Financial" : "Income" };
   }
@@ -19231,7 +19234,7 @@ export const classifyGoTymeTransaction = (description: string, credit: number, d
   return { type: "expense", categoryName: guessCategoryName(description, "expense") };
 };
 
-const parseGoTymeTransactionBlock = (
+export const parseGoTymeTransactionBlock = (
   block: string[],
   state: {
     accountName: string;

@@ -1,4 +1,6 @@
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
+import { goTymePage } from "../lib/gotyme-pages";
+import { parseGoTymeTransactionBlock } from "../lib/import-parser";
 import { mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
@@ -9993,7 +9995,8 @@ const processImportFileTextImpl = async (
     : detectStatementMetadataFromText(textForParse, identityFileName);
   const mayaPage = imageImport && importMode==="statement" ? mayaLedger(textForParse) : null;
   const needsCard = imageImport && importMode==="statement" && ubHistory(textForParse);
-  const needsHeader = needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
+  const goPage = imageImport && importMode==="statement" && goTymePage(text);
+  const needsHeader = !!goPage || needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
   const metadata = sanitizeCachedStatementMetadata({
     metadata: detectedMetadata,
     text: textForParse,
@@ -10006,7 +10009,7 @@ const processImportFileTextImpl = async (
     !options.statementMetadataOverride?.institution && !canReuseCachedStatementParse && !importFile.confirmedAt &&
     (!metadata.institution || needsHeader) && textForParse.trim()
       ? await measureImportTiming(importFileId, "statement_siblings", () =>
-          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, textForParse, new Date(importFile.uploadedAt)))
+          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, goPage ? text : textForParse, new Date(importFile.uploadedAt)))
       : null;
   if (imageImport && importMode==="statement" && (!metadata.institution || needsHeader) && !checkpointBankName &&
       !options.statementMetadataOverride?.institution && !importFile.accountId && !importFile.confirmedAt &&
@@ -10143,7 +10146,13 @@ const processImportFileTextImpl = async (
           typeof importFile.sourceFingerprint === "string" ? importFile.sourceFingerprint : null
         )
       : null;
-  const parsedRowsInitial = trainedNotesRows ?? (canReuseCachedStatementParse
+  const verifiedGo = sibling && "goTyme" in sibling ? sibling.goTyme : null;
+  const goRows = verifiedGo?.lines.map(({normalized,source})=>{
+    const row=parseGoTymeTransactionBlock([normalized],{institution:"GoTyme",accountName:sibling!.accountName ?? "GoTyme"});
+    if(!row)throw new SourceReviewRequiredError(waitingForHeader);
+    return {...row,confidence:92,rawPayload:{...row.rawPayload,source,verifiedGoTymeClosing:verifiedGo.closing}};
+  });
+  const parsedRowsInitial: ReturnType<typeof parseImportText> = goRows ?? trainedNotesRows ?? (canReuseCachedStatementParse
     ? ((cachedParseRecord?.parsedRows as Array<Record<string, unknown>> | null | undefined) ?? []) as Array<ReturnType<typeof parseImportText>[number]>
     : currentParserRowsForCacheGate.length > 0
       ? currentParserRowsForCacheGate
@@ -10921,7 +10930,7 @@ const processImportFileTextImpl = async (
         })
       : null;
   const shouldRunGenericChallenger =
-    !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
+    !verifiedGo && !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
     importMode === "statement" &&
     (fileType === "application/pdf" || imageImport) &&
     Boolean(textForParse.trim()) &&

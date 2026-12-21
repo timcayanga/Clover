@@ -19,6 +19,39 @@ import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
 function layoutTests() {
+  const table = "Date Details Credits Debits Running Balance";
+  const footer = "All figures are in PHP.\nDocument ID: ABCDEF123456";
+  const goHeader = `GoTyme Bank Account
+Account Number: 123456789012
+Period: Feb 01 2025 - Feb 28 2025
+Opening balance PHP 0.00
+Total Credit PHP 100.00
+Total Debit PHP 35.00
+Closing balance PHP 65.00
+${table}
+02-01-2025 Inbound transfer 100.00 0.00 100.00
+${footer}
+Page 1 of 2`;
+  const tail = `${table}
+02-02-2025 Card payment 000 36.00 6500
+${footer}
+Page 20f 2`;
+  const link = (text:string,...others:string[])=>resolveStatementSiblings({id:"tail",text},others.map((text,i)=>({id:String(i),text})));
+  const matchGo = link(tail,goHeader);
+  assert(matchGo && "goTyme" in matchGo);
+  assert.equal(matchGo.accountNumber,"123456789012");
+  assert.equal(matchGo.goTyme.lines[0].normalized,"02-02-2025 Card payment 0.00 35.00 65.00");
+  assert.match(matchGo.goTyme.lines[0].source,/36\.00/);
+  assert.equal(link(tail),null);
+  assert.equal(link(tail,goHeader.replace("ABCDEF","ABCXYZ")),null);
+  assert.equal(link(tail,goHeader,goHeader.replace("123456789012","987654321098")),null);
+  assert.equal(link(tail,goHeader.replace("65.00","64.00")),null);
+  assert.equal(link(tail.replace("36.00","88.00"),goHeader),null);
+  assert.equal(link(tail.replace("02-02","02-29"),goHeader),null);
+  assert.equal(link(tail.replace("02-02","01-29"),goHeader),null);
+  assert.equal(link(tail.replace("20f","1 of"),goHeader),null);
+  assert.equal(link(tail.replace("36.00","35.00").replace("6500","11.00"),goHeader),null);
+
   const activity = `BILLING STATEMENT
 Your Maya Easy Credit Transactions
 Date Reference No. Description Amount

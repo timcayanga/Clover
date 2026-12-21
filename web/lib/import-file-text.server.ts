@@ -1,3 +1,4 @@
+import { goTymePage } from "./gotyme-pages";
 import { isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
@@ -1205,7 +1206,7 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   }
   if (!focusedPreview && params.importMode==="statement") {
     // Printed tables need neither wallet-date crops nor receipt enhancement.
-    if (savingsActivity(firstPassText) ||
+    if (goTymePage(firstPassText) || savingsActivity(firstPassText) ||
         (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
           /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
         (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
@@ -2781,13 +2782,13 @@ const normalizeImportedImageBytes = (
   variant: "standard" | "text-region" | "original-view" = "standard",
   region?: NonNullable<ReturnType<typeof findImportImageTextRegion>>
 ) => {
-  const profile = resolveImageNormalizationProfile({ fileType, fileName, importMode });
+  const requestedProfile = resolveImageNormalizationProfile({ fileType, fileName, importMode });
   let profiles = normalizedImagePreviews.get(bytes);
   if (!profiles) {
     profiles = new Map();
     normalizedImagePreviews.set(bytes, profiles);
   }
-  const key = `${profile}:${variant}:${region ? [region.left, region.top, region.width, region.height].join(",") : "full"}`;
+  const key = `${requestedProfile}:${importMode}:${variant}:${region ? [region.left, region.top, region.width, region.height].join(",") : "full"}`;
   const existing = profiles.get(key);
   if (existing) {
     recordImportWork("image_preview_cache_hit");
@@ -2795,6 +2796,18 @@ const normalizeImportedImageBytes = (
   }
   const pending = (async () => {
     const { data, width, height } = await getBoundedImportImagePreview(bytes);
+    // A bright A4/Letter page needs its table digits even when its filename
+    // contains "screenshot" or a wallet name. Keep tall phone screens unchanged.
+    let profile=requestedProfile;
+    if(importMode==="statement" && profile==="wallet_screenshot" && !region && height>1600 &&
+       width/height>=0.69 && width/height<=0.79){
+      let paper=0;
+      for(let i=0;i<300;i++){
+        const at=3*Math.floor(i*width*height/300);
+        if(Math.min(data[at],data[at+1],data[at+2])>230)paper++;
+      }
+      if(paper>=240)profile="generic";
+    }
     const { default: sharp } = await import("sharp");
     const image = sharp(data, { raw: { width, height, channels: 3 } });
     if (region) image.extract(region);
@@ -3669,7 +3682,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const cacheVersion = isPdf
     ? pdfTextCacheVersion(params.fileName, familyVersion)
     : isUploadPhoto(params.fileName ?? "", fileType)
-      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}`
+      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v1" : ""}`
       : financialExport ? `${familyVersion}:export-encoding-v2` : familyVersion;
   const useMemoryCache = !isPdf || Boolean(params.workspaceId);
   const deferHybridRecovery = Boolean(params.workspaceId && (params.importMode ?? "statement") === "statement");
