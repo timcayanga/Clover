@@ -15,6 +15,7 @@ export type QueuedFile = {
   size: number;
   createdAt: string;
   state: "draft" | "queued" | "sending" | "paused" | "finalizing" | "processing" | "done" | "attention";
+  libraryBatch?: boolean;
   sentBytes?: number;
   uploadTransfer?: { attempts: number; startedAt: number; dispatchedParts: number[] };
   originalRetained?: boolean;
@@ -87,7 +88,9 @@ export class FileQueue {
   private active = true;
   private readonly reportedTimings = new Map<string, string>();
   private controls = new Map<string, "paused" | "cancelled">();
-  private current: {file:QueuedFile;controller:AbortController;finished:Promise<void>} | null = null;
+  private current = new Map<string, {file:QueuedFile;controller:AbortController;finished:Promise<void>}>();
+  // Process-local only. Restored entries always reconcile with the server.
+  private fresh = new Set<string>();
   private committedReceipts = new Map<string, Transaction>();
   getCommittedReceipts(workspaceId: string) {
     return [...this.committedReceipts.values()].filter(row => row.workspaceId === workspaceId);
@@ -136,6 +139,9 @@ export class FileQueue {
     };
     const work = this.retaining.then(async () => {
       await this.retain(file, source);
+      if (file.state === "draft" && (file.importMode === "statement" || (!file.importMode && file.libraryBatch)) && /^image\//i.test(file.mimeType)
+          && !file.cameraPhoto && !file.uploadTransfer && !file.sentBytes && !file.canonicalId && !file.needsPassword)
+        this.fresh.add(file.id);
       if (prepared) this.preparations.set(file.id, prepared);
     });
     this.retaining = work.catch(() => undefined);
@@ -243,7 +249,7 @@ export class FileQueue {
     await this.store.set("file:" + id, { ...file, progressNoticeSeen: true });
     this.emit();
   }
-  async pause(id:string) {
+  async pause(id:string): Promise<void> {
     const file = await this.store.get<QueuedFile>("file:" + id);
     if (!file || file.state === "done") return;
     await this.authorize(file.workspaceId);
@@ -253,9 +259,16 @@ export class FileQueue {
       await this.transport.control(file, "pause");
       this.controls.set(id, "paused");
       file.serverPaused = true;
-    } else if (this.current?.file.id === id) {
-      this.current.controller.abort();
-      await this.current.finished;
+    } else {
+      const task = this.current.get(id);
+      if (task) {
+        task.controller.abort();
+        await task.finished;
+        const latest = await this.store.get<QueuedFile>("file:" + id);
+        if (!latest || latest.state === "done") return;
+        if (latest.originalRetained === false || ["finalizing", "processing"].includes(latest.state)) return this.pause(id);
+        Object.assign(file, latest);
+      }
     }
     file.state = "paused"; file.error = undefined;
     await this.store.set("file:" + id, file); this.emit();
@@ -416,7 +429,8 @@ export class FileQueue {
   }
   async remove(id: string) {
     this.passwords.delete(id);
-    if (this.current?.file.id===id) throw new Error("Pause this file before removing it.");
+    this.fresh.delete(id);
+    if (this.current.has(id)) throw new Error("Pause this file before removing it.");
     const file = await this.store.get<QueuedFile>("file:" + id);
     if (file) await this.finishReceiptTiming(file, "canceled");
     await this.store.remove("file:" + id);
@@ -433,15 +447,30 @@ export class FileQueue {
     return this.flight;
   }
   private async run() {
-    for (const item of await this.list()) {
-      if (!this.active) break;
+    const items = await this.list();
+    const smallImage = (item: QueuedFile) => this.fresh.has(item.id) && item.state === "queued"
+      && item.size <= 2 * 1024 * 1024 && !this.passwords.has(item.id);
+    for (let i = 0; this.active && i < items.length;) {
+      const first = items[i++];
+      const batch = [first];
+      // Never overlap retry, password, camera or cross-profile work.
+      if (smallImage(first)) {
+        while (batch.length < 3 && i < items.length && items[i].workspaceId === first.workspaceId && smallImage(items[i]))
+          batch.push(items[i++]);
+      }
+      const results = await Promise.allSettled(batch.map(item => this.processItem(item)));
+      for (const result of results) if (result.status === "rejected") throw result.reason;
+      if (results.some(result => result.status === "fulfilled" && !result.value)) break;
+    }
+  }
+  private async processItem(item: QueuedFile): Promise<boolean> {
       const file=await this.store.get<QueuedFile>("file:"+item.id);
-      if(!file)continue;
-      if (!["queued", "sending", "finalizing", "processing"].includes(file.state)) continue;
+      if (!this.active || !file) return true;
+      if (!["queued", "sending", "finalizing", "processing"].includes(file.state)) return true;
       const controller=new AbortController();
       let finish!:()=>void;
       const finished=new Promise<void>(resolve=>{finish=resolve;});
-      this.current={file,controller,finished};
+      this.current.set(file.id, {file,controller,finished});
       try {
         await this.authorize(file.workspaceId);
         const suppliedPassword = this.passwords.get(file.id);
@@ -462,10 +491,12 @@ export class FileQueue {
         // A deliberate unlock can go straight to that same upload ID.
         let exists = false;
         let recoveredFromStatus = false;
+        const firstSend = this.fresh.delete(file.id) && file.state === "queued" && !file.uploadTransfer
+          && !file.canonicalId && !suppliedPassword && !file.needsPassword && file.originalRetained;
         if (file.needsPassword && suppliedPassword && this.transport.unlock) {
           await unlock(suppliedPassword);
           exists = true;
-        } else {
+        } else if (!firstSend) {
           // Reconcile a lost acknowledgement before sending bytes.
           try {
             const status = await this.transport.status(file);
@@ -501,7 +532,7 @@ export class FileQueue {
               await this.finishReceiptTiming(file, "canceled");
               await this.store.remove("file:" + file.id);
               await this.clearSource(file.id);
-              continue;
+              return true;
             }
             file.serverPaused = status.paused;
             file.state = status.paused ? "paused" : status.done
@@ -569,7 +600,7 @@ export class FileQueue {
           if (file.receiptTiming || file.pdfTiming) this.flushAgain = true;
         }
         const control = this.controls.get(file.id);
-        if (control === "cancelled") continue;
+        if (control === "cancelled") return true;
         if (control === "paused") { file.state = "paused"; file.serverPaused = true; }
         if (file.state === "done" || file.state === "processing") {
           delete file.password;
@@ -598,11 +629,11 @@ export class FileQueue {
           else await this.finishReceiptTiming(file, "failed", file.processingPhase === "non_financial" || file.processingPhase === "non_financial_file" ? "non_financial_file" : "processing_failed");
         }
       } catch (e) {
-        if (this.controls.get(file.id) === "cancelled") continue;
-        if (this.controls.get(file.id) === "paused") { file.state = "paused"; file.serverPaused = true; file.error = undefined; await this.store.set("file:" + file.id, file); continue; }
+        if (this.controls.get(file.id) === "cancelled") return true;
+        if (this.controls.get(file.id) === "paused") { file.state = "paused"; file.serverPaused = true; file.error = undefined; await this.store.set("file:" + file.id, file); return true; }
         if(controller.signal.aborted && file.state!=="finalizing"){
           file.state="paused";file.error=undefined;
-          await this.store.set("file:"+file.id,file);this.emit();continue;
+          await this.store.set("file:"+file.id,file);this.emit();return true;
         }
         const status = (e as { status?: number }).status;
         file.error = (e as Error).message;
@@ -627,15 +658,19 @@ export class FileQueue {
           if (review) await this.finishFirstReceiptScan(file, "review_required", undefined, review);
           else await this.finishReceiptTiming(file, "failed", rejection === "non_financial_file" || rejection === "visual_repair_needed" ? rejection : "upload_rejected");
         }
-        if (!status || status >= 500 || finalizationInFlight) break;
-      } finally {this.current=null;finish();}
+        if (!status || status >= 500 || finalizationInFlight) return false;
+      } finally {
+        this.current.delete(file.id);
+        finish();
+      }
       this.emit();
-    }
+      return true;
   }
   async close() {
     this.passwords.clear();
     this.active = false;
-    if(this.current?.file.state!=="finalizing")this.current?.controller.abort();
+    for (const task of this.current.values()) if (task.file.state !== "finalizing") task.controller.abort();
+    this.fresh.clear();
     await Promise.all([this.flight, this.retaining]);
     this.preparations.clear();
     this.committedReceipts.clear();

@@ -1,6 +1,7 @@
 import { recoverGoTymeCell } from "./gotyme-row-recovery";
 import {printHint, ledgerContrast, printedWalletTable} from "./printed-ledger-image";
 import { availableParallelism, totalmem } from "node:os";
+import { mariBankPageIssue } from "./maribank-screenshot";
 import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
 import { greenStatementBanner, mayaCreditGuide, completeMayaTable, mayaFeeSchedule, isUnionDepositLedger, mayaCreditPage, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
@@ -1229,6 +1230,7 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
+  if (printed && mariBankPageIssue(firstPassText)) return firstPassText;
   if (printed && (mayaFeeSchedule(firstPassText) || mayaCreditGuide(firstPassText))) return firstPassText;
   if (greenTable && mayaCreditPage(firstPassText)) return firstPassText;
   if (hint==="blue" && printedWalletTable(firstPassText)) return firstPassText;

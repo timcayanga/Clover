@@ -18,10 +18,10 @@
     "ownerRequest": "December 5: restore swipe deletion, animate the category slot while syncing and keep progress visible on the list and in Bill Details."
   },
   "mobile/src/session.tsx": {
-    "digest": "a6bff19dd4201d8bcb6f699f55acab0c960f74f33e48440e733a9bc98ae0657f",
+    "digest": "cb8b7d2c53d93c0890cb802344c9d02ede865602ad9edb4dc08c101b23d1206f",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
     "ownerRequest": "let's implement all of these across all banks, starting with Maya. test password-protected PDFs and multiple screenshots uploaded together or one after another.",
-    "check": "Reviewed the Figma Upload frame and mobile/src/session.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. No corresponding unlock frame or installed-device and browser pixel parity verified."
+    "check": "Reviewed the Figma Upload frame and mobile/src/session.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. Compared the unchanged controls against Upload 1246:534164. Multi-selection uses the system library picker and the existing handoff after local retention. No corresponding unlock frame or installed-device and browser pixel parity verified."
   },
   "mobile/src/split-bill-row.tsx": {
     "check": "Compared the Bills frame and Bill Details 4285:5301. Shared row tests cover four scopes, the 24-point icon slot, swipe action and sync transitions. Native gesture verification pending.",
@@ -378,10 +378,10 @@
     "matchesDesign": true
   },
   "mobile/app/(tabs)/add.tsx": {
-    "digest": "e283dc471ffec1ca8beb20f291f0a94c4d5029602edf0e8532d8ca499d72ac05",
+    "digest": "532d2d5e1929b226ffd43f07fdb97685d525723f6504982a1f2f0fb852c3d5e5",
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
     "ownerRequest": "let's implement all of these across all banks, starting with Maya. test password-protected PDFs and multiple screenshots uploaded together or one after another.",
-    "check": "Reviewed the Figma Upload frame and mobile/app/(tabs)/add.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. No corresponding unlock frame or installed-device and browser pixel parity verified."
+    "check": "Reviewed the Figma Upload frame and mobile/app/(tabs)/add.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. Compared the unchanged controls against Upload 1246:534164. Multi-selection uses the system library picker and the existing handoff after local retention. No corresponding unlock frame or installed-device and browser pixel parity verified."
   },
   "mobile/src/finverse-connect.tsx": {
     "digest": "0516ac682bd391980219acd6b1381ab77b91f078a0d79602bb5d6af0d7ccd036",

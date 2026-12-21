@@ -1,5 +1,6 @@
 import {printedWalletTable} from "../lib/printed-ledger-image";
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
+import { mariBankPageIssue } from "../lib/maribank-screenshot";
 import { brokenGoTymeColumns, goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
 import { mayaCreditGuide, mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
@@ -9511,6 +9512,8 @@ const processImportFileTextImpl = async (
   const nativeProofConflicts = () => Boolean(nativeProofCache?.conflict);
   let hasPageVerifiedPdfText = false;
   let recoveredHybridPdfPages = false;
+  const mariIssue = imageImport ? mariBankPageIssue(text, Boolean(importFile.accountId || options.statementMetadataOverride?.accountNumber)) : null;
+  if (mariIssue) throw new SourceReviewRequiredError(mariIssue, true);
   if (imageImport && importMode === "statement" && mayaCreditGuide(text)) {
     throw new SourceReviewRequiredError("This page explains how to pay Maya Credit. Upload the statement summary and transaction pages instead.", true);
   }

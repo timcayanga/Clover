@@ -5,7 +5,7 @@ import { isUploadPhoto } from "../../../shared/native-upload";
 import { CloverLocalAI } from "../../modules/clover-local-ai";
 import type { QueuedFile, UploadSource } from "./file-queue";
 import { withUploadCopy } from "./file-storage";
-import { tryRunLocalOcr } from "./local-ocr-slot";
+import { runQueuedLocalOcr, tryRunLocalOcr } from "./local-ocr-slot";
 
 const lowMemoryThreshold = 3 * 1024 ** 3;
 const generousUploadSize = 6 * 1024 ** 2;
@@ -39,7 +39,8 @@ async function prepareDeviceText(
   try {
     // Keep this promise alive until native OCR finishes, even when transport stops
     // waiting. Deleting its temporary file on a timeout can interrupt native reading.
-    return await tryRunLocalOcr(() => withPhoto(async uri => {
+    const recognize = file.libraryBatch ? runQueuedLocalOcr : tryRunLocalOcr;
+    return await recognize(() => AppState.currentState !== "active" ? Promise.resolve(undefined) : withPhoto(async uri => {
       const source = Platform.OS === "ios" ? "apple_vision" : "google_mlkit";
       if (publishPartial && CloverLocalAI!.extractPhotoTextFast) {
         const fast = await CloverLocalAI!.extractPhotoTextFast(uri).catch(() => undefined);

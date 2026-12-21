@@ -1,3 +1,4 @@
+import { mariBankPageIssue } from "../lib/maribank-screenshot";
 import { PageCache } from "../../mobile/src/page-cache";
 import { importCommitAgeMs, importPollTimings } from "../../shared/import-commit-timing";
 import { tryRunLocalOcr } from "../../mobile/src/offline/local-ocr-slot";
@@ -364,6 +365,93 @@ const file: QueuedFile = {
   createdAt: version,
   state: "draft",
 };
+test("fresh statement images overlap within one profile, restored entries reconcile first", async () => {
+  const store = memory();
+  const active = new Set<string>();
+  let peak = 0, gets = 0, sends = 0;
+  const transport = {
+    status: async () => { gets++; return { done: true, failed: false }; },
+    upload: async (item: QueuedFile) => {
+      assert.ok([...active].every(id => id.startsWith(item.workspaceId)));
+      active.add(item.id);
+      peak = Math.max(peak, active.size);
+      sends++;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active.delete(item.id);
+      return { canonicalId: item.id };
+    },
+  };
+  const queue = new FileQueue(store, transport, async () => {});
+  for (const id of ["a1","a2","a3","a4","b1","b2"]) {
+    await queue.add({ ...file, id, workspaceId: id[0], name: "same.png", mimeType: "image/png",
+      importMode: "statement", libraryBatch: true }, "b3JpZ2luYWw=");
+    await queue.enqueue(id);
+  }
+  await queue.flush();
+  assert.deepEqual([peak, sends, gets], [3, 6, 0]);
+  await queue.close();
+  const restored = new FileQueue(store, transport, async () => {});
+  await restored.flush();
+  assert.deepEqual([sends, gets], [6, 6]);
+  assert.ok((await restored.list()).every(item => item.state === "done"));
+  await restored.close();
+});
+test("auto-detected batches poll for completion only after upload", async () => {
+  const events: string[] = [];
+  const queue = new FileQueue(memory(), {
+    status: async () => { events.push("poll"); return { done: true, failed: false }; },
+    upload: async () => { events.push("send"); return {}; },
+  }, async () => {});
+  await queue.add({ ...file, name:"image.png", mimeType:"image/png", libraryBatch: true }, "b3JpZ2luYWw=");
+  await queue.enqueue(file.id);
+  await queue.flush();
+  assert.deepEqual(events, ["send", "poll"]);
+});
+test("pausing one screenshot does not abort another in flight", async () => {
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const queue = new FileQueue(memory(), {
+    status: async () => { throw new Error("unexpected lookup"); },
+    upload: async (item, _source, control) => {
+      if (item.id === "pause") {
+        await new Promise<void>((_, reject) => {
+          control.signal.addEventListener("abort", () => reject(new Error("paused")));
+          started();
+        });
+      }
+      return { canonicalId: item.id };
+    },
+  }, async () => {});
+  for (const id of ["pause", "keep"]) {
+    await queue.add({ ...file, id, name:"image.png", mimeType:"image/png", importMode:"statement" }, "b3JpZ2luYWw=");
+    await queue.enqueue(id);
+  }
+  const flush = queue.flush();
+  await ready;
+  await queue.pause("pause");
+  await flush;
+  assert.deepEqual((await queue.list()).map(item => item.state), ["paused", "processing"]);
+});
+test("a lost statement acknowledgement cannot resend an accepted photo", async () => {
+  let gets = 0, sends = 0;
+  const queue = new FileQueue(memory(), {
+    status: async () => { gets++; return { done: true, failed: false }; },
+    upload: async () => { sends++; throw new Error("lost after commit"); },
+  }, async () => {});
+  await queue.add({ ...file, name:"image.png", mimeType:"image/png", importMode:"statement" }, "b3JpZ2luYWw=");
+  await queue.enqueue(file.id);
+  await queue.flush();
+  await queue.flush();
+  assert.deepEqual([gets, sends, (await queue.list())[0].state], [1, 1, "done"]);
+});
+test("MariBank empty tables and incomplete gross totals require review", () => {
+  const header = "MariBank BANK STATEMENT S/N ABC\nSAVINGS 12.00 10.00 10.00 12.00\nSAVINGS - TRANSACTION DETAILS\n";
+  assert.match(mariBankPageIssue(header + "NO RECENT TRANSACTION") ?? "", /empty/);
+  assert.match(mariBankPageIssue(header + "01 MAR Food 5.00\n02 MAR Refund 5.00\npage 1 of 2") ?? "", /totals/);
+  assert.equal(mariBankPageIssue(header + "01 MAR Food 10.00\n02 MAR Refund 10.00\npage 1 of 2"), null);
+  assert.equal(mariBankPageIssue("Other bank BANK STATEMENT NO RECENT TRANSACTION"), null);
+  assert.equal(mariBankPageIssue("MariBank BANK STATEMENT S/N ABC page 2 of 3", true), null);
+});
 test("photo limits accept 25 MB, reject larger photos, and preserve document limits", () => {
   for (const [name, mime] of [["receipt.HEIC", "application/octet-stream"], ["camera", "image/jpeg"], ["receipt.png", "image/png"]]) {
     assert.equal(uploadSizeProblem(name, mime, IMPORT_PHOTO_MAX_SIZE), null);
