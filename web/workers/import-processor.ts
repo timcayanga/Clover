@@ -1,7 +1,7 @@
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
 import { goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
-import { mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
+import { mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
 import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
@@ -9513,6 +9513,9 @@ const processImportFileTextImpl = async (
   const nativeProofConflicts = () => Boolean(nativeProofCache?.conflict);
   let hasPageVerifiedPdfText = false;
   let recoveredHybridPdfPages = false;
+  if (imageImport && importMode === "statement" && mayaFeeSchedule(text)) {
+    throw new SourceReviewRequiredError("This page lists Maya fees. Upload the transaction pages from the statement instead.", true);
+  }
   if (imageImport && importMode === "statement" && incompletePrintedStatement(text)) {
     throw new SourceReviewRequiredError("The statement page count is cut off. Upload the original PDF or complete pages so Clover can verify the totals.", true);
   }
@@ -17040,12 +17043,12 @@ export const confirmImportFile = async (
       transferConfidence: rowTransferConfidence,
       rawPayload: {
         ...(row.rawPayload && typeof row.rawPayload === "object" ? (row.rawPayload as Record<string, unknown>) : {}),
-        parsedDirectionType: migration ? migration.direction :
+        parsedDirectionType: migration ? migration.direction : mayaSourceDirection(row.rawPayload) ?? (
           rowType === "income" || rowType === "expense"
             ? rowType
             : canonicalType === "income" || canonicalType === "expense"
               ? canonicalType
-              : undefined,
+              : undefined),
         sourceRowIndex: index + 1,
         sourceImportFileId: importFileId,
         ...(learnedLabels ? { confirmedLearning: learnedLabels } : {}),

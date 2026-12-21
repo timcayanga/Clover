@@ -157,8 +157,15 @@ export function statementPageBalance(
     values.every((r) => r?.kind === "unionbank_mobile_screenshot_transaction")
   )
     return null;
-  const goClosing=values[0]?.verifiedGoTymeClosing;
-  if(typeof goClosing==="number" && Number.isFinite(goClosing) && values.every(r=>r?.bank==="GoTyme" && r.verifiedGoTymeClosing===goClosing))return goClosing;
+  const goClosing = values[0]?.verifiedGoTymeClosing;
+  if (
+    typeof goClosing === "number" &&
+    Number.isFinite(goClosing) &&
+    values.every(
+      (r) => r?.bank === "GoTyme" && r.verifiedGoTymeClosing === goClosing,
+    )
+  )
+    return goClosing;
   const due = values[0]?.verifiedCreditDue;
   if (
     typeof due === "number" &&
@@ -354,4 +361,94 @@ export function savingsActivity(text: string) {
     rows,
     page,
   };
+}
+
+// Visual hints choose reader capacity and language only, never an account.
+export function greenStatementBanner({
+  data,
+  width,
+  height,
+}: {
+  data: Uint8Array;
+  width: number;
+  height: number;
+}) {
+  if (width < 600 || width / height < 0.68 || width / height > 0.8)
+    return false;
+  let green = 0,
+    paper = 0;
+  for (let x = 1; x <= 40; x++) {
+    for (const y of [0.02, 0.11, 0.16]) {
+      const i =
+        3 * (Math.floor(height * y) * width + Math.floor((width * x) / 41));
+      const r = data[i],
+        g = data[i + 1],
+        b = data[i + 2];
+      if (y === 0.16) paper += Number(Math.min(r, g, b) > 210);
+      else green += Number(g > 140 && g > r + 100 && g > b + 45 && b > 50);
+    }
+  }
+  return green >= 68 && paper >= 27;
+}
+
+export function mayaFeeSchedule(text: string) {
+  return (
+    /Statement Coverage Period:/i.test(text) &&
+    /Maya Bank/i.test(text) &&
+    /TABLE OF FEES AND CHARGES/i.test(text) &&
+    /Dormancy Fee/i.test(text) &&
+    !/\d{1,2}\/\d{1,2}\/\d{2,4}|RUNNING\s*BALANCE|TRANSACTION DETAILS/i.test(
+      text,
+    )
+  );
+}
+
+export function completeMayaTable(text: string) {
+  // The separately printed balance page has no movements to re-read.
+  if (
+    /Statement Coverage Period:/i.test(text) &&
+    /Maya Bank/i.test(text) &&
+    /ENDING BALANCE\s+PHP\s*[\d,]+\.\d{2}\s+[* ]*NOTHING FOLLOWS/i.test(text) &&
+    !/\d{1,2}\/\d{1,2}\/\d{2,4}|PHP\s*[\d,]+\.\d\d\s+PHP/i.test(text)
+  )
+    return true;
+  const page = mayaLedger(text);
+  if (
+    !page ||
+    (page.account ? page.closing === null : /ACCOUNT NUMBER/i.test(text))
+  )
+    return false;
+  let previous: number | undefined;
+  const dates = text.split("\n").filter((line) => /^\s*\d+\/\d+\//.test(line));
+  for (const line of dates) {
+    const m = line.match(
+      /^\s*\d\d\/\d\d\/\d{4}\s+.+?\s+\d{7,}\s+(-\s*)?PHP\s*([\d,]+\.\d\d)\s+PHP\s*([\d,]+\.\d\d)\s*$/i,
+    );
+    if (!m) return false;
+    const amount = Number(m[2].replace(/[,.]/g, "")),
+      balance = Number(m[3].replace(/[,.]/g, ""));
+    if (
+      previous !== undefined &&
+      previous + (m[1] ? -amount : amount) !== balance
+    )
+      return false;
+    previous = balance;
+  }
+  return (
+    dates.length > 0 &&
+    dates.length ===
+      (text.match(/PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d\s*$/gim) ?? [])
+        .length -
+        Number(!!page.account)
+  );
+}
+
+export function mayaSourceDirection(raw: unknown) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  if (p.kind !== "maya_savings_transaction") return undefined;
+  const direction = p.userConfirmedDirectionType ?? p.parsedDirectionType;
+  return direction === "income" || direction === "expense"
+    ? direction
+    : undefined;
 }

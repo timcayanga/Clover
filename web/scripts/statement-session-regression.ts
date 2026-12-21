@@ -1,5 +1,5 @@
 import { completeGoTymeRead, incompletePrintedStatement, looksLikeGoTymePrint, maskedGoSave } from "../lib/gotyme-pages";
-import { mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
+import { greenStatementBanner, mayaSourceDirection, completeMayaTable, mayaFeeSchedule, mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
 import { inferCanonicalImportedAccountProduct } from "../lib/imported-account-identity";
 import { overlappingGCryptoTradeIndices } from "../lib/gcrypto-screenshot-overlap";
 import { statementColumnRepair } from "../lib/statement-column-repair";
@@ -172,6 +172,21 @@ Date    Check No. Ref. No.   Description    Debit Credit Balance
     ["income","expense"]
   );
   const summary = "STARTING BALANCE + TOTAL INCOMING - TOTAL OUTGOING + TOTAL GROSS -TOTALTAX ENDING BALANCE\n(PHP)\nPHP 100.00 PHP 10.00 PHP 2.10 PHP 0.00 PHP 0.00 PHP 107.90";
+  const mayaPrinted = signed + "\n" + summary;
+  const greenPixels = Buffer.alloc(600 * 800 * 3,255);
+  greenPixels.fill(Buffer.from([0,180,100]),0,110*600*3);
+  assert(greenStatementBanner({...pageFrame,data:greenPixels}));
+  assert(!greenStatementBanner(pageFrame));
+  assert(completeMayaTable(mayaPrinted));
+  assert(!completeMayaTable(mayaPrinted.replace("PHP 107.90","PHP 109.90")));
+  assert(!completeMayaTable(mayaPrinted.replace("05/02/2026","05022026")));
+  const schedule = "Statement Coverage Period: 1 May 2026 - 31 May 2026\nMaya Bank\nTABLE OF FEES AND CHARGES\nDormancy Fee Waived";
+  assert(mayaFeeSchedule(schedule));
+  assert(!mayaFeeSchedule(schedule + "\n" + signed));
+  const transferEvidence = parseImportText(signed,"IMG_002.png","image/png").map(r=>r.rawPayload);
+  assert.deepEqual(transferEvidence.map(mayaSourceDirection),["income","expense"]);
+  assert.equal(mayaSourceDirection({...transferEvidence[0],userConfirmedDirectionType:"expense"}),"expense");
+  assert.equal(mayaSourceDirection({kind:"other",parsedDirectionType:"expense"}),undefined);
   assert.equal(mayaLedger(signed)?.closing, null);
   assert.equal(mayaLedger(signed + "\n" + summary)?.closing, 107.9);
   assert.equal(mayaLedger(signed + "\n" + summary.replace("PHP 107.90", ""))?.closing, null);

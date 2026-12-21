@@ -1,6 +1,6 @@
 import { availableParallelism, totalmem } from "node:os";
 import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
-import { isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import { greenStatementBanner, completeMayaTable, mayaFeeSchedule, isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -1211,7 +1211,9 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     ? await normalizeImportedImageBytes(params.sourceBytes, params.fileType, params.fileName, params.importMode, "text-region", region)
     : null;
   const firstPreview = focusedPreview ?? await normalizeFullFrame();
-  const fastTable = Boolean(!focusedPreview && params.importMode === "statement" && frame && looksLikeGoTymePrint(frame));
+  const printed = !focusedPreview && params.importMode === "statement" && frame;
+  const greenTable = Boolean(printed && greenStatementBanner(printed));
+  const fastTable = greenTable || Boolean(printed && looksLikeGoTymePrint(printed));
   let firstPassText = await extractTextFromImageBufferWithOcr(
     firstPreview.buffer, "6", fastTable ? "eng" : "eng+kor", fastTable
   );
@@ -1220,14 +1222,16 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
-  if (fastTable && !completeGoTymeRead(firstPassText) && !maskedGoSave(firstPassText) && !incompletePrintedStatement(firstPassText)) {
+  if (fastTable && (greenTable
+      ? !completeMayaTable(firstPassText) && !mayaFeeSchedule(firstPassText)
+      : !completeGoTymeRead(firstPassText) && !maskedGoSave(firstPassText) && !incompletePrintedStatement(firstPassText))) {
     firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
   if (!focusedPreview && params.importMode==="statement") {
     // Printed tables need neither wallet-date crops nor receipt enhancement.
-    if (incompletePrintedStatement(firstPassText) || goTymePage(firstPassText) || savingsActivity(firstPassText) ||
+    if (mayaFeeSchedule(firstPassText) || completeMayaTable(firstPassText) || incompletePrintedStatement(firstPassText) || goTymePage(firstPassText) || savingsActivity(firstPassText) ||
         (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
           /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
         (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
@@ -2819,7 +2823,11 @@ const normalizeImportedImageBytes = (
     const { data, width, height } = await getBoundedImportImagePreview(bytes);
     // A bright A4/Letter page needs its table digits even when its filename
     // contains "screenshot" or a wallet name. Keep tall phone screens unchanged.
-    let profile=requestedProfile;
+    // A printed page can have a dark banner and fail the white-paper sample.
+    // Its columns must not be rescaled based on a wallet or camera filename.
+    const printedFrame = {data,width,height};
+    let profile=importMode==="statement" && !region &&
+      (greenStatementBanner(printedFrame) || looksLikeGoTymePrint(printedFrame)) ? "generic" : requestedProfile;
     if(importMode==="statement" && profile==="wallet_screenshot" && !region && height>1600 &&
        width/height>=0.69 && width/height<=0.79){
       let paper=0;
@@ -3703,7 +3711,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const cacheVersion = isPdf
     ? pdfTextCacheVersion(params.fileName, familyVersion)
     : isUploadPhoto(params.fileName ?? "", fileType)
-      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v2" : ""}`
+      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v3" : ""}`
       : financialExport ? `${familyVersion}:export-encoding-v2` : familyVersion;
   const useMemoryCache = !isPdf || Boolean(params.workspaceId);
   const deferHybridRecovery = Boolean(params.workspaceId && (params.importMode ?? "statement") === "statement");
