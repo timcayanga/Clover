@@ -2,7 +2,7 @@ import {printedWalletTable} from "../lib/printed-ledger-image";
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
 import { goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
-import { mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
+import { mayaCreditGuide, mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
 import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
@@ -1322,11 +1322,8 @@ const rowMentionsAnotherWorkspaceAccount = (
 };
 
 const inferExternalTransferDirection = (row: ImportInsightSourceRow): TransactionType => {
-  const evidence = row.rawPayload as {kind?:string;parsedDirectionType?:unknown;userConfirmedDirectionType?:unknown} | null;
-  if (evidence?.kind === "maya_savings_transaction") {
-    const direction = evidence.userConfirmedDirectionType ?? evidence.parsedDirectionType;
-    if (direction === "expense" || direction === "income") return direction;
-  }
+  const source = mayaSourceDirection(row.rawPayload);
+  if (source) return source;
   const lower = buildTransferCandidateText(row).toLowerCase();
 
   if (/\b(received|receive|incoming|credited|credit|cash\s*in|add\s+money|transfer\s+from|from)\b/.test(lower)) {
@@ -9514,6 +9511,9 @@ const processImportFileTextImpl = async (
   const nativeProofConflicts = () => Boolean(nativeProofCache?.conflict);
   let hasPageVerifiedPdfText = false;
   let recoveredHybridPdfPages = false;
+  if (imageImport && importMode === "statement" && mayaCreditGuide(text)) {
+    throw new SourceReviewRequiredError("This page explains how to pay Maya Credit. Upload the statement summary and transaction pages instead.", true);
+  }
   if (imageImport && importMode === "statement" && mayaFeeSchedule(text)) {
     throw new SourceReviewRequiredError("This page lists Maya fees. Upload the transaction pages from the statement instead.", true);
   }

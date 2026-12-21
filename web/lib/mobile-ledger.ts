@@ -394,7 +394,33 @@ export function greenStatementBanner({
   return green >= 68 && paper >= 27;
 }
 
+// Routing hints only. The sibling matcher still checks the account,
+// coverage period, each category total and the closing balance.
+export function mayaCreditPage(text: string) {
+  if (mayaCreditActivity(text)) {
+    const dated = text.split(/\r?\n/).filter(line => /^\s*\d+\//.test(line));
+    return dated.length > 0 && dated.every(line =>
+      /^\s*\d+\/\d+\/\d{4}\s+\d+\s+.+\s+\(?[\d,]+\.\d\d\)?\s*$/.test(line));
+  }
+  return /Your Total Maya (?:Easy )?Credit Statement Summary/i.test(text) &&
+    /Account\s+\d{4}-\d{4}-\d{4}/i.test(text) &&
+    /^TOTAL AMOUNT DUE\s+PHP\s*[\d,]+\.\d\d/im.test(text) &&
+    /Coverage Period/i.test(text);
+}
+
+export function mayaCreditGuide(text: string) {
+  if (!/Pay your Maya (?:Easy )?Credit bill on the app/i.test(text) ||
+      /\d+\/\d+\/\d+|Statement Summary|Credit Transactions|Reference No|Transaction No|Transfer to Wallet|Repayment/i.test(text)) return false;
+  return (/Credit dashboard/i.test(text) && /Review payment details/i.test(text)) ||
+    (/Total Transaction Amount/i.test(text) && /Deduct: Payments Made/i.test(text) &&
+      /Documentary Stamp Tax/i.test(text) && /Total Amount Due/i.test(text));
+}
+
 export function mayaFeeSchedule(text: string) {
+  if (/Maya Savings\s*\(\d{4}\)/i.test(text) && /Statement date:/i.test(text) &&
+      /Fees and charges/i.test(text) && /InstaPay transfer fee/i.test(text) &&
+      /Dormancy Fee/i.test(text) &&
+      !/Reference ID|Date and time|Starting balance|\d+ [a-z]{3}, \d+:\d+|\d+\/\d+\/\d+/i.test(text)) return true;
   return (
     /Statement Coverage Period:/i.test(text) &&
     /Maya Bank/i.test(text) &&
@@ -449,6 +475,13 @@ export function completeMayaTable(text: string) {
 export function mayaSourceDirection(raw: unknown) {
   if (!raw || typeof raw !== "object") return undefined;
   const p = raw as Record<string, unknown>;
+  if (p.kind === "maya_credit_transaction" && typeof p.verifiedCreditDue === "number") {
+    if (p.userConfirmedDirectionType === "income" || p.userConfirmedDirectionType === "expense")
+      return p.userConfirmedDirectionType;
+    if (p.amountSign === "debit") return "expense";
+    if (p.amountSign === "credit") return "income";
+    return undefined;
+  }
   if (p.kind !== "maya_savings_transaction") return undefined;
   const direction = p.userConfirmedDirectionType ?? p.parsedDirectionType;
   return direction === "income" || direction === "expense"

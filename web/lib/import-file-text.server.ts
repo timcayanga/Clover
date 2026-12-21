@@ -1,7 +1,7 @@
 import {printHint, ledgerContrast, printedWalletTable} from "./printed-ledger-image";
 import { availableParallelism, totalmem } from "node:os";
 import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
-import { greenStatementBanner, completeMayaTable, mayaFeeSchedule, isUnionDepositLedger, mayaCreditActivity, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import { greenStatementBanner, mayaCreditGuide, completeMayaTable, mayaFeeSchedule, isUnionDepositLedger, mayaCreditPage, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -1226,6 +1226,8 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
+  if (printed && (mayaFeeSchedule(firstPassText) || mayaCreditGuide(firstPassText))) return firstPassText;
+  if (greenTable && mayaCreditPage(firstPassText)) return firstPassText;
   if (hint==="blue" && printedWalletTable(firstPassText)) return firstPassText;
   if (hint==="right" && savingsActivity(firstPassText)) return firstPassText;
   if (fastTable && (greenTable
@@ -1240,9 +1242,7 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     if (printedWalletTable(firstPassText) || mayaFeeSchedule(firstPassText) || completeMayaTable(firstPassText) || incompletePrintedStatement(firstPassText) || goTymePage(firstPassText) || savingsActivity(firstPassText) ||
         (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
           /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
-        (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
-        (/Your Total Maya (?:Easy )?Credit Statement Summary/i.test(firstPassText) &&
-          /Account\s+\d{4}-\d{4}-\d{4}/i.test(firstPassText) && /TOTAL AMOUNT DUE\s+PHP\s*[\d,]+\.\d\d/i.test(firstPassText))) return firstPassText;
+        mayaCreditPage(firstPassText) || mayaCreditGuide(firstPassText)) return firstPassText;
     if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
       firstOptical = await readLocalReceiptImage(opticalPreview);
       const recovered = await verifiedPurchase(firstOptical, opticalPreview);
@@ -3717,7 +3717,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const cacheVersion = isPdf
     ? pdfTextCacheVersion(params.fileName, familyVersion)
     : isUploadPhoto(params.fileName ?? "", fileType)
-      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v4" : ""}`
+      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v5" : ""}`
       : financialExport ? `${familyVersion}:export-encoding-v2` : familyVersion;
   const useMemoryCache = !isPdf || Boolean(params.workspaceId);
   const deferHybridRecovery = Boolean(params.workspaceId && (params.importMode ?? "statement") === "statement");

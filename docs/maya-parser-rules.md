@@ -97,3 +97,5 @@ The encrypted document reader must validate the supplied password against the sa
 - Preserve the signed source direction during transfer classification, even if another account is still being matched. An explicit user correction has priority. Route standalone fee tables to source review without creating movements.
 
 For printed savings screenshots, a right-aligned heading can select the English first read independent of the filename. Require savings activity evidence before using it. Layout alone cannot identify an institution or account.
+- For matched Maya Credit and Easy Credit screenshots, preserve statement debits on the credit account for wallet drawdowns and credits for repayments. Product names containing “Credit” do not determine direction. Retain explicit user edits and internal transfer matching.
+- Stop after the English read for recognizable complete credit pages. Keep account assignment behind the summary and movement checks. A payment guide or savings fee schedule without dated rows contributes no transactions. Never create a drawdown from a summary alone.
