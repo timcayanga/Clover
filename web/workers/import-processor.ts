@@ -1,3 +1,4 @@
+import {printedWalletTable} from "../lib/printed-ledger-image";
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
 import { goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
@@ -1830,7 +1831,7 @@ const isGcryptoActivityHistoryMetadata = (params: {
 const isVerifiedGcashCompleteLedgerRowSet = (rows: Array<{ rawPayload?: unknown }>) =>
   rows.length > 0 && rows.every(row => {
     const raw = row.rawPayload as Record<string, unknown> | null;
-    return raw?.bank === "GCash" && raw.completeNativeLedger === true && raw.balanceReconciled === true && typeof raw.sourceTimestamp === "string";
+    return raw?.bank === "GCash" && (raw.completeNativeLedger === true || typeof raw.printedWalletClosing==="number") && raw.balanceReconciled === true && typeof raw.sourceTimestamp === "string";
   });
 
 const isVerifiedMaybankIslamicRowSet = (rows: Array<{ rawPayload?: unknown }>) =>
@@ -10005,7 +10006,8 @@ const processImportFileTextImpl = async (
   const mayaPage = imageImport && importMode==="statement" ? mayaLedger(textForParse) : null;
   const needsCard = imageImport && importMode==="statement" && ubHistory(textForParse);
   const goPage = imageImport && importMode==="statement" && goTymePage(text);
-  const needsHeader = !!goPage || needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
+  const walletPage = imageImport && importMode==="statement" && printedWalletTable(text);
+  const needsHeader = walletPage || !!goPage || needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
   const metadata = sanitizeCachedStatementMetadata({
     metadata: detectedMetadata,
     text: textForParse,
@@ -10018,8 +10020,23 @@ const processImportFileTextImpl = async (
     !options.statementMetadataOverride?.institution && !canReuseCachedStatementParse && !importFile.confirmedAt &&
     (!metadata.institution || needsHeader) && textForParse.trim()
       ? await measureImportTiming(importFileId, "statement_siblings", () =>
-          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, goPage ? text : textForParse, new Date(importFile.uploadedAt)))
+          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, goPage || walletPage ? text : textForParse, new Date(importFile.uploadedAt)))
       : null;
+  const walletRows = sibling && "walletRows" in sibling ? sibling.walletRows : null;
+  const selectedWalletMismatch = walletPage && importFile.accountId && !(walletRows && sibling &&
+    await prisma.account.findFirst({
+      where: { id: String(importFile.accountId), workspaceId: String(importFile.workspaceId),
+        accountNumber: sibling.accountNumber, institution: "GCash", type: "wallet", currency: "PHP" },
+      select: { id: true },
+    }));
+  if (walletPage && (!walletRows || selectedWalletMismatch)) {
+    await rawFileReady;
+    if(importFile.accountId || !/\d\d:\d\d [AP]M/i.test(text)) {
+      throw new SourceReviewRequiredError("Clover could not verify this wallet against the printed transactions and balances. Upload the original statement PDF for review.", true);
+    }
+    throw new SourceReviewRequiredError(waitingForHeader);
+  }
+
   if (imageImport && importMode==="statement" && (!metadata.institution || needsHeader) && !checkpointBankName &&
       !options.statementMetadataOverride?.institution && !importFile.accountId && !importFile.confirmedAt &&
       !sibling && (needsHeader || continuationWithoutIdentity(textForParse))) {
@@ -10161,7 +10178,7 @@ const processImportFileTextImpl = async (
     if(!row)throw new SourceReviewRequiredError(waitingForHeader);
     return {...row,confidence:92,rawPayload:{...row.rawPayload,source,verifiedGoTymeClosing:verifiedGo.closing}};
   });
-  const parsedRowsInitial: ReturnType<typeof parseImportText> = goRows ?? trainedNotesRows ?? (canReuseCachedStatementParse
+  const parsedRowsInitial: ReturnType<typeof parseImportText> = walletRows ?? goRows ?? trainedNotesRows ?? (canReuseCachedStatementParse
     ? ((cachedParseRecord?.parsedRows as Array<Record<string, unknown>> | null | undefined) ?? []) as Array<ReturnType<typeof parseImportText>[number]>
     : currentParserRowsForCacheGate.length > 0
       ? currentParserRowsForCacheGate
@@ -10939,7 +10956,7 @@ const processImportFileTextImpl = async (
         })
       : null;
   const shouldRunGenericChallenger =
-    !verifiedGo && !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
+    !walletRows && !verifiedGo && !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
     importMode === "statement" &&
     (fileType === "application/pdf" || imageImport) &&
     Boolean(textForParse.trim()) &&

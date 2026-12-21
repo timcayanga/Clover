@@ -157,6 +157,9 @@ export function statementPageBalance(
     values.every((r) => r?.kind === "unionbank_mobile_screenshot_transaction")
   )
     return null;
+  const walletClosing=values[0]?.printedWalletClosing;
+  if(typeof walletClosing==="number" && Number.isFinite(walletClosing) &&
+    values.every(r=>r?.bank==="GCash" && r.printedWalletClosing===walletClosing && r.balanceReconciled===true)) return walletClosing;
   const goClosing = values[0]?.verifiedGoTymeClosing;
   if (
     typeof goClosing === "number" &&

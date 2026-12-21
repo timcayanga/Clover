@@ -1,3 +1,4 @@
+import { verifiedPrintedWallet } from "../lib/gcash-printed-pages";
 import { completeGoTymeRead, incompletePrintedStatement, looksLikeGoTymePrint, maskedGoSave } from "../lib/gotyme-pages";
 import { greenStatementBanner, mayaSourceDirection, completeMayaTable, mayaFeeSchedule, mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
 import { inferCanonicalImportedAccountProduct } from "../lib/imported-account-identity";
@@ -19,7 +20,28 @@ import { makeImportFileBytesFingerprint } from "../lib/import-file-text.server";
 import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
+function printedWalletTests() {
+  const heading = "Date and Time Description Reference No. Debit Credit Balance";
+  const wallet = "09123456789";
+  const fixture = (offset: number) => Array.from({length: 4}, (_, i) => {
+    const other = "0991111111" + (i + offset);
+    const pair = i % 2 ? wallet+" to "+other : other+" to "+wallet;
+    return `2025-01-01 01:0${offset+i} PM Transfer from ${pair} 100000000000${offset+i} 10.00 ${i%2?"5.00":"15.00"}`;
+  }).join("\n");
+  const start = {id:"one", text:`GCash Transaction History\n2025-01-01 to 2025-01-31\n${heading}\nSTARTING BALANCE 5.00\n${fixture(0)}`};
+  const end = {id:"two",text:`${heading}\n${fixture(4)}\nENDING BALANCE 5.00\nTotal Debit 40.00\nTotal Credit 40.00`};
+  const result = verifiedPrintedWallet(end,[start]);
+  assert.equal(result?.accountNumber,wallet);
+  assert.equal(result?.walletRows.length,4);
+  assert.equal(verifiedPrintedWallet(start,[end])?.walletRows.length,4);
+  assert.equal(verifiedPrintedWallet(end,[]),null);
+  for(const text of [end.text.replace("15.00","15.01"),end.text.replace("40.00","30.00"),end.text.replace(wallet,"09100000000"),end.text.replace("1000000000004","1000000000000")]){
+    assert.equal(verifiedPrintedWallet(start,[{...end,text}]),null);
+  }
+}
+
 function layoutTests() {
+  printedWalletTests();
   const table = "Date Details Credits Debits Running Balance";
   const footer = "All figures are in PHP.\nDocument ID: ABCDEF123456";
   const goHeader = `GoTyme Bank Account

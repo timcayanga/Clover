@@ -1,3 +1,5 @@
+import {printedWalletTable} from "./printed-ledger-image";
+import {verifiedPrintedWallet} from "./gcash-printed-pages";
 import { goTymePage, verifiedGoTymePage } from "./gotyme-pages";
 import {
   savingsActivity,
@@ -156,6 +158,7 @@ function adjacent(a: Description, b: Description) {
 }
 
 export function resolveStatementSiblings(current: Page, others: Page[]) {
+  if (printedWalletTable(current.text)) return verifiedPrintedWallet(current,others);
   if (goTymePage(current.text)) return verifiedGoTymePage(current,others);
   if (mayaCreditActivity(current.text)) {
     const matches = others.flatMap((page) => {
@@ -338,7 +341,7 @@ export async function recentStatementContext(
   if (goPage?.count === 1) return verifiedGoTymePage(current, []);
   const d = describe(current);
   if (
-    (!d.rows.length && !ubHistory(text) && !goPage) ||
+    (!d.rows.length && !ubHistory(text) && !goPage && !printedWalletTable(text)) ||
     !Number.isFinite(uploadedAt.getTime())
   )
     return null;
@@ -358,7 +361,7 @@ export async function recentStatementContext(
   // yield for siblings still reading, never re-run OCR or wait on the model.
   let pages = await load();
   for (const delay of [180, 420, 850]) {
-    if (goPage || !pages.some((p) => p.pending)) break;
+    if (goPage || printedWalletTable(text) || !pages.some((p) => p.pending)) break;
     await new Promise((resolve) => setTimeout(resolve, delay));
     pages = await load();
   }

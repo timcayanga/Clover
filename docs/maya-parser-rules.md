@@ -95,3 +95,5 @@ The encrypted document reader must validate the supplied password against the sa
 
 - For printed Savings screenshots, a broad green top banner above white paper can select full-resolution processing and English OCR first regardless of filename. Require the printed schema, reference, currency columns and consecutive running balances. Retry unclear tables with multilingual OCR. The banner has no authority over bank or account assignment.
 - Preserve the signed source direction during transfer classification, even if another account is still being matched. An explicit user correction has priority. Route standalone fee tables to source review without creating movements.
+
+For printed savings screenshots, a right-aligned heading can select the English first read independent of the filename. Require savings activity evidence before using it. Layout alone cannot identify an institution or account.
