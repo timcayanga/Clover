@@ -1198,11 +1198,6 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     : null;
   const firstPreview = focusedPreview ?? await normalizeFullFrame();
   let firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
-  if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
-    firstOptical = await readLocalReceiptImage(opticalPreview);
-    const recovered = await verifiedPurchase(firstOptical, opticalPreview);
-    if (recovered) return recovered;
-  }
   // A focused crop cannot exclude contrary evidence elsewhere in the file.
   if (!focusedPreview) {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
@@ -1216,6 +1211,11 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
         (mayaCreditActivity(firstPassText) && /^\d+\/\d+\/\d+\s+\d+\s+.+[\d,]+\.\d\d\)?$/m.test(firstPassText)) ||
         (/Your Total Maya (?:Easy )?Credit Statement Summary/i.test(firstPassText) &&
           /Account\s+\d{4}-\d{4}-\d{4}/i.test(firstPassText) && /TOTAL AMOUNT DUE\s+PHP\s*[\d,]+\.\d\d/i.test(firstPassText))) return firstPassText;
+    if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
+      firstOptical = await readLocalReceiptImage(opticalPreview);
+      const recovered = await verifiedPurchase(firstOptical, opticalPreview);
+      if (recovered) return recovered;
+    }
     // Maya Wallet uses inverse date pills and low-contrast action text.
     // Only use the alternate read when the wallet layout is confirmed.
     if (
