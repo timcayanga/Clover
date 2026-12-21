@@ -293,3 +293,12 @@ export function maskedGoSave(text: string) {
     !/Account Number:\s*\d{12}\b/i.test(text)
   );
 }
+
+// After the alternate read, a collapsed table needs a clearer source.
+// A missing account header cannot repair missing amount columns.
+export function brokenGoTymeColumns(text: string) {
+  if (!goTymePage(text)) return false;
+  const rows = text.split("\n").filter(line => /^\s*\d\d?-\d\d-\d{4}\b/.test(line));
+  const intact = rows.filter(line => /\s[\d,.]+\s+[\d,.]+\s+[\d,.n]+\s*$/.test(line));
+  return rows.length >= 8 && intact.length * 2 < rows.length;
+}

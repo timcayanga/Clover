@@ -1,3 +1,4 @@
+import { recoverGoTymeCell } from "./gotyme-row-recovery";
 import {printHint, ledgerContrast, printedWalletTable} from "./printed-ledger-image";
 import { availableParallelism, totalmem } from "node:os";
 import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
@@ -508,11 +509,13 @@ const loadCanvasModule = async (): Promise<CanvasModule | null> => {
   }
 };
 
-// Keep the ordinary two-reader cap. Only schedule an additional printed
-// table on hosts with spare cores and memory. All routes share the same pool.
+// Extra readers are lazy and reserved for printed tables. A serverless
+// process may see host memory, so honor its allocation as a ceiling too.
 const ordinaryOcrCapacity = createImportReaderCapacity(2);
-const slotCount = availableParallelism() >= 4 && totalmem() >= 4 * 1024 ** 3 &&
-  Number(process.env.AWS_LAMBDA_FUNCTION_MEMORY_SIZE ?? Infinity) >= 4096 ? 3 : 2;
+const readerMemoryMiB = Math.min(totalmem() / 1024 ** 2,
+  Number(process.env.AWS_LAMBDA_FUNCTION_MEMORY_SIZE ?? Infinity));
+const slotCount = availableParallelism() >= 8 && readerMemoryMiB >= 8192 ? 4
+  : availableParallelism() >= 4 && readerMemoryMiB >= 4096 ? 3 : 2;
 const runWithOcrCapacity = createImportReaderCapacity(slotCount);
 type OcrSlot = { busy: boolean; worker?: OcrWorker; language?: string; pageSegMode?: string };
 const ocrSlots: OcrSlot[] = Array.from({length:slotCount},()=>({busy:false}));
@@ -1233,6 +1236,12 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   if (fastTable && (greenTable
       ? !completeMayaTable(firstPassText) && !mayaFeeSchedule(firstPassText)
       : !completeGoTymeRead(firstPassText) && !maskedGoSave(firstPassText) && !incompletePrintedStatement(firstPassText))) {
+    if (printed && !greenTable && !hint && goTymePage(firstPassText)) {
+      const repaired = await recoverGoTymeCell(firstPassText, printed, bytes =>
+        measureImportReader("printed_amount_region", () => extractTextFromImageBufferWithOcr(bytes, "6", "eng", true))
+      ).catch(() => null);
+      if (repaired) return repaired;
+    }
     firstPassText = await extractTextFromImageBufferWithOcr(hint==="blue" ? (await normalizeFullFrame()).buffer : firstPreview.buffer);
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;

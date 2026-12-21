@@ -1,6 +1,6 @@
 import {printedWalletTable} from "../lib/printed-ledger-image";
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
-import { goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
+import { brokenGoTymeColumns, goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
 import { parseGoTymeTransactionBlock } from "../lib/import-parser";
 import { mayaCreditGuide, mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
@@ -9516,6 +9516,9 @@ const processImportFileTextImpl = async (
   }
   if (imageImport && importMode === "statement" && mayaFeeSchedule(text)) {
     throw new SourceReviewRequiredError("This page lists Maya fees. Upload the transaction pages from the statement instead.", true);
+  }
+  if (imageImport && importMode === "statement" && brokenGoTymeColumns(text)) {
+    throw new SourceReviewRequiredError("Clover could not match the credits, debits and running balances on this page. Upload the original PDF or a clearer screenshot with all columns visible.", true);
   }
   if (imageImport && importMode === "statement" && incompletePrintedStatement(text)) {
     throw new SourceReviewRequiredError("The statement page count is cut off. Upload the original PDF or complete pages so Clover can verify the totals.", true);

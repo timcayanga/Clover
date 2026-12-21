@@ -63,3 +63,9 @@ This document captures the GoTyme parsing rules learned from the synthetic train
 - A credit for Go Rewards points redemption is incoming money. Preserve the printed statement closing balance on continuation pages.
 
 For printed GoTyme screenshots the cyan footer and upper logo can select English OCR first. They never identify an account. Fall back to the multilingual reader for an unrecognized header or damaged numeric columns. A masked Go Save account without a matching selection and a clipped page count require review. Retain ordinary OCR capacity for other imports. Only hosts with at least four available cores and sufficient memory may use a third slot for printed ledgers.
+
+## Localized amount recovery
+
+For an otherwise intact printed table with one damaged movement, locate a unique equally spaced row grid. Re-read only that row's numeric columns from the source image. Require the same running balance and zero column and a signed amount matching the change from the preceding balance. Preserve the original image and continue the full document checks. If the region cannot be verified, use the ordinary alternate read. When most of at least eight dated rows still lack complete columns, request a clearer source instead of an account header.
+
+On hosts with at least eight available processors and 8 GiB of available allocation, allow a fourth printed-table OCR reader. Keep smaller hosts at their existing caps and keep the ordinary two-reader limit.

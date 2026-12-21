@@ -1,5 +1,6 @@
 import { verifiedPrintedWallet } from "../lib/gcash-printed-pages";
-import { completeGoTymeRead, incompletePrintedStatement, looksLikeGoTymePrint, maskedGoSave } from "../lib/gotyme-pages";
+import { recoverGoTymeCell } from "../lib/gotyme-row-recovery";
+import { brokenGoTymeColumns, completeGoTymeRead, incompletePrintedStatement, looksLikeGoTymePrint, maskedGoSave } from "../lib/gotyme-pages";
 import { greenStatementBanner, mayaCreditGuide, mayaCreditPage, mayaSourceDirection, completeMayaTable, mayaFeeSchedule, mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
 import { inferCanonicalImportedAccountProduct } from "../lib/imported-account-identity";
 import { overlappingGCryptoTradeIndices } from "../lib/gcrypto-screenshot-overlap";
@@ -395,7 +396,32 @@ Date    Check No. Ref. No.   Description    Debit Credit Balance
   );
   assert.equal(ledgerEvidence({ line: "01 Nov 2026 Cash In 100.00" }), null);
 }
+async function printedMovementTests() {
+  const width = 1000, height = 1400;
+  const data = Buffer.alloc(width * height * 3, 255);
+  for (let row = 0; row < 5; row++) {
+    for (let y = 400 + row * 36; y < 410 + row * 36; y++) {
+      const offset = (width * y + 715) * 3;
+      data.fill(0, offset, offset + 60);
+    }
+  }
+  const header = "GoTyme Bank Account\nAccount Number: 123456789012\nDate Details Credits Debits Running Balance";
+  const footer = "All figures are in PHP.\nDocument ID: ABCDEF123456\nPage 1 of 2";
+  const rows = ["10.00","20.00","30.00","40.00","50.00"].map((amount,i) =>
+    `01-02-2025 Deposit ${i===2 ? "10m" : "10.00"} 0.00 ${amount}`);
+  const input = [header,...rows,footer].join("\n");
+  const recover = (cells: string) => recoverGoTymeCell(input,{data,width,height},async () => cells);
+  assert.equal(await recover("10.00 0.00 30.00"),input.replace("10m","10.00"));
+  assert.equal(await recover("10.00 0.00 31.00"),null);
+  assert.equal(await recover("11.00 0.00 30.00"),null);
+  assert.equal(await recover("0.00 10.00 30.00"),null);
+  data.fill(255);
+  assert.equal(await recover("10.00 0.00 30.00"),null);
+  assert(!brokenGoTymeColumns(input));
+  assert(brokenGoTymeColumns([header,...Array(9).fill("01-02-2025 Deposit 10.00"),footer].join("\n")));
+}
 async function test() {
+  await printedMovementTests();
   layoutTests();
   assert.match(
     process.env.DATABASE_URL!,
