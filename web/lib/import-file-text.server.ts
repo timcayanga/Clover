@@ -1211,12 +1211,17 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
     ? await normalizeImportedImageBytes(params.sourceBytes, params.fileType, params.fileName, params.importMode, "text-region", region)
     : null;
   const firstPreview = focusedPreview ?? await normalizeFullFrame();
-  const fastTable = !focusedPreview && params.importMode === "statement" && frame && looksLikeGoTymePrint(frame);
-  const english = fastTable ? await extractTextFromImageBufferWithOcr(firstPreview.buffer,"6","eng",true) : "";
-  let firstPassText = fastTable && (completeGoTymeRead(english) || maskedGoSave(english) || incompletePrintedStatement(english)) ? english :
-    await extractTextFromImageBufferWithOcr(firstPreview.buffer);
+  const fastTable = Boolean(!focusedPreview && params.importMode === "statement" && frame && looksLikeGoTymePrint(frame));
+  let firstPassText = await extractTextFromImageBufferWithOcr(
+    firstPreview.buffer, "6", fastTable ? "eng" : "eng+kor", fastTable
+  );
   // A focused crop cannot exclude contrary evidence elsewhere in the file.
   if (!focusedPreview) {
+    const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
+    if (rejection) throw rejection;
+  }
+  if (fastTable && !completeGoTymeRead(firstPassText) && !maskedGoSave(firstPassText) && !incompletePrintedStatement(firstPassText)) {
+    firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
