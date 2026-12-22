@@ -1,17 +1,28 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function ReferralCheckoutField({
+  disabled = false,
   value,
   onChange,
   provider,
   planId,
 }: {
+  disabled?: boolean;
   value: string;
   onChange: (value: string) => void;
   provider: "paypal" | "paddle";
   planId: string;
 }) {
+  const checkRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setTerms("");
+    setChecking(false);
+    return () => {
+      checkRef.current?.abort();
+      checkRef.current = null;
+    };
+  }, [value, provider, planId]);
   const [terms, setTerms] = useState("");
   const [checking, setChecking] = useState(false);
   useEffect(() => {
@@ -24,6 +35,7 @@ export function ReferralCheckoutField({
         Referral code (optional)
         <input
           style={{ minHeight: 44, maxWidth: "100%" }}
+          disabled={disabled}
           value={value}
           maxLength={64}
           autoCapitalize="characters"
@@ -41,14 +53,21 @@ export function ReferralCheckoutField({
       {value && (
         <button
           type="button"
-          disabled={checking}
+          disabled={disabled || checking}
           style={{ minHeight: 44 }}
           onClick={() => {
+            if (checkRef.current) return;
+            const controller = new AbortController();
+            checkRef.current = controller;
             setChecking(true);
-            void prepareCheckout(provider, planId, value)
-              .then((r) => setTerms(`Code is eligible. ${r.terms}`))
-              .catch((e) => setTerms(e.message))
-              .finally(() => setChecking(false));
+            void prepareCheckout(provider, planId, value, controller.signal)
+              .then((r) => !controller.signal.aborted && setTerms(`Code is eligible. ${r.terms}`))
+              .catch((e) => !controller.signal.aborted && setTerms(e.message))
+              .finally(() => {
+                if (checkRef.current !== controller) return;
+                checkRef.current = null;
+                setChecking(false);
+              });
           }}
         >
           Check code & view terms
@@ -67,9 +86,11 @@ export async function prepareCheckout(
   provider: "paypal" | "paddle",
   planId: string,
   code: string,
+  signal?: AbortSignal,
 ) {
   const response = await fetch("/api/billing/referral-checkout", {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider, planId, code }),
   });

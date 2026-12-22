@@ -93,6 +93,9 @@
     "decode-uri-component": "0.5.1",
     "viem": {
       "ws": "8.23.1"
+    },
+    "simple-plist": {
+      "plist": "5.0.1"
     }
   },
   "engines": {
