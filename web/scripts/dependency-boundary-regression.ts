@@ -23,7 +23,7 @@ assert.ok(
 );
 assert.equal(
   manifest.overrides?.mysql2,
-  "3.24.3",
+  "3.27.0",
   "Prisma's transitive MySQL driver must remain pinned to the audited release until Prisma ships an equivalent patch."
 );
 
