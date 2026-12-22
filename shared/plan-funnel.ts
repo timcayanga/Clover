@@ -22,7 +22,7 @@ export function planFunnelProperties(entry: PlanEntryPoint, interval: unknown, c
 export type CheckoutPreparationReason =
   | "plan_unavailable" | "plan_status_unavailable" | "ownership_conflict" | "store_identity_failed"
   | "customer_info_failed" | "owner_verification_failed" | "plan_out_of_sync" | "original_store_required"
-  | "store_change_unavailable" | "provider_sdk_unavailable" | "checkout_session_failed" | "provider_handoff_failed";
+  | "store_change_unavailable" | "provider_sdk_unavailable" | "checkout_session_failed" | "provider_handoff_failed" | "user_canceled";
 
 export function beginCheckoutPreparation(capture: TelemetrySink, context: TelemetryProperties) {
   const checkout_preparation_id = newTelemetryId();
@@ -38,7 +38,7 @@ export function beginCheckoutPreparation(capture: TelemetrySink, context: Teleme
       capture("checkout_prepare_finished", {
         ...properties,
         checkout_attempt_id: checkoutAttemptId,
-        preparation_outcome: reason ? "blocked" : "ready",
+        preparation_outcome: reason === "user_canceled" ? "canceled" : reason ? "blocked" : "ready",
         preparation_reason: reason,
         duration_ms: Math.max(0, Date.now() - started),
       });

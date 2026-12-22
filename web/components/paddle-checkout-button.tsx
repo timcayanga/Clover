@@ -27,7 +27,7 @@ type PaddleInstance = {
       customData: Record<string, string>;
       settings?: {
         displayMode: "overlay";
-        theme: "light";
+        theme: "light" | "dark";
         locale: "en";
       };
     }) => void;
@@ -56,6 +56,7 @@ type PaddleCheckoutButtonProps = {
   label?: string;
   entryPoint?: PlanEntryPoint;
   displayedCurrency?: string;
+  displayPrice?: string;
 };
 
 export function PaddleCheckoutButton({
@@ -71,6 +72,7 @@ export function PaddleCheckoutButton({
   onCompleted, onCancelled, label,
   entryPoint = "settings",
   displayedCurrency,
+  displayPrice,
 }: PaddleCheckoutButtonProps) {
   const callbacks = useRef({ onCompleted, onCancelled });
   callbacks.current = { onCompleted, onCancelled };
@@ -137,8 +139,25 @@ export function PaddleCheckoutButton({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientToken, environment, planTier]);
 
+  const pendingRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setPreparing(false);
+    return () => {
+      pendingRef.current?.abort();
+      pendingRef.current = null;
+    };
+  }, [customerId, priceId, clientToken, environment]);
+
+  const cancelPreparation = () => {
+    pendingRef.current?.abort();
+    pendingRef.current = null;
+    setPreparing(false);
+    setMessage(null);
+    checkoutDialogRef.current?.close();
+  };
+
   const openCheckout = async () => {
-    if (preparing) return;
+    if (pendingRef.current || checkoutActiveRef.current) return;
     const selection = {
       ...planFunnelProperties(entryPoint, interval, displayedCurrency, planTier),
       billing_provider: "paddle",
@@ -162,12 +181,16 @@ export function PaddleCheckoutButton({
     });
     setMessage(null);
 
+    const controller = new AbortController();
+    pendingRef.current = controller;
+    controller.signal.addEventListener("abort", () => preparation.finish("user_canceled"), { once: true });
     setPreparing(true);
     let step: CheckoutPreparationReason = "provider_sdk_unavailable";
     try {
       initialize();
       step = "checkout_session_failed";
-      const checkout = await prepareCheckout("paddle", priceId, referralCode);
+      const checkout = await prepareCheckout("paddle", priceId, referralCode, controller.signal);
+      if (controller.signal.aborted) return;
       checkoutAttemptRef.current = checkout.checkoutId;
       checkoutActiveRef.current = true;
       checkoutDialogRef.current?.close();
@@ -183,7 +206,7 @@ export function PaddleCheckoutButton({
         },
         settings: {
           displayMode: "overlay",
-          theme: "light",
+          theme: typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light",
           locale: "en",
         },
       });
@@ -192,21 +215,28 @@ export function PaddleCheckoutButton({
         ...selection, checkout_attempt_id: checkout.checkoutId, checkout_preparation_id: preparation.id,
       });
     } catch(error) {
+      if (controller.signal.aborted) return;
       preparation.finish(step, checkoutAttemptRef.current ?? undefined);
       checkoutAttemptRef.current = null;
       checkoutActiveRef.current = false;
       setMessage(error instanceof Error ? error.message : "Unable to prepare checkout.");
     }
-    finally { setPreparing(false); }
+    finally {
+      if (pendingRef.current === controller) {
+        pendingRef.current = null;
+        setPreparing(false);
+      }
+    }
   };
 
   return (
     <div className={className}>
-      <dialog ref={checkoutDialogRef} className="clover-checkout-dialog" aria-label="Checkout">
-        <h2>Subscribe to {planTier === "premium" ? "Pro" : "Plus"}</h2>
-        <p>Review the final price and currency in secure checkout before paying.</p>
-        <ReferralCheckoutField value={referralCode} onChange={setReferralCode} provider="paddle" planId={priceId} />
-        <div className="settings-plan-management__actions"><button type="button" className="button button-primary" disabled={preparing} onClick={() => void openCheckout()}>{preparing ? "Preparing…" : "Continue to payment"}</button><button type="button" className="button button-secondary" onClick={() => checkoutDialogRef.current?.close()}>Back</button></div>
+      <dialog onCancel={cancelPreparation} ref={checkoutDialogRef} className="clover-checkout-dialog" aria-label="Checkout">
+        <h2 style={{ borderInlineStart: `5px solid ${planTier === "premium" ? "#03a8c0" : "#50d8b5"}`, paddingInlineStart: 10 }}>Subscribe to {planTier === "premium" ? "Pro" : "Plus"}</h2>
+        <p>{displayPrice && <strong>{displayPrice} · </strong>}{interval === "annual" ? "Billed yearly" : "Billed monthly"}</p>
+        <p>Renews until canceled. Check the final price before paying.</p>
+        <ReferralCheckoutField disabled={preparing} value={referralCode} onChange={setReferralCode} provider="paddle" planId={priceId} />
+        <div className="settings-plan-management__actions"><button type="button" className="button button-primary" disabled={preparing} onClick={() => void openCheckout()}>{preparing ? "Preparing…" : "Continue to payment"}</button><button type="button" className="button button-secondary" onClick={cancelPreparation}>Cancel</button></div>
         {message ? <p role="status">{message}</p> : null}
       </dialog>
       <Script
@@ -216,7 +246,7 @@ export function PaddleCheckoutButton({
       <button
         type="button"
         className="button-primary settings-plan-card__paddle-button"
-        onClick={() => checkoutDialogRef.current?.showModal()}
+        onClick={() => { setMessage(null); checkoutDialogRef.current?.showModal(); }}
         disabled={preparing}
       >
         {preparing ? "Preparing checkout…" : label ?? `Subscribe to ${planTier === "premium" ? "Pro" : "Plus"}`}

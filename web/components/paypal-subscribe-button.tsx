@@ -44,6 +44,7 @@ type PayPalSubscribeButtonProps = {
   onStart?: () => void;
   entryPoint?: PlanEntryPoint;
   displayedCurrency?: string;
+  displayPrice?: string;
   interval?: "monthly" | "annual";
   onApproved?: () => void;
   onCancelled?: () => void;
@@ -61,6 +62,7 @@ export function PayPalSubscribeButton({
   onStart,
   entryPoint = "settings",
   displayedCurrency,
+  displayPrice,
   interval,
   onApproved,
   onCancelled,
@@ -71,6 +73,12 @@ export function PayPalSubscribeButton({
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const checkoutAttemptRef = useRef<string | null>(null);
   const checkoutDialogRef = useRef<HTMLDialogElement>(null);
+  const sessionRef = useRef<AbortController | null>(null);
+  const closeDialog = () => {
+    sessionRef.current?.abort();
+    setCheckoutOpen(false);
+    checkoutDialogRef.current?.close();
+  };
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<{ close?: () => void } | null>(null);
   const [scriptReady, setScriptReady] = useState(false);
@@ -118,7 +126,9 @@ export function PayPalSubscribeButton({
       return;
     }
 
-    let cancelled = false;
+    const session = new AbortController();
+    sessionRef.current = session;
+    const { signal } = session;
     setMessage(null);
 
     const mount = async () => {
@@ -151,6 +161,7 @@ export function PayPalSubscribeButton({
           height: fundingSource === "card" ? 40 : 45,
         },
         createSubscription: async (_data, actions) => {
+          signal.throwIfAborted();
           callbacks.current.onStart?.();
           capturePostHogClientEvent("billing_started", {
             billing_action: "create_subscription",
@@ -165,12 +176,14 @@ export function PayPalSubscribeButton({
           const preparation = beginCheckoutPreparation(capturePostHogClientEvent, selection);
           let step: CheckoutPreparationReason = "checkout_session_failed";
           try {
-            const checkout = await prepareCheckout("paypal", planId, referralCode);
+            const checkout = await prepareCheckout("paypal", planId, referralCode, signal);
+            signal.throwIfAborted();
             step = "provider_handoff_failed";
             const subscriptionId = await actions.subscription.create({
               plan_id: planId,
               custom_id: checkout.checkoutId,
             });
+            signal.throwIfAborted();
             checkoutAttemptRef.current = checkout.checkoutId;
             preparation.finish(undefined, checkout.checkoutId);
             capturePostHogClientEvent("checkout_started", {
@@ -178,12 +191,12 @@ export function PayPalSubscribeButton({
             });
             return subscriptionId;
           } catch (error) {
-            preparation.finish(step);
+            preparation.finish(signal.aborted ? "user_canceled" : step);
             throw error;
           }
         },
         onApprove: async () => {
-          if (cancelled) {
+          if (signal.aborted) {
             return;
           }
 
@@ -194,7 +207,7 @@ export function PayPalSubscribeButton({
           callbacks.current.onApproved?.();
         },
         onCancel: () => {
-          if (cancelled) {
+          if (signal.aborted) {
             return;
           }
 
@@ -205,7 +218,7 @@ export function PayPalSubscribeButton({
           callbacks.current.onCancelled?.();
         },
         onError: (error) => {
-          if (cancelled) {
+          if (signal.aborted) {
             return;
           }
 
@@ -221,7 +234,7 @@ export function PayPalSubscribeButton({
     };
 
     void mount().catch(() => {
-      if (cancelled) return;
+      if (signal.aborted) return;
       beginCheckoutPreparation(capturePostHogClientEvent, {
         ...planFunnelProperties(entryPoint, interval, displayedCurrency, "pro"),
         billing_provider: "paypal",
@@ -231,7 +244,8 @@ export function PayPalSubscribeButton({
     });
 
     return () => {
-      cancelled = true;
+      session.abort();
+      if (sessionRef.current === session) sessionRef.current = null;
       try {
         instanceRef.current?.close?.();
       } catch {
@@ -247,7 +261,8 @@ export function PayPalSubscribeButton({
   return (
     <div className={className}>
       <button type="button" className="button button-primary" disabled={disabled} onClick={() => {checkoutDialogRef.current?.showModal();setCheckoutOpen(true);}}>{label}</button>
-      <dialog ref={checkoutDialogRef} onClose={() => setCheckoutOpen(false)} className="clover-checkout-dialog" aria-label="PayPal checkout"><h2>Subscribe to Plus</h2>
+      <dialog ref={checkoutDialogRef} onCancel={closeDialog} className="clover-checkout-dialog" aria-label="PayPal checkout"><h2 style={{ borderInlineStart: "5px solid #50d8b5", paddingInlineStart: 10 }}>Subscribe to Plus</h2>
+      {interval && <p>{displayPrice && <strong>{displayPrice} · </strong>}{interval === "annual" ? "Billed yearly" : "Billed monthly"}</p>}
       <ReferralCheckoutField value={referralCode} onChange={setReferralCode} provider="paypal" planId={planId} />
       <Script
         src={scriptSrc}
@@ -257,10 +272,11 @@ export function PayPalSubscribeButton({
         onError={() => setScriptFailed(true)}
       />
       <div ref={containerRef} aria-live="polite" />
-      <button type="button" className="button button-secondary" onClick={() => checkoutDialogRef.current?.close()}>Back</button>
-      </dialog>
-      {message ? <p className="billing-helper">{message}</p> : null}
+      <button type="button" className="button button-secondary" onClick={closeDialog}>Cancel</button>
+      {message ? <p role="status">{message}</p> : null}
       {!scriptReady && !scriptFailed ? <p className="billing-helper">Loading PayPal checkout...</p> : null}
+      </dialog>
+      {!checkoutOpen && message ? <p className="billing-helper">{message}</p> : null}
       {disabled ? <p className="billing-helper">{disabledMessage}</p> : null}
     </div>
   );

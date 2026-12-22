@@ -19,17 +19,29 @@ async function offerChecks(){
  const funnel={planFunnelProperties:(entry,period,currency,tier)=>({entry_point:entry,billing_interval:period,displayed_currency:currency,selected_plan:tier})};
  const {OnboardingPlanOffers}=load('components/onboarding-plan-offers.tsx',{'react':h.h,'react/jsx-runtime':jsx,'./paddle-checkout-button':{PaddleCheckoutButton:'Paddle'},'./paypal-subscribe-button':{PayPalSubscribeButton:'PayPal'},'./posthog-analytics':{capturePostHogClientEvent:(...e)=>events.push(e)},'../../shared/plan-catalog':catalog,'../../shared/onboarding-upgrade':rules,'../../shared/plan-funnel':funnel,'./plan-card-surface.module.css':styles,'./onboarding-plan-offers.module.css':styles},{fetch:fakeFetch,document:{visibilityState:'visible'},window:{addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n)},setTimeout:(fn,delay)=>{const id=++timerId;timers.set(id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id)});
  const render=()=>h.render(()=>OnboardingPlanOffers({customerId:'fixture',email:'qa@example.invalid',paddleClientToken:'public-fixture',paddleEnvironment:'sandbox',paypalClientId:null,paypalBuyerCountry:null,pending,onPending:()=>{pending=true;},onVerified:t=>verified.push(t)}));
- render();await flush();let t=render();let buttons=nodes(t).filter(n=>n.type==='Paddle');assert.deepEqual(buttons.map(b=>b.props.priceId),['plus-month','pro-month']);assert.deepEqual(buttons.map(b=>b.props.planTier),['pro','premium']);buttons[0].props.onCancelled();t=render();assert(text(t).includes('Checkout closed'));assert.equal(pending,false);assert.equal(verified.length,0);
+ render();await flush();let t=render();let buttons=nodes(t).filter(n=>n.type==='Paddle');assert.deepEqual(buttons.map(b=>b.props.priceId),['plus-year','pro-year']);
+ nodes(t).find(n=>n.type==='button'&&text(n)==='Monthly').props.onClick();t=render();
+ buttons=nodes(t).filter(n=>n.type==='Paddle');assert.deepEqual(buttons.map(b=>b.props.priceId),['plus-month','pro-month']);assert.deepEqual(buttons.map(b=>b.props.planTier),['pro','premium']);buttons[0].props.onCancelled();t=render();assert(text(t).includes('Checkout closed'));assert.equal(pending,false);assert.equal(verified.length,0);
  buttons=nodes(t).filter(n=>n.type==='Paddle');buttons[1].props.onCompleted();render();await flush();t=render();assert.equal(verified.length,0,'Provider completion cannot grant paid access');assert(nodes(t).find(n=>n.type==='fieldset').props.disabled);assert(timers.size);tier='premium';const [id,timer]=timers.entries().next().value;assert.equal(timer.delay,2500);timers.delete(id);await timer.fn();await flush();render();assert.equal(verified.at(-1),'premium');h.stop();assert.equal(timers.size,0);assert.equal(listeners.size,0);assert(events.some(e=>e[0]==='plan_viewed'));
  console.log('PASS actual web offer hooks: tier/product/price mapping, cancellation, server-verified delayed access, duplicate-purchase blocking, bounded polling and cleanup.');
 }
 async function paddleChecks(){
- const h=hooks(),listeners=new Map(),outcomes=[],calls=[];let sdkCallback;
+ const h=hooks(),listeners=new Map(),outcomes=[],calls=[];let sdkCallback, resolvePreparation; let delay=false, starts=0;
  const window={Paddle:{Environment:{set(){}},Initialize:({eventCallback})=>sdkCallback=eventCallback,Checkout:{open:options=>calls.push(options)}},addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n),dispatchEvent:event=>listeners.get(event.type)?.(event)};
  const funnel={planFunnelProperties:()=>({entry_point:'onboarding'}),beginCheckoutPreparation:()=>({id:'prep',finish(){}})};
- const {PaddleCheckoutButton}=load('components/paddle-checkout-button.tsx',{'react':h.h,'react/jsx-runtime':jsx,'next/script':{default:'Script'},'./referral-checkout-field':{ReferralCheckoutField:'Referral',prepareCheckout:async()=>({checkoutId:'attempt'})},'../../shared/plan-funnel':funnel,'@/components/posthog-analytics':{capturePostHogClientEvent:(...e)=>outcomes.push(e)}},{window,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail;}}});
+ const {PaddleCheckoutButton}=load('components/paddle-checkout-button.tsx',{'react':h.h,'react/jsx-runtime':jsx,'next/script':{default:'Script'},'./referral-checkout-field':{ReferralCheckoutField:'Referral',prepareCheckout:async()=>{starts++;return delay?new Promise(resolve=>resolvePreparation=resolve):{checkoutId:'attempt'};}},'../../shared/plan-funnel':funnel,'@/components/posthog-analytics':{capturePostHogClientEvent:(...e)=>outcomes.push(e)}},{window,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail;}}});
  let completed=0,canceled=0;const render=()=>h.render(()=>PaddleCheckoutButton({clientToken:'fixture',environment:'sandbox',priceId:'pro-month',planTier:'premium',customerId:'fixture',customerEmail:'qa@example.invalid',interval:'monthly',entryPoint:'onboarding',onCompleted:()=>completed++,onCancelled:()=>canceled++}));
- let t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();assert.equal(calls[0].items[0].priceId,'pro-month');sdkCallback({name:'checkout.closed'});render();assert.equal(canceled,1);assert.equal(completed,0);
+ let t=render();
+ delay=true;
+ const proceed=()=>nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();
+ proceed();
+ nodes(t).find(n=>['Back','Cancel'].includes(text(n))&&n.type==='button').props.onClick();
+ resolvePreparation({checkoutId:'stale'});await flush();
+ assert.equal(calls.length,0,'Late response opened checkout after cancellation');
+ t=render();proceed();proceed();assert.equal(starts,2,'Double tap started a duplicate checkout');
+ nodes(t).find(n=>n.type==='dialog').props.onCancel();
+ resolvePreparation({checkoutId:'escaped'});await flush();assert.equal(calls.length,0);
+ delay=false;t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();assert.equal(calls[0].items[0].priceId,'pro-month');sdkCallback({name:'checkout.closed'});render();assert.equal(canceled,1);assert.equal(completed,0);
  t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();sdkCallback({name:'checkout.completed'});sdkCallback({name:'checkout.closed'});render();assert.equal(completed,1);assert.equal(canceled,1,'Completion followed by close must not be reported as cancellation');h.stop();assert.equal(listeners.size,0);
  console.log('PASS actual Paddle callbacks: correct Pro product, cancellation return, one completion callback and no false cancellation after completion.');
 }
@@ -82,7 +94,12 @@ async function paypalChecks(){
  const {PayPalSubscribeButton}=load('components/paypal-subscribe-button.tsx',{'react':h.h,'react/jsx-runtime':jsx,'next/script':{default:'Script'},'./referral-checkout-field':{ReferralCheckoutField:'Referral',prepareCheckout:async()=>({checkoutId:'attempt'})},'../../shared/plan-funnel':funnel,'@/components/posthog-analytics':{capturePostHogClientEvent(){}}},{window,URLSearchParams});
  const render=()=>h.render(()=>PayPalSubscribeButton({clientId:'fixture',planId:'plus-month',customId:'fixture',entryPoint:'onboarding',onApproved:()=>completed++,onCancelled:()=>canceled++,onStart(){}}));
  let t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Subscribe').props.onClick();render();await flush();render();assert.equal(renders,1);assert.equal(closed,0,'Changing callback identities must not close the active payment renderer');
- let created;await config.createSubscription(null,{subscription:{create:async payload=>{created=payload;return 'subscription';}}});assert.equal(created.plan_id,'plus-month');config.onCancel();render();assert.equal(canceled,1);assert.equal(completed,0);
+ let created;
+ const stale=config.createSubscription(null,{subscription:{create:async()=>{created=true;}}});
+ nodes(render()).find(n=>n.type==='dialog').props.onCancel();render();
+ await assert.rejects(stale);assert.equal(created,undefined,'Closed PayPal dialog reached subscription creation');
+ t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Subscribe').props.onClick();render();await flush();
+ await config.createSubscription(null,{subscription:{create:async payload=>{created=payload;return 'subscription';}}});assert.equal(created.plan_id,'plus-month');config.onCancel();render();assert.equal(canceled,1);assert.equal(completed,0);
  t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Subscribe').props.onClick();render();await flush();await config.onApprove();render();assert.equal(completed,1);h.stop();
  console.log('PASS actual PayPal renderer: stable callbacks, correct product, cancellation and completion return.');
 }

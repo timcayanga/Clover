@@ -78,10 +78,10 @@
     "check": "Reviewed the mobile and desktop first-action frames. Terms now go directly to setup. Reviewed contextual bank access, currency controls, responsive upload options and skip in the Figma reference. Direct terms-to-setup and server-verified bank handoff exercised in the component fixture. Hosted checkout and live financial records were outside this visual check."
   },
   "web/components/onboarding-plan-offers.tsx": {
-    "digest": "f5dc708a54648929cf8530f7df0f957deb4a79f483bdcedfddae53edf470c422",
-    "frame": "https://www.figma.com/design/eMYZz1h88TR3Vv40WAV6Mz/?node-id=23-237",
-    "matchesDesign": true,
-    "check": "Reviewed the setup and linked bank upgrade references. The existing offer presentation stays in the bank path and its copy describes user-triggered sync. Verified the actual offer hooks and Paddle and PayPal callbacks with fixtures. Provider-hosted UI was outside this visual check."
+    "digest": "85e2428cd65145a37469779c736ef978f36acf59ddbf89de99aa0a3d8350f51b",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=5-280645",
+    "check": "Annual first and manual bank sync copy. Both tier IDs and monthly switching tested with simulated offers. Existing two-card layout retained. Scope limited to the named behavior. Chromium checkout fixtures at 320, 375, 768 and 1440 in both themes, mocked SDKs. Existing web dialogs retained. No live purchase or native visual parity claim.",
+    "matchesDesign": true
   },
   "web/public/favicon.svg": {
     "check": "Compared the approved Raised Glass preview and small-favicon samples with the source artwork and the Branding logo reference. The browser favicon retains the four-leaf silhouette with flat white and mint fills. Installed web icons retain the glass finish with a safe inset for maskable rendering.",
@@ -450,10 +450,10 @@
     "check": "Compared source changes with the revised Finverse light and dark desktop and compact design. Link eligibility, provider handoff, recovery actions and error-code presentation. Real provider sign-in and a paid checkout are outside the automated regression."
   },
   "web/components/settings-plan-panel.tsx": {
-    "digest": "ef36c741bf2b2b4ddc08e326636bd550d8256d4b58cdbb7f6b3aa6a2d746fb10",
-    "frame": "https://www.figma.com/design/FNnCmCj90szZAnZ6twMPCy/?node-id=2548-68189",
-    "ownerRequest": "if i click on a bank, then i should be immediately led to the Finverse screen rather than an intermediary Clover screen",
-    "check": "Compared source changes with the revised Finverse light and dark desktop and compact design. Link eligibility, provider handoff, recovery actions and error-code presentation. Real provider sign-in and a paid checkout are outside the automated regression."
+    "digest": "4134851c23211e8a21150464e94f99917c3c654b7202f2e6f3ae91741e7660a9",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=5-292330",
+    "check": "Compared the billing interval and price binding for new subscriptions in source. Verified provider currency takes precedence over the illustrative local price. Settings shell and existing subscribers not visually retested. Scope limited to the named behavior. Chromium checkout fixtures at 320, 375, 768 and 1440 in both themes, mocked SDKs. Existing web dialogs retained. No live purchase or native visual parity claim.",
+    "matchesDesign": true
   },
   "web/components/page-file-drop-zone.tsx": {
     "digest": "f2beabcf378cd96e574ba2aef0ee61ee5f1e31206daea52e5e0ae0c3fcacabbe",
@@ -526,5 +526,23 @@
     "digest": "3847fe8f0894212471d3124612e9692a98bc2dfb9403a1ef95f4d8294a9e2dc8",
     "frame": "https://www.figma.com/design/UsTXQ097UfcINO8TKqGwPk/?node-id=4285-5244",
     "ownerRequest": "ensure users can share the payment card with all selected QR codes and bank details directly to Messenger without needing to open the Clover link"
+  },
+  "web/components/paddle-checkout-button.tsx": {
+    "digest": "4c87351e8c79e259a8c41495b5af428445c342ff05c4269a67ada3712acb379c",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=5-292330",
+    "check": "Teal Pro accent, annual provider price, Continue to payment and Cancel. Escape, late response, repeat click, completion and theme checked. Scope limited to the named behavior. Chromium checkout fixtures at 320, 375, 768 and 1440 in both themes, mocked SDKs. Existing web dialogs retained. No live purchase or native visual parity claim.",
+    "matchesDesign": true
+  },
+  "web/components/paypal-subscribe-button.tsx": {
+    "digest": "e48ea2a126e04a29edf9bc52edf67ac60df67eb540eb8808f02c42a25301612a",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=6-166741",
+    "check": "Plus indicator, selected interval and Cancel. Tested cancellation before handoff and renderer cleanup with simulated subscription callbacks. Scope limited to the named behavior. Chromium checkout fixtures at 320, 375, 768 and 1440 in both themes, mocked SDKs. Existing web dialogs retained. No live purchase or native visual parity claim.",
+    "matchesDesign": true
+  },
+  "web/components/referral-checkout-field.tsx": {
+    "digest": "6b7e871b2ab24ebff8569bec073ee183bb8f45463015b72083d5f33a635cea4b",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=5-292330",
+    "check": "Optional code remains in existing checkout. Stale eligibility response discarded after code edit in browser fixture. Scope limited to the named behavior. Chromium checkout fixtures at 320, 375, 768 and 1440 in both themes, mocked SDKs. Existing web dialogs retained. No live purchase or native visual parity claim.",
+    "matchesDesign": true
   }
 }
