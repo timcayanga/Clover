@@ -2,13 +2,22 @@ import assert from "node:assert/strict";
 import { STORE_PACKAGES, matchesStorePackage, storeProductTier } from "../../shared/store-catalog";
 import { verifiedStoreAccess } from "../lib/store-access-rules";
 import { calculateProAccess } from "../lib/pro-access-rules";
-import { storeBillingConfig } from "../lib/store-access";
+import { offeredStoreProducts, storeBillingConfig } from "../lib/store-access";
 import { POST } from "../app/api/billing/revenuecat/webhook/route";
 
 async function main() {
   const now = new Date();
   const future = new Date(+now + 86400000).toISOString();
   const config = { ...storeBillingConfig(), appUserId: "user_tier_regression", sandbox: true, sandboxAppUserIds: [] as string[] };
+  for (const planTier of ["free", "pro", "premium"]) {
+    for (const hasPaidSubscription of [true, false]) {
+      const visible = offeredStoreProducts(config.products, {planTier, hasPaidSubscription});
+      const grantedPro = planTier === "premium" && !hasPaidSubscription;
+      assert.equal(visible.length, grantedPro ? 4 : 8);
+      if (grantedPro) assert(visible.every(id => storeProductTier(id) === "premium"));
+      assert.equal(config.products.length, 8);
+    }
+  }
   const sample = (entitlement: string, product: string, store = "app_store") => ({
     request_date_ms: +now,
     subscriber: {

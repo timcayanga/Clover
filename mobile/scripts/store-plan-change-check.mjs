@@ -115,7 +115,13 @@ h=screen({serverError:true,resultTier:'premium'});await h.settle();h.click('Swit
 h=screen({offeringError:true});await h.settle();h.recover();h.click('Refresh plan status');await h.settle();h.click('Switch to Pro →');assert.equal(h.alerts.length,1);
 for(const options of [{os:'ios'},{os:'android',provider:'app_store'}]){h=screen(options);await h.settle();h.click('Switch to Pro →');assert.equal(h.alerts[0][2].length,1);assert.ok(!h.calls.includes('purchase'));}
 h=screen({os:'ios',provider:'app_store'});await h.settle();h.click('Switch to Pro →');await h.choose(1);assert.ok(h.calls.includes('apple-sheet'));assert.ok(h.calls.includes('verify'));
-h=screen({provider:null,tier:'premium'});await h.settle();h.click('Switch to Free →');assert.match(h.alerts[0][1],/granted without a store subscription/);
+for (const os of ['ios','android']) {
+ h=screen({os,provider:null,tier:'premium'});await h.settle();
+ for (const label of ['Switch to Free →','Switch to Plus →','Change billing period →']) assert.throws(()=>h.click(label),/Missing/);
+ h=screen({os,provider:null,tier:'pro'});await h.settle();
+ assert.throws(()=>h.click('Switch to Free →'),/Missing/);
+ h.click('Switch to Pro →');assert.equal(h.alerts[0][0],'Switch to Pro');
+}
 h=screen();await h.settle();h.click('Switch to Free →');await h.choose(1);assert.ok(h.calls.includes('https://play.google.com/manage-fixture'));assert.ok(!h.calls.includes('purchase'));
 h=screen();await h.settle();h.click('Restore purchases');await h.settle();assert.ok(h.calls.includes('restore'));assert.ok(h.calls.includes('verify'));
 // Ownership failures must not become an invitation to repurchase after refresh.

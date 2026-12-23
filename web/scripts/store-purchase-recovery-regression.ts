@@ -58,13 +58,26 @@ function harness(options: Record<string, boolean> = {}) {
 async function checkRecoveredAliases() {
   const moduleSource=fs.readFileSync(new URL("../lib/store-access.ts",import.meta.url),"utf8");
   const code=ts.transpileModule(moduleSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  let completed=true, owner=target, lookups=0;
+  let completed=true, owner=target, lookups=0, soleOwner: string | undefined;
   const api:any={};
-  vm.runInNewContext(code,{exports:api,require:(name:string)=>{
+  vm.runInNewContext(code,{exports:api,process:{env:{REVENUECAT_RECOVERY_API_KEY:"test"}},require:(name:string)=>{
     if(name==="./prisma")return {prisma:{storePurchaseRecovery:{findFirst:async({where}:any)=>{assert.equal(where.targetClerkUserId,target);assert.equal(where.environment,"production");assert.deepEqual(JSON.parse(JSON.stringify(where.completedAt)),{not:null});return completed && (!where.sourceClerkUserId || where.sourceClerkUserId === old)?{id:"audit"}:null;}}}};
-    if(name==="./store-purchase-recovery")return {subscriptionOwner:async()=>{lookups++;return owner;}};
+    if(name==="./store-purchase-recovery")return {soleStoreIdentity:async()=>soleOwner,subscriptionOwner:async()=>{lookups++;return owner;}};
     return {};
   }});
+  const alias="$RCAnonymousID:new";
+  const blank={original_app_user_id:alias,subscriptions:{},non_subscriptions:{},entitlements:{}};
+  const verify=(subscriber:unknown)=>api.verifyRecoveredStoreAlias({subscriber},target,"production");
+  assert.equal(await verify(blank),alias);
+  assert.equal(await verify({...blank,original_app_user_id:"user_other"}),undefined);
+  for(const field of ["subscriptions","non_subscriptions","entitlements"]){
+    for(const invalid of [undefined, [], null, {item:{store:"play_store"}}])
+      assert.equal(await verify({...blank,[field]:invalid}),undefined);
+  }
+  const paid={...blank,subscriptions:{plus:{store:"play_store"}}};
+  soleOwner="user_other";assert.equal(await verify(paid),undefined);
+  soleOwner=target;assert.equal(await verify(paid),alias);
+  soleOwner=undefined;
   const raw={subscriber:{original_app_user_id:"$RCAnonymousID:history",subscriptions:{plus:{store:"app_store",store_transaction_id:"1",is_sandbox:true}}}};
   assert.equal(await api.verifyRecoveredStoreAlias(raw,target,"production"),"$RCAnonymousID:history");
   assert.equal(await api.verifyRecoveredStoreAlias({subscriber:{...raw.subscriber,original_app_user_id:old}},target,"production"),old);

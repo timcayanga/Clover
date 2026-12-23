@@ -35,6 +35,14 @@ export function storeBillingConfig() {
       .split(/[\s,]+/).filter((id) => id.startsWith("user_")),
   };
 }
+// Older installed clients render a downgrade even on a grant. Restrict the
+// offered packages, never the catalog used to verify purchases or restores.
+export function offeredStoreProducts(products: string[], access: {planTier: string; hasPaidSubscription: boolean}) {
+  return access.planTier === "premium" && !access.hasPaidSubscription
+    ? products.filter(id => storeProductTier(id) === "premium")
+    : products;
+}
+
 export async function syncStoreAccess(userId: string) {
   let config = storeBillingConfig();
   if (!config.enabled)
@@ -101,13 +109,30 @@ export async function syncStoreAccess(userId: string) {
 }
 
 /** RevenueCat can retain the deleted or anonymous original ID after a verified transfer.
- * Never infer ownership from that alias: require our completed deletion audit
- * and a fresh provider lookup for each subscription returned to this identity. */
+ * Empty first-purchase profiles carry no entitlements. For an existing purchase,
+ * require a unique provider identity or the audited Apple recovery path. */
 export async function verifyRecoveredStoreAlias(raw: unknown, appUserId: string, environment: string) {
-  const value = raw as { subscriber?: { original_app_user_id?: string; subscriptions?: Record<string, {store?: string; store_transaction_id?: string; is_sandbox?: boolean}> } };
+  const value = raw as { subscriber?: { original_app_user_id?: string; entitlements?: unknown; non_subscriptions?: unknown; subscriptions?: Record<string, {store?: string; store_transaction_id?: string; is_sandbox?: boolean}> } };
   const subscriber = value?.subscriber;
+  if (!subscriber) return undefined;
   const original = subscriber?.original_app_user_id;
   if (!original || original === appUserId || !(original.startsWith("$RCAnonymousID:") || original.startsWith("user_"))) return undefined;
+  if (original.startsWith("$RCAnonymousID:") && original.length > "$RCAnonymousID:".length) {
+    // This response came from the authenticated user's server-side subscriber
+    // lookup. Signing in after SDK logout can retain an anonymous original ID.
+    // With no purchase history this permits checkout only, never paid access.
+    const empty = (entries: unknown) => entries !== null && typeof entries === "object" &&
+      !Array.isArray(entries) && Object.keys(entries).length === 0;
+    if (empty(subscriber.subscriptions) && empty(subscriber.entitlements) && empty(subscriber.non_subscriptions)) {
+      return original;
+    }
+    // After purchase, require a complete provider alias list with precisely
+    // this one identified user. Never infer an owner from the anonymous ID.
+    if (process.env.REVENUECAT_RECOVERY_API_KEY && appUserId.startsWith("user_")) {
+      const { soleStoreIdentity } = await import("./store-purchase-recovery");
+      if (await soleStoreIdentity(original) === appUserId) return original;
+    }
+  }
   const audit = await prisma.storePurchaseRecovery.findFirst({ where: { targetClerkUserId: appUserId, environment, completedAt: { not: null }, ...(original.startsWith("user_") ? { sourceClerkUserId: original } : {}) }, select: { id: true } });
   if (!audit) return undefined;
   const subscriptions = Object.values(subscriber?.subscriptions ?? {});

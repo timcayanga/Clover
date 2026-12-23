@@ -56,14 +56,23 @@ export async function subscriptionOwner(transactionId: string, environment: stri
   const customerId = item.customer_id as string;
   if (customerId.startsWith("user_")) return customerId;
   if (!customerId.startsWith("$RCAnonymousID:")) fail();
+  const owner = await soleStoreIdentity(customerId);
+  return owner ?? fail();
+}
+
+export async function soleStoreIdentity(customerId: string) {
+  if (!customerId.startsWith("$RCAnonymousID:")) return undefined;
   const aliases = await revenuecat(`customers/${encodeURIComponent(customerId)}/aliases?limit=100`);
-  if (aliases.next_page || !Array.isArray(aliases.items)) fail();
-  const clerkIds = [...new Set((aliases.items as unknown[]).map(record).map(alias => alias.id)
-    .filter((id): id is string => typeof id === "string" && id.startsWith("user_")))];
-  // Only a unique provider-verified alias can enter the existing deletion guards.
-  // Never use a client-supplied ID, email, or an arbitrary anonymous customer.
-  if (clerkIds.length !== 1) fail();
-  return clerkIds[0];
+  if (aliases.next_page || !Array.isArray(aliases.items)) return undefined;
+  const owners = new Set<string>();
+  for (const item of aliases.items) {
+    const id = record(item).id;
+    if (typeof id !== "string") return undefined;
+    if (id.startsWith("$RCAnonymousID:")) continue;
+    if (!id.startsWith("user_")) return undefined;
+    owners.add(id);
+  }
+  return owners.size === 1 ? [...owners][0] : undefined;
 }
 
 /** Receipt proof + completed deletion, never an email match or client-provided owner. */

@@ -192,10 +192,18 @@ export function SettingsPlan() {
       { text: 'Open subscriptions', onPress: () => { close(); void (management.nativeSheet ? manageAppleSubscription() : manageGoogleSubscription()); } },
     ] : [{ text: 'OK', onPress: close }], { cancelable: true, onDismiss: close });
   };
+  function canSelectPlan(tier: "free" | "pro" | "premium") {
+    if (!status) return false;
+    if (status.hasPaidSubscription === true) return true;
+    if (tier === "free") return status.trial?.relyingOnTrial === true;
+    if (tier === "pro") return status.planTier === "free" || (status.planTier === "pro" && status.trial?.relyingOnTrial === true);
+    return status.planTier !== "premium";
+  }
   const switchPlan = (tier: "free" | "pro" | "premium") => {
     if (busy || loading || ownershipConflict || locked.current || dialogOpen.current || session.demo) return;
     setMessage(''); setError('');
     if (!status) { setError('Plan details are still loading. Please try again.'); return; }
+    if (!canSelectPlan(tier)) return;
     const paid = status.hasPaidSubscription === true || (status.hasPaidSubscription !== false && status.planTier !== 'free');
     if (tier === 'free' || (paid && !(Platform.OS === 'android' && status.billingProvider === 'play_store'))) {
       showManagement(tier); return;
@@ -252,7 +260,7 @@ export function SettingsPlan() {
           </View>
           <View style={{ padding: 20, gap: 14 }}>
             {[`${plan.profiles} profiles · ${plan.accounts} non-cash accounts`, `${plan.linkedBanks} linked bank accounts`, `${plan.budgets} budgets · ${plan.goals} goals · ${plan.circles} Circles`, `${plan.monthlyTokens.toLocaleString()} Clover tokens monthly`, `${plan.dailyTokens.toLocaleString()} tokens per rolling 24 hours`, tier === "free" ? "Basic Ask Clover and Reports" : "Advanced Ask Clover and Reports"].map(feature => <Text key={feature} style={{color: "#153b42", fontSize: 13, lineHeight: 21}}>✓  {feature}</Text>)}
-            {access?.planTier !== tier || (tier !== "free" && status?.hasPaidSubscription === true) || (tier === "pro" && status?.trial?.relyingOnTrial) ? <Text accessibilityRole="button" accessibilityState={{ disabled: busy || loading || verificationPending || ownershipConflict || session.demo }} disabled={busy || loading || verificationPending || ownershipConflict || session.demo} onPress={() => switchPlan(tier)} style={{ color: "#153b42", paddingVertical: 8, fontFamily: "Poppins-SemiBold" }}>{tier === "pro" && status?.trial?.relyingOnTrial ? "Subscribe to Plus" : access?.planTier === tier ? "Change billing period" : `Switch to ${plan.name}`} →</Text> : null}
+            {canSelectPlan(tier) ? <Text accessibilityRole="button" accessibilityState={{ disabled: busy || loading || verificationPending || ownershipConflict || session.demo }} disabled={busy || loading || verificationPending || ownershipConflict || session.demo} onPress={() => switchPlan(tier)} style={{ color: "#153b42", paddingVertical: 8, fontFamily: "Poppins-SemiBold" }}>{tier === "pro" && status?.trial?.relyingOnTrial ? "Subscribe to Plus" : access?.planTier === tier ? "Change billing period" : `Switch to ${plan.name}`} →</Text> : null}
           </View>
         </PlanCardSurface>;
       })}
