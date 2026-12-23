@@ -53,8 +53,9 @@ const getSettingsSection = (value: string | string[] | undefined): SettingsSecti
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const params = (await searchParams) ?? {};
   const requestedSection = getSettingsSection(params.section);
-  const initialSection = params.upgrade === "pro" ? "plan" : requestedSection ?? "account";
-  const mobileSectionOpen = params.upgrade === "pro" || Boolean(requestedSection);
+  const upgradeRequested = params.upgrade === "pro" || params.upgrade === "premium";
+  const initialSection = upgradeRequested ? "plan" : requestedSection ?? "account";
+  const mobileSectionOpen = upgradeRequested || Boolean(requestedSection);
   const preferredBillingInterval = params.interval === "monthly" || params.interval === "annual" ? params.interval : undefined;
   const session = await getPageSessionContext();
   let workspaceId = "";
