@@ -108,6 +108,45 @@ export function SettingsPlanPanel({
   const [retention, setRetention] = useState<RetentionSnapshot | null>(null);
   const [campaignActive, setCampaignActive] = useState(false);
   const [dialog, setDialog] = useState<"usage" | "terms-of-service" | "privacy-policy" | "free" | "pro" | "premium" | null>(null);
+  const [overlayActive, setOverlayActive] = useState(false);
+  const [confirmation, setConfirmation] = useState<"pro" | "premium" | null>(null);
+  const [checkDelayed, setCheckDelayed] = useState(false);
+  function confirmCheckout(tier: "pro" | "premium") {
+    setDialog(null);
+    setConfirmation(tier);
+  }
+  useEffect(() => {
+    if (!confirmation) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let attempts = 0;
+    const check = async () => {
+      try {
+        const response = await fetch("/api/billing/retention", { cache: "no-store", signal: controller.signal });
+        const snapshot: RetentionSnapshot | null = response.ok ? await response.json() : null;
+        if (controller.signal.aborted) return;
+        // A grant or trial can already provide the requested tier before payment.
+        if (snapshot?.hasPaidSubscription && snapshot.planTier === confirmation) {
+          window.location.reload();
+          return;
+        }
+      } catch { /* Retry temporary failures without initiating a second purchase. */ }
+      if (controller.signal.aborted) return;
+      if (++attempts < 12) timer = window.setTimeout(check, 2500);
+      else setCheckDelayed(true);
+    };
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      window.clearTimeout(timer);
+      setCheckDelayed(true);
+    }, 35000);
+    void check();
+    return () => {
+      window.clearTimeout(deadline);
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [confirmation]);
   const [pendingBank, setPendingBank] = useState<{ workspaceId: string; institutionId: string; tier: "pro" | "premium"; returnPath: string } | null>(null);
   const [bankNotice, setBankNotice] = useState("");
   const [openingBank, setOpeningBank] = useState(false);
@@ -118,7 +157,6 @@ export function SettingsPlanPanel({
           !["pro", "premium"].includes(pending.tier) || typeof pending.returnPath !== "string" ||
           !/^\/(accounts|transactions|home)(?:\/|$)/.test(pending.returnPath)) return;
       setPendingBank(pending);
-      if (new URLSearchParams(window.location.search).has("upgrade")) setDialog(pending.tier);
     } catch { /* Storage is optional. */ }
   }, []);
   useEffect(() => {
@@ -259,6 +297,20 @@ export function SettingsPlanPanel({
     }
   };
 
+  const managed = hasStoreSubscription || hasPayPalSubscription || hasPaddleSubscription;
+  const trial = retention?.trial?.relyingOnTrial === true;
+  const canBuyPlus = activeTier === "free" || (activeTier === "pro" && trial);
+  const canBuyPro = activeTier !== "premium";
+  const handledUpgrade = useRef(false);
+  useEffect(() => {
+    if (handledUpgrade.current || !billingDetailsReady || offersLoading) return;
+    handledUpgrade.current = true;
+    // A previous bank attempt can survive navigation. The latest CTA owns the tier.
+    const target = new URLSearchParams(window.location.search).get("upgrade");
+    if ((target === "premium" && canBuyPro) || (target === "pro" && canBuyPlus && !canResumeBank)) {
+      setDialog(target);
+    }
+  }, [billingDetailsReady, offersLoading, canBuyPro, canBuyPlus, canResumeBank]);
   const usageRows = [
     {
       label: "Profiles",
@@ -301,7 +353,11 @@ export function SettingsPlanPanel({
   return (
     <section className="settings-section settings-section--plan settings-section--swap" role="tabpanel">
       <div className="settings-section__intro settings-section__intro--single">
-        <h4>Clover {planName(planTier)}</h4>
+        <h4>Clover {planName(activeTier)}</h4>
+        {confirmation && <p role="status">
+          {checkDelayed ? "Confirmation is taking longer than usual. Please don’t pay again." : "Payment received. Confirming your plan…"}
+          {checkDelayed && <button type="button" className="button button-secondary" onClick={() => window.location.reload()}>Refresh plan</button>}
+        </p>}
         {canResumeBank ? <button type="button" className="button button-primary" disabled={openingBank} onClick={() => void resumeBank()}>Continue bank linking</button> : null}
         {bankNotice ? <p role="status">{bankNotice}</p> : null}
       </div>
@@ -331,7 +387,9 @@ export function SettingsPlanPanel({
       <div className={`settings-plan-grid settings-plan-carousel`} aria-label="Available plans">
         {(["premium", "pro", "free"] as const).map(tier => {
           const plan = PLAN_CATALOG[tier];
-          const useCheckoutPrice = !hasStoreSubscription && !hasPayPalSubscription && !hasPaddleSubscription;
+          const useCheckoutPrice = !managed;
+          const canSwitch = managed ? tier !== activeTier
+            : tier === "premium" ? canBuyPro : tier === "pro" ? canBuyPlus : trial;
           const price = tier === "free" ? (offers?.market === "global" ? "$0 forever" : "₱0 forever")
             : tier === "premium"
               ? useCheckoutPrice && premiumReady ? offers?.pro?.paddlePrices[billingInterval] : offers && plannedPremiumPrices(offers.market)[billingInterval]
@@ -345,14 +403,14 @@ export function SettingsPlanPanel({
             `${plan.dailyTokens.toLocaleString()} tokens per rolling 24 hours`,
             ...(tier === "free" ? ["Basic Ask Clover and investment tracking"] : ["Full Ask Clover and investment tools"]),
           ];
-          return <article key={tier} className={`${cardSurface.surface} ${cardSurface[tier]} settings-plan-card settings-plan-card--${tier === "premium" ? "premium" : tier === "pro" ? "pro" : "free"}${planTier === tier ? " is-current" : ""}`}>
+          return <article key={tier} className={`${cardSurface.surface} ${cardSurface[tier]} settings-plan-card settings-plan-card--${tier === "premium" ? "premium" : tier === "pro" ? "pro" : "free"}${activeTier === tier ? " is-current" : ""}`}>
             <div className="settings-plan-card__band"><span className="settings-plan-card__band-text">
               <strong className="settings-plan-card__band-title">{plan.name}</strong>
               <span className="settings-plan-card__band-price">{price ?? (offersLoading ? "Checking pricing…" : "Pricing unavailable")}{tier !== "free" && price ? (billingInterval === "monthly" ? " / month" : " / year") : ""}</span>
-              {planTier === tier ? <span className="settings-pill">{retention?.trial?.relyingOnTrial ? "Trial access" : "Current plan"}</span> : null}
+              {activeTier === tier ? <span className="settings-pill">{retention?.trial?.relyingOnTrial ? "Trial access" : "Current plan"}</span> : null}
             </span></div>
             <div className="settings-plan-card__body"><ul className="settings-plan-card__features">{features.map(feature => <PlanFeatureItem key={feature} label={feature} className="settings-plan-card__feature-row" />)}</ul>
-              {planTier !== tier || (tier === "pro" && retention?.trial?.relyingOnTrial) ? <button type="button" className="settings-plan-switch" onClick={() => {
+              {canSwitch && !confirmation ? <button type="button" className="settings-plan-switch" onClick={() => {
                 capturePostHogClientEvent("plan_selected", {
                   ...planFunnelProperties(entryPoint, billingInterval, tier === "free" ? "PHP" : displayedCurrency, tier),
                   plan_surface: "settings", selection_stage: "plan",
@@ -366,7 +424,7 @@ export function SettingsPlanPanel({
       <SwitchOfferNotice compact directToApplication />
       {campaignActive ? <section className="settings-plan-referral"><h5>Refer and Earn</h5><p>Invite friends and explore your available rewards.</p><a href="/referrals">View referral offer →</a></section> : null}
       <footer className="settings-plan-footer"><button type="button" onClick={() => setDialog("terms-of-service")}>Terms</button><button type="button" onClick={() => setDialog("privacy-policy")}>Privacy Policy</button></footer>
-      <PlanDialog open={dialog !== null} title={dialog === "usage" ? "Plan usage" : dialog === "terms-of-service" ? "Terms" : dialog === "privacy-policy" ? "Privacy Policy" : `Switch to ${dialog ? planName(dialog) : ""}`} onClose={() => setDialog(null)}>
+      <PlanDialog suspended={overlayActive} open={dialog !== null} title={dialog === "usage" ? "Plan usage" : dialog === "terms-of-service" ? "Terms" : dialog === "privacy-policy" ? "Privacy Policy" : `Switch to ${dialog ? planName(dialog) : ""}`} onClose={() => { setDialog(null); setPaddlePortalMessage(null); }}>
       {dialog === "usage" ? <p>Monthly Clover tokens reset on the first day of each month in Asia/Manila. Unused tokens do not roll over. The 24-hour allowance is a rolling window. Cash accounts do not count toward the account limit. Investments count by institution. Only active budgets and non-archived Circles you own count. Linked bank slots remain reserved after unlinking. Trials have one allocation window for the full original 30 days; paid plans follow their monthly period. Changing plans preserves your existing records.</p> : dialog === "terms-of-service" || dialog === "privacy-policy" ? <div className="settings-plan-legal-view">{dialog === "privacy-policy" ? <PrivacyDocument /> : <TermsDocument />}</div> : <div className="settings-plan-management" aria-label="Subscription options">
         {retention?.trial?.status === "active" ? <p>{TRIAL_PURCHASE_COPY}</p> : null}
         {hasStoreSubscription ? <p>This subscription is managed through {retention?.billingProvider === "app_store" ? "Apple" : "Google Play"}. Open Clover on that platform and choose Manage subscription to change or cancel it.</p> : hasPaddleSubscription ? <div className="settings-plan-management__actions">
@@ -377,10 +435,17 @@ export function SettingsPlanPanel({
         : !billingDetailsReady ? <p role="status">Loading subscription options…</p>
         : isAwaitingApproval ? <p role="status">Waiting for payment confirmation.</p>
         : <div className="settings-plan-management__actions">
-          {dialog === "pro" && (planTier === "free" || retention?.trial?.relyingOnTrial) && (paddleReady ? <div><PaddleCheckoutButton clientToken={paddleClientToken!} environment={paddleEnvironment} priceId={paddlePriceId!} displayPrice={offers?.paddlePrices[billingInterval]} customerId={billingCustomerId ?? ""} customerEmail={customerEmail} interval={billingInterval} entryPoint={entryPoint} displayedCurrency={displayedCurrency} onStart={() => capturePostHogClientEvent("upgrade_cta_clicked", {cta_location:"settings_billing",billing_provider:"paddle",plan_tier:planTier,plan_interval:billingInterval})} /></div> : paypalCheckoutReady ? <PayPalSubscribeButton clientId={paypalClientId!} planId={checkoutPlanId!} displayPrice={offers?.prices[billingInterval]} customId={billingCustomerId ?? ""} buyerCountry={paypalBuyerCountry} fundingSource="card" entryPoint={entryPoint} displayedCurrency={displayedCurrency} interval={billingInterval} /> : null)}
-          {dialog === "premium" && planTier !== "premium" && premiumReady ? <div><PaddleCheckoutButton clientToken={paddleClientToken!} environment={paddleEnvironment} priceId={premiumPriceId!} displayPrice={offers?.pro?.paddlePrices[billingInterval]} planTier="premium" customerId={billingCustomerId ?? ""} customerEmail={customerEmail} interval={billingInterval} entryPoint={entryPoint} displayedCurrency={displayedCurrency} /></div> : null}
+          {dialog === "pro" && canBuyPlus && (paddleReady ? <div><PaddleCheckoutButton clientToken={paddleClientToken!} environment={paddleEnvironment} onOverlayChange={setOverlayActive} onCompleted={() => confirmCheckout("pro")} priceId={paddlePriceId!} displayPrice={offers?.paddlePrices[billingInterval]} customerId={billingCustomerId ?? ""} customerEmail={customerEmail} interval={billingInterval} entryPoint={entryPoint} displayedCurrency={displayedCurrency} onStart={() => capturePostHogClientEvent("upgrade_cta_clicked", {cta_location:"settings_billing",billing_provider:"paddle",plan_tier:planTier,plan_interval:billingInterval})} /></div> : paypalCheckoutReady ? <PayPalSubscribeButton clientId={paypalClientId!} onApproved={() => confirmCheckout("pro")} planId={checkoutPlanId!} displayPrice={offers?.prices[billingInterval]} customId={billingCustomerId ?? ""} buyerCountry={paypalBuyerCountry} fundingSource="card" entryPoint={entryPoint} displayedCurrency={displayedCurrency} interval={billingInterval} /> : null)}
+          {dialog === "premium" && canBuyPro && premiumReady ? <div><PaddleCheckoutButton clientToken={paddleClientToken!} environment={paddleEnvironment} onOverlayChange={setOverlayActive} onCompleted={() => confirmCheckout("premium")} priceId={premiumPriceId!} displayPrice={offers?.pro?.paddlePrices[billingInterval]} planTier="premium" customerId={billingCustomerId ?? ""} customerEmail={customerEmail} interval={billingInterval} entryPoint={entryPoint} displayedCurrency={displayedCurrency} /></div> : null}
         </div>}
-        {!hasStoreSubscription && !hasPaddleSubscription && !hasPayPalSubscription && billingDetailsReady && !isAwaitingApproval && ((dialog === "premium" && !premiumReady) || (dialog === "pro" && !paddleReady && !paypalCheckoutReady) || dialog === "free") ? <p>{dialog === "free" && retention?.trial?.relyingOnTrial ? "Your trial has no subscription to cancel and no automatic charge. Clover returns to Free at your original trial end date unless you have other valid access. Your financial history stays available." : "Manage this plan with your original billing provider. Available checkout options will appear here when pricing is verified."}</p> : null}
+        {!managed && billingDetailsReady && !isAwaitingApproval && (
+          dialog === "free" && trial ? <p>Your trial ends automatically. There’s no subscription to cancel.</p>
+          : dialog === "free" || (dialog === "pro" && !canBuyPlus) || (dialog === "premium" && !canBuyPro)
+            ? <p>You already have {planName(activeTier)} access. There’s no subscription to change.</p>
+          : (dialog === "premium" && !premiumReady) || (dialog === "pro" && !paddleReady && !paypalCheckoutReady)
+            ? <p role="status">{offersLoading ? "Checking pricing…" : "Checkout is temporarily unavailable. Please try again later."}</p>
+          : null
+        )}
         {paddlePortalMessage ? <p role="status">{paddlePortalMessage}</p> : null}
       </div>}
       </PlanDialog>

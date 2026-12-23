@@ -51,6 +51,7 @@ type PaddleCheckoutButtonProps = {
   interval: BillingInterval;
   className?: string;
   onStart?: () => void;
+  onOverlayChange?: (active: boolean) => void;
   onCompleted?: () => void;
   onCancelled?: () => void;
   label?: string;
@@ -69,13 +70,13 @@ export function PaddleCheckoutButton({
   interval,
   className,
   onStart,
-  onCompleted, onCancelled, label,
+  onCompleted, onCancelled, onOverlayChange, label,
   entryPoint = "settings",
   displayedCurrency,
   displayPrice,
 }: PaddleCheckoutButtonProps) {
-  const callbacks = useRef({ onCompleted, onCancelled });
-  callbacks.current = { onCompleted, onCancelled };
+  const callbacks = useRef({ onCompleted, onCancelled, onOverlayChange });
+  callbacks.current = { onCompleted, onCancelled, onOverlayChange };
   const checkoutDialogRef = useRef<HTMLDialogElement>(null);
   const checkoutActiveRef = useRef(false);
   const checkoutAttemptRef = useRef<string | null>(null);
@@ -123,6 +124,7 @@ export function PaddleCheckoutButton({
         }
         checkoutAttemptRef.current = null;
         checkoutActiveRef.current = false;
+        callbacks.current.onOverlayChange?.(false);
         if (completed) callbacks.current.onCompleted?.();
         else callbacks.current.onCancelled?.();
         if (completed) setMessage(`Payment received. Clover is confirming your ${planTier === "premium" ? "Pro" : "Plus"} access.`);
@@ -195,6 +197,7 @@ export function PaddleCheckoutButton({
       checkoutActiveRef.current = true;
       checkoutDialogRef.current?.close();
       step = "provider_handoff_failed";
+      callbacks.current.onOverlayChange?.(true);
       window.Paddle.Checkout.open({
         items: [{ priceId, quantity: 1 }],
         customer: customerEmail ? { email: customerEmail } : undefined,
@@ -219,6 +222,7 @@ export function PaddleCheckoutButton({
       preparation.finish(step, checkoutAttemptRef.current ?? undefined);
       checkoutAttemptRef.current = null;
       checkoutActiveRef.current = false;
+      callbacks.current.onOverlayChange?.(false);
       setMessage(error instanceof Error ? error.message : "Unable to prepare checkout.");
     }
     finally {

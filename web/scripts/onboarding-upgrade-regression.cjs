@@ -30,7 +30,7 @@ async function paddleChecks(){
  const window={Paddle:{Environment:{set(){}},Initialize:({eventCallback})=>sdkCallback=eventCallback,Checkout:{open:options=>calls.push(options)}},addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n),dispatchEvent:event=>listeners.get(event.type)?.(event)};
  const funnel={planFunnelProperties:()=>({entry_point:'onboarding'}),beginCheckoutPreparation:()=>({id:'prep',finish(){}})};
  const {PaddleCheckoutButton}=load('components/paddle-checkout-button.tsx',{'react':h.h,'react/jsx-runtime':jsx,'next/script':{default:'Script'},'./referral-checkout-field':{ReferralCheckoutField:'Referral',prepareCheckout:async()=>{starts++;return delay?new Promise(resolve=>resolvePreparation=resolve):{checkoutId:'attempt'};}},'../../shared/plan-funnel':funnel,'@/components/posthog-analytics':{capturePostHogClientEvent:(...e)=>outcomes.push(e)}},{window,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail;}}});
- let completed=0,canceled=0;const render=()=>h.render(()=>PaddleCheckoutButton({clientToken:'fixture',environment:'sandbox',priceId:'pro-month',planTier:'premium',customerId:'fixture',customerEmail:'qa@example.invalid',interval:'monthly',entryPoint:'onboarding',onCompleted:()=>completed++,onCancelled:()=>canceled++}));
+ const overlay=[];let completed=0,canceled=0;const render=()=>h.render(()=>PaddleCheckoutButton({onOverlayChange:active=>overlay.push(active),clientToken:'fixture',environment:'sandbox',priceId:'pro-month',planTier:'premium',customerId:'fixture',customerEmail:'qa@example.invalid',interval:'monthly',entryPoint:'onboarding',onCompleted:()=>completed++,onCancelled:()=>canceled++}));
  let t=render();
  delay=true;
  const proceed=()=>nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();
@@ -42,7 +42,7 @@ async function paddleChecks(){
  nodes(t).find(n=>n.type==='dialog').props.onCancel();
  resolvePreparation({checkoutId:'escaped'});await flush();assert.equal(calls.length,0);
  delay=false;t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();assert.equal(calls[0].items[0].priceId,'pro-month');sdkCallback({name:'checkout.closed'});render();assert.equal(canceled,1);assert.equal(completed,0);
- t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();sdkCallback({name:'checkout.completed'});sdkCallback({name:'checkout.closed'});render();assert.equal(completed,1);assert.equal(canceled,1,'Completion followed by close must not be reported as cancellation');h.stop();assert.equal(listeners.size,0);
+ t=render();nodes(t).find(n=>n.type==='button'&&text(n)==='Continue to payment').props.onClick();await flush();render();sdkCallback({name:'checkout.completed'});sdkCallback({name:'checkout.closed'});render();assert.equal(completed,1);assert.equal(canceled,1,'Completion followed by close must not be reported as cancellation');assert.deepEqual(overlay,[true,false,true,false]);h.stop();assert.equal(listeners.size,0);
  console.log('PASS actual Paddle callbacks: correct Pro product, cancellation return, one completion callback and no false cancellation after completion.');
 }
 async function nativeChecks(){
@@ -115,4 +115,79 @@ async function readinessChecks(){
  console.log('PASS billing readiness diagnostics: rejected provider/configuration/prices stay unavailable; credentials and provider IDs never logged.');
 }
 
-(async()=>{await offerChecks();await paddleChecks();await paypalChecks();await nativeChecks();await firstActionHandoffChecks();await readinessChecks();})().catch(e=>{console.error(e);process.exitCode=1;});
+async function planDialogChecks(){
+ const h=hooks(), outer={open:false,showModal(){this.open=true;},close(){this.open=false;}};
+ const {PlanDialog}=load('components/settings-plan-dialog.tsx',{'react':h.h,'react/jsx-runtime':jsx});
+ let dismissed=0;
+ const render=suspended=>h.render(()=>PlanDialog({open:true,suspended,title:'Plan',onClose:()=>dismissed++,children:'Checkout'}));
+ render(false).props.ref.current=outer;
+ const paused=render(true);
+ assert(text(paused).includes('Checkout'),'Provider handoff must keep the event listener mounted');
+ const resumed=render(false);
+ assert(outer.open);
+ resumed.props.onCancel({target:{},currentTarget:outer});
+ assert.equal(dismissed,0,'Escape inside checkout should not dismiss plan selection');
+ resumed.props.onClose?.({target:{},currentTarget:outer});
+ assert.equal(dismissed,0,'Nested close events must not tear down checkout');
+ resumed.props.onCancel({target:outer,currentTarget:outer});
+ assert.equal(dismissed,1);
+ h.stop();
+ console.log('PASS plan dialog handoff, child dismissal and return.');
+}
+async function settingsChecks(){
+ const page=load('app/settings/page.tsx',{
+   'react/jsx-runtime':jsx,'@/components/clover-shell':{CloverShell:'Shell'},'@/components/settings-hub':{SettingsHub:'Hub'},
+   '@/lib/page-auth':{getPageSessionContext:async()=>({isGuest:true})},'@/lib/env':{getEnv:()=>({})},
+   '@/lib/paddle-billing':{isPaddleCheckoutReady:()=>false},'next/headers':{},'@/lib/starter-data':{},'@/lib/user-context':{},
+   '@/lib/workspace-selection':{},'@/lib/prisma':{},'@/lib/user-limits':{},'@/lib/plan-access':{},'@/lib/regional-preferences':{},'@/lib/clover-token-usage':{}
+ }).default;
+ for(const upgrade of ['pro','premium',undefined]){
+   const tree=await page({searchParams:Promise.resolve({upgrade,interval:'monthly'})});
+   const hub=tree.props.children.props;
+   assert.equal(hub.initialSection,upgrade?'plan':'account');
+   assert.equal(hub.mobileSectionOpen,Boolean(upgrade));
+   assert.equal(hub.preferredBillingInterval,'monthly');
+ }
+ for(const [tier,paid,trial,targets] of [
+   ['free',false,false,['Pro','Plus']],['pro',false,false,['Pro']],['premium',false,false,[]],
+   ['premium',true,false,['Plus','Free']],['pro',false,true,['Pro','Plus','Free']]
+ ]){
+   const h=hooks(), timers=new Map();
+   let reloads=0,verified=false;
+   const sessionStorage={getItem:()=>JSON.stringify({workspaceId:'test',institutionId:'test-bank',tier:'pro',returnPath:'/accounts'})};
+   const window={location:{search:tier==='free'?'?upgrade=premium':'?upgrade=pro',reload:()=>reloads++},
+     addEventListener(){},removeEventListener(){},setInterval(){},clearInterval(){},setTimeout:fn=>{const id=timers.size+1;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id)};
+   const fetch=async url=>({ok:true,json:async()=>url.includes('/offers')?
+     {market:'ph',paddle:{annual:'plus'},pro:{paddle:{annual:'pro'},paddlePrices:{annual:'US$49.99'}},paypal:{},prices:{},paddlePrices:{annual:'US$19.99'}}:
+     {planTier:verified?'premium':tier,hasPaidSubscription:paid||verified,usage:{budgets:0,goals:0,circles:0},limits:{},trial:{relyingOnTrial:trial}}});
+   const {SettingsPlanPanel}=load('components/settings-plan-panel.tsx',{
+     react:h.h,'react/jsx-runtime':jsx,'next/dynamic':()=>null,'../../shared/plan-catalog':catalog,
+     '../../shared/signup-trial':{},'./signup-trial-summary':{},'./switch-campaign':{},'./plan-card-surface.module.css':styles,
+     './settings-plan-dialog':{PlanDialog:'PlanDialog'},'@/lib/public-plan-comparison':{plannedPremiumPrices:()=>({})},
+     '@/components/billing-actions':{},'@/components/paypal-subscribe-button':{},'@/components/paddle-checkout-button':{PaddleCheckoutButton:'Paddle'},
+     '@/components/plan-feature-item':{},'@/components/posthog-analytics':{capturePostHogClientEvent(){}},
+     '@/lib/billing-offer-rules':{paddlePlusPricing:{ph:{currency:'USD'}}},'../../shared/plan-funnel':{planEntryPoint:()=> 'settings',planFunnelProperties:()=>({})}
+   },{fetch,window,URLSearchParams,sessionStorage});
+   const render=()=>h.render(()=>SettingsPlanPanel({planTier:tier,planLoaded:true,profileCount:1,profileLimit:3,planUsage:{accountCount:0},planLimits:{accountLimit:10},
+     billingCustomerId:'qa',paddleCheckoutReady:true,paddleClientToken:'test',billingSubscription:paid?{provider:'paddle',status:'active',providerSubscriptionId:'test'}:null}));
+   const switches=tree=>nodes(tree).filter(n=>n.props.className==='settings-plan-switch');
+   render();await flush();
+   const buttons=switches(render());
+   assert.deepEqual(buttons.map(n=>text(n).match(/(Pro|Plus|Free)/)[0]),targets);
+   if(tier==='free'){
+     assert.equal(nodes(render()).find(n=>n.type==='PlanDialog').props.title,'Switch to Pro','Old bank selection must not override Pro');
+     const checkout=nodes(render()).find(n=>n.type==='Paddle');
+     assert.equal(checkout.props.displayPrice,'US$49.99');
+     checkout.props.onCompleted();render();await flush();
+     assert.equal(reloads,0);assert.equal(switches(render()).length,0);
+     verified=true;await timers.get(2)();assert.equal(reloads,1);
+   }else{
+     assert(!nodes(render()).find(n=>n.type==='PlanDialog').props.open,'Bank return must not reopen checkout');
+     assert(text(render()).includes('Continue bank linking'));
+   }
+   h.stop();
+ }
+ console.log('PASS Settings Free, granted Plus/Pro, paid and trial actions, delayed verified upgrade.');
+}
+
+(async()=>{await planDialogChecks();await settingsChecks();await offerChecks();await paddleChecks();await paypalChecks();await nativeChecks();await firstActionHandoffChecks();await readinessChecks();})().catch(e=>{console.error(e);process.exitCode=1;});
