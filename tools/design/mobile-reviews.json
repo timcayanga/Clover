@@ -460,5 +460,11 @@
     "frame": "https://www.figma.com/design/sEwoJ2EZVHckmHLX5sJlZG/?node-id=1246-534164",
     "ownerRequest": "let's implement all of these across all banks, starting with Maya. test password-protected PDFs and multiple screenshots uploaded together or one after another.",
     "check": "Reviewed the Figma Upload frame and mobile/src/import-activity.tsx source. Keep the three source controls and privacy disclosure. Requested exception makes password support visible near the controls. Native prompt identifies the file and distinguishes requested input from a wrong password. No new editor. No corresponding unlock frame or installed-device and browser pixel parity verified."
+  },
+  "mobile/src/settings-plan.tsx": {
+    "digest": "32d5d2744eaa9c064782905f0bb338355c2e7096e8ad4b9b740e181c9bd7cb4b",
+    "frame": "https://www.figma.com/design/1bZJywh7KQZQXkBLeYuTzG/?node-id=5-276979",
+    "ownerRequest": "please fix all three issues and retest the checkout and upgrade flows on the OnePlus",
+    "check": "Plan actions only. Compared Plan and Plus checkout 6-166741. Build 94 on OnePlus showed a paid Plus prompt for complimentary Pro. Hide invalid switches on grants while retaining real subscription actions. iOS and Android render fixtures exercise the change. Layout unchanged. New binary, dark mode, tablet and complete visual comparison untested."
   }
 }

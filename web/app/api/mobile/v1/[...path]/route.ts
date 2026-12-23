@@ -172,7 +172,7 @@ async function handle(
       return reply({ recovered: true });
     }
     if (operation === "store-billing") {
-      const { storeBillingConfig, syncStoreAccess } = await import("@/lib/store-access");
+      const { storeBillingConfig, syncStoreAccess, offeredStoreProducts } = await import("@/lib/store-access");
       const config = storeBillingConfig();
       let verifiedRecoveryAlias: string | undefined;
       if (request.method === "POST") {
@@ -181,7 +181,7 @@ async function handle(
         ({ verifiedRecoveryAlias } = await syncStoreAccess(user.id));
       }
       const access = await getProAccess(user.id);
-      return reply({ verifiedRecoveryAlias, purchaseRecoveryAvailable: config.purchaseRecoveryAvailable, available: config.enabled && !(access.user.planTierLocked && access.planTier === "free"), appUserId: userId, entitlementId: config.entitlementId, offeringId: config.offeringId, productIds: config.products, planTier: access.planTier, accessEndsAt: access.accessEndsAt, renewing: access.renewing, hasPaidSubscription: access.hasPaidSubscription, trial: access.trial, accessSource: access.source, billingProvider: access.storeSubscription?.expiresAt && access.storeSubscription.expiresAt > new Date() ? access.storeSubscription.store : access.hasPaidSubscription ? access.subscription?.provider ?? null : null });
+      return reply({ verifiedRecoveryAlias, purchaseRecoveryAvailable: config.purchaseRecoveryAvailable, available: config.enabled && !(access.user.planTierLocked && access.planTier === "free"), appUserId: userId, entitlementId: config.entitlementId, offeringId: config.offeringId, productIds: offeredStoreProducts(config.products, access), planTier: access.planTier, accessEndsAt: access.accessEndsAt, renewing: access.renewing, hasPaidSubscription: access.hasPaidSubscription, trial: access.trial, accessSource: access.source, billingProvider: access.storeSubscription?.expiresAt && access.storeSubscription.expiresAt > new Date() ? access.storeSubscription.store : access.hasPaidSubscription ? access.subscription?.provider ?? null : null });
     }
     if (/^transactions\/[^/]+\/related$/.test(path.join("/"))) {
       const transactionId=path[1];
