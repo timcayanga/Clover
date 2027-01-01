@@ -127,6 +127,7 @@ export async function prepareReferralCheckout(
 }
 
 export type QualifiedPayment = {
+  paddleOrigin?: string;
   provider: "paypal" | "paddle";
   paymentId: string;
   subscriptionId: string;

@@ -1,4 +1,4 @@
-import { isUnionDepositLedger, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "./mobile-ledger";
+import { mayaCreditActivity, savingsActivity, isUnionDepositLedger, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "./mobile-ledger";
 import { isStatementDisclosureDescription, statementMovementLines } from "./statement-disclosures";
 import { readPrintedStatementTotals } from "./statement-printed-totals";
 import { readStatementCardBoundary, type StatementCardSection } from "./statement-card-boundaries";
@@ -1176,12 +1176,21 @@ export const parseStructuredTransactionCsv = (
   fileType: string,
   context: ImportParseContext = {},
   skipMigrationAdapter = false
+): ParsedImportRow[] | null => parseStructuredTransactionCsvInternal(text, fileName, fileType, context, skipMigrationAdapter);
+
+const parseStructuredTransactionCsvInternal = (
+  text: string,
+  fileName: string,
+  fileType: string,
+  context: ImportParseContext,
+  skipMigrationAdapter: boolean,
+  sourceMigrationLabels = false
 ): ParsedImportRow[] | null => {
   const table = readStructuredDelimitedTable(text, fileName, fileType);
   if (!table) return null;
   if (!skipMigrationAdapter) {
     const migrationRows = parseAppMigrationTable(table, context, (canonical) =>
-      parseStructuredTransactionCsv(canonical, "migration.csv", "text/csv", context, true) ?? [],
+      parseStructuredTransactionCsvInternal(canonical, "migration.csv", "text/csv", context, true, true) ?? [],
       (value, currency) => readStructuredMoney({ ...table, headers: ["Amount", "Currency"], canonicalHeaders: ["amount", "currency"] }, [value, currency], "amount"));
     if (migrationRows) return migrationRows;
   }
@@ -1533,8 +1542,10 @@ export const parseStructuredTransactionCsv = (
       date: candidate.parsedDate.toISOString().slice(0, 10),
       amount: candidate.amountValue.toFixed(2),
       currency: candidate.currency,
-      merchantRaw: humanizeMerchantText(candidate.merchantRaw),
-      merchantClean: summarizeMerchantText(candidate.merchantRaw, candidate.institution),
+      // The migration adapter restores its reviewed source labels immediately.
+      // Keep every financial/review calculation above; avoid only discarded titles.
+      merchantRaw: sourceMigrationLabels ? candidate.merchantRaw : humanizeMerchantText(candidate.merchantRaw),
+      merchantClean: sourceMigrationLabels ? candidate.merchantRaw : summarizeMerchantText(candidate.merchantRaw, candidate.institution),
       description: candidate.description,
       categoryName,
       accountName: candidate.accountName || undefined,
@@ -11626,6 +11637,7 @@ const parseGcashMobileScreenshotImportText = (text: string) => {
 };
 
 export const mayaMobileScreenshotMetadata = (text: string): DetectedStatementMetadata | null => {
+  if (mayaLedger(text) || mayaCreditActivity(text)) return null;
   const compact = normalizeWhitespace(text.replace(/\u00a0/g, " "));
   const looksLikeMayaTransactions =
     /\bTransactions\b/i.test(compact) &&
@@ -18492,7 +18504,7 @@ const parseUnionBankTransactionSegment = (
   descriptionSource = descriptionSource.replace(/Page\s+\d+\s+of\s+\d+/gi, " ");
   descriptionSource = descriptionSource.replace(/For billing concerns, you may contact our 24-Hour Customer Service at \+632 8841-8600 or send us your concern via our Mailbox-Support Feature\./gi, " ");
   descriptionSource = descriptionSource.replace(/For best results, print your Transaction History on A4 paper using portrait orientation at actual size or fit-to-page settings/gi, " ");
-  const description = normalizeWhitespace(descriptionSource).replace(/^(?:[A-Z]{1,3}\s*)?\d{5,}\s+/i, "");
+  const description = normalizeWhitespace(descriptionSource).replace(/^(?:[$]§?|[A-Z]{1,3}\s*)?\d{5,}\s+/i, "");
   if (
     !description ||
     isUnionBankBoilerplateLine(description) ||
@@ -18775,8 +18787,8 @@ const parseMayaCreditStatementMetadata = (text: string, context: ImportParseCont
     normalizeAccountNumberCandidate(context.accountNumber) ??
     preserveAccountNumberDisplayCandidate(normalized.match(/\bAccount\s+((?:\d[\d-]{8,}\d|\*+[\d*]{4,}))\b/i)?.[1] ?? null) ??
     normalizeAccountNumberCandidate(normalized.match(/\bAccount\s+((?:\d[\d-]{8,}\d))\b/i)?.[1] ?? null) ??
-    extractFormattedAccountNumberFromLines(lines) ??
-    detectAccountNumberFromText(normalized);
+    (mayaCreditActivity(text) ? null : extractFormattedAccountNumberFromLines(lines) ??
+    detectAccountNumberFromText(normalized));
   const accountNumberIndex = lines.findIndex((line) => /account\s+number/i.test(line));
   const accountHolderLine =
     extractAccountHolderNameFromLines(lines.slice(0, Math.min(lines.length, 16))) ??
@@ -19146,6 +19158,9 @@ export const classifyGoTymeTransaction = (description: string, credit: number, d
   const lower = description.toLowerCase();
   const compact = compactWhitespace(lower);
 
+  if (credit > 0 && debit === 0 && /^go rewards points redemption\b/.test(lower)) {
+    return { type: "income", categoryName: "Financial" };
+  }
   if (/interest|salary credit/.test(lower)) {
     return { type: "income", categoryName: /interest/.test(lower) ? "Financial" : "Income" };
   }
@@ -19219,7 +19234,7 @@ export const classifyGoTymeTransaction = (description: string, credit: number, d
   return { type: "expense", categoryName: guessCategoryName(description, "expense") };
 };
 
-const parseGoTymeTransactionBlock = (
+export const parseGoTymeTransactionBlock = (
   block: string[],
   state: {
     accountName: string;
@@ -26407,8 +26422,13 @@ const filterSharedScreenshotParsedRows = (
 
 export const detectStatementMetadata = (text: string, fileName = ""): DetectedStatementMetadata | null => {
   if (isUnionDepositLedger(text)) return unionbankStatementMetadata(text);
+  if (mayaCreditActivity(text)) return parseMayaCreditStatementMetadata(text);
   const screen = unionScreenMetadata(text);
   if (screen) return screen;
+  const activity=savingsActivity(text);
+  if(activity)return {institution:"Maya Bank",accountName:"Maya Savings",accountType:"bank",
+    accountNumber:activity.account??null,currency:"PHP",confidence:activity.account?95:70,
+    openingBalance:null,endingBalance:activity.closing,startDate:null,endDate:null};
   if (mayaLedger(text)) return parseMayaSavingsStatementMetadata(text);
   const walletLayout = mayaMobileScreenshotMetadata(text);
   if (walletLayout && /Received money from|Sent money via|Purchased on/i.test(text)) return walletLayout;
@@ -27338,12 +27358,25 @@ export const parseImportText = (
     }
     return unionbankParsed.rows;
   }
+  if (isLikelyImageImportSource(fileName, fileType) && mayaCreditActivity(text)) {
+    return parseMayaCreditImportText(text, context)?.rows ?? [];
+  }
   if (isLikelyImageImportSource(fileName, fileType) && mayaMobileScreenshotMetadata(text)) {
     const wallet = parseMayaMobileScreenshotImportText(text);
     return filterSharedScreenshotParsedRows(wallet?.rows ?? [], text, "wallet.png", context);
   }
   const maya = mayaLedger(text);
   if (maya) {
+    const activity=savingsActivity(text);
+    if(activity) return activity.rows.map(r=>{
+      const type=r.delta<0?"expense" as const:"income" as const;
+      return {date:r.date,amount:(Math.abs(r.delta)/100).toFixed(2),type,currency:"PHP",
+        accountName:"Maya Savings",institution:"Maya Bank",accountNumber:activity.account??context.accountNumber??undefined,
+        confidence:activity.account||context.accountNumber?94:68,description:r.title,merchantRaw:r.title,
+        merchantClean:summarizeMerchantText(r.title,"Maya Bank"),categoryName:guessCategoryName(r.title,type),
+        rawPayload:{kind:"maya_savings_transaction",bank:"Maya",line:r.line,reference:r.ref,
+          mayaStatementPage:true,printedClosingBalance:activity.closing,parsedDirectionType:type,balance:r.balance/100}};
+    });
     const movements = parseMayaSavingsImportText(text,context)?.rows ?? [];
     if (!isLikelyImageImportSource(fileName,fileType)) return movements;
     return movements.map(row => ({

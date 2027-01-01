@@ -86,3 +86,16 @@ The encrypted document reader must validate the supplied password against the sa
 - For separate Savings images, require the same printed coverage period, bank layout and reconciled running balances across the page boundary. Wait for the account header where needed. Keep competing account matches in review.
 - Test the unlock and retry path with local protected copies. Compare the saved account, movement count, dates and amounts to the readable originals.
 - When a reference is followed by signed PHP movement and running balance columns, use the movement sign to resolve external transfers. Preserve confirmed direction and internal transfer matching. Only the named closing column in the account summary can set the balance from a partial Savings page.
+
+## Rendered statement pages
+
+- For credit transaction screenshots, never derive an account from the transaction or reference column. Bind to a recent summary from the same workspace only when the product, coverage dates, drawdowns, fees, DST, repayments, penalties and opening-to-due arithmetic agree. Multiple matching accounts require review.
+- For Consumer Savings, keep timed rows with their own reference and signed movement. Validate each balance in cents. For a continuation require consecutive page numbers, the same reporting period and a reconciled signed balance across the page boundary. An InstaPay disclosure in the footer is not a Wallet screen.
+- A complete printed statement table can skip wallet date recognition and receipt enhancement after the photo rejection check. Keep the fallback for unclear text.
+
+- For printed Savings screenshots, a broad green top banner above white paper can select full-resolution processing and English OCR first regardless of filename. Require the printed schema, reference, currency columns and consecutive running balances. Retry unclear tables with multilingual OCR. The banner has no authority over bank or account assignment.
+- Preserve the signed source direction during transfer classification, even if another account is still being matched. An explicit user correction has priority. Route standalone fee tables to source review without creating movements.
+
+For printed savings screenshots, a right-aligned heading can select the English first read independent of the filename. Require savings activity evidence before using it. Layout alone cannot identify an institution or account.
+- For matched Maya Credit and Easy Credit screenshots, preserve statement debits on the credit account for wallet drawdowns and credits for repayments. Product names containing “Credit” do not determine direction. Retain explicit user edits and internal transfer matching.
+- Stop after the English read for recognizable complete credit pages. Keep account assignment behind the summary and movement checks. A payment guide or savings fee schedule without dated rows contributes no transactions. Never create a drawdown from a summary alone.

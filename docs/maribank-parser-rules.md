@@ -86,3 +86,9 @@ The older SeaBank Indonesia layout prints dated transfers/payments without a run
 The proven incoming/outgoing source column remains authoritative through both enrichment passes. An incoming `Pengembalian Dana - Shopee Pembayaran` refund is income even when merchant suggestions recognize Shopee or the narrative says `Pembayaran`. Merchant and category suggestions may be reviewed without changing this financial direction.
 
 Three retained legacy source filenames use a new extraction cache namespace so earlier incomplete extracts cannot bypass this proof. All earlier SeaBank cache namespaces and confirmed rows remain unchanged.
+
+## Statement screenshots
+
+A printed savings table marked “NO RECENT TRANSACTION” supplies no movement. Keep it in source review. Never turn its balance into a zero-value transaction. The native PDF snapshot path still requires full coverage. Interest explanations are separate from ledger pages.
+
+On a multi-page statement, compare the first table’s gross amounts in cents with total outgoing plus incoming. A matching net change alone can hide offsetting missing rows. When the summary fails or rows are missing, request the complete PDF. Do not guess the account from a continuation page, filename or selection order. An explicit account assignment still goes through normal transaction checks.

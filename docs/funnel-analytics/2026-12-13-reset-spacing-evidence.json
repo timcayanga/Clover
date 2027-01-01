@@ -1,0 +1,12 @@
+{
+  "records": 6,
+  "journeys": 2,
+  "intervalsSeconds": [
+    85.596,
+    64.683,
+    61.578,
+    71.521
+  ],
+  "minSeconds": 61.578,
+  "caveat": "Spacing between recorded failures in each journey; incomplete requests/successes and restarts are not measured. Unknown/unlinked audience; no verified customer count."
+}

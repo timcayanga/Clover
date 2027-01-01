@@ -87,7 +87,7 @@ export async function syncStoreAccess(userId: string) {
     const event: AnalyticsEventName | null = !previouslyActive && state.expiresAt ? "billing_success"
       : previouslyActive && !state.expiresAt ? (refunded ? "billing_refunded" : "billing_expired")
       : !current?.renewalOffAt && state.renewalOffAt && state.expiresAt ? "billing_cancelled"
-      : current?.productId === state.productId && current?.expiresAt && state.expiresAt && state.expiresAt > current.expiresAt ? "billing_renewed" : null;
+      : null;
     return {
       event, periodEnd: state.expiresAt ?? current?.expiresAt, provider: state.store ?? current?.store,
       tier: storeProductTier(state.productId ?? current?.productId),

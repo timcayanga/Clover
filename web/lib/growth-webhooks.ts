@@ -1,3 +1,4 @@
+import { payPalRenewal } from "./renewal-analytics";
 import { getPaddlePlanById } from "./paddle-plans";
 import { prisma } from "@/lib/prisma";
 import { getDeploymentEnvironment } from "@/lib/deployment-environment";
@@ -64,6 +65,10 @@ export async function handlePayPalGrowth(event: PayPalWebhookBody) {
       snapshot.interval === "annual" ? 12 : 1,
     ),
   });
+  const total = Number(str(amount.total) || str(amount.value));
+  if (Number.isFinite(total) && total > 0)
+    await payPalRenewal(user.id, subscriptionId, Date.parse(str(resource.create_time)), "paid")
+      .catch(() => console.warn("[analytics] PayPal renewal unavailable"));
 }
 
 export async function handlePaddleGrowth(event: PaddleWebhookEvent) {
@@ -126,6 +131,7 @@ export async function handlePaddleGrowth(event: PaddleWebhookEvent) {
   const endsAt = str(record(data.billing_period).ends_at);
   await recordGrowthPayment({
     provider: "paddle",
+    paddleOrigin: str(data.origin),
     paymentId,
     userId: user.id,
     subscriptionId,

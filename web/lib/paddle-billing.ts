@@ -1,3 +1,4 @@
+import { paddleSignal, recordRenewal, verifyPaddleInvoice } from "./renewal-analytics";
 import { captureLatestWebUnlock } from "./web-billing-analytics";
 import { getPaddlePlanById, getPaddlePlans } from "./paddle-plans";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -139,6 +140,7 @@ export function getPaddlePlan(data: Record<string, unknown>, env: AppEnv) {
 
 function getPaddleSubscriptionId(event: PaddleWebhookEvent) {
   const data = asRecord(event.data);
+  if (event.event_type?.startsWith("transaction.")) return readString(data?.subscription_id);
   return readString(data?.id) ?? readString(data?.subscription_id);
 }
 
@@ -267,6 +269,13 @@ export async function applyPaddleEntitlement(
     processedAt: new Date(),
   });
 
+  if (user && subscriptionId && eventType.startsWith("transaction.") && data.origin === "subscription_recurring") {
+    const { tier } = getPaddlePlan(data, env);
+    if (tier) {
+      const signal = paddleSignal(eventType, data, event.occurred_at ?? "", user.id, tier);
+      if (signal) await recordRenewal(signal).catch(() => console.warn("[analytics] Paddle renewal unavailable"));
+    }
+  }
   if (recorded.duplicate) {
     return { matched: Boolean(user), duplicate: true, applied: false };
   }
@@ -337,8 +346,22 @@ export async function applyPaddleEntitlement(
     create: subscriptionData,
   });
 
-  if (wasActive && status === BillingSubscriptionStatus.active && existing?.currentPeriodEnd && currentPeriodEnd && currentPeriodEnd > existing.currentPeriodEnd)
-    void capturePostHogServerEvent("billing_renewed", user.id, { billing_provider: "paddle", plan_tier: planTier }).catch(() => {});
+  if (existing?.provider === "paddle" && existing.providerSubscriptionId === subscriptionId) {
+    const signal = paddleSignal(eventType, data, event.occurred_at ?? "", user.id, planTier, existing.currentPeriodEnd);
+    if (signal) await recordRenewal(signal).catch(() => console.warn("[analytics] Paddle renewal unavailable"));
+    const start = parseDate(billingPeriod?.starts_at);
+    const resuming = existing.lastEventType === "subscription.past_due" ||
+      asRecord(asRecord(existing.rawPayload)?.data)?.status === "past_due";
+    if (status === "active" && start && providerPlanId && env.PADDLE_API_KEY &&
+        (signal?.kind === "attempt" || resuming)) {
+      await verifyPaddleInvoice({
+        user: user.id, tier: planTier, subscription: subscriptionId, price: providerPlanId, start,
+        apiKey: env.PADDLE_API_KEY, live: env.PADDLE_ENV === "live",
+        failedAt: resuming ? previousOccurredAt?.getTime() : undefined,
+      }).then(paid => paid && recordRenewal(paid))
+        .catch(() => console.warn("[analytics] Paddle invoice verification unavailable"));
+    }
+  }
   if (!user.planTierLocked) {
     await refreshProAccess(user.id);
     await captureLatestWebUnlock(user.id, "paddle", subscriptionId).catch(() => {});

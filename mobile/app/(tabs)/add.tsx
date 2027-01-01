@@ -133,11 +133,13 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
       };
     }, [session.demo, session.profileId, session.request, tab, historyRevision]),
   );
-  const open = async (picked: SelectedFile, receiptCaptureLocation?: ReceiptCaptureLocation, firstReceiptScan?: FirstReceiptScan) => {
-    const file = resolveSelectedFile(picked);
-    const problem = fileProblem(file);
+  const open = async (picked: SelectedFile, receiptCaptureLocation?: ReceiptCaptureLocation, firstReceiptScan?: FirstReceiptScan, others: SelectedFile[] = []) => {
+    const files = [picked, ...others].map(asset => resolveSelectedFile(asset));
+    const [file] = files;
+    const discard = () => files.forEach(asset => removeUploadCopy(asset.uri));
+    const problem = files.map(asset => fileProblem(asset)).find(Boolean);
     if (problem) {
-      removeUploadCopy(file.uri);
+      discard();
       setError(problem);
       if (firstReceiptScan) reportFirstReceiptOutcome(firstReceiptScan, "failed", undefined, "file_validation");
       return;
@@ -148,7 +150,7 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
       session.data?.profiles.find((p) => p.id === preferred) ??
       session.data?.profiles.find((p) => p.id === session.profileId);
     if (!target) {
-      removeUploadCopy(file.uri);
+      discard();
       setError("Choose a Profile before importing.");
       if (firstReceiptScan) reportFirstReceiptOutcome(firstReceiptScan, "failed", undefined, "profile_unavailable");
       return;
@@ -158,7 +160,8 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
       session.setProfileId(target.id);
       setBusy(true);
       await session
-        .registerUpload(id, file, target.id, importMode, receiptCaptureLocation, Boolean(firstReceiptScan), firstReceiptScan)
+        .registerUpload(id, file, target.id, importMode, receiptCaptureLocation, Boolean(firstReceiptScan), firstReceiptScan,
+          files.slice(1).map(file => ({ id: Crypto.randomUUID(), file })))
         .catch((e: Error) => {
           setError(e.message);
           if (firstReceiptScan) reportFirstReceiptOutcome(firstReceiptScan, "failed", undefined, "queue_registration");
@@ -177,7 +180,7 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
             text: "Cancel",
             style: "cancel",
             onPress: () => {
-              removeUploadCopy(file.uri);
+              discard();
               if (firstReceiptScan) reportFirstReceiptOutcome(firstReceiptScan, "canceled");
             },
           },
@@ -237,19 +240,24 @@ export default function Add({ sheet = false }: { sheet?: boolean } = {}) {
         const result =
           source === "camera"
             ? await ImagePicker.launchCameraAsync(options)
-            : await ImagePicker.launchImageLibraryAsync(options);
+            : await ImagePicker.launchImageLibraryAsync({
+                ...options,
+                ...(!importMode || importMode === "statement"
+                  ? { allowsMultipleSelection: true, selectionLimit: 10, orderedSelection: true }
+                  : {}),
+              });
         finishInput(result.canceled ? "canceled" : "completed");
         if (!result.canceled) {
-          const asset = result.assets[0];
           firstReceiptScan = source === "camera" ? beginFirstReceiptScan() : undefined;
           const hint = source === "camera" ? captureReceiptLocation(locationFix) : null;
           if (source === "camera") setLocationFix(null);
-          await open({
+          const [first, ...rest] = result.assets.map(asset => ({
             uri: asset.uri,
             name: asset.fileName ?? "receipt.jpg",
             mimeType: asset.mimeType ?? "image/jpeg",
             size: asset.fileSize ?? new File(asset.uri).size,
-          }, hint ?? undefined, firstReceiptScan);
+          }));
+          await open(first, hint ?? undefined, firstReceiptScan, rest);
         }
       }
     } catch {

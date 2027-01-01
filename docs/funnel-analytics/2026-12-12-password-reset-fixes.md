@@ -1,5 +1,7 @@
 # Password-reset fixes — 12 December 2026
 
+Status update, 13 December: another chat has integrated the fixes into live staging and build 94's source manifest. Production web remains on the earlier source. The held-release account below records this chat's earlier checks; see [the refreshed root-cause and release report](2026-12-13-root-cause-deep-dive.md) for current evidence and remaining package QA.
+
 ## Implementation
 
 Integrated current live source b4f033c552b6d70e8a9c5d37d614905ab8f819dd into the persistent funnel-reporting checkout before changing authentication. Both live health and Vercel production metadata identified that source. Latest Split Bills and merchant artwork changes are retained; design-review merge conflicts were reconciled per path, preserving each independent review.

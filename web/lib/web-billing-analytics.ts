@@ -5,6 +5,7 @@ import { getProAccess } from "./pro-access";
 
 type Provider = "paypal" | "paddle";
 type VerifiedPayment = {
+  paddleOrigin?: string;
   id: string; provider: Provider; userId: string; subscriptionId: string;
   paidAt: Date; paidThrough: Date | null; checkoutId: string | null;
 };
@@ -23,7 +24,9 @@ export async function captureVerifiedWebPayment(payment: VerifiedPayment & { pla
     prisma.growthPayment.findFirst({ where: earlier, select: { id: true } }),
     payment.checkoutId ? prisma.referralCheckout.findUnique({ where: { id: payment.checkoutId } }) : null,
   ]);
-  const attribution = !priorSubscription && checkout && checkout.userId === payment.userId &&
+  const renewal = payment.provider === "paddle" && payment.paddleOrigin
+    ? payment.paddleOrigin === "subscription_recurring" : Boolean(priorSubscription);
+  const attribution = !renewal && !priorSubscription && checkout && checkout.userId === payment.userId &&
     checkout.environment === user.environment && checkout.provider === payment.provider &&
     checkout.planId === payment.planId && checkout.createdAt <= payment.paidAt && payment.paidAt <= checkout.expiresAt;
   const key = paymentKey(payment.id);
@@ -32,7 +35,7 @@ export async function captureVerifiedWebPayment(payment: VerifiedPayment & { pla
     checkout_attempt_id: attribution ? checkout.id : undefined,
     billing_interval: attribution ? checkout.interval : undefined,
     payment_currency: /^[A-Z]{3}$/.test(payment.currency) ? payment.currency : undefined,
-    payment_kind: priorSubscription ? "renewal" : priorPayment ? "returning_purchase" : attribution ? "initial_purchase" : "unattributed_payment",
+    payment_kind: renewal ? "renewal" : priorPayment ? "returning_purchase" : attribution ? "initial_purchase" : "unattributed_payment",
     provider_paid_at_ms: +payment.paidAt,
     $insert_id: `verified-web-payment:${key}`,
   });

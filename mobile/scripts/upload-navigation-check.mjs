@@ -11,7 +11,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../../shared/rece
  compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 }).outputText, {exports:firstReceiptHelpers, Date, require:()=>({newTelemetryId:()=> 'scan-fixture', telemetry:()=>{}})});
 const code=ts.transpileModule(fs.readFileSync(new URL('../app/(tabs)/add.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
-function harness(source,{sheet=false,cancel=true,permission=true,canGoBack=true,registerFails=false}={}){
+function harness(source,{sheet=false,cancel=true,permission=true,canGoBack=true,registerFails=false,count=1}={}){
  const states=[],refs=[],routes=[],calls=[];let si=0,ri=0,effects=[], queuedListener;
  const session={demo:false,profileId:'profile',data:{profiles:[{id:'profile',name:'Personal'}]},request:async()=>({importFiles:[]}),setProfileId:()=>{},registerUpload:async(_id,_file,_profile,mode)=>{calls.push('register');assert.equal(mode,undefined,'Photo contents must be detected automatically');if(registerFails)throw new Error('Secure storage unavailable');queuedListener?.();}};
  const picker=async name=>{calls.push(name);return {canceled:cancel,assets:[{uri:'file:///receipt.jpg',name:'receipt.jpg',fileName:'receipt.jpg',mimeType:'image/jpeg',size:100,fileSize:100}]};};
@@ -28,7 +28,15 @@ function harness(source,{sheet=false,cancel=true,permission=true,canGoBack=true,
   if(name==='react-native')return {Platform:{OS:'android'},Alert:{alert:()=>{}},View:'View',Pressable:'Pressable',Image:'Image',KeyboardAvoidingView:'KeyboardAvoidingView'};
   if(name==='react-native-safe-area-context')return {useSafeAreaInsets:()=>({top:0})};
   if(name==='expo-document-picker')return {getDocumentAsync:()=>picker('file')};
-  if(name==='expo-image-picker')return {requestCameraPermissionsAsync:async()=>({granted:permission}),launchCameraAsync:()=>picker('camera'),launchImageLibraryAsync:()=>picker('library')};
+  if(name==='expo-image-picker')return {requestCameraPermissionsAsync:async()=>({granted:permission}),launchCameraAsync:()=>picker('camera'),launchImageLibraryAsync:async options=>{
+    const result=await picker('library');
+    if(count>1){
+      assert.equal(options.selectionLimit,10);
+      assert.equal(options.allowsMultipleSelection,true);
+      result.assets=Array.from({length:count},(_,i)=>({...result.assets[0],uri:'file:///'+i+'.png'}));
+    }
+    return result;
+  }};
   if(name==='expo-crypto')return {randomUUID:()=> 'upload-id'};
   if(name==='expo-file-system')return {File:class{size=100;}};
   if(name.endsWith('/session'))return {useSession:()=>session};
@@ -60,3 +68,11 @@ for(const canGoBack of [true,false]){
 console.log('PASS upload navigation: three pickers, cancellation, permission denial, import handoff, full-screen Home return and sheet fallback');
 
 const first=harness("file",{cancel:false});first.session.data.profiles=[];first.render();await tick();assert.deepEqual(first.calls,[]);first.session.data.profiles=[{id:"profile",name:"Personal"}];first.render();await tick();assert.deepEqual(first.calls,["file","register"],"First import must wait for starter Profile, then open once");
+
+const multiple=harness('library',{cancel:false,count:3});
+let selected=[];
+multiple.session.registerUpload=async(_id,first,_profile,_mode,_location,_camera,_scan,rest)=>{
+  selected=[first.uri,...rest.map(entry=>entry.file.uri)];
+};
+multiple.render();await tick();
+assert.deepEqual(selected,['file:///0.png','file:///1.png','file:///2.png']);

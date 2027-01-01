@@ -26,6 +26,8 @@ This chat and folder cover signup, activation, upgrades and retention across des
 - [Onboarding before/after analysis](2026-12-12-onboarding-before-after.md)
 - [Password-reset causes, affected versions/devices and proposed fixes](2026-12-12-password-reset-investigation.md)
 - [Password-reset implementation and release verification](2026-12-12-password-reset-fixes.md)
+- [Deeper authentication and migration-performance causes, with current integrated release status](2026-12-13-root-cause-deep-dive.md)
+- [Next-priority implementation, package checks and trace readiness](2026-12-13-next-priorities.md)
 
 ## Suggested scorecard
 

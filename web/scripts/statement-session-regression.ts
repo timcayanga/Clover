@@ -1,4 +1,7 @@
-import { mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
+import { verifiedPrintedWallet } from "../lib/gcash-printed-pages";
+import { recoverGoTymeCell } from "../lib/gotyme-row-recovery";
+import { brokenGoTymeColumns, completeGoTymeRead, incompletePrintedStatement, looksLikeGoTymePrint, maskedGoSave } from "../lib/gotyme-pages";
+import { greenStatementBanner, mayaCreditGuide, mayaCreditPage, mayaSourceDirection, completeMayaTable, mayaFeeSchedule, mayaLedger, statementPageBalance, verifiedDepositLedger } from "../lib/mobile-ledger";
 import { inferCanonicalImportedAccountProduct } from "../lib/imported-account-identity";
 import { overlappingGCryptoTradeIndices } from "../lib/gcrypto-screenshot-overlap";
 import { statementColumnRepair } from "../lib/statement-column-repair";
@@ -18,7 +21,129 @@ import { makeImportFileBytesFingerprint } from "../lib/import-file-text.server";
 import { processImportFileText } from "../workers/import-processor";
 const source = (suffix: string) =>
   readFileSync("scripts/fixtures/statement-session/cly" + suffix);
+function printedWalletTests() {
+  const heading = "Date and Time Description Reference No. Debit Credit Balance";
+  const wallet = "09123456789";
+  const fixture = (offset: number) => Array.from({length: 4}, (_, i) => {
+    const other = "0991111111" + (i + offset);
+    const pair = i % 2 ? wallet+" to "+other : other+" to "+wallet;
+    return `2025-01-01 01:0${offset+i} PM Transfer from ${pair} 100000000000${offset+i} 10.00 ${i%2?"5.00":"15.00"}`;
+  }).join("\n");
+  const start = {id:"one", text:`GCash Transaction History\n2025-01-01 to 2025-01-31\n${heading}\nSTARTING BALANCE 5.00\n${fixture(0)}`};
+  const end = {id:"two",text:`${heading}\n${fixture(4)}\nENDING BALANCE 5.00\nTotal Debit 40.00\nTotal Credit 40.00`};
+  const result = verifiedPrintedWallet(end,[start]);
+  assert.equal(result?.accountNumber,wallet);
+  assert.equal(result?.walletRows.length,4);
+  assert.equal(verifiedPrintedWallet(start,[end])?.walletRows.length,4);
+  assert.equal(verifiedPrintedWallet(end,[]),null);
+  for(const text of [end.text.replace("15.00","15.01"),end.text.replace("40.00","30.00"),end.text.replace(wallet,"09100000000"),end.text.replace("1000000000004","1000000000000")]){
+    assert.equal(verifiedPrintedWallet(start,[{...end,text}]),null);
+  }
+}
+
 function layoutTests() {
+  printedWalletTests();
+  const table = "Date Details Credits Debits Running Balance";
+  const footer = "All figures are in PHP.\nDocument ID: ABCDEF123456";
+  const goHeader = `GoTyme Bank Account
+Account Number: 123456789012
+Period: Feb 01 2025 - Feb 28 2025
+Opening balance PHP 0.00
+Total Credit PHP 100.00
+Total Debit PHP 35.00
+Closing balance PHP 65.00
+${table}
+02-01-2025 Inbound transfer 100.00 0.00 100.00
+${footer}
+Page 1 of 2`;
+  const tail = `${table}
+02-02-2025 Card payment 000 36.00 6500
+${footer}
+Page 20f 2`;
+  const link = (text:string,...others:string[])=>resolveStatementSiblings({id:"tail",text},others.map((text,i)=>({id:String(i),text})));
+  const pixels = Buffer.alloc(600 * 800 * 3, 255);
+  const pageFrame = {data:pixels, width:600, height:800};
+  assert(!looksLikeGoTymePrint(pageFrame));
+  pixels.fill(Buffer.from([0,245,250]),780*600*3);
+  assert(!looksLikeGoTymePrint(pageFrame), "A footer alone does not select a reader");
+  for (let y=25;y<50;y++) pixels.fill(Buffer.from([0,245,250]),(600*y+30)*3,(600*y+100)*3);
+  assert(looksLikeGoTymePrint(pageFrame));
+  assert(!looksLikeGoTymePrint({...pageFrame,width:400,height:1200}));
+  assert(completeGoTymeRead(goHeader));
+  assert(completeGoTymeRead(tail));
+  assert(!completeGoTymeRead(goHeader.replace("100.00 0.00", "100m 0.00")));
+  assert(!completeGoTymeRead(goHeader.replace("GoTyme", "Other")));
+  assert(!completeGoTymeRead(goHeader.replace("123456789012", "****1234")));
+  const masked = goHeader.replace("Account Number: 123456789012","Go Save No.: *******12345");
+  assert(maskedGoSave(masked));
+  assert(!maskedGoSave(goHeader));
+  assert(!link(tail,masked));
+  assert(incompletePrintedStatement(footer+"\nRequest Date: September 01, Page 2 of"));
+  assert(!incompletePrintedStatement(footer+"\nRequest Date: September 01, Page 2 of 3"));
+  assert(!incompletePrintedStatement("Request Date: September 01, Page 2 of"));
+  const matchGo = link(tail,goHeader);
+  assert(matchGo && "goTyme" in matchGo);
+  assert.equal(matchGo.accountNumber,"123456789012");
+  assert.equal(matchGo.goTyme.lines[0].normalized,"02-02-2025 Card payment 0.00 35.00 65.00");
+  assert.match(matchGo.goTyme.lines[0].source,/36\.00/);
+  assert.equal(link(tail),null);
+  assert.equal(link(tail,goHeader.replace("ABCDEF","ABCXYZ")),null);
+  assert.equal(link(tail,goHeader,goHeader.replace("123456789012","987654321098")),null);
+  assert.equal(link(tail,goHeader.replace("65.00","64.00")),null);
+  assert.equal(link(tail.replace("36.00","88.00"),goHeader),null);
+  assert.equal(link(tail.replace("02-02","02-29"),goHeader),null);
+  assert.equal(link(tail.replace("02-02","01-29"),goHeader),null);
+  assert.equal(link(tail.replace("20f","1 of"),goHeader),null);
+  assert.equal(link(tail.replace("36.00","35.00").replace("6500","11.00"),goHeader),null);
+
+  const activity = `BILLING STATEMENT
+Your Maya Easy Credit Transactions
+Date Reference No. Description Amount
+11/03/2026 123456789 Transfer to Wallet 500.00
+11/04/2026 123456790 Repayment (100.00)`;
+  const cover = `Account 1111-2222-3333
+Coverage Period Nov 1, 2026 - Nov 30, 2026
+Your Total Maya Easy Credit Statement Summary
+Previous Balance PHP 50.00
+Total Current Transactions PHP 500.00
+Payments Made PHP 100.00
+Service Fee Charged PHP 0.00
+Documentary Stamp Tax PHP 0.00
+Penalties Incurred PHP 0.00
+TOTAL AMOUNT DUE PHP 450.00`;
+  const bind = (...headers: string[]) => resolveStatementSiblings({id:"detail",text:activity},headers.map((text,i)=>({text,id:String(i)})));
+  assert.equal(bind(), null);
+  assert.equal(bind(cover)?.accountNumber,"1111-2222-3333");
+  assert.equal(bind(cover.replace("Nov 1,", "Nov 5,")),null);
+  assert.equal(bind(cover.replace("500.00","510.00")),null);
+  assert.equal(bind(cover,cover.replace("3333","4444")),null);
+  const savings = `Statement of Account
+Statement date: 1 June 2026
+Maya Savings Summary
+Account number Starting balance 0.00 PHP
+7777 5555 1111 Deposits 20.00 PHP
+Ending balance 15.00 PHP
+Transactions
+1-31 May 2026
+Date and time Description Amount (PHP) Balance (PHP)
+1 May, 10:42 AM Wallet Transfer 20.00 20.00
+Reference ID: abcd123456
+1 May, 11:33 AM Wallet Transfer -5.00 15.00
+Reference ID: abcd123457
+InstaPay fees`;
+  const items=parseImportText(savings,"UnionBank.png","image/png");
+  assert.deepEqual(items.map(r=>[r.date,r.type,r.amount]),[["2026-05-01","income","20.00"],["2026-05-01","expense","5.00"]]);
+  assert.equal(statementPageBalance(items),15);
+  assert.equal(mayaLedger(savings.replace("-5.00","-4.00")),null);
+  const depositHistory=`Account Number    4444 5555 7777
+TRANSACTION HISTORY AS OF MAY 15, 2026
+Date    Check No. Ref. No.   Description    Debit Credit Balance
+05/15/26 UB123456 BILLS PAYMENT PHP 40.00 PHP 60.00
+05/14/26 $12345678 Interest PHP 1.00 PHP 100.00`;
+  const depositRows=parseImportText(depositHistory,"x.png","image/png");
+  assert.equal(verifiedDepositLedger(depositHistory,depositRows),true);
+  assert.equal(verifiedDepositLedger(depositHistory.replace("60.00","61.00"),depositRows),false);
+
   const card = {
     id: "card",
     text: "UnionBank\nAccounts ADD MANAGE\nSavings ****4321\nAvailable Balance\nPHP 900.00",
@@ -70,6 +195,36 @@ function layoutTests() {
     ["income","expense"]
   );
   const summary = "STARTING BALANCE + TOTAL INCOMING - TOTAL OUTGOING + TOTAL GROSS -TOTALTAX ENDING BALANCE\n(PHP)\nPHP 100.00 PHP 10.00 PHP 2.10 PHP 0.00 PHP 0.00 PHP 107.90";
+  const mayaPrinted = signed + "\n" + summary;
+  const greenPixels = Buffer.alloc(600 * 800 * 3,255);
+  greenPixels.fill(Buffer.from([0,180,100]),0,110*600*3);
+  assert(greenStatementBanner({...pageFrame,data:greenPixels}));
+  assert(!greenStatementBanner(pageFrame));
+  assert(completeMayaTable(mayaPrinted));
+  assert(!completeMayaTable(mayaPrinted.replace("PHP 107.90","PHP 109.90")));
+  assert(!completeMayaTable(mayaPrinted.replace("05/02/2026","05022026")));
+  const schedule = "Statement Coverage Period: 1 May 2026 - 31 May 2026\nMaya Bank\nTABLE OF FEES AND CHARGES\nDormancy Fee Waived";
+  assert(mayaFeeSchedule(schedule));
+  assert(!mayaFeeSchedule(schedule + "\n" + signed));
+  const modernFees = "Maya Savings (1234) Statement date: 1 August 2025\nFees and charges\nInstaPay transfer fee\nDormancy Fee";
+  assert(mayaFeeSchedule(modernFees));
+  assert(!mayaFeeSchedule(modernFees + "\n16 Jul, 11:58 PM Wallet Transfer 15.00 15.00"));
+  const guide = "Pay your Maya Easy Credit bill on the app: Credit dashboard Review payment details";
+  assert(mayaCreditGuide(guide));
+  const draw = "01/22/2025 12345678 Transfer to Wallet 500.00";
+  const creditActivityExample = "Your Maya Credit Transactions\nDate Reference No. Description Amount\n" + draw;
+  assert(mayaCreditPage(creditActivityExample));
+  assert(!mayaCreditPage(creditActivityExample + "\n01/23/2025 illegible"));
+  assert(!mayaCreditGuide(guide + "\n" + draw));
+  const creditEvidence = {kind:"maya_credit_transaction", verifiedCreditDue:510, amountSign:"debit"};
+  assert.equal(mayaSourceDirection(creditEvidence),"expense");
+  assert.equal(mayaSourceDirection({...creditEvidence,amountSign:"credit"}),"income");
+  assert.equal(mayaSourceDirection({...creditEvidence,verifiedCreditDue:undefined}),undefined);
+  assert.equal(mayaSourceDirection({...creditEvidence,userConfirmedDirectionType:"income"}),"income");
+  const transferEvidence = parseImportText(signed,"IMG_002.png","image/png").map(r=>r.rawPayload);
+  assert.deepEqual(transferEvidence.map(mayaSourceDirection),["income","expense"]);
+  assert.equal(mayaSourceDirection({...transferEvidence[0],userConfirmedDirectionType:"expense"}),"expense");
+  assert.equal(mayaSourceDirection({kind:"other",parsedDirectionType:"expense"}),undefined);
   assert.equal(mayaLedger(signed)?.closing, null);
   assert.equal(mayaLedger(signed + "\n" + summary)?.closing, 107.9);
   assert.equal(mayaLedger(signed + "\n" + summary.replace("PHP 107.90", ""))?.closing, null);
@@ -241,7 +396,32 @@ function layoutTests() {
   );
   assert.equal(ledgerEvidence({ line: "01 Nov 2026 Cash In 100.00" }), null);
 }
+async function printedMovementTests() {
+  const width = 1000, height = 1400;
+  const data = Buffer.alloc(width * height * 3, 255);
+  for (let row = 0; row < 5; row++) {
+    for (let y = 400 + row * 36; y < 410 + row * 36; y++) {
+      const offset = (width * y + 715) * 3;
+      data.fill(0, offset, offset + 60);
+    }
+  }
+  const header = "GoTyme Bank Account\nAccount Number: 123456789012\nDate Details Credits Debits Running Balance";
+  const footer = "All figures are in PHP.\nDocument ID: ABCDEF123456\nPage 1 of 2";
+  const rows = ["10.00","20.00","30.00","40.00","50.00"].map((amount,i) =>
+    `01-02-2025 Deposit ${i===2 ? "10m" : "10.00"} 0.00 ${amount}`);
+  const input = [header,...rows,footer].join("\n");
+  const recover = (cells: string) => recoverGoTymeCell(input,{data,width,height},async () => cells);
+  assert.equal(await recover("10.00 0.00 30.00"),input.replace("10m","10.00"));
+  assert.equal(await recover("10.00 0.00 31.00"),null);
+  assert.equal(await recover("11.00 0.00 30.00"),null);
+  assert.equal(await recover("0.00 10.00 30.00"),null);
+  data.fill(255);
+  assert.equal(await recover("10.00 0.00 30.00"),null);
+  assert(!brokenGoTymeColumns(input));
+  assert(brokenGoTymeColumns([header,...Array(9).fill("01-02-2025 Deposit 10.00"),footer].join("\n")));
+}
 async function test() {
+  await printedMovementTests();
   layoutTests();
   assert.match(
     process.env.DATABASE_URL!,

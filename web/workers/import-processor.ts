@@ -1,5 +1,9 @@
+import {printedWalletTable} from "../lib/printed-ledger-image";
 import { mayaMobileScreenshotMetadata } from "../lib/import-parser";
-import { statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
+import { mariBankPageIssue } from "../lib/maribank-screenshot";
+import { brokenGoTymeColumns, goTymePage, incompletePrintedStatement, maskedGoSave } from "../lib/gotyme-pages";
+import { parseGoTymeTransactionBlock } from "../lib/import-parser";
+import { mayaCreditGuide, mayaFeeSchedule, mayaSourceDirection, mayaCreditActivity, statementPageBalance, verifiedDepositLedger, mayaLedger, ubCard, ubHistory } from "../lib/mobile-ledger";
 import { importDocumentMediaType } from "../../shared/import-format-policies";
 import { keepVerifiedReceiptFields, receiptBackupQuestions, requireReceiptFieldEvidence } from "@/lib/receipt-field-evidence";
 import { parseReceiptLineItemsFromPayload } from "@/lib/receipt-line-items";
@@ -1319,11 +1323,8 @@ const rowMentionsAnotherWorkspaceAccount = (
 };
 
 const inferExternalTransferDirection = (row: ImportInsightSourceRow): TransactionType => {
-  const evidence = row.rawPayload as {kind?:string;parsedDirectionType?:unknown;userConfirmedDirectionType?:unknown} | null;
-  if (evidence?.kind === "maya_savings_transaction") {
-    const direction = evidence.userConfirmedDirectionType ?? evidence.parsedDirectionType;
-    if (direction === "expense" || direction === "income") return direction;
-  }
+  const source = mayaSourceDirection(row.rawPayload);
+  if (source) return source;
   const lower = buildTransferCandidateText(row).toLowerCase();
 
   if (/\b(received|receive|incoming|credited|credit|cash\s*in|add\s+money|transfer\s+from|from)\b/.test(lower)) {
@@ -1828,7 +1829,7 @@ const isGcryptoActivityHistoryMetadata = (params: {
 const isVerifiedGcashCompleteLedgerRowSet = (rows: Array<{ rawPayload?: unknown }>) =>
   rows.length > 0 && rows.every(row => {
     const raw = row.rawPayload as Record<string, unknown> | null;
-    return raw?.bank === "GCash" && raw.completeNativeLedger === true && raw.balanceReconciled === true && typeof raw.sourceTimestamp === "string";
+    return raw?.bank === "GCash" && (raw.completeNativeLedger === true || typeof raw.printedWalletClosing==="number") && raw.balanceReconciled === true && typeof raw.sourceTimestamp === "string";
   });
 
 const isVerifiedMaybankIslamicRowSet = (rows: Array<{ rawPayload?: unknown }>) =>
@@ -9511,6 +9512,23 @@ const processImportFileTextImpl = async (
   const nativeProofConflicts = () => Boolean(nativeProofCache?.conflict);
   let hasPageVerifiedPdfText = false;
   let recoveredHybridPdfPages = false;
+  const mariIssue = imageImport ? mariBankPageIssue(text, Boolean(importFile.accountId || options.statementMetadataOverride?.accountNumber)) : null;
+  if (mariIssue) throw new SourceReviewRequiredError(mariIssue, true);
+  if (imageImport && importMode === "statement" && mayaCreditGuide(text)) {
+    throw new SourceReviewRequiredError("This page explains how to pay Maya Credit. Upload the statement summary and transaction pages instead.", true);
+  }
+  if (imageImport && importMode === "statement" && mayaFeeSchedule(text)) {
+    throw new SourceReviewRequiredError("This page lists Maya fees. Upload the transaction pages from the statement instead.", true);
+  }
+  if (imageImport && importMode === "statement" && brokenGoTymeColumns(text)) {
+    throw new SourceReviewRequiredError("Clover could not match the credits, debits and running balances on this page. Upload the original PDF or a clearer screenshot with all columns visible.", true);
+  }
+  if (imageImport && importMode === "statement" && incompletePrintedStatement(text)) {
+    throw new SourceReviewRequiredError("The statement page count is cut off. Upload the original PDF or complete pages so Clover can verify the totals.", true);
+  }
+  if (imageImport && importMode === "statement" && maskedGoSave(text) && !importFile.accountId && !options.statementMetadataOverride?.accountNumber) {
+    throw new SourceReviewRequiredError("The Go Save account number is masked. Choose the matching account or upload a statement showing its full number.", true);
+  }
   const heldReviewReason = heldSourceReviewReason(text);
   if (heldReviewReason) throw new SourceReviewRequiredError(heldReviewReason);
   // A recognized but incomplete native proof is unsafe regardless of its
@@ -9993,7 +10011,9 @@ const processImportFileTextImpl = async (
     : detectStatementMetadataFromText(textForParse, identityFileName);
   const mayaPage = imageImport && importMode==="statement" ? mayaLedger(textForParse) : null;
   const needsCard = imageImport && importMode==="statement" && ubHistory(textForParse);
-  const needsHeader = needsCard || Boolean(mayaPage && !mayaPage.account);
+  const goPage = imageImport && importMode==="statement" && goTymePage(text);
+  const walletPage = imageImport && importMode==="statement" && printedWalletTable(text);
+  const needsHeader = walletPage || !!goPage || needsCard || (imageImport && importMode==="statement" && mayaCreditActivity(textForParse)) || Boolean(mayaPage && !mayaPage.account);
   const metadata = sanitizeCachedStatementMetadata({
     metadata: detectedMetadata,
     text: textForParse,
@@ -10006,8 +10026,23 @@ const processImportFileTextImpl = async (
     !options.statementMetadataOverride?.institution && !canReuseCachedStatementParse && !importFile.confirmedAt &&
     (!metadata.institution || needsHeader) && textForParse.trim()
       ? await measureImportTiming(importFileId, "statement_siblings", () =>
-          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, textForParse, new Date(importFile.uploadedAt)))
+          recentStatementContext(String(importFile.workspaceId), consentUserId, importFileId, goPage || walletPage ? text : textForParse, new Date(importFile.uploadedAt)))
       : null;
+  const walletRows = sibling && "walletRows" in sibling ? sibling.walletRows : null;
+  const selectedWalletMismatch = walletPage && importFile.accountId && !(walletRows && sibling &&
+    await prisma.account.findFirst({
+      where: { id: String(importFile.accountId), workspaceId: String(importFile.workspaceId),
+        accountNumber: sibling.accountNumber, institution: "GCash", type: "wallet", currency: "PHP" },
+      select: { id: true },
+    }));
+  if (walletPage && (!walletRows || selectedWalletMismatch)) {
+    await rawFileReady;
+    if(importFile.accountId || !/\d\d:\d\d [AP]M/i.test(text)) {
+      throw new SourceReviewRequiredError("Clover could not verify this wallet against the printed transactions and balances. Upload the original statement PDF for review.", true);
+    }
+    throw new SourceReviewRequiredError(waitingForHeader);
+  }
+
   if (imageImport && importMode==="statement" && (!metadata.institution || needsHeader) && !checkpointBankName &&
       !options.statementMetadataOverride?.institution && !importFile.accountId && !importFile.confirmedAt &&
       !sibling && (needsHeader || continuationWithoutIdentity(textForParse))) {
@@ -10143,7 +10178,13 @@ const processImportFileTextImpl = async (
           typeof importFile.sourceFingerprint === "string" ? importFile.sourceFingerprint : null
         )
       : null;
-  const parsedRowsInitial = trainedNotesRows ?? (canReuseCachedStatementParse
+  const verifiedGo = sibling && "goTyme" in sibling ? sibling.goTyme : null;
+  const goRows = verifiedGo?.lines.map(({normalized,source})=>{
+    const row=parseGoTymeTransactionBlock([normalized],{institution:"GoTyme",accountName:sibling!.accountName ?? "GoTyme"});
+    if(!row)throw new SourceReviewRequiredError(waitingForHeader);
+    return {...row,confidence:92,rawPayload:{...row.rawPayload,source,verifiedGoTymeClosing:verifiedGo.closing}};
+  });
+  const parsedRowsInitial: ReturnType<typeof parseImportText> = walletRows ?? goRows ?? trainedNotesRows ?? (canReuseCachedStatementParse
     ? ((cachedParseRecord?.parsedRows as Array<Record<string, unknown>> | null | undefined) ?? []) as Array<ReturnType<typeof parseImportText>[number]>
     : currentParserRowsForCacheGate.length > 0
       ? currentParserRowsForCacheGate
@@ -10158,6 +10199,25 @@ const processImportFileTextImpl = async (
           ? { accountName: qifSelectedAccount?.name ?? null, currency: qifSelectedAccount?.currency ?? defaultReceiptCurrency }
           : {}),
       }));
+  // The summary may commit after its detail page. Both must use the same
+  // explicitly labelled total, never the adjacent credit limit or principal.
+  if (imageImport && importMode==="statement" && parsedRowsInitial.length===1 &&
+      /Your Total Maya (?:Easy )?Credit Statement Summary/i.test(textForParse)) {
+    const row=parsedRowsInitial[0];
+    const raw=row.rawPayload as Record<string,unknown>|undefined;
+    const total=textForParse.match(/^TOTAL AMOUNT DUE\s+PHP\s+([\d,]+\.\d\d)/im)?.[1];
+    if (raw?.kind==="account_snapshot_marker" && raw.bank==="Maya" && total &&
+        Number(total.replaceAll(",",""))===detectedMetadata?.totalAmountDue) {
+      const due=detectedMetadata.totalAmountDue;
+      row.rawPayload={...raw, balance:due,statementEndingBalance:due,totalAmountDue:due,verifiedCreditDue:due};
+    }
+  }
+  if (sibling && "creditDue" in sibling && typeof sibling.creditDue === "number") {
+    for (const row of parsedRowsInitial) {
+      const raw = row.rawPayload as Record<string,unknown> | undefined;
+      if(raw?.kind==="maya_credit_transaction") row.rawPayload={...raw,verifiedCreditDue:sibling.creditDue};
+    }
+  }
   const isBpiHybridFallbackCandidate = (() => {
     const lowerFileName = String(importFile.fileName ?? "").toLowerCase();
     const normalizedText = String(textForParse ?? "");
@@ -10902,7 +10962,7 @@ const processImportFileTextImpl = async (
         })
       : null;
   const shouldRunGenericChallenger =
-    !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
+    !walletRows && !verifiedGo && !walletLayout && !verifiedDepositLedger(textForParse,parsedRows) && !mayaLedger(textForParse) && !ubCard(textForParse) && !ubHistory(textForParse) &&
     importMode === "statement" &&
     (fileType === "application/pdf" || imageImport) &&
     Boolean(textForParse.trim()) &&
@@ -17006,12 +17066,12 @@ export const confirmImportFile = async (
       transferConfidence: rowTransferConfidence,
       rawPayload: {
         ...(row.rawPayload && typeof row.rawPayload === "object" ? (row.rawPayload as Record<string, unknown>) : {}),
-        parsedDirectionType: migration ? migration.direction :
+        parsedDirectionType: migration ? migration.direction : mayaSourceDirection(row.rawPayload) ?? (
           rowType === "income" || rowType === "expense"
             ? rowType
             : canonicalType === "income" || canonicalType === "expense"
               ? canonicalType
-              : undefined,
+              : undefined),
         sourceRowIndex: index + 1,
         sourceImportFileId: importFileId,
         ...(learnedLabels ? { confirmedLearning: learnedLabels } : {}),

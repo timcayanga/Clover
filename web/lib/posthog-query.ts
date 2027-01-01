@@ -653,7 +653,9 @@ export async function getPlanBillingAnalytics(): Promise<PlanBillingAnalytics> {
     coalesce(properties.platform, 'unknown') AS platform, count() AS count
     FROM events WHERE timestamp >= now() - INTERVAL 30 DAY
       AND properties.analytics_environment = '${escapeHogQl(environment)}'
-      AND event IN ('billing_started','billing_success','billing_renewed','billing_cancelled','billing_expired','billing_refunded','billing_restored','plan_changed','plan_grant_changed','plan_override_changed','plan_viewed','plan_selected','checkout_prepare_started','checkout_prepare_finished','checkout_started','checkout_outcome','billing_payment_verified','billing_access_verified')
+      AND (event NOT IN ('billing_renewed','billing_renewal_attempted','billing_payment_failed','billing_payment_recovered')
+        OR (properties.renewal_schema_version = 1 AND properties.event_source = 'server'))
+      AND event IN ('billing_started','billing_success','billing_renewal_attempted','billing_payment_failed','billing_payment_recovered','billing_renewed','billing_cancelled','billing_expired','billing_refunded','billing_restored','plan_changed','plan_grant_changed','plan_override_changed','plan_viewed','plan_selected','checkout_prepare_started','checkout_prepare_finished','checkout_started','checkout_outcome','billing_payment_verified','billing_access_verified')
     GROUP BY event, plan, provider, platform ORDER BY count DESC`;
   const stagesQuery = `SELECT event, count() AS count, count(DISTINCT multiIf(toString(distinct_id) LIKE '${escapeHogQl(environment)}:%', toString(person_id), NULL)) AS unique_accounts
     FROM events WHERE timestamp >= now() - INTERVAL 30 DAY

@@ -1,3 +1,4 @@
+import { payPalRenewal } from "./renewal-analytics";
 import { captureLatestWebUnlock } from "./web-billing-analytics";
 import {
   BillingProvider,
@@ -17,6 +18,7 @@ import { getDeploymentEnvironment } from "@/lib/deployment-environment";
 export type PayPalWebhookBody = {
   id?: string;
   event_type?: string;
+  create_time?: string;
   resource_type?: string;
   summary?: string;
   resource?: Record<string, unknown>;
@@ -284,6 +286,9 @@ export async function applyPayPalEntitlement(body: PayPalWebhookBody) {
   }
 
   if (subscriptionId) {
+    if (eventType === "BILLING.SUBSCRIPTION.PAYMENT.FAILED")
+      await payPalRenewal(user.id, subscriptionId, Date.parse(body.create_time ?? ""), "failed")
+        .catch(() => console.warn("[analytics] PayPal failure unavailable"));
     const snapshot = await syncBillingSubscriptionFromPayPal(subscriptionId, user, { eventType });
     if (snapshot && "planTier" in snapshot) {
       return {
@@ -481,8 +486,6 @@ async function applyBillingSubscriptionSnapshot(
 
   if (snapshot.status === BillingSubscriptionStatus.expired && existing?.status !== BillingSubscriptionStatus.expired)
     void capturePostHogServerEvent("billing_expired", user.id, { billing_provider: "paypal", plan_tier: existing?.planTier ?? planTier }).catch(() => {});
-  if (wasActive && snapshot.status === BillingSubscriptionStatus.active && existing?.currentPeriodEnd && snapshot.currentPeriodEnd && snapshot.currentPeriodEnd > existing.currentPeriodEnd)
-    void capturePostHogServerEvent("billing_renewed", user.id, { billing_provider: "paypal", plan_tier: planTier }).catch(() => {});
   if (!user.planTierLocked) {
     await refreshProAccess(user.id);
     await captureLatestWebUnlock(user.id, "paypal", snapshot.providerSubscriptionId).catch(() => {});

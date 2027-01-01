@@ -1,4 +1,5 @@
-import { captureVerifiedStorePayment } from "@/lib/store-billing-analytics";
+import { recordRenewal } from "@/lib/renewal-analytics";
+import { captureVerifiedStorePayment, storeRenewalSignal } from "@/lib/store-billing-analytics";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -20,6 +21,9 @@ const paymentSchema = z.object({
   environment: z.string().optional(),
   store: z.string().optional(),
   product_id: z.string().optional(),
+  original_transaction_id: z.string().max(128).nullish(),
+  event_timestamp_ms: z.number().int().positive().nullish(),
+  expiration_at_ms: z.number().int().positive().nullish(),
   transaction_id: z.string().max(128).optional(),
   period_type: z.string().optional(),
   is_trial_conversion: z.boolean().optional(),
@@ -71,7 +75,11 @@ export async function POST(request: Request) {
     // transfers may still require entitlement sync without a new purchase.
     const buyer = users.find(user => user.clerkUserId === event.app_user_id && user.environment === "production");
     const payment = paymentSchema.safeParse((raw as { event: unknown }).event);
-    if (buyer && payment.success) await captureVerifiedStorePayment(buyer.clerkUserId, payment.data).catch(() => {});
+    if (buyer && payment.success) {
+      await captureVerifiedStorePayment(buyer.clerkUserId, payment.data).catch(() => {});
+      const signal = storeRenewalSignal(buyer.clerkUserId, payment.data);
+      if (signal) await recordRenewal(signal).catch(() => console.warn("[analytics] Store renewal unavailable"));
+    }
     for (const user of users) await syncStoreAccess(user.id);
     return reply({ received: true });
   } catch {

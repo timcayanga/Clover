@@ -54,3 +54,18 @@ This document captures the GoTyme parsing rules learned from the synthetic train
 ## Review
 
 - Unexpected `Other` categories or statement-housekeeping rows should be treated as parser review candidates.
+
+## GoTyme screenshots of printed statements
+
+- Use the printed document ID, page count and sequence within the current workspace and upload window. Only a unique first page with the labelled account number, period and balanced summary can identify the account. A counterparty or filename is insufficient.
+- Keep the original line separately. A dropped decimal can be recovered from the three fixed two-decimal columns. A missing month digit requires a unique valid date within the statement and chronological order.
+- Check signed movements in cents against running balances, both movement totals and the closing balance. Prefer printed movements over substitutions implied by a damaged balance. Hold incomplete, conflicting or equally ranked paths for review.
+- A credit for Go Rewards points redemption is incoming money. Preserve the printed statement closing balance on continuation pages.
+
+For printed GoTyme screenshots the cyan footer and upper logo can select English OCR first. They never identify an account. Fall back to the multilingual reader for an unrecognized header or damaged numeric columns. A masked Go Save account without a matching selection and a clipped page count require review. Retain ordinary OCR capacity for other imports. Only hosts with at least four available cores and sufficient memory may use a third slot for printed ledgers.
+
+## Localized amount recovery
+
+For an otherwise intact printed table with one damaged movement, locate a unique equally spaced row grid. Re-read only that row's numeric columns from the source image. Require the same running balance and zero column and a signed amount matching the change from the preceding balance. Preserve the original image and continue the full document checks. If the region cannot be verified, use the ordinary alternate read. When most of at least eight dated rows still lack complete columns, request a clearer source instead of an account header.
+
+On hosts with at least eight available processors and 8 GiB of available allocation, allow a fourth printed-table OCR reader. Keep smaller hosts at their existing caps and keep the ordinary two-reader limit.

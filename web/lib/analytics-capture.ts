@@ -21,7 +21,8 @@ export async function capturePostHogServerEvent(event: AnalyticsEventName, disti
   const stableCharge = event === "billing_payment_verified" && typeof insertId === "string" &&
     typeof paidAt === "number" && Number.isFinite(+new Date(paidAt));
   const signupMilestone = event === "signup_completed" || event === "first_login" || event === "web_signup_verified" || event === "web_signup_account_created";
-  const stableId = stableCharge ? insertId : signupMilestone ? `${event}:${scopeAnalyticsDistinctId(distinctId)}` : null;
+  const stableRenewal = normalized.renewal_schema_version === 1 && typeof insertId === "string" && timestamp;
+  const stableId = stableCharge || stableRenewal ? insertId : signupMilestone ? `${event}:${scopeAnalyticsDistinctId(distinctId)}` : null;
   const hex = stableId ? createHash("sha256").update(stableId).digest("hex") : null;
   const uuid = hex ? `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}` : undefined;
   let failed = false;
@@ -29,7 +30,7 @@ export async function capturePostHogServerEvent(event: AnalyticsEventName, disti
   try {
     await client.captureImmediate({
       event, distinctId: scopeAnalyticsDistinctId(distinctId),
-      ...(stableCharge ? { uuid, timestamp: new Date(paidAt) } : timestamp ? { timestamp, ...(signupMilestone ? { uuid } : {}) } : {}),
+      ...(stableCharge ? { uuid, timestamp: new Date(paidAt) } : timestamp ? { timestamp, ...(signupMilestone || stableRenewal ? { uuid } : {}) } : {}),
       properties: {
         ...getAnalyticsEpochProperties(), ...normalized,
         analytics_environment: getAnalyticsEnvironment(), event_source: "server", analytics_transport: "posthog_node", analytics_schema_version: 3,

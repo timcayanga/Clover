@@ -97,3 +97,5 @@ This document captures the UnionBank parsing rules learned from the synthetic tr
 - Preserve the signed PHP amount and posted date. Ignore a trailing screen border after the cents. Keep reference details in the raw text. Deduplicate overlapping images using row evidence within the account.
 - For text-based deposit histories, validate the account, references, dates, both printed currency columns and running balances before relying on the native PDF read.
 - History screens cannot set the account balance from their net movement. Preserve the card balance. Run the private screenshot check via `npm --prefix web run qa:statement-session -- --unionbank` against disposable PostgreSQL.
+
+For rendered transaction histories, allow spaced OCR columns and a dollar-shaped OCR glyph in the S reference position. Retain the original transcript. Require a single labelled account and independent date, amount, reference and running balance evidence before using the verified ledger path.

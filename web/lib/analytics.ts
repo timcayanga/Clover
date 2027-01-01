@@ -7,7 +7,7 @@ export type AnalyticsProperties = Record<string, AnalyticsValue>;
 
 export type AnalyticsEventName = TelemetryEvent
   | "campaign_progress"
-  | "plan_changed" | "plan_override_changed" | "plan_grant_changed" | "billing_renewed" | "billing_expired" | "billing_refunded" | "billing_restored"
+  | "plan_changed" | "plan_override_changed" | "plan_grant_changed" | "billing_renewal_attempted" | "billing_payment_failed" | "billing_payment_recovered" | "billing_renewed" | "billing_expired" | "billing_refunded" | "billing_restored"
   | "web_signup_cta_clicked"
   | "web_login_cta_clicked"
   | "web_signin_stage"
@@ -214,7 +214,7 @@ export const ANALYTICS_EVENT_NAMES: AnalyticsEventName[] = Array.from(new Set<An
   "circle_created", "circle_updated", "circle_deleted", "circle_invitation_created", "circle_invitation_accepted", "circle_member_updated",
   "circle_budget_created", "circle_goal_created", "circle_contribution_recorded", "circle_commitment_created", "circle_transaction_shared", "circle_investment_shared",
   "session_started", "session_returned", "acquisition_identified", "page_engagement", "ui_interaction", "feature_used", "settings_updated", "goal_target_saved", "goal_updated", "goal_target_reached",
-  "plan_changed", "plan_override_changed", "plan_grant_changed", "billing_renewed", "billing_expired", "billing_refunded", "billing_restored",
+  "plan_changed", "plan_override_changed", "plan_grant_changed", "billing_renewal_attempted", "billing_payment_failed", "billing_payment_recovered", "billing_renewed", "billing_expired", "billing_refunded", "billing_restored",
   "goal_progress_updated", "goal_reset", "plan_limit_reached", "plan_viewed", "plan_selected", "checkout_prepare_started", "checkout_prepare_finished", "checkout_started", "checkout_outcome", "billing_payment_verified", "billing_access_verified", "billing_started", "billing_success", "billing_cancelled", "upgrade_cta_clicked",
   "trial_to_paid_conversion", "upgrade_prompt_viewed", "support_contacted", "admin_support_action", "error_shown",
 ]));

@@ -32,6 +32,8 @@ assert.equal(authRetryAfterSeconds({retryAfter:60.5}),61);
 assert.doesNotMatch(JSON.stringify(recovery.diagnostics('Person@example.test')), /Person|example|attempt-a/);
 assert.deepEqual(authRequestDiagnostics({clerkTraceId:'token=secret',retryAfter:'private@example.test'}),{});
 assert.equal(authRequestDiagnostics({clerkTraceId:'550e8400-e29b-41d4-a716-446655440000'}).auth_request_id,'550e8400-e29b-41d4-a716-446655440000');
+assert.equal(authRequestDiagnostics({clerkTraceId:'0123456789abcdef0123456789abcdef'}).auth_request_id,'0123456789abcdef0123456789abcdef');
+for(const clerkTraceId of ['private@example.test','https://provider.invalid/?token=private','x'.repeat(1000),'550e8400-e29b-41d4-a716-446655440000\nprivate']) assert.deepEqual(authRequestDiagnostics({clerkTraceId}),{},'Untrusted trace text must never leave the client');
 for (const context of ['sign-up','new-password']) assert.equal(authFailure({status:422,errors:[{code:'form_password_pwned'}]},context).reason,'password_rejected_compromised');
 assert.equal(authFailure({status:422,errors:[{code:'form_password_pwned'}]},'sign-in').reason,'password_reset_required');
 console.log('PASS reset cooldown, single-flight, attempt identity, remount, environment isolation, uncertain send and safe diagnostics');

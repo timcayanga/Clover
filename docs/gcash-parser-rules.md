@@ -111,3 +111,9 @@ Verified bill receipts prove payment components, not a current wallet balance. R
 - Native PDF extraction may put description, date/time and reference/amount/balance on three adjacent lines. Accept a numeric cell row beginning with its reference number, retain all source line parts, and verify the same complete reference set, timestamps and running balances as the inline layout.
 - A balance change that differs from the printed transaction amount is not permission to invent a fee or alter the amount. Preserve the source and stop for source review when no independently printed component explains the discrepancy.
 - Empty extraction must terminate before confirmation; confirmation must never recursively rerun parsing. Retry recovery is bounded to one pass per explicit confirmation.
+
+### Printed history screenshots
+
+- A blue table selects a contrast profile only. Treat the bank mentioned in a transfer as a possible counterparty. Require the GCash history heading and range, a unique page order from running balances, distinct references, and agreement with printed debit, credit and closing totals.
+- Verify the same wallet on each page using at least two transfers and the direction of each balance change. Use the original Manila timestamp. Keep source lines alongside any fixed-point balance correction. Save only rows belonging to the current file.
+- Hold missing pages for matching within the same workspace. Require source review when clocks or ledger proof are insufficient. Never send incomplete wallet tables through generic bank extraction.

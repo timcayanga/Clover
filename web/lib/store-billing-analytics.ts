@@ -9,11 +9,29 @@ function purchaseKey(provider: NativeBillingProvider, transactionId: unknown) {
   return input ? createHash("sha256").update(input).digest("hex") : undefined;
 }
 
-export async function captureVerifiedStorePayment(userId: string, event: {
+type StorePayment = {
   type: string; environment?: string; period_type?: string; is_trial_conversion?: boolean;
   is_family_share?: boolean; store?: string; product_id?: string; transaction_id?: string;
   price?: number | null; price_in_purchased_currency?: number | null; currency?: string; purchased_at_ms?: number;
-}) {
+  original_transaction_id?: string | null; event_timestamp_ms?: number | null; expiration_at_ms?: number | null;
+};
+
+export function storeRenewalSignal(user: string, event: StorePayment) {
+  const provider: NativeBillingProvider | null = event.store === "APP_STORE" ? "app_store" : event.store === "PLAY_STORE" ? "play_store" : null;
+  if (!provider || event.environment !== "PRODUCTION" || event.is_family_share || event.is_trial_conversion ||
+      !event.original_transaction_id || !event.event_timestamp_ms) return;
+  const item = STORE_PACKAGES.find(plan => event.product_id === (provider === "app_store" ? plan.ios : plan.android));
+  if (!item || nativePaymentKind("RENEWAL", event.period_type, false) !== "renewal") return;
+  const base = { user, provider, tier: item.tier, at: event.event_timestamp_ms,
+    subscription: JSON.stringify([event.original_transaction_id, event.product_id]) };
+  if (event.type === "BILLING_ISSUE" && event.expiration_at_ms)
+    return { ...base, kind: "failed" as const, cycle: String(event.expiration_at_ms) };
+  if (event.type !== "RENEWAL" || !event.purchased_at_ms || event.purchased_at_ms > Date.now() + 60_000 ||
+      !purchaseKey(provider, event.transaction_id) || !((event.price_in_purchased_currency ?? event.price ?? 0) > 0)) return;
+  return { ...base, kind: "paid" as const, cycle: String(event.purchased_at_ms) };
+}
+
+export async function captureVerifiedStorePayment(userId: string, event: StorePayment) {
   const provider = event.store === "APP_STORE" ? "app_store" : event.store === "PLAY_STORE" ? "play_store" : null;
   const kind = nativePaymentKind(event.type, event.period_type, event.is_trial_conversion === true);
   if (!provider || !kind || event.environment !== "PRODUCTION" || event.is_family_share || !((event.price_in_purchased_currency ?? event.price ?? 0) > 0)) return;

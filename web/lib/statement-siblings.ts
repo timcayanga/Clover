@@ -1,4 +1,14 @@
-import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import {printedWalletTable} from "./printed-ledger-image";
+import {verifiedPrintedWallet} from "./gcash-printed-pages";
+import { goTymePage, verifiedGoTymePage } from "./gotyme-pages";
+import {
+  savingsActivity,
+  mayaCreditActivity,
+  matchingCreditAccount,
+  mayaLedger,
+  ubHistory,
+  ubCard,
+} from "./mobile-ledger";
 import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { detectStatementMetadataFromText } from "./data-engine";
@@ -148,6 +158,29 @@ function adjacent(a: Description, b: Description) {
 }
 
 export function resolveStatementSiblings(current: Page, others: Page[]) {
+  if (printedWalletTable(current.text)) return verifiedPrintedWallet(current,others);
+  if (goTymePage(current.text)) return verifiedGoTymePage(current,others);
+  if (mayaCreditActivity(current.text)) {
+    const matches = others.flatMap((page) => {
+      const match = matchingCreditAccount(page.text, current.text);
+      return match ? [{ ...match, anchor: page.id }] : [];
+    });
+    if (new Set(matches.map((m) => m.account + "|" + m.due)).size !== 1)
+      return null;
+    const { anchor, account, product, due } = matches[0];
+    return {
+      anchor,
+      creditDue: due,
+      accountNumber: account,
+      accountName: product,
+      institution: "Maya",
+      currency: "PHP",
+      accountType: "credit_card" as const,
+      confidence: 92,
+      parserHeader: "",
+      reason: "Maya credit summary matches all movement categories",
+    };
+  }
   const maya = mayaLedger(current.text);
   if (ubHistory(current.text) || (maya && !maya.account)) {
     const anchors = others.flatMap((page) => {
@@ -170,9 +203,21 @@ export function resolveStatementSiblings(current: Page, others: Page[]) {
             continue;
           const left = describe(source),
             right = describe(candidate);
-          // Identical statement period and a reconciled four-row seam are
-          // required in addition to the bank-specific printed columns.
-          if (continues(left, right, true)) included.push(candidate);
+          // Consumer Savings has page numbers and signed balances. Older
+          // layouts require four rows to establish a balance chain.
+          const from = savingsActivity(source.text),
+            to = savingsActivity(candidate.text);
+          if (from || to) {
+            if (
+              from &&
+              to &&
+              from.page + 1 === to.page &&
+              from.rows.at(-1)!.balance + to.rows[0].delta ===
+                to.rows[0].balance &&
+              !from.rows.some((r) => to.rows.some((next) => next.ref === r.ref))
+            )
+              included.push(candidate);
+          } else if (continues(left, right, true)) included.push(candidate);
         }
       }
       return included.includes(current)
@@ -292,9 +337,11 @@ export async function recentStatementContext(
   uploadedAt: Date,
 ) {
   const current = { id, text };
+  const goPage = goTymePage(text);
+  if (goPage?.count === 1) return verifiedGoTymePage(current, []);
   const d = describe(current);
   if (
-    (!d.rows.length && !ubHistory(text)) ||
+    (!d.rows.length && !ubHistory(text) && !goPage && !printedWalletTable(text)) ||
     !Number.isFinite(uploadedAt.getTime())
   )
     return null;
@@ -314,7 +361,7 @@ export async function recentStatementContext(
   // yield for siblings still reading, never re-run OCR or wait on the model.
   let pages = await load();
   for (const delay of [180, 420, 850]) {
-    if (!pages.some((p) => p.pending)) break;
+    if (goPage || printedWalletTable(text) || !pages.some((p) => p.pending)) break;
     await new Promise((resolve) => setTimeout(resolve, delay));
     pages = await load();
   }
@@ -400,17 +447,20 @@ export async function revisitPendingPages(
     },
     take: 10,
   });
+  const fingerprints = candidates.flatMap(f => f.sourceFingerprint ? [f.sourceFingerprint] : []);
+  if (!fingerprints.length) return;
+  // Fetch only the newest text per waiting image in one trip. Each candidate
+  // still gets a fresh ownership check and conditional claim before replay.
+  const latest = await prisma.$queryRaw<{fileFingerprint:string; extractedText:string}[]>`
+    SELECT DISTINCT ON ("fileFingerprint") "fileFingerprint", "extractedText"
+    FROM "ImportFileExtractionCache"
+    WHERE "workspaceId"=${workspaceId} AND "importMode"='statement'
+      AND "fileFingerprint" = ANY(${fingerprints}::text[])
+    ORDER BY "fileFingerprint", "updatedAt" DESC, id DESC`;
+  const byFingerprint = new Map(latest.map(c=>[c.fileFingerprint,c]));
   for (const f of candidates) {
     if (!f.sourceFingerprint) continue;
-    const cached = await prisma.importFileExtractionCache.findFirst({
-      where: {
-        workspaceId,
-        fileFingerprint: f.sourceFingerprint,
-        importMode: "statement",
-      },
-      orderBy: { updatedAt: "desc" },
-      select: { extractedText: true },
-    });
+    const cached = byFingerprint.get(f.sourceFingerprint);
     if (!cached?.extractedText) continue;
     const match = await recentStatementContext(
       workspaceId,

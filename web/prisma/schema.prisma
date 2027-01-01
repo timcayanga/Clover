@@ -2813,3 +2813,15 @@ model SignupTrial {
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([expiryProcessedAt, endsAt])
 }
+
+// Analytics only. No webhook bodies, raw subscription IDs or financial state.
+model RenewalAnalyticsCycle {
+  key String @id
+  series String
+  paidKey String? @unique
+  attemptedAt DateTime
+  failedAt DateTime?
+  paidAt DateTime?
+
+  @@index([series, attemptedAt])
+}

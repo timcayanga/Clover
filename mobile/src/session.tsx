@@ -80,6 +80,7 @@ type Session = {
     receiptCaptureLocation?: ReceiptCaptureLocation,
     cameraPhoto?: boolean,
     firstReceiptScan?: QueuedFile["firstReceiptScan"],
+    additional?: { id: string; file: SelectedFile }[],
   ) => Promise<void>;
   markUploadStarted: (id: string) => void;
 };
@@ -562,28 +563,13 @@ export function SessionProvider({
         refresh: () => { pageCache.current.clear(); void flushSetup().catch(() => {}); setRevision((n) => n + 1); },
         rows,
         uploads,
-        registerUpload: async (id, file, targetProfileId = profileId, importMode, receiptCaptureLocation, cameraPhoto, firstReceiptScan) => {
+        registerUpload: async (id, file, targetProfileId = profileId, importMode, receiptCaptureLocation, cameraPhoto, firstReceiptScan, additional = []) => {
           if (!data?.profiles.some((p) => p.id === targetProfileId)) throw new Error("Choose a Profile before importing.");
 
           if (!demo && Platform.OS !== "web") {
-            const queued: QueuedFile = {
-              id,
-              workspaceId: targetProfileId,
-              name: file.name,
-              mimeType: file.mimeType ?? "application/octet-stream",
-              size: file.size ?? 0,
-              createdAt: new Date().toISOString(),
-              state: "draft",
-              importMode,
-              receiptCaptureLocation,
-              cameraPhoto,
-              firstReceiptScan,
-            };
-            // Read the selected image while the original is retained. This also
-            // avoids decrypting a second copy for library and file imports.
-            const preparation = isUploadPhoto(queued.name, queued.mimeType)
-              ? prepareSelectedPhoto(queued, file.uri, Boolean(cameraPhoto || importMode === "receipt"))
-              : undefined;
+            const picks = [{ id, file }, ...additional];
+            const retained: string[] = [];
+            let started = 0;
             let uploadQueue = fileQueueRef.current;
             try {
               if (!uploadQueue) {
@@ -591,12 +577,46 @@ export function SessionProvider({
                 uploadQueue = fileQueueRef.current;
               }
               if (!uploadQueue) throw new Error("Secure file storage could not open. Please try again.");
-              await uploadQueue.add(queued, selectedUploadPartReader(file), preparation);
-            } finally {
-              // Recognition reads the picker URI. Keep it until both retention
-              // and recognition have released it.
-              if (preparation) void preparation.full.then(() => removeUploadCopy(file.uri), () => removeUploadCopy(file.uri));
-              else removeUploadCopy(file.uri);
+              if (picks.length > 1) {
+                const pending = (await uploadQueue.list()).filter(item => item.state !== "done");
+                if (pending.length + picks.length > 10 ||
+                    pending.reduce((n, item) => n + (item.state === "processing" ? 0 : item.size), 0)
+                      + picks.reduce((n, item) => n + (item.file.size ?? 0), 0) > 50 * 1024 * 1024)
+                  throw new Error("Choose fewer photos. Clover can hold up to 10 files and 50 MB offline.");
+              }
+              for (const { id, file } of picks) {
+                const queued: QueuedFile = {
+                  id,
+                  workspaceId: targetProfileId,
+                  name: file.name,
+                  mimeType: file.mimeType ?? "application/octet-stream",
+                  size: file.size ?? 0,
+                  createdAt: new Date().toISOString(),
+                  state: "draft",
+                  importMode,
+                  libraryBatch: picks.length > 1,
+                  receiptCaptureLocation,
+                  cameraPhoto,
+                  firstReceiptScan,
+                };
+                // Batch OCR runs from retained bytes during transfer. Starting
+                // ten recognizers here would contend for the same device slot.
+                const preparation = picks.length === 1 && isUploadPhoto(queued.name, queued.mimeType)
+                  ? prepareSelectedPhoto(queued, file.uri, Boolean(cameraPhoto || importMode === "receipt"))
+                  : undefined;
+                try {
+                  started++;
+                  await uploadQueue.add(queued, selectedUploadPartReader(file), preparation);
+                  retained.push(id);
+                } finally {
+                  if (preparation) void preparation.full.then(() => removeUploadCopy(file.uri), () => removeUploadCopy(file.uri));
+                  else removeUploadCopy(file.uri);
+                }
+              }
+            } catch (error) {
+              for (const id of retained) await uploadQueue?.remove(id);
+              for (const pick of picks.slice(started)) removeUploadCopy(pick.file.uri);
+              throw error;
             }
             const retainedQueue = uploadQueue;
             notifyImportQueued();
@@ -605,7 +625,7 @@ export function SessionProvider({
             void (async () => {
               // Let the native sheet finish dismissing before presenting consent.
               await new Promise(resolve => setTimeout(resolve, 400));
-              await retainedQueue.enqueue(id);
+              for (const key of retained) await retainedQueue.enqueue(key);
               if (offlineStatus.online) await retainedQueue.flush();
             })().catch(() => { /* The retained draft remains resumable in ImportActivity. */ });
             return;

@@ -1,4 +1,9 @@
-import { mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
+import { recoverGoTymeCell } from "./gotyme-row-recovery";
+import {printHint, ledgerContrast, printedWalletTable} from "./printed-ledger-image";
+import { availableParallelism, totalmem } from "node:os";
+import { mariBankPageIssue } from "./maribank-screenshot";
+import { goTymePage, looksLikeGoTymePrint, completeGoTymeRead, incompletePrintedStatement, maskedGoSave } from "./gotyme-pages";
+import { greenStatementBanner, mayaCreditGuide, completeMayaTable, mayaFeeSchedule, isUnionDepositLedger, mayaCreditPage, savingsActivity, mayaLedger, ubHistory, ubCard } from "./mobile-ledger";
 import { statementColumnRepair } from "./statement-column-repair";
 import { firstFinancialReader } from "./import-parser-routing";
 import { isDelimitedImport, importDocumentMediaType, importMediaType, FINANCIAL_EXCHANGE_IMPORT_EXTENSIONS, FINANCIAL_EXCHANGE_IMPORT_CONTENT_TYPES } from "./import-format-policies";
@@ -505,9 +510,16 @@ const loadCanvasModule = async (): Promise<CanvasModule | null> => {
   }
 };
 
-const runWithOcrCapacity = createImportReaderCapacity(2);
+// Extra readers are lazy and reserved for printed tables. A serverless
+// process may see host memory, so honor its allocation as a ceiling too.
+const ordinaryOcrCapacity = createImportReaderCapacity(2);
+const readerMemoryMiB = Math.min(totalmem() / 1024 ** 2,
+  Number(process.env.AWS_LAMBDA_FUNCTION_MEMORY_SIZE ?? Infinity));
+const slotCount = availableParallelism() >= 8 && readerMemoryMiB >= 8192 ? 4
+  : availableParallelism() >= 4 && readerMemoryMiB >= 4096 ? 3 : 2;
+const runWithOcrCapacity = createImportReaderCapacity(slotCount);
 type OcrSlot = { busy: boolean; worker?: OcrWorker; language?: string; pageSegMode?: string };
-const ocrSlots: OcrSlot[] = [{ busy: false }, { busy: false }];
+const ocrSlots: OcrSlot[] = Array.from({length:slotCount},()=>({busy:false}));
 const ocrInitRetryAt = new Map<string, number>();
 
 export const shutdownImportOcrWorkers = async () => {
@@ -524,8 +536,15 @@ export const shutdownImportOcrWorkers = async () => {
 const extractTextFromImageBufferWithOcr = async (
   imageSource: Buffer | Uint8Array | string,
   pageSegMode = "6",
-  language = "eng+kor"
-) => runWithOcrCapacity(async waitMs => {
+  language = "eng+kor",
+  printedTable = false
+) => {
+  const read = (queuedMs: number) => runWithOcrCapacity(slotWait =>
+    recognizeInSlot(imageSource, pageSegMode, language, queuedMs + slotWait));
+  return printedTable || slotCount === 2 ? read(0) : ordinaryOcrCapacity(read);
+};
+
+async function recognizeInSlot(imageSource: Buffer | Uint8Array | string, pageSegMode: string, language: string, waitMs: number) {
   recordImportReaderTiming("ocr_slot_wait", waitMs);
   const idle = ocrSlots.filter(slot => !slot.busy);
   const slot = idle.find(candidate => candidate.language === language) ??
@@ -567,7 +586,7 @@ const extractTextFromImageBufferWithOcr = async (
   } finally {
     slot.busy = false;
   }
-});
+}
 
 const extractTextFromImageBufferWithOcrBestEffort = async (
   imageSource: Buffer | Uint8Array | string,
@@ -1196,25 +1215,56 @@ const extractTextFromImageBufferWithReceiptAwareFallback = async (params: {
   const focusedPreview = region
     ? await normalizeImportedImageBytes(params.sourceBytes, params.fileType, params.fileName, params.importMode, "text-region", region)
     : null;
-  const firstPreview = focusedPreview ?? await normalizeFullFrame();
-  let firstPassText = await extractTextFromImageBufferWithOcr(firstPreview.buffer);
-  if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
-    firstOptical = await readLocalReceiptImage(opticalPreview);
-    const recovered = await verifiedPurchase(firstOptical, opticalPreview);
-    if (recovered) return recovered;
-  }
+
+  const printed = !focusedPreview && params.importMode === "statement" && frame;
+  const greenTable = Boolean(printed && greenStatementBanner(printed));
+  const hint=printed ? printHint(printed):null;
+  const firstPreview = focusedPreview ?? (hint==="blue" && printed
+    ? {buffer:await ledgerContrast(printed)} : await normalizeFullFrame());
+  const fastTable = Boolean(hint) || greenTable || Boolean(printed && looksLikeGoTymePrint(printed));
+  let firstPassText = await extractTextFromImageBufferWithOcr(
+    firstPreview.buffer, "6", fastTable ? "eng" : "eng+kor", fastTable
+  );
   // A focused crop cannot exclude contrary evidence elsewhere in the file.
   if (!focusedPreview) {
     const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
     if (rejection) throw rejection;
   }
+  if (printed && mariBankPageIssue(firstPassText)) return firstPassText;
+  if (printed && (mayaFeeSchedule(firstPassText) || mayaCreditGuide(firstPassText))) return firstPassText;
+  if (greenTable && mayaCreditPage(firstPassText)) return firstPassText;
+  if (hint==="blue" && printedWalletTable(firstPassText)) return firstPassText;
+  if (hint==="right" && savingsActivity(firstPassText)) return firstPassText;
+  if (fastTable && (greenTable
+      ? !completeMayaTable(firstPassText) && !mayaFeeSchedule(firstPassText)
+      : !completeGoTymeRead(firstPassText) && !maskedGoSave(firstPassText) && !incompletePrintedStatement(firstPassText))) {
+    if (printed && !greenTable && !hint && goTymePage(firstPassText)) {
+      const repaired = await recoverGoTymeCell(firstPassText, printed, bytes =>
+        measureImportReader("printed_amount_region", () => extractTextFromImageBufferWithOcr(bytes, "6", "eng", true))
+      ).catch(() => null);
+      if (repaired) return repaired;
+    }
+    firstPassText = await extractTextFromImageBufferWithOcr(hint==="blue" ? (await normalizeFullFrame()).buffer : firstPreview.buffer);
+    const rejection = classifyExactPhotoRejection({ ...params, text: firstPassText }, params.classificationContext);
+    if (rejection) throw rejection;
+  }
   if (!focusedPreview && params.importMode==="statement") {
+    // Printed tables need neither wallet-date crops nor receipt enhancement.
+    if (printedWalletTable(firstPassText) || mayaFeeSchedule(firstPassText) || completeMayaTable(firstPassText) || incompletePrintedStatement(firstPassText) || goTymePage(firstPassText) || savingsActivity(firstPassText) ||
+        (isUnionDepositLedger(firstPassText) && /Account Number\s+\d{4} \d{4} \d{4}/i.test(firstPassText) &&
+          /^\d+\/\d+\/\d+ .*PHP\s*[\d,]+\.\d\d\s+PHP\s*[\d,]+\.\d\d$/m.test(firstPassText)) ||
+        mayaCreditPage(firstPassText) || mayaCreditGuide(firstPassText)) return firstPassText;
+    if (deferCamera && opticalPreview && !mayaLedger(firstPassText) && !ubHistory(firstPassText) && !ubCard(firstPassText)) {
+      firstOptical = await readLocalReceiptImage(opticalPreview);
+      const recovered = await verifiedPurchase(firstOptical, opticalPreview);
+      if (recovered) return recovered;
+    }
     // Maya Wallet uses inverse date pills and low-contrast action text.
     // Only use the alternate read when the wallet layout is confirmed.
     if (
       /\bMaya\b/i.test(firstPassText) &&
       /Transactions|InstaPay|PDAX/i.test(firstPassText) &&
-      !/Statement Coverage Period/i.test(firstPassText)
+      !/Statement Coverage Period|Billing Statement|Statement of Account|Maya (?:Easy )?Credit (?:Transactions|Statement Summary)/i.test(firstPassText)
     ) {
       const wallet = await measureImportReader("wallet_date_pills", async () => {
         const sharp = (await import("sharp")).default;
@@ -2774,13 +2824,13 @@ const normalizeImportedImageBytes = (
   variant: "standard" | "text-region" | "original-view" = "standard",
   region?: NonNullable<ReturnType<typeof findImportImageTextRegion>>
 ) => {
-  const profile = resolveImageNormalizationProfile({ fileType, fileName, importMode });
+  const requestedProfile = resolveImageNormalizationProfile({ fileType, fileName, importMode });
   let profiles = normalizedImagePreviews.get(bytes);
   if (!profiles) {
     profiles = new Map();
     normalizedImagePreviews.set(bytes, profiles);
   }
-  const key = `${profile}:${variant}:${region ? [region.left, region.top, region.width, region.height].join(",") : "full"}`;
+  const key = `${requestedProfile}:${importMode}:${variant}:${region ? [region.left, region.top, region.width, region.height].join(",") : "full"}`;
   const existing = profiles.get(key);
   if (existing) {
     recordImportWork("image_preview_cache_hit");
@@ -2788,6 +2838,22 @@ const normalizeImportedImageBytes = (
   }
   const pending = (async () => {
     const { data, width, height } = await getBoundedImportImagePreview(bytes);
+    // A bright A4/Letter page needs its table digits even when its filename
+    // contains "screenshot" or a wallet name. Keep tall phone screens unchanged.
+    // A printed page can have a dark banner and fail the white-paper sample.
+    // Its columns must not be rescaled based on a wallet or camera filename.
+    const printedFrame = {data,width,height};
+    let profile=importMode==="statement" && !region &&
+      (greenStatementBanner(printedFrame) || looksLikeGoTymePrint(printedFrame) || printHint(printedFrame)==="right") ? "generic" : requestedProfile;
+    if(importMode==="statement" && profile==="wallet_screenshot" && !region && height>1600 &&
+       width/height>=0.69 && width/height<=0.79){
+      let paper=0;
+      for(let i=0;i<300;i++){
+        const at=3*Math.floor(i*width*height/300);
+        if(Math.min(data[at],data[at+1],data[at+2])>230)paper++;
+      }
+      if(paper>=240)profile="generic";
+    }
     const { default: sharp } = await import("sharp");
     const image = sharp(data, { raw: { width, height, channels: 3 } });
     if (region) image.extract(region);
@@ -3662,7 +3728,7 @@ export const readImportedFileTextWithCacheInfo = async (
   const cacheVersion = isPdf
     ? pdfTextCacheVersion(params.fileName, familyVersion)
     : isUploadPhoto(params.fileName ?? "", fileType)
-      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}`
+      ? `${familyVersion}:${IMPORT_IMAGE_OCR_CACHE_VERSION}${params.importMode === "statement" ? ":printed-pages-v5" : ""}`
       : financialExport ? `${familyVersion}:export-encoding-v2` : familyVersion;
   const useMemoryCache = !isPdf || Boolean(params.workspaceId);
   const deferHybridRecovery = Boolean(params.workspaceId && (params.importMode ?? "statement") === "statement");
