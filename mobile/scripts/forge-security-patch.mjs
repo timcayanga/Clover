@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 // Published upstream release, verified without modifying installed source.
 export const publishedRelease = Object.freeze({
-  version: '1.4.2',
-  integrity: 'sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==',
-  rsaHash: '6632e195295ce76f6bb9131ee770dcd6cc1ee4ffac7906302208b00faf95a87f',
-  vulnerableRsaHash: 'fd4740238145ec26470eb3f06a627c72039538ce1307dbdce40521f94dfd0a50',
+  version: '1.7.0',
+  integrity: 'sha512-eE8X2Vwr9PRJiSjqY5fNwHJDOd5YWiCYv9x72Ur0NnK5NtqfMdgoKePqTZLgz59fOwdEzM/a/S9IK83AXN08XQ==',
+  rsaHash: '54a6c30d2f19216ce22cdcfb59e9abc87d7a0d3daaac69af5952e28f003e5350',
+  vulnerableRsaHash: 'b512b678bcf90b55011f40f881f35323fe48be554f94b47d702167ab158b2d50',
 });
 
 export const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,5 +43,5 @@ export function verifyForgePatch(root = mobileRoot) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   verifyForgePatch();
-  console.log('Verified published node-forge 1.4.2 canonical DER verifier; no local patch.');
+  console.log('Verified published node-forge 1.7.0 canonical DER verifier; no local patch.');
 }

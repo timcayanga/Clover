@@ -19,5 +19,5 @@ try {
 }
 const result = assessAudit(JSON.parse(stdout), patchedPaths, Date.now(), bracesPaths);
 console.log(result.mitigated
-  ? `Mobile audit passed: braces advisory is locally patched and tested; published node-forge 1.4.2 verified; no other high/critical advisories.`
+  ? `Mobile audit passed: braces advisory is locally patched and tested; published node-forge 1.7.0 verified; no other high/critical advisories.`
   : 'Mobile audit passed: no high/critical advisories.');
